@@ -128,5 +128,7 @@ test-suite compiler-test
     build-depends:
         base ^>=4.20.2.0,
         compiler,
+        containers,
+        mtl,
         tasty,
         tasty-hunit

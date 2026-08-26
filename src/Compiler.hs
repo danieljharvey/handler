@@ -14,6 +14,46 @@ data Expr
   | Handle Expr Handler
   deriving (Eq, Ord, Show)
 
+-- return value from evaluation
+data Value
+  = VLit Lit
+  | VClosure Env Identifier Expr
+  | VCont Kont
+
+newtype Env = Env (M.Map Identifier Value)
+
+data Frame
+  = FArg Env Expr
+  | FFun Value
+  | FLet Identifier Env Expr
+  | FPerform Effect
+  | FMark Handler Env
+
+type Kont = [Frame]
+
+data State
+  = Eval Expr Env Kont
+  | Apply Value Kont
+
+data Step
+  = More State
+  | Done Value
+  | Blocked Effect Value Kont
+  | Stuck EvalError
+
+{-
+
+Two more types earn their place. The first is the delimiter, and it is now list surgery:
+
+-- prefix (the delimited continuation), the handler, its env, the rest
+splitAtHandler :: Effect -> Kont -> Maybe (Kont, Handler, Env, Kont)
+
+The second is resumption, which is list append:
+
+resume :: Kont -> Value -> Kont -> Kont   -- captured, value, current
+
+-}
+
 data Handler
   = Handler
   { hEffect :: Effect,
