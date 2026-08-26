@@ -1,12 +1,17 @@
 format:
 	ormolu --mode inplace $(find . -name '*.hs')
 
-# -isrc loads src/Compiler.hs as source, so saving it reloads too.
-# Tests run through --test-shell, not in ghci: tasty reports by exit code,
-# and calling exitWith inside ghci wedges the session.
+# watchexec reruns build-and-test when a source file changes.
 watch:
-	ghciwatch --command "cabal repl compiler-test --repl-options=-isrc" \
-		--test-shell "cabal test --test-show-details=direct" \
-		--watch src \
-		--watch test \
-		--poll 500ms
+	watchexec --clear --restart --debounce 200ms \
+		--watch src --watch test --watch compiler.cabal \
+		-- just build-and-test
+
+# Build everything first, so warnings from app and src both show.
+# Then run the tests. cabal prints the tasty output to the terminal.
+build-and-test:
+	cabal build all
+	cabal test --test-show-details=direct
+
+test:
+	cabal test --test-show-details=direct

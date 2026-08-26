@@ -4,16 +4,16 @@ module TestMain (main) where
 
 import Compiler
   ( Effect (..),
+    Env (..),
     Expr (..),
     Handler (..),
     Identifier (..),
     Lit (..),
-    Value(..),
-    State(..),
-    Step(..),
-    Env(..),
-    eval,
-    step,
+    State (..),
+    Step (..),
+    Value (..),
+    steps,
+    stepsPrintWriter
   )
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -32,18 +32,23 @@ parsesTo :: Text -> Expr -> Assertion
 parsesTo input expected = parseExpr input @?= Right expected
 
 -- | Evaluate the input, then compare it with the parsed expected output.
-evaluatesTo :: Text -> Text -> Assertion
-evaluatesTo input expected = do
-  inputExpr <- parseOrFail input
-  expectedExpr <- parseOrFail expected
-  eval inputExpr @?= Right expectedExpr
+evaluatesToValue :: Text -> Value -> Assertion
+evaluatesToValue input expectedValue = 
+  evaluatesToStep input (Done expectedValue)
 
 -- | Evaluate the input, then compare it with the parsed expected output.
-evaluatesToValue :: Text -> Value -> Assertion
-evaluatesToValue input expectedValue = do
+evaluatesToStep :: Text -> Step -> Assertion
+evaluatesToStep input expectedStep = do
   inputExpr <- parseOrFail input
   let state = Eval inputExpr (Env mempty) []
-  step state @?= Done expectedValue 
+  steps state @?= expectedStep
+
+evaluatesToStepPrinter :: Text -> [String] -> Step -> Assertion
+evaluatesToStepPrinter input expectedPrint expectedStep = do
+  inputExpr <- parseOrFail input
+  let state = Eval inputExpr (Env mempty) []
+  stepsPrintWriter state @?= (expectedPrint, expectedStep)
+
 
 parseOrFail :: Text -> IO Expr
 parseOrFail input =
@@ -97,15 +102,17 @@ evalTests = do
   testGroup
     "Eval"
     [ testCase "Literals do nothing" $
-        "10" `evaluatesTo` "10",
-      testCase "Run a function" $
-        "(\\x -> x) 10" `evaluatesTo` "10",
-      testCase "Use a handle" $
-        "handle perform read () with read x k -> k 42" `evaluatesTo` "42",
-      testCase "Literals do nothing" $
         "10" `evaluatesToValue` VLit (LInt 10),
       testCase "Run a function" $
         "(\\x -> x) 10" `evaluatesToValue` VLit (LInt 10),
+      testCase "Use a let" $
+        "let a = 10 in 10" `evaluatesToValue` VLit (LInt 10),
       testCase "Use a handle" $
-        "handle perform read () with read x k -> k 42" `evaluatesTo` "42"
+        "handle perform read () with read x k -> k 42"
+          `evaluatesToValue` VLit (LInt 42),
+      testCase "print is blocked" $
+        "perform print 42" `evaluatesToStep` Blocked (Effect "print") (VLit (LInt 42)) [] ,
+      testCase "print is supplied by a higher power" $
+        evaluatesToStepPrinter "perform print 42" ["42"] $ Done (VLit LUnit)
+
     ]

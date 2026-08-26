@@ -21,7 +21,7 @@
           packages = [
             ghc910
             pkgs.haskellPackages.cabal-install
-            pkgs.ghciwatch
+            pkgs.watchexec
 	    pkgs.haskell-language-server
             pkgs.ormolu
             pkgs.just
