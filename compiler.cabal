@@ -60,6 +60,7 @@ library
 
     -- Modules exported by the library.
     exposed-modules:  Compiler
+                    , Parser
 
     -- Modules included in this library but not exported.
     -- other-modules:
@@ -70,7 +71,9 @@ library
     -- Other library packages from which modules are imported.
     build-depends:    base ^>=4.20.2.0
                     , containers
-                    , mtl 
+                    , megaparsec
+                    , mtl
+                    , text
 
     -- Directories containing source files.
     hs-source-dirs:   src
@@ -129,6 +132,8 @@ test-suite compiler-test
         base ^>=4.20.2.0,
         compiler,
         containers,
+        megaparsec,
         mtl,
         tasty,
-        tasty-hunit
+        tasty-hunit,
+        text
