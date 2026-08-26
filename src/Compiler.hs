@@ -1,4 +1,17 @@
-module Compiler (eval, Expr (..), Lit (..), Identifier (..), Effect (..), Handler (..)) where
+module Compiler
+  ( eval,
+    step,
+    Value (..),
+    Expr (..),
+    Lit (..),
+    Identifier (..),
+    Effect (..),
+    Handler (..),
+    State(..),
+    Step(..),
+    Env(..)
+  )
+where
 
 import Control.Monad.Except
 import Control.Monad.Reader
@@ -19,8 +32,10 @@ data Value
   = VLit Lit
   | VClosure Env Identifier Expr
   | VCont Kont
+  deriving (Eq, Ord, Show)
 
 newtype Env = Env (M.Map Identifier Value)
+  deriving newtype (Eq, Ord, Show)
 
 data Frame
   = FArg Env Expr
@@ -28,18 +43,55 @@ data Frame
   | FLet Identifier Env Expr
   | FPerform Effect
   | FMark Handler Env
+  deriving (Eq, Ord, Show)
 
 type Kont = [Frame]
 
 data State
   = Eval Expr Env Kont
   | Apply Value Kont
+  deriving (Eq, Ord, Show)
 
 data Step
   = More State
   | Done Value
   | Blocked Effect Value Kont
   | Stuck EvalError
+  deriving (Eq, Ord, Show)
+
+step :: State -> Step
+step (Eval expr env frames) =
+  case evalToValue env expr of
+    Right value -> Done value
+    Left e -> Stuck e
+step (Apply _ _) = undefined
+
+evalToValue ::
+  (MonadError EvalError m) =>
+  Env -> Expr -> m Value
+evalToValue _ (Lit l) = pure (VLit l)
+evalToValue (Env env) (Var v) =
+  case M.lookup v env of
+    Just val -> pure val
+    Nothing -> throwError (VarNotFound v)
+evalToValue env (App fn expr) = do
+  lam <- evalToValue env fn
+  val <- evalToValue env expr
+  case lam of
+    VClosure closureEnv identifier body ->
+      evalToValue (envWithBinding identifier val closureEnv) body
+    other -> throwError (ExpectedFunctionValue other)
+evalToValue env (Lambda identifier body) =
+  pure $ VClosure env identifier body
+evalToValue env (Perform effect val) = do
+  undefined
+evalToValue env (Handle perf handler) =
+  undefined
+evalToValue _ e = throwError (NotImplemented $ show e)
+
+envWithBinding :: Identifier -> Value -> Env -> Env
+envWithBinding identifier val (Env env) =
+  Env $ M.insert identifier val env
 
 {-
 
@@ -78,6 +130,7 @@ data EvalError
   = NotImplemented String
   | VarNotFound Identifier
   | ExpectedFunction Expr
+  | ExpectedFunctionValue Value
   | HandlerNotFound Effect
   deriving (Eq, Ord, Show)
 

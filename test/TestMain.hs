@@ -1,8 +1,20 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module Main (main) where
+module TestMain (main) where
 
-import Compiler (Effect (..), Expr (..), Handler (..), Identifier (..), Lit (..), eval)
+import Compiler
+  ( Effect (..),
+    Expr (..),
+    Handler (..),
+    Identifier (..),
+    Lit (..),
+    Value(..),
+    State(..),
+    Step(..),
+    Env(..),
+    eval,
+    step,
+  )
 import Data.Text (Text)
 import Data.Text qualified as T
 import Parser (parseExpr)
@@ -25,6 +37,13 @@ evaluatesTo input expected = do
   inputExpr <- parseOrFail input
   expectedExpr <- parseOrFail expected
   eval inputExpr @?= Right expectedExpr
+
+-- | Evaluate the input, then compare it with the parsed expected output.
+evaluatesToValue :: Text -> Value -> Assertion
+evaluatesToValue input expectedValue = do
+  inputExpr <- parseOrFail input
+  let state = Eval inputExpr (Env mempty) []
+  step state @?= Done expectedValue 
 
 parseOrFail :: Text -> IO Expr
 parseOrFail input =
@@ -74,13 +93,19 @@ parserTests =
     isLeft = either (const True) (const False)
 
 evalTests :: TestTree
-evalTests =
+evalTests = do
   testGroup
     "Eval"
     [ testCase "Literals do nothing" $
         "10" `evaluatesTo` "10",
       testCase "Run a function" $
         "(\\x -> x) 10" `evaluatesTo` "10",
+      testCase "Use a handle" $
+        "handle perform read () with read x k -> k 42" `evaluatesTo` "42",
+      testCase "Literals do nothing" $
+        "10" `evaluatesToValue` VLit (LInt 10),
+      testCase "Run a function" $
+        "(\\x -> x) 10" `evaluatesToValue` VLit (LInt 10),
       testCase "Use a handle" $
         "handle perform read () with read x k -> k 42" `evaluatesTo` "42"
     ]
