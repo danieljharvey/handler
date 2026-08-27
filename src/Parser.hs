@@ -7,13 +7,17 @@ import Compiler
     Effect (..),
     EffectDecl (..),
     Expr (..),
+    ExprF (..),
     Handler (..),
     Identifier (..),
     Lit (..),
     OpSig (..),
     Operation (..),
     Program (..),
+    Span (..),
     Ty (..),
+    TyVar (..),
+    mergeSpan,
   )
 import Data.List (sort)
 import Data.Map qualified as M
@@ -33,7 +37,7 @@ type ParseError = String
 -- This also resolves each @perform@ to the effect that declares its
 -- operation, and checks the names. See 'resolve'. Move that into its own
 -- pass when the typechecker arrives.
-parseProgram :: Text -> Either ParseError Program
+parseProgram :: Text -> Either ParseError (Program Span)
 parseProgram input =
   case runParser (spaceConsumer *> programParser <* eof) "input" input of
     Left err -> Left (errorBundlePretty err)
@@ -41,7 +45,7 @@ parseProgram input =
 
 -- | Parse an expression with no declarations. A @perform@ cannot resolve
 -- without a declaration, so this rejects one.
-parseExpr :: Text -> Either ParseError Expr
+parseExpr :: Text -> Either ParseError (Expr Span)
 parseExpr = fmap pBody . parseProgram
 
 -------------------------------------------------------------------------------
@@ -93,6 +97,22 @@ integer :: Parser Int
 integer = lexeme L.decimal
 
 -------------------------------------------------------------------------------
+-- spans
+-------------------------------------------------------------------------------
+
+-- | Record the input range that one node covers.
+--
+-- The end offset is taken after the trailing whitespace, so it is where the
+-- next token starts. That is good enough to point at an error and costs
+-- nothing to collect.
+spanned :: Parser (ExprF (Expr Span)) -> Parser (Expr Span)
+spanned parser = do
+  start <- getOffset
+  body <- parser
+  end <- getOffset
+  pure (Expr (Span start end) body)
+
+-------------------------------------------------------------------------------
 -- types
 -------------------------------------------------------------------------------
 
@@ -111,13 +131,13 @@ atomTypeParser =
   where
     toType "int" = TInt
     toType "unit" = TUnit
-    toType other = TVar (T.unpack other)
+    toType other = TVar (TyVar $ T.unpack other)
 
 -------------------------------------------------------------------------------
 -- declarations
 -------------------------------------------------------------------------------
 
-programParser :: Parser Program
+programParser :: Parser (Program Span)
 programParser = Program <$> many effectDeclParser <*> exprParser
 
 -- | @effect console { print_int : int -> unit; read : unit -> int }@
@@ -144,7 +164,7 @@ braces = between (symbol "{") (symbol "}")
 -- expressions
 -------------------------------------------------------------------------------
 
-exprParser :: Parser Expr
+exprParser :: Parser (Expr Span)
 exprParser =
   choice
     [ lambdaParser,
@@ -155,16 +175,16 @@ exprParser =
     ]
 
 -- | @\\x -> body@
-lambdaParser :: Parser Expr
-lambdaParser = do
+lambdaParser :: Parser (Expr Span)
+lambdaParser = spanned $ do
   _ <- symbol "\\"
   arg <- identifier
   _ <- symbol "->"
   Lambda arg <$> exprParser
 
 -- | @let x = expr in body@
-letParser :: Parser Expr
-letParser = do
+letParser :: Parser (Expr Span)
+letParser = spanned $ do
   keyword "let"
   var <- identifier
   _ <- symbol "="
@@ -175,14 +195,14 @@ letParser = do
 -- | @handle expr with console { return x -> x; print_int i k -> k () }@
 --
 -- The effect label is parsed here. The clause set is checked in 'resolve'.
-handleParser :: Parser Expr
-handleParser = do
+handleParser :: Parser (Expr Span)
+handleParser = spanned $ do
   keyword "handle"
   body <- exprParser
   keyword "with"
   Handle body <$> handlerParser
 
-handlerParser :: Parser Handler
+handlerParser :: Parser (Handler (Expr Span))
 handlerParser = do
   hEffect <- effect
   parts <- braces (clausePartParser `sepEndBy1` symbol ";")
@@ -194,8 +214,8 @@ handlerParser = do
     listToMaybeOne _ = Nothing
 
 data ClausePart
-  = ReturnPart (Identifier, Expr)
-  | ClausePart Clause
+  = ReturnPart (Identifier, Expr Span)
+  | ClausePart (Clause (Expr Span))
 
 -- | Clauses need the @;@ separator. Without it 'applicationParser' runs
 -- @some atomParser@ into the next clause name and then fails on its arrow.
@@ -222,30 +242,39 @@ opPartParser = do
   pure (ClausePart Clause {cOperation, cParam, cContinuation, cBody})
 
 -- | @perform print_int atom@. The label is filled in by 'resolve'.
-performParser :: Parser Expr
-performParser = do
+performParser :: Parser (Expr Span)
+performParser = spanned $ do
   keyword "perform"
   Perform (Effect "") <$> operation <*> atomParser
 
--- | One or more atoms. Application goes to the left.
-applicationParser :: Parser Expr
-applicationParser = foldl1 App <$> some atomParser
+-- | One or more atoms. Application goes to the left. Each App node spans
+-- from the start of the function to the end of the argument.
+applicationParser :: Parser (Expr Span)
+applicationParser = foldl1 apply <$> some atomParser
+  where
+    apply fn arg =
+      Expr (mergeSpan (exprAnn fn) (exprAnn arg)) (App fn arg)
 
-atomParser :: Parser Expr
+atomParser :: Parser (Expr Span)
 atomParser =
   choice
     [ parensParser,
-      Lit . LInt <$> integer,
-      Var <$> identifier
+      spanned (Lit . LInt <$> integer),
+      spanned (Var <$> identifier)
     ]
 
--- | @()@ is the unit literal. @(expr)@ groups an expression.
-parensParser :: Parser Expr
+-- | @()@ is the unit literal. @(expr)@ groups an expression, and the span
+-- widens to take in the brackets.
+parensParser :: Parser (Expr Span)
 parensParser = do
+  start <- getOffset
   _ <- symbol "("
-  expr <- option (Lit LUnit) exprParser
+  inner <- optional exprParser
   _ <- symbol ")"
-  pure expr
+  end <- getOffset
+  pure $ case inner of
+    Nothing -> Expr (Span start end) (Lit LUnit)
+    Just expr -> expr {exprAnn = Span start end}
 
 -------------------------------------------------------------------------------
 -- resolve
@@ -255,7 +284,7 @@ parensParser = do
 --
 -- These are name checks, not type checks, so they land before the
 -- typechecker. Every one of them becomes a typechecker error later.
-resolve :: Program -> Either ParseError Program
+resolve :: Program a -> Either ParseError (Program a)
 resolve (Program decls body) = do
   effects <- uniqueEffects
   operations <- uniqueOperations
@@ -275,29 +304,21 @@ resolve (Program decls body) = do
 
     go effects operations = walk
       where
-        walk (Perform _ op arg) =
+        walk (Expr ann body') = Expr ann <$> walkF body'
+
+        walkF (Perform _ op arg) =
           case M.lookup op operations of
             Nothing ->
               let Operation o = op
                in Left ("no effect declares the operation " <> o)
             Just found -> Perform found op <$> walk arg
-        walk (Handle inner handler) = do
+        walkF (Handle inner handler) = do
           checkHandler effects handler
-          clauses <- traverse walkClause (hClauses handler)
-          returned <- traverse walkReturn (hReturn handler)
-          walked <- walk inner
-          pure (Handle walked handler {hClauses = clauses, hReturn = returned})
-        walk (Var v) = pure (Var v)
-        walk (Lit l) = pure (Lit l)
-        walk (Lambda v b) = Lambda v <$> walk b
-        walk (App f a) = App <$> walk f <*> walk a
-        walk (Let v bound b) = Let v <$> walk bound <*> walk b
+          Handle <$> walk inner <*> traverse walk handler
+        walkF other = traverse walk other
 
-        walkClause c = (\b -> c {cBody = b}) <$> walk (cBody c)
-        walkReturn (v, b) = (,) v <$> walk b
-
-    -- \| A handler must supply a clause for every operation of its effect,
-    -- and no others.
+    -- A handler must supply a clause for every operation of its effect, and
+    -- no others.
     checkHandler effects handler =
       case M.lookup (hEffect handler) effects of
         Nothing ->

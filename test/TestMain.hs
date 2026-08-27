@@ -8,15 +8,18 @@ import Compiler
     EffectDecl (..),
     Env (..),
     Expr (..),
+    ExprF (..),
     Handler (..),
     Identifier (..),
     Lit (..),
     OpSig (..),
     Operation (..),
     Program (..),
+    Span (..),
     State (..),
     Step (..),
     Ty (..),
+    TyVar (..),
     Value (..),
     steps,
     stepsPrintWriter,
@@ -35,6 +38,7 @@ tests =
   testGroup
     "Tests"
     [ parserTests,
+      spanTests,
       declarationTests,
       resolveTests,
       evalTests,
@@ -54,33 +58,41 @@ consoleDecl :: Text
 consoleDecl =
   "effect console { print_int : int -> unit; read_int : unit -> int } "
 
+-- | Build a node with no annotation. Tests compare trees, not spans.
+e :: ExprF (Expr ()) -> Expr ()
+e = Expr ()
+
+-- | Throw the spans away, so an expected tree stays readable.
+stripSpans :: Expr a -> Expr ()
+stripSpans = fmap (const ())
+
 -- | Check that the input parses to the expected expression.
-parsesTo :: Text -> Expr -> Assertion
-parsesTo input expected = parseExpr input @?= Right expected
+parsesTo :: Text -> Expr () -> Assertion
+parsesTo input expected = fmap stripSpans (parseExpr input) @?= Right expected
 
 -- | Parse with the shared declarations in front.
-parsesWithDeclsTo :: Text -> Expr -> Assertion
+parsesWithDeclsTo :: Text -> Expr () -> Assertion
 parsesWithDeclsTo input = parsesTo (decls <> input)
 
 -- | Evaluate the input, then compare it with the expected value.
-evaluatesToValue :: Text -> Value -> Assertion
+evaluatesToValue :: Text -> Value Span -> Assertion
 evaluatesToValue input expectedValue =
   evaluatesToStep input (Done expectedValue)
 
 -- | Evaluate the input, then compare it with the expected step.
-evaluatesToStep :: Text -> Step -> Assertion
+evaluatesToStep :: Text -> Step Span -> Assertion
 evaluatesToStep input expectedStep = do
   inputExpr <- parseOrFail (decls <> input)
   let state = Eval inputExpr (Env mempty) []
   steps state @?= expectedStep
 
-evaluatesToStepPrinter :: Text -> [String] -> Step -> Assertion
+evaluatesToStepPrinter :: Text -> [String] -> Step Span -> Assertion
 evaluatesToStepPrinter input expectedPrint expectedStep = do
   inputExpr <- parseOrFail (decls <> input)
   let state = Eval inputExpr (Env mempty) []
   stepsPrintWriter state @?= (expectedPrint, expectedStep)
 
-parseOrFail :: Text -> IO Expr
+parseOrFail :: Text -> IO (Expr Span)
 parseOrFail input =
   case parseExpr input of
     Left err -> assertFailure ("could not parse " <> T.unpack input <> "\n" <> err)
@@ -94,57 +106,78 @@ parserTests =
   testGroup
     "Parser"
     [ testCase "Int literal" $
-        "10" `parsesTo` Lit (LInt 10),
+        "10" `parsesTo` e (Lit (LInt 10)),
       testCase "Unit literal" $
-        "()" `parsesTo` Lit LUnit,
+        "()" `parsesTo` e (Lit LUnit),
       testCase "Variable" $
-        "x" `parsesTo` Var (Identifier "x"),
+        "x" `parsesTo` e (Var (Identifier "x")),
       testCase "Lambda" $
-        "\\x -> x" `parsesTo` Lambda (Identifier "x") (Var (Identifier "x")),
+        "\\x -> x"
+          `parsesTo` e (Lambda (Identifier "x") (e (Var (Identifier "x")))),
       testCase "Application" $
         "(\\x -> x) 10"
-          `parsesTo` App (Lambda (Identifier "x") (Var (Identifier "x"))) (Lit (LInt 10)),
+          `parsesTo` e
+            ( App
+                (e (Lambda (Identifier "x") (e (Var (Identifier "x")))))
+                (e (Lit (LInt 10)))
+            ),
       testCase "Application goes to the left" $
         "f 1 2"
-          `parsesTo` App (App (Var (Identifier "f")) (Lit (LInt 1))) (Lit (LInt 2)),
+          `parsesTo` e
+            ( App
+                (e (App (e (Var (Identifier "f"))) (e (Lit (LInt 1)))))
+                (e (Lit (LInt 2)))
+            ),
       testCase "Let" $
         "let x = 1 in x"
-          `parsesTo` Let (Identifier "x") (Lit (LInt 1)) (Var (Identifier "x")),
+          `parsesTo` e
+            ( Let
+                (Identifier "x")
+                (e (Lit (LInt 1)))
+                (e (Var (Identifier "x")))
+            ),
       testCase "Perform names an operation and resolves its effect" $
         "perform read ()"
-          `parsesWithDeclsTo` Perform (Effect "reader") (Operation "read") (Lit LUnit),
+          `parsesWithDeclsTo` e
+            (Perform (Effect "reader") (Operation "read") (e (Lit LUnit))),
       testCase "Handle" $
         "handle perform read () with reader { read x k -> k 42 }"
-          `parsesWithDeclsTo` Handle
-            (Perform (Effect "reader") (Operation "read") (Lit LUnit))
-            Handler
-              { hEffect = Effect "reader",
-                hReturn = Nothing,
-                hClauses =
-                  [ Clause
-                      { cOperation = Operation "read",
-                        cParam = Identifier "x",
-                        cContinuation = Identifier "k",
-                        cBody = App (Var (Identifier "k")) (Lit (LInt 42))
-                      }
-                  ]
-              },
+          `parsesWithDeclsTo` e
+            ( Handle
+                (e (Perform (Effect "reader") (Operation "read") (e (Lit LUnit))))
+                Handler
+                  { hEffect = Effect "reader",
+                    hReturn = Nothing,
+                    hClauses =
+                      [ Clause
+                          { cOperation = Operation "read",
+                            cParam = Identifier "x",
+                            cContinuation = Identifier "k",
+                            cBody =
+                              e (App (e (Var (Identifier "k"))) (e (Lit (LInt 42))))
+                          }
+                      ]
+                  }
+            ),
       testCase "A handler takes a return clause" $
         "handle 1 with reader { return r -> r; read x k -> k 42 }"
-          `parsesWithDeclsTo` Handle
-            (Lit (LInt 1))
-            Handler
-              { hEffect = Effect "reader",
-                hReturn = Just (Identifier "r", Var (Identifier "r")),
-                hClauses =
-                  [ Clause
-                      { cOperation = Operation "read",
-                        cParam = Identifier "x",
-                        cContinuation = Identifier "k",
-                        cBody = App (Var (Identifier "k")) (Lit (LInt 42))
-                      }
-                  ]
-              },
+          `parsesWithDeclsTo` e
+            ( Handle
+                (e (Lit (LInt 1)))
+                Handler
+                  { hEffect = Effect "reader",
+                    hReturn = Just (Identifier "r", e (Var (Identifier "r"))),
+                    hClauses =
+                      [ Clause
+                          { cOperation = Operation "read",
+                            cParam = Identifier "x",
+                            cContinuation = Identifier "k",
+                            cBody =
+                              e (App (e (Var (Identifier "k"))) (e (Lit (LInt 42))))
+                          }
+                      ]
+                  }
+            ),
       testCase "Clauses need a separator" $
         assertBool "two clauses with no semicolon must fail" $
           isLeft
@@ -154,10 +187,34 @@ parserTests =
                 )
             ),
       testCase "A comment is not code" $
-        "1 -- this is ignored" `parsesTo` Lit (LInt 1),
+        "1 -- this is ignored" `parsesTo` e (Lit (LInt 1)),
       testCase "A keyword is not a name" $
         assertBool "let alone must fail" (isLeft (parseExpr "let"))
     ]
+
+-- | Every node carries the range of the input it came from. The end offset
+-- is where the next token starts, so it takes in trailing whitespace.
+spanTests :: TestTree
+spanTests =
+  testGroup
+    "Spans"
+    [ testCase "A literal spans its own text" $
+        fmap exprAnn (parseExpr "10") @?= Right (Span 0 2),
+      testCase "Leading whitespace is not part of the span" $
+        fmap exprAnn (parseExpr "  10") @?= Right (Span 2 4),
+      testCase "An application spans from the function to the argument" $
+        fmap exprAnn (parseExpr "f 1") @?= Right (Span 0 3),
+      testCase "The argument of an application has its own span" $
+        fmap (fmap exprAnn . appArgument) (parseExpr "f 1")
+          @?= Right (Just (Span 2 3)),
+      testCase "Brackets are part of the span" $
+        fmap exprAnn (parseExpr "(1)") @?= Right (Span 0 3),
+      testCase "A let spans the whole binding" $
+        fmap exprAnn (parseExpr "let x = 1 in x") @?= Right (Span 0 14)
+    ]
+  where
+    appArgument (Expr _ (App _ arg)) = Just arg
+    appArgument _ = Nothing
 
 declarationTests :: TestTree
 declarationTests =
@@ -184,18 +241,20 @@ declarationTests =
             ],
       testCase "A signature takes a type variable" $
         fmap
-          (map opResult . edOps . head . pDecls)
+          resultTypes
           (parseProgram "effect abort { fail : unit -> a } 1")
-          @?= Right [TVar "a"],
+          @?= Right [TVar (TyVar "a")],
       testCase "A signature arrow goes to the right" $
         fmap
-          (map opResult . edOps . head . pDecls)
+          resultTypes
           (parseProgram "effect f { g : int -> int -> unit } 1")
           @?= Right [TFun TInt TUnit],
       testCase "A trailing semicolon is allowed" $
         assertBool "trailing ; must parse" $
           not (isLeft (parseProgram "effect reader { read : unit -> int; } 1"))
     ]
+  where
+    resultTypes program = [opResult o | d <- pDecls program, o <- edOps d]
 
 resolveTests :: TestTree
 resolveTests =
@@ -258,7 +317,11 @@ evalTests =
           `evaluatesToValue` VLit (LInt 42),
       testCase "print is blocked" $
         "perform print 42"
-          `evaluatesToStep` Blocked (Effect "writer") (Operation "print") (VLit (LInt 42)) [],
+          `evaluatesToStep` Blocked
+            (Effect "writer")
+            (Operation "print")
+            (VLit (LInt 42))
+            [],
       testCase "print is supplied by a higher power" $
         evaluatesToStepPrinter "perform print 42" ["42"] $
           Done (VLit LUnit)
