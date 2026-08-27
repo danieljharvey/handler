@@ -1,155 +1,20 @@
-{-# LANGUAGE DeriveTraversable #-}
-
+-- | The CEK machine. The syntax it runs on lives in "Compiler.Types".
 module Compiler
   ( steps,
     stepsPrintWriter,
-    Span (..),
-    mergeSpan,
     Value (..),
-    Expr (..),
-    ExprF (..),
-    Lit (..),
-    Ty (..),
-    TyVar (..),
-    Identifier (..),
-    Effect (..),
-    Operation (..),
-    OpSig (..),
-    EffectDecl (..),
-    Program (..),
-    Clause (..),
-    Handler (..),
+    Env (..),
+    Frame (..),
+    Kont,
     State (..),
     Step (..),
-    Env (..),
     EvalError (..),
   )
 where
 
+import Compiler.Types
 import Data.List (find)
 import Data.Map qualified as M
-
--------------------------------------------------------------------------------
--- annotations
--------------------------------------------------------------------------------
-
--- | A range of the input, as byte offsets.
---
--- @spanEnd@ is where the next token starts, so it includes any whitespace and
--- comments that follow the node. Use @spanStart@ to point at an error.
-data Span = Span
-  { spanStart :: Int,
-    spanEnd :: Int
-  }
-  deriving (Eq, Ord, Show)
-
--- | The span from the start of the first to the end of the second.
-mergeSpan :: Span -> Span -> Span
-mergeSpan (Span start _) (Span _ end) = Span start end
-
--------------------------------------------------------------------------------
--- syntax
--------------------------------------------------------------------------------
-
--- | One layer of the syntax tree. The recursion is in the parameter, so
--- Functor, Foldable and Traversable give you the generic walks.
-data ExprF e
-  = Var Identifier
-  | Lit Lit
-  | Lambda Identifier e
-  | App e e
-  | Let Identifier e e
-  | -- | The effect label is resolved from the declarations, so the machine
-    -- never needs a signature environment. The parser fills it in.
-    Perform Effect Operation e
-  | Handle e (Handler e)
-  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
-
--- | A tree with one annotation on every node. @Expr Span@ comes out of the
--- parser. @Expr ()@ is the same tree with the annotations thrown away.
-data Expr a = Expr
-  { exprAnn :: a,
-    exprBody :: ExprF (Expr a)
-  }
-  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
-
--- | One handler serves a whole effect. It supplies a clause for every
--- operation the effect declares, and an optional return clause.
-data Handler e = Handler
-  { hEffect :: Effect,
-    hReturn :: Maybe (Identifier, e),
-    hClauses :: [Clause e]
-  }
-  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
-
--- | One operation of a handler. @cContinuation@ is bound to the captured
--- continuation, so the clause body decides whether and how often to resume.
-data Clause e = Clause
-  { cOperation :: Operation,
-    cParam :: Identifier,
-    cContinuation :: Identifier,
-    cBody :: e
-  }
-  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
-
--- | An effect is a named group of operations, the way a typeclass is a named
--- group of methods. Rows will track the group, not the operation.
--- | Declarations carry their own span, because a name clash between two of
--- them has no expression to point at.
-data EffectDecl = EffectDecl
-  { edSpan :: Span,
-    edName :: Effect,
-    edOps :: [OpSig]
-  }
-  deriving (Eq, Ord, Show)
-
-data OpSig = OpSig
-  { opSpan :: Span,
-    opName :: Operation,
-    opParam :: Ty,
-    opResult :: Ty
-  }
-  deriving (Eq, Ord, Show)
-
--- | Declarations, then one expression to run.
-data Program a = Program
-  { pDecls :: [EffectDecl],
-    pBody :: Expr a
-  }
-  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
-
--- | The machine ignores these. They are here so the parser is written once.
--- Phase 2 adds an effect row to TFun and a proper type variable.
-data Ty
-  = TInt
-  | TUnit
-  | TVar TyVar
-  | TFun Ty Ty
-  deriving (Eq, Ord, Show)
-
--- | The effect label. Handlers match on this.
-newtype Effect = Effect String
-  deriving newtype (Eq, Ord, Show)
-
--- | One operation within an effect. @perform@ names this.
-newtype Operation = Operation String
-  deriving newtype (Eq, Ord, Show)
-
--- | The name of a type variable in a signature.
-newtype TyVar = TyVar String
-  deriving newtype (Eq, Ord, Show)
-
-newtype Identifier = Identifier String
-  deriving newtype (Eq, Ord, Show)
-
-data Lit
-  = LInt Int
-  | LUnit
-  deriving (Eq, Ord)
-
-instance Show Lit where
-  show (LInt i) = show i
-  show LUnit = "()"
 
 -------------------------------------------------------------------------------
 -- machine

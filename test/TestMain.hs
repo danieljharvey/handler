@@ -3,10 +3,17 @@
 module TestMain (main) where
 
 import Compiler
+  ( Env (..),
+    State (..),
+    Step (..),
+    Value (..),
+    steps,
+    stepsPrintWriter,
+  )
+import Compiler.Types
   ( Clause (..),
     Effect (..),
     EffectDecl (..),
-    Env (..),
     Expr (..),
     ExprF (..),
     Handler (..),
@@ -16,13 +23,8 @@ import Compiler
     Operation (..),
     Program (..),
     Span (..),
-    State (..),
-    Step (..),
     Ty (..),
     TyVar (..),
-    Value (..),
-    steps,
-    stepsPrintWriter,
   )
 import Data.Text (Text)
 import Data.Text qualified as T

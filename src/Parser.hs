@@ -10,7 +10,7 @@ module Parser
   )
 where
 
-import Compiler
+import Compiler.Types
   ( Clause (..),
     Effect (..),
     EffectDecl (..),
@@ -391,21 +391,21 @@ resolve (Program decls body) = do
 checkHandler ::
   Span -> M.Map Effect [Operation] -> Handler (Expr Span) -> Either ResolveError ()
 checkHandler ann effects handler =
-  case M.lookup label effects of
-    Nothing -> Left (UnknownEffect ann label)
+  case M.lookup effectName effects of
+    Nothing -> Left (UnknownEffect ann effectName)
     Just declared -> do
       case firstDuplicate cOperation clauses of
         Just clause ->
-          Left (DuplicateClause (clauseSpan clause) label (cOperation clause))
+          Left (DuplicateClause (clauseSpan clause) effectName (cOperation clause))
         Nothing -> Right ()
       case [o | o <- declared, o `notElem` supplied] of
-        (o : _) -> Left (MissingClause ann label o)
+        (o : _) -> Left (MissingClause ann effectName o)
         [] -> Right ()
       case [c | c <- clauses, cOperation c `notElem` declared] of
-        (c : _) -> Left (ClauseNotInEffect (clauseSpan c) label (cOperation c))
+        (c : _) -> Left (ClauseNotInEffect (clauseSpan c) effectName (cOperation c))
         [] -> Right ()
   where
-    label = hEffect handler
+    effectName = hEffect handler
     clauses = hClauses handler
     supplied = map cOperation clauses
 
