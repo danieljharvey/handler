@@ -1,7 +1,11 @@
 # Roadmap: effects to WasmGC
 
 Seven phases from the current CEK interpreter to a WASM component. Every
-uncaught effect becomes a component import.
+unhandled effect becomes a component import.
+
+Effects are Koka style. An effect is a named group of operations, the way a
+typeclass is a named group of methods. Rows track the group, `perform` names
+one operation, and one handler serves the whole group.
 
 The numbers are a real dependency order, not a preference. Each phase needs
 the one before it.
@@ -19,6 +23,7 @@ have       P2        P3         P4           P5             P6
 | Continuations | **Multi-shot**. `VCont` holds a persistent `[Frame]`. Nothing invalidates it. |
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | None. `Effect` is a bare `String`. `hParam` carries no type. |
+| Handlers | One clause per handler. Koka style needs a clause list and a return clause. |
 | Arithmetic | None. `LInt` exists but no operator consumes it. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 
@@ -44,32 +49,55 @@ now.
 
 Ships: the same interpreter, with `+` and a decision recorded in the repo.
 
-## Phase 1 — effect signatures
+## Phase 1 — effect declarations
 
 A prerequisite of the typechecker, not a follow-on. `perform read ()` cannot
-know its result type.
+know its result type, and the machine cannot know which handler serves it.
 
-Add a declaration form and a program node that holds declarations plus one
-expression.
+An effect declares a group of operations. A handler serves the whole group
+and supplies one clause per operation, plus a return clause.
 
 ```
-effect print : int -> unit
-effect read  : unit -> int
+effect console {
+  print_int    : int -> unit
+  print_string : string -> unit
+}
 
-handle perform print (perform read ()) with print x k -> k ()
+handle (perform print_int 1)
+with console {
+  return x -> x;
+  print_int i k -> k ();
+  print_string s k -> k ()
+}
 ```
 
-This one addition serves three later phases. It types `Perform`, it names the
-boundary types, and it becomes the WIT world in phase 6.
+Clauses need a separator. Without one, `applicationParser` runs `some
+atomParser` straight into the next clause name and then fails on its `->`.
 
-**Effect labels must be unique. No overloading.** Two effects both named
-`print` would force the handler search to compare types at runtime. That
-undoes erasure and costs you the `i32` tag comparison in phase 5. A WIT world
-cannot hold two imports of the same name either, so the boundary forces the
-rule anyway. If you later want one `print` over several types, use a sum type
-or a `show` effect.
+Two name rules:
 
-Ships: parser and AST changes, with tests in `test/TestMain.hs`.
+- Effect labels are unique. Rows carry labels, and a WIT world cannot hold
+  two interfaces of the same name.
+- Operation names are unique across all effects, so `perform print_int`
+  resolves with no annotation. Qualified syntax, `perform console.print_int`,
+  can come later.
+
+Do not overload an operation on its argument type. That would force the
+handler search to compare types at runtime, which undoes erasure and costs
+you the `i32` tag comparison in phase 5. Use two operations in one effect
+instead. That is what the group is for.
+
+**This reaches the runtime, not only the typechecker.** In `Compiler.hs`:
+
+- `Handler` becomes a label plus a clause list plus an optional return clause.
+- `Perform` carries the label and the operation. Resolve the label in a pass
+  after parsing, so the machine needs no environment.
+- `FPerform` carries both, for the same reason.
+- `splitAtHandler` matches the label, then selects the clause by operation.
+- Add `NoClauseForOperation` to `EvalError`. The totality check in phase 2
+  should make it unreachable.
+
+Ships: parser, AST and machine changes, with tests in `test/TestMain.hs`.
 
 ## Phase 2 — the typechecker
 
@@ -77,17 +105,43 @@ Your next port of call. It also produces the import list for phase 6, at no
 extra cost.
 
 Types are `Int`, `Unit`, and an arrow that carries an effect row:
-`a -{row}-> b`. A row is a set of effect labels plus a tail variable. Use
-Hindley-Milner inference with row unification, in the style of Leijen's scoped
-labels.
+`a -{row}-> b`. Use Hindley-Milner inference with row unification, in the
+style of Leijen's scoped labels. Duplicate labels are meaningful: `<c, c | r>`
+is not `<c | r>`, which is what lets an inner handler forward to an outer one.
 
-- `Perform e a` looks up the signature and adds `e` to the current row.
-- `Handle body h` requires row `{eff | r}` on the body and produces row `r`.
+Rows carry effect **labels**, never operation names. Labels have no payload,
+so the row code is the record row code with the field type removed.
+
+- `Perform op a` looks up the operation, unifies `a` with its parameter type,
+  and adds the operation's **label** to the current row.
 - `Lambda` moves the body row onto the arrow. `App` absorbs it back.
 - Every effect in the entry point's row must be monomorphic. A polymorphic
   effect cannot be an import, because the host cannot make a value of unknown
-  type. `effect fail : forall a. unit -> a` must be handled inside the
+  type. An operation `fail : forall a. unit -> a` must be handled inside the
   program.
+
+The rule for `handle`, with effect `E` declaring operations `o1 .. on`:
+
+```
+G |- e : t ! <E | eps>
+G, x:t |- rbody : t' ! eps
+for each i:  G, pi:ai, ki:(bi -{eps}-> t') |- bodyi : t' ! eps
+--------------------------------------------------------------
+G |- handle e with E { return x -> rbody | oi pi ki -> bodyi } : t' ! eps
+```
+
+Three things to read off it. Every clause shares the answer type `t'` and the
+residual row `eps`. Each `ki` takes its own `bi` from that operation's
+signature. And `ki` carries `eps`, not `<E | eps>`, which is the deep handler
+rule settled in phase 0.
+
+Check that the clause set equals the effect's operation set. A missing clause
+is a type error, not a runtime one.
+
+Two traps from the reference implementation. Give literals, variables and
+lambdas a fresh open row tail, never the empty row, or sequencing two effects
+fails. Close free tails to empty once, at the top level. And generalise values
+only, the syntactic value restriction.
 
 **The payoff.** The effect row of the top-level expression is exactly the set
 of uncaught effects. That set is your WIT import list. You get it for free.
@@ -145,6 +199,8 @@ Declare one recursive type group. Values and frames become GC structs.
 - `Kont` is a nullable linked list of `$Frame`. Multi-shot resume copies one
   pointer, because the list is never mutated.
 - Dispatch with `return_call_ref` so the machine loop does not grow the stack.
+- Each effect label gets a small integer at compile time, held in the frame's
+  `$tag`. The handler search is then a linear scan comparing one `i32`.
 - Check current engine support for both WasmGC and tail calls before you
   commit.
 
@@ -154,15 +210,23 @@ Ships: a core module that runs the corpus under `wasmtime`.
 
 The phase 2 effect row and the phase 1 signatures meet here.
 
-Generate the world from the uncaught effects of the entry point.
+Generate the world from the unhandled effects of the entry point. One effect
+becomes one interface, one operation becomes one function in it.
 
 ```wit
+interface console {
+  print-int:    func(v: s32);
+  print-string: func(s: string);
+}
+
 world program {
-  import print: func(v: s32);
-  import read:  func() -> s32;
-  export run:   func() -> s32;
+  import console;
+  export run: func() -> s32;
 }
 ```
+
+The row already tracks labels, so the entry point's row gives you the import
+list at interface granularity with no extra work.
 
 Wrap the core module with `wasm-tools component new`. Keep `s32` and unit as
 the only boundary types at first, because the canonical ABI does not carry GC
