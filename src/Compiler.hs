@@ -30,7 +30,7 @@ data Value
   = VLit Lit
   | VClosure Env Identifier Expr
   | VCont Kont
-  deriving (Eq, Ord )
+  deriving (Eq, Ord)
 
 instance Show Value where
   show (VLit l) = show l
@@ -70,14 +70,14 @@ steps state =
 
 -- steps but we implement shitty "print"
 stepsPrintWriter :: State -> ([String], Step)
-stepsPrintWriter state
-  = go [] state 
-  where 
-    go :: [String] -> State -> ([String],Step)
+stepsPrintWriter state =
+  go [] state
+  where
+    go :: [String] -> State -> ([String], Step)
     go writer state' =
       case steps state' of
         -- if we encounter IO printing, add it to our "writer" and continue
-        Blocked (Effect "print") v frames -> 
+        Blocked (Effect "print") v frames ->
           go (show v : writer) (Apply (VLit LUnit) frames)
         other -> (writer, other)
 
@@ -157,9 +157,9 @@ newtype Effect = Effect String
 data Lit
   = LInt Int
   | LUnit
-  deriving (Eq, Ord )
+  deriving (Eq, Ord)
 
-instance Show Lit where 
+instance Show Lit where
   show (LInt i) = show i
   show LUnit = "()"
 

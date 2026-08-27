@@ -13,7 +13,7 @@ import Compiler
     Step (..),
     Value (..),
     steps,
-    stepsPrintWriter
+    stepsPrintWriter,
   )
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -33,7 +33,7 @@ parsesTo input expected = parseExpr input @?= Right expected
 
 -- | Evaluate the input, then compare it with the parsed expected output.
 evaluatesToValue :: Text -> Value -> Assertion
-evaluatesToValue input expectedValue = 
+evaluatesToValue input expectedValue =
   evaluatesToStep input (Done expectedValue)
 
 -- | Evaluate the input, then compare it with the parsed expected output.
@@ -48,7 +48,6 @@ evaluatesToStepPrinter input expectedPrint expectedStep = do
   inputExpr <- parseOrFail input
   let state = Eval inputExpr (Env mempty) []
   stepsPrintWriter state @?= (expectedPrint, expectedStep)
-
 
 parseOrFail :: Text -> IO Expr
 parseOrFail input =
@@ -111,9 +110,10 @@ evalTests = do
         "handle perform read () with read x k -> k 42"
           `evaluatesToValue` VLit (LInt 42),
       testCase "print is blocked" $
-        "perform print 42" `evaluatesToStep` Blocked (Effect "print") (VLit (LInt 42)) [] ,
+        "perform print 42" `evaluatesToStep` Blocked (Effect "print") (VLit (LInt 42)) [],
       testCase "print is supplied by a higher power" $
-        evaluatesToStepPrinter "perform print 42" ["42"] $ Done (VLit LUnit)
+        evaluatesToStepPrinter "perform print 42" ["42"] $
+          Done (VLit LUnit)
     ]
 
 -- | Handlers are deep. A resume reinstalls the handler, so one handler serves
