@@ -1,6 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module Parser (parseProgram, parseExpr, ParseError) where
+module Parser
+  ( parseProgram,
+    parseExpr,
+    ParseError (..),
+    ResolveError (..),
+    resolveSpan,
+    renderParseError,
+  )
+where
 
 import Compiler
   ( Clause (..),
@@ -19,8 +27,8 @@ import Compiler
     TyVar (..),
     mergeSpan,
   )
-import Data.List (sort)
 import Data.Map qualified as M
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Void (Void)
@@ -30,7 +38,62 @@ import Text.Megaparsec.Char.Lexer qualified as L
 
 type Parser = Parsec Void Text
 
-type ParseError = String
+data ParseError
+  = -- | The input is not a program. Megaparsec already renders these.
+    Syntax String
+  | -- | The input parses but a name does not line up.
+    Resolve ResolveError
+  deriving (Eq, Ord, Show)
+
+-- | Every one of these becomes a typechecker error once phase 2 lands, so
+-- they carry a span from the start.
+data ResolveError
+  = DuplicateEffect Span Effect
+  | DuplicateOperation Span Operation
+  | UnknownOperation Span Operation
+  | UnknownEffect Span Effect
+  | MissingClause Span Effect Operation
+  | ClauseNotInEffect Span Effect Operation
+  | DuplicateClause Span Effect Operation
+  deriving (Eq, Ord, Show)
+
+-- | Where to point at in the input.
+resolveSpan :: ResolveError -> Span
+resolveSpan = \case
+  DuplicateEffect s _ -> s
+  DuplicateOperation s _ -> s
+  UnknownOperation s _ -> s
+  UnknownEffect s _ -> s
+  MissingClause s _ _ -> s
+  ClauseNotInEffect s _ _ -> s
+  DuplicateClause s _ _ -> s
+
+resolveMessage :: ResolveError -> String
+resolveMessage = \case
+  DuplicateEffect _ (Effect e) -> "the effect " <> e <> " is declared twice"
+  DuplicateOperation _ (Operation o) -> "the operation " <> o <> " is declared twice"
+  UnknownOperation _ (Operation o) -> "no effect declares the operation " <> o
+  UnknownEffect _ (Effect e) -> "no effect named " <> e <> " is declared"
+  MissingClause _ (Effect e) (Operation o) ->
+    "the handler for " <> e <> " has no clause for " <> o
+  ClauseNotInEffect _ (Effect e) (Operation o) ->
+    "the effect " <> e <> " has no operation " <> o
+  DuplicateClause _ (Effect e) (Operation o) ->
+    "the handler for " <> e <> " has two clauses for " <> o
+
+-- | Render an error against the input it came from, with a line and column.
+renderParseError :: Text -> ParseError -> String
+renderParseError _ (Syntax message) = message
+renderParseError source (Resolve err) =
+  position source (resolveSpan err) <> ": " <> resolveMessage err
+
+position :: Text -> Span -> String
+position source (Span start _) =
+  "input:" <> show line <> ":" <> show column
+  where
+    prefix = T.take start source
+    line = T.count "\n" prefix + 1
+    column = T.length (T.takeWhileEnd (/= '\n') prefix) + 1
 
 -- | Parse a whole program: the effect declarations, then one expression.
 --
@@ -40,8 +103,8 @@ type ParseError = String
 parseProgram :: Text -> Either ParseError (Program Span)
 parseProgram input =
   case runParser (spaceConsumer *> programParser <* eof) "input" input of
-    Left err -> Left (errorBundlePretty err)
-    Right program -> resolve program
+    Left err -> Left (Syntax (errorBundlePretty err))
+    Right program -> either (Left . Resolve) Right (resolve program)
 
 -- | Parse an expression with no declarations. A @perform@ cannot resolve
 -- without a declaration, so this rejects one.
@@ -143,19 +206,23 @@ programParser = Program <$> many effectDeclParser <*> exprParser
 -- | @effect console { print_int : int -> unit; read : unit -> int }@
 effectDeclParser :: Parser EffectDecl
 effectDeclParser = do
+  start <- getOffset
   keyword "effect"
   edName <- effect
   edOps <- braces (opSigParser `sepEndBy1` symbol ";")
-  pure EffectDecl {edName, edOps}
+  end <- getOffset
+  pure EffectDecl {edSpan = Span start end, edName, edOps}
 
 opSigParser :: Parser OpSig
 opSigParser = do
+  start <- getOffset
   opName <- operation
   _ <- symbol ":"
   opParam <- atomTypeParser
   _ <- symbol "->"
   opResult <- typeParser
-  pure OpSig {opName, opParam, opResult}
+  end <- getOffset
+  pure OpSig {opSpan = Span start end, opName, opParam, opResult}
 
 braces :: Parser a -> Parser a
 braces = between (symbol "{") (symbol "}")
@@ -284,65 +351,73 @@ parensParser = do
 --
 -- These are name checks, not type checks, so they land before the
 -- typechecker. Every one of them becomes a typechecker error later.
-resolve :: Program a -> Either ParseError (Program a)
+--
+-- A handler and a clause carry no span of their own. A handler error points
+-- at the whole @handle@ expression, and a clause error points at the clause
+-- body.
+resolve :: Program Span -> Either ResolveError (Program Span)
 resolve (Program decls body) = do
   effects <- uniqueEffects
   operations <- uniqueOperations
   Program decls <$> go effects operations body
   where
     uniqueEffects =
-      case duplicates [edName d | d <- decls] of
-        (Effect e : _) -> Left ("effect " <> e <> " is declared twice")
-        [] -> Right (M.fromList [(edName d, map opName (edOps d)) | d <- decls])
+      case firstDuplicate edName decls of
+        Just decl -> Left (DuplicateEffect (edSpan decl) (edName decl))
+        Nothing ->
+          Right (M.fromList [(edName d, map opName (edOps d)) | d <- decls])
 
     uniqueOperations =
-      case duplicates [opName o | d <- decls, o <- edOps d] of
-        (Operation o : _) -> Left ("operation " <> o <> " is declared twice")
-        [] ->
-          Right
-            (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
+      case firstDuplicate opName [o | d <- decls, o <- edOps d] of
+        Just sig -> Left (DuplicateOperation (opSpan sig) (opName sig))
+        Nothing ->
+          Right (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
 
     go effects operations = walk
       where
-        walk (Expr ann body') = Expr ann <$> walkF body'
+        walk (Expr ann body') = Expr ann <$> walkF ann body'
 
-        walkF (Perform _ op arg) =
+        walkF ann (Perform _ op arg) =
           case M.lookup op operations of
-            Nothing ->
-              let Operation o = op
-               in Left ("no effect declares the operation " <> o)
+            Nothing -> Left (UnknownOperation ann op)
             Just found -> Perform found op <$> walk arg
-        walkF (Handle inner handler) = do
-          checkHandler effects handler
+        walkF ann (Handle inner handler) = do
+          checkHandler ann effects handler
           Handle <$> walk inner <*> traverse walk handler
-        walkF other = traverse walk other
+        walkF _ other = traverse walk other
 
-    -- A handler must supply a clause for every operation of its effect, and
-    -- no others.
-    checkHandler effects handler =
-      case M.lookup (hEffect handler) effects of
-        Nothing ->
-          let Effect e = hEffect handler
-           in Left ("no effect named " <> e <> " is declared")
-        Just declared ->
-          let supplied = map cOperation (hClauses handler)
-              Effect e = hEffect handler
-           in case (missing declared supplied, missing supplied declared) of
-                (Operation o : _, _) ->
-                  Left ("handler for " <> e <> " has no clause for " <> o)
-                (_, Operation o : _) ->
-                  Left ("handler for " <> e <> " has no operation " <> o)
-                _
-                  | not (null (duplicates supplied)) ->
-                      Left ("handler for " <> e <> " repeats a clause")
-                  | otherwise -> Right ()
-
-    missing wanted got = [w | w <- wanted, w `notElem` got]
-
-duplicates :: (Ord a) => [a] -> [a]
-duplicates xs = [a | (a : b : _) <- groupSorted (sort xs), a == b]
+-- | A handler must supply a clause for every operation of its effect, and no
+-- others.
+checkHandler ::
+  Span -> M.Map Effect [Operation] -> Handler (Expr Span) -> Either ResolveError ()
+checkHandler ann effects handler =
+  case M.lookup label effects of
+    Nothing -> Left (UnknownEffect ann label)
+    Just declared -> do
+      case firstDuplicate cOperation clauses of
+        Just clause ->
+          Left (DuplicateClause (clauseSpan clause) label (cOperation clause))
+        Nothing -> Right ()
+      case [o | o <- declared, o `notElem` supplied] of
+        (o : _) -> Left (MissingClause ann label o)
+        [] -> Right ()
+      case [c | c <- clauses, cOperation c `notElem` declared] of
+        (c : _) -> Left (ClauseNotInEffect (clauseSpan c) label (cOperation c))
+        [] -> Right ()
   where
-    groupSorted [] = []
-    groupSorted (y : ys) =
-      let (same, rest) = span (== y) ys
-       in (y : same) : groupSorted rest
+    label = hEffect handler
+    clauses = hClauses handler
+    supplied = map cOperation clauses
+
+-- | A clause has no span of its own, so point at its body.
+clauseSpan :: Clause (Expr Span) -> Span
+clauseSpan = exprAnn . cBody
+
+-- | The first element whose key was already seen.
+firstDuplicate :: (Ord k) => (a -> k) -> [a] -> Maybe a
+firstDuplicate key = go S.empty
+  where
+    go _ [] = Nothing
+    go seen (x : xs)
+      | key x `S.member` seen = Just x
+      | otherwise = go (S.insert (key x) seen) xs

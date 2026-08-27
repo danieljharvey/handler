@@ -26,7 +26,13 @@ import Compiler
   )
 import Data.Text (Text)
 import Data.Text qualified as T
-import Parser (parseExpr, parseProgram)
+import Parser
+  ( ParseError (..),
+    ResolveError (..),
+    parseExpr,
+    parseProgram,
+    renderParseError,
+  )
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -41,6 +47,7 @@ tests =
       spanTests,
       declarationTests,
       resolveTests,
+      errorSpanTests,
       evalTests,
       deepHandlerTests,
       returnClauseTests
@@ -95,11 +102,20 @@ evaluatesToStepPrinter input expectedPrint expectedStep = do
 parseOrFail :: Text -> IO (Expr Span)
 parseOrFail input =
   case parseExpr input of
-    Left err -> assertFailure ("could not parse " <> T.unpack input <> "\n" <> err)
+    Left err ->
+      assertFailure
+        ("could not parse " <> T.unpack input <> "\n" <> renderParseError input err)
     Right expr -> pure expr
 
 isLeft :: Either a b -> Bool
 isLeft = either (const True) (const False)
+
+-- | The input must fail resolution with exactly this error.
+failsWith :: (Show a) => Either ParseError a -> ResolveError -> Assertion
+failsWith actual expected = case actual of
+  Left (Resolve err) -> err @?= expected
+  Left (Syntax message) -> assertFailure ("syntax error: " <> message)
+  Right ok -> assertFailure ("expected a failure, got " <> show ok)
 
 parserTests :: TestTree
 parserTests =
@@ -221,24 +237,22 @@ declarationTests =
   testGroup
     "Declarations"
     [ testCase "An effect declares a group of operations" $
-        fmap pDecls (parseProgram (consoleDecl <> "1"))
-          @?= Right
-            [ EffectDecl
-                { edName = Effect "console",
-                  edOps =
-                    [ OpSig
-                        { opName = Operation "print_int",
-                          opParam = TInt,
-                          opResult = TUnit
-                        },
-                      OpSig
-                        { opName = Operation "read_int",
-                          opParam = TUnit,
-                          opResult = TInt
-                        }
-                    ]
-                }
-            ],
+        fmap (map edName . pDecls) (parseProgram (consoleDecl <> "1"))
+          @?= Right [Effect "console"],
+      testCase "Every operation of the group is kept, in order" $
+        fmap (map opName . allOps) (parseProgram (consoleDecl <> "1"))
+          @?= Right [Operation "print_int", Operation "read_int"],
+      testCase "An operation keeps its parameter and result types" $
+        fmap
+          (map (\o -> (opParam o, opResult o)) . allOps)
+          (parseProgram (consoleDecl <> "1"))
+          @?= Right [(TInt, TUnit), (TUnit, TInt)],
+      testCase "A declaration carries a span" $
+        fmap (map edSpan . pDecls) (parseProgram (consoleDecl <> "1"))
+          @?= Right [Span 0 67],
+      testCase "An operation signature carries a span" $
+        fmap (map opSpan . allOps) (parseProgram (consoleDecl <> "1"))
+          @?= Right [Span 17 40, Span 42 65],
       testCase "A signature takes a type variable" $
         fmap
           resultTypes
@@ -254,7 +268,8 @@ declarationTests =
           not (isLeft (parseProgram "effect reader { read : unit -> int; } 1"))
     ]
   where
-    resultTypes program = [opResult o | d <- pDecls program, o <- edOps d]
+    allOps program = [o | d <- pDecls program, o <- edOps d]
+    resultTypes = map opResult . allOps
 
 resolveTests :: TestTree
 resolveTests =
@@ -300,6 +315,48 @@ resolveTests =
                     )
                 )
             )
+    ]
+
+-- | A resolve error points at the input. A handler carries no span of its
+-- own, so its errors point at the whole handle expression, and a clause
+-- error points at the clause body.
+errorSpanTests :: TestTree
+errorSpanTests =
+  testGroup
+    "Error spans"
+    [ testCase "An undeclared operation points at the perform" $
+        parseExpr "perform nope ()"
+          `failsWith` UnknownOperation (Span 0 15) (Operation "nope"),
+      testCase "A duplicate effect points at the second declaration" $
+        parseExpr "effect a { one : unit -> int } effect a { two : unit -> int } 1"
+          `failsWith` DuplicateEffect (Span 31 62) (Effect "a"),
+      testCase "A duplicate operation points at the second signature" $
+        parseExpr "effect a { dup : unit -> int } effect b { dup : unit -> int } 1"
+          `failsWith` DuplicateOperation (Span 42 60) (Operation "dup"),
+      testCase "An undeclared effect points at the handle" $
+        parseExpr (consoleDecl <> "handle 1 with nope { print_int i k -> k () }")
+          `failsWith` UnknownEffect (Span 67 111) (Effect "nope"),
+      testCase "A missing clause points at the handle" $
+        parseExpr (consoleDecl <> "handle 1 with console { print_int i k -> k () }")
+          `failsWith` MissingClause
+            (Span 67 114)
+            (Effect "console")
+            (Operation "read_int"),
+      testCase "An extra clause points at the clause body" $
+        parseExpr
+          ( consoleDecl
+              <> "handle 1 with console { print_int i k -> k (); \
+                 \read_int u k -> k 1; extra x k -> k 1 }"
+          )
+          `failsWith` ClauseNotInEffect
+            (Span 148 152)
+            (Effect "console")
+            (Operation "extra"),
+      testCase "An error renders with a line and a column" $
+        renderParseError
+          "effect a {\n  b : unit -> int\n}\nperform nope ()"
+          (Resolve (UnknownOperation (Span 31 46) (Operation "nope")))
+          @?= "input:4:1: no effect declares the operation nope"
     ]
 
 evalTests :: TestTree

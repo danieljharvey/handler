@@ -94,14 +94,18 @@ data Clause e = Clause
 
 -- | An effect is a named group of operations, the way a typeclass is a named
 -- group of methods. Rows will track the group, not the operation.
+-- | Declarations carry their own span, because a name clash between two of
+-- them has no expression to point at.
 data EffectDecl = EffectDecl
-  { edName :: Effect,
+  { edSpan :: Span,
+    edName :: Effect,
     edOps :: [OpSig]
   }
   deriving (Eq, Ord, Show)
 
 data OpSig = OpSig
-  { opName :: Operation,
+  { opSpan :: Span,
+    opName :: Operation,
     opParam :: Ty,
     opResult :: Ty
   }
