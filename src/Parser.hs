@@ -1,23 +1,48 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module Parser (parseExpr) where
+module Parser (parseProgram, parseExpr, ParseError) where
 
-import Compiler (Effect (..), Expr (..), Handler (..), Identifier (..), Lit (..))
+import Compiler
+  ( Clause (..),
+    Effect (..),
+    EffectDecl (..),
+    Expr (..),
+    Handler (..),
+    Identifier (..),
+    Lit (..),
+    OpSig (..),
+    Operation (..),
+    Program (..),
+    Ty (..),
+  )
+import Data.List (sort)
+import Data.Map qualified as M
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Void (Void)
-import Text.Megaparsec
+import Text.Megaparsec hiding (ParseError)
 import Text.Megaparsec.Char
 import Text.Megaparsec.Char.Lexer qualified as L
 
 type Parser = Parsec Void Text
 
--- | Parse a whole expression. The input must contain nothing else.
-parseExpr :: Text -> Either String Expr
-parseExpr input =
-  case runParser (spaceConsumer *> exprParser <* eof) "input" input of
+type ParseError = String
+
+-- | Parse a whole program: the effect declarations, then one expression.
+--
+-- This also resolves each @perform@ to the effect that declares its
+-- operation, and checks the names. See 'resolve'. Move that into its own
+-- pass when the typechecker arrives.
+parseProgram :: Text -> Either ParseError Program
+parseProgram input =
+  case runParser (spaceConsumer *> programParser <* eof) "input" input of
     Left err -> Left (errorBundlePretty err)
-    Right expr -> Right expr
+    Right program -> resolve program
+
+-- | Parse an expression with no declarations. A @perform@ cannot resolve
+-- without a declaration, so this rejects one.
+parseExpr :: Text -> Either ParseError Expr
+parseExpr = fmap pBody . parseProgram
 
 -------------------------------------------------------------------------------
 -- lexer
@@ -35,7 +60,7 @@ symbol = L.symbol spaceConsumer
 
 -- | Words that cannot be an identifier.
 keywords :: [Text]
-keywords = ["let", "in", "handle", "with", "perform"]
+keywords = ["let", "in", "handle", "with", "perform", "effect", "return"]
 
 identifierChar :: Parser Char
 identifierChar = alphaNumChar <|> char '_' <|> char '\''
@@ -61,11 +86,62 @@ identifier = Identifier . T.unpack <$> name
 effect :: Parser Effect
 effect = Effect . T.unpack <$> name
 
+operation :: Parser Operation
+operation = Operation . T.unpack <$> name
+
 integer :: Parser Int
 integer = lexeme L.decimal
 
 -------------------------------------------------------------------------------
--- parser
+-- types
+-------------------------------------------------------------------------------
+
+-- | @int -> unit@. The arrow goes to the right.
+typeParser :: Parser Ty
+typeParser = do
+  from <- atomTypeParser
+  option from (TFun from <$> (symbol "->" *> typeParser))
+
+atomTypeParser :: Parser Ty
+atomTypeParser =
+  choice
+    [ between (symbol "(") (symbol ")") typeParser,
+      toType <$> name
+    ]
+  where
+    toType "int" = TInt
+    toType "unit" = TUnit
+    toType other = TVar (T.unpack other)
+
+-------------------------------------------------------------------------------
+-- declarations
+-------------------------------------------------------------------------------
+
+programParser :: Parser Program
+programParser = Program <$> many effectDeclParser <*> exprParser
+
+-- | @effect console { print_int : int -> unit; read : unit -> int }@
+effectDeclParser :: Parser EffectDecl
+effectDeclParser = do
+  keyword "effect"
+  edName <- effect
+  edOps <- braces (opSigParser `sepEndBy1` symbol ";")
+  pure EffectDecl {edName, edOps}
+
+opSigParser :: Parser OpSig
+opSigParser = do
+  opName <- operation
+  _ <- symbol ":"
+  opParam <- atomTypeParser
+  _ <- symbol "->"
+  opResult <- typeParser
+  pure OpSig {opName, opParam, opResult}
+
+braces :: Parser a -> Parser a
+braces = between (symbol "{") (symbol "}")
+
+-------------------------------------------------------------------------------
+-- expressions
 -------------------------------------------------------------------------------
 
 exprParser :: Parser Expr
@@ -96,7 +172,9 @@ letParser = do
   keyword "in"
   Let var bound <$> exprParser
 
--- | @handle expr with effect x k -> body@
+-- | @handle expr with console { return x -> x; print_int i k -> k () }@
+--
+-- The effect label is parsed here. The clause set is checked in 'resolve'.
 handleParser :: Parser Expr
 handleParser = do
   keyword "handle"
@@ -104,21 +182,50 @@ handleParser = do
   keyword "with"
   Handle body <$> handlerParser
 
--- | @effect x k -> body@
 handlerParser :: Parser Handler
 handlerParser = do
   hEffect <- effect
-  hParam <- identifier
-  hContinuation <- identifier
-  _ <- symbol "->"
-  hBody <- exprParser
-  pure Handler {hEffect, hParam, hContinuation, hBody}
+  parts <- braces (clausePartParser `sepEndBy1` symbol ";")
+  let hReturn = listToMaybeOne [r | ReturnPart r <- parts]
+      hClauses = [c | ClausePart c <- parts]
+  pure Handler {hEffect, hReturn, hClauses}
+  where
+    listToMaybeOne [x] = Just x
+    listToMaybeOne _ = Nothing
 
--- | @perform effect atom@
+data ClausePart
+  = ReturnPart (Identifier, Expr)
+  | ClausePart Clause
+
+-- | Clauses need the @;@ separator. Without it 'applicationParser' runs
+-- @some atomParser@ into the next clause name and then fails on its arrow.
+clausePartParser :: Parser ClausePart
+clausePartParser = choice [returnPartParser, opPartParser]
+
+-- | @return x -> body@
+returnPartParser :: Parser ClausePart
+returnPartParser = do
+  keyword "return"
+  var <- identifier
+  _ <- symbol "->"
+  body <- exprParser
+  pure (ReturnPart (var, body))
+
+-- | @print_int i k -> body@
+opPartParser :: Parser ClausePart
+opPartParser = do
+  cOperation <- operation
+  cParam <- identifier
+  cContinuation <- identifier
+  _ <- symbol "->"
+  cBody <- exprParser
+  pure (ClausePart Clause {cOperation, cParam, cContinuation, cBody})
+
+-- | @perform print_int atom@. The label is filled in by 'resolve'.
 performParser :: Parser Expr
 performParser = do
   keyword "perform"
-  Perform <$> effect <*> atomParser
+  Perform (Effect "") <$> operation <*> atomParser
 
 -- | One or more atoms. Application goes to the left.
 applicationParser :: Parser Expr
@@ -139,3 +246,82 @@ parensParser = do
   expr <- option (Lit LUnit) exprParser
   _ <- symbol ")"
   pure expr
+
+-------------------------------------------------------------------------------
+-- resolve
+-------------------------------------------------------------------------------
+
+-- | Fill in the effect label on every @perform@, then check the names.
+--
+-- These are name checks, not type checks, so they land before the
+-- typechecker. Every one of them becomes a typechecker error later.
+resolve :: Program -> Either ParseError Program
+resolve (Program decls body) = do
+  effects <- uniqueEffects
+  operations <- uniqueOperations
+  Program decls <$> go effects operations body
+  where
+    uniqueEffects =
+      case duplicates [edName d | d <- decls] of
+        (Effect e : _) -> Left ("effect " <> e <> " is declared twice")
+        [] -> Right (M.fromList [(edName d, map opName (edOps d)) | d <- decls])
+
+    uniqueOperations =
+      case duplicates [opName o | d <- decls, o <- edOps d] of
+        (Operation o : _) -> Left ("operation " <> o <> " is declared twice")
+        [] ->
+          Right
+            (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
+
+    go effects operations = walk
+      where
+        walk (Perform _ op arg) =
+          case M.lookup op operations of
+            Nothing ->
+              let Operation o = op
+               in Left ("no effect declares the operation " <> o)
+            Just found -> Perform found op <$> walk arg
+        walk (Handle inner handler) = do
+          checkHandler effects handler
+          clauses <- traverse walkClause (hClauses handler)
+          returned <- traverse walkReturn (hReturn handler)
+          walked <- walk inner
+          pure (Handle walked handler {hClauses = clauses, hReturn = returned})
+        walk (Var v) = pure (Var v)
+        walk (Lit l) = pure (Lit l)
+        walk (Lambda v b) = Lambda v <$> walk b
+        walk (App f a) = App <$> walk f <*> walk a
+        walk (Let v bound b) = Let v <$> walk bound <*> walk b
+
+        walkClause c = (\b -> c {cBody = b}) <$> walk (cBody c)
+        walkReturn (v, b) = (,) v <$> walk b
+
+    -- \| A handler must supply a clause for every operation of its effect,
+    -- and no others.
+    checkHandler effects handler =
+      case M.lookup (hEffect handler) effects of
+        Nothing ->
+          let Effect e = hEffect handler
+           in Left ("no effect named " <> e <> " is declared")
+        Just declared ->
+          let supplied = map cOperation (hClauses handler)
+              Effect e = hEffect handler
+           in case (missing declared supplied, missing supplied declared) of
+                (Operation o : _, _) ->
+                  Left ("handler for " <> e <> " has no clause for " <> o)
+                (_, Operation o : _) ->
+                  Left ("handler for " <> e <> " has no operation " <> o)
+                _
+                  | not (null (duplicates supplied)) ->
+                      Left ("handler for " <> e <> " repeats a clause")
+                  | otherwise -> Right ()
+
+    missing wanted got = [w | w <- wanted, w `notElem` got]
+
+duplicates :: (Ord a) => [a] -> [a]
+duplicates xs = [a | (a : b : _) <- groupSorted (sort xs), a == b]
+  where
+    groupSorted [] = []
+    groupSorted (y : ys) =
+      let (same, rest) = span (== y) ys
+       in (y : same) : groupSorted rest
