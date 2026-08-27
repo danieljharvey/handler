@@ -25,7 +25,7 @@ main :: IO ()
 main = defaultMain tests
 
 tests :: TestTree
-tests = testGroup "Tests" [parserTests, evalTests]
+tests = testGroup "Tests" [parserTests, evalTests, deepHandlerTests]
 
 -- | Check that the input parses to the expected expression.
 parsesTo :: Text -> Expr -> Assertion
@@ -114,5 +114,30 @@ evalTests = do
         "perform print 42" `evaluatesToStep` Blocked (Effect "print") (VLit (LInt 42)) [] ,
       testCase "print is supplied by a higher power" $
         evaluatesToStepPrinter "perform print 42" ["42"] $ Done (VLit LUnit)
+    ]
 
+-- | Handlers are deep. A resume reinstalls the handler, so one handler serves
+-- every perform in the body.
+deepHandlerTests :: TestTree
+deepHandlerTests =
+  testGroup
+    "Deep handlers"
+    [ testCase "Two performs in a row reach the same handler" $
+        "handle (let a = perform read () in let b = perform read () in b) \
+        \with read x k -> k 42"
+          `evaluatesToValue` VLit (LInt 42),
+      testCase "A resume reinstalls the handler, not the one around it" $
+        evaluatesToStepPrinter
+          "handle (let a = perform read () in let b = perform read () in perform print b) \
+          \with read x k -> (handle k 1 with read y k2 -> k2 2)"
+          ["1"]
+          (Done (VLit LUnit)),
+      testCase "The innermost handler wins" $
+        "handle (handle perform read () with read x k -> k 1) \
+        \with read y k2 -> k2 2"
+          `evaluatesToValue` VLit (LInt 1),
+      testCase "An inner handler forwards by performing again" $
+        "handle (handle perform read () with read x k -> k (perform read ())) \
+        \with read y k2 -> k2 2"
+          `evaluatesToValue` VLit (LInt 2)
     ]

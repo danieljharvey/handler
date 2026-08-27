@@ -15,7 +15,7 @@ have       P2        P3         P4           P5             P6
 
 | Area | State |
 | --- | --- |
-| Semantics | **Shallow** handlers. `splitAtHandler` drops the `FMark` and never reinstalls it. |
+| Semantics | **Deep** handlers. `splitAtHandler` keeps the `FMark` in `captured`, so a resume reinstalls it. |
 | Continuations | **Multi-shot**. `VCont` holds a persistent `[Frame]`. Nothing invalidates it. |
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | None. `Effect` is a bare `String`. `hParam` carries no type. |
@@ -26,9 +26,14 @@ have       P2        P3         P4           P5             P6
 
 Each one changes the typing rules. Decide before you write them, not after.
 
-**Deep or shallow handlers.** You have shallow today. Deep handlers are easier
-to type, easier to compile, and match Koka and Eff. The change is small:
-include the `FMark` in `captured` so a resume reinstalls the handler.
+**Deep or shallow handlers. Settled: deep.** `splitAtHandler` now keeps the
+`FMark` in `captured`, so a resume reinstalls the handler.
+
+Under the old shallow rule the handler was consumed by the first `perform`.
+Two reads in a row could not reach the same handler, and the second one
+escaped to the host. Shallow handlers do buy one idiom, serving each operation
+with a different handler, but that idiom needs recursion and the language has
+none.
 
 **Arithmetic.** Add integer primitives. The typechecker needs base types that
 do something, and no test program can compute a number today.
@@ -57,6 +62,13 @@ handle perform print (perform read ()) with print x k -> k ()
 This one addition serves three later phases. It types `Perform`, it names the
 boundary types, and it becomes the WIT world in phase 6.
 
+**Effect labels must be unique. No overloading.** Two effects both named
+`print` would force the handler search to compare types at runtime. That
+undoes erasure and costs you the `i32` tag comparison in phase 5. A WIT world
+cannot hold two imports of the same name either, so the boundary forces the
+rule anyway. If you later want one `print` over several types, use a sum type
+or a `show` effect.
+
 Ships: parser and AST changes, with tests in `test/TestMain.hs`.
 
 ## Phase 2 — the typechecker
@@ -72,6 +84,10 @@ labels.
 - `Perform e a` looks up the signature and adds `e` to the current row.
 - `Handle body h` requires row `{eff | r}` on the body and produces row `r`.
 - `Lambda` moves the body row onto the arrow. `App` absorbs it back.
+- Every effect in the entry point's row must be monomorphic. A polymorphic
+  effect cannot be an import, because the host cannot make a value of unknown
+  type. `effect fail : forall a. unit -> a` must be handled inside the
+  program.
 
 **The payoff.** The effect row of the top-level expression is exactly the set
 of uncaught effects. That set is your WIT import list. You get it for free.
@@ -152,9 +168,15 @@ Wrap the core module with `wasm-tools component new`. Keep `s32` and unit as
 the only boundary types at first, because the canonical ABI does not carry GC
 references across.
 
-An uncaught effect compiles to a direct call, not a frame search. The
-typechecker proved no handler exists, so the compiler knows statically. The
-import returns once, which makes host effects one-shot and tail-resumptive.
+The handler search stays dynamic in the general case. A `perform` inside a
+row-polymorphic function cannot be resolved at compile time, because whether
+it is handled depends on the call site. That is what row polymorphism means.
+
+Where the enclosing row is closed and ground, the compiler can replace the
+frame scan with a direct import call. The entry point is the main such place.
+Treat this as an optimisation, not as the compilation rule.
+
+An import returns once, which makes host effects one-shot and tail-resumptive.
 
 Ships: a component that a JavaScript or `wasmtime` host can run.
 

@@ -125,12 +125,18 @@ envWithBinding :: Identifier -> Value -> Env -> Env
 envWithBinding identifier val (Env env) =
   Env $ M.insert identifier val env
 
+-- | Find the innermost handler for the effect, then split the continuation
+-- at it.
+--
+-- The captured continuation keeps the FMark, so a resume reinstalls the
+-- handler. These are deep handlers. Drop the FMark and they become shallow,
+-- and then a handler serves one perform only.
 splitAtHandler :: Effect -> Kont -> Maybe (Kont, Handler, Env, Kont)
 splitAtHandler effect = go []
   where
     go _ [] = Nothing
     go acc (FMark h henv : rest)
-      | hEffect h == effect = Just (reverse acc, h, henv, rest)
+      | hEffect h == effect = Just (reverse (FMark h henv : acc), h, henv, rest)
     go acc (f : rest) = go (f : acc) rest
 
 data Handler
