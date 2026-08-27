@@ -290,14 +290,12 @@ deepHandlerTests =
           `evaluatesToValue` VLit (LInt 2)
     ]
 
--- | NOT IMPLEMENTED YET. These fail on purpose.
---
--- The machine ignores hReturn at Compiler.hs:105. Make these pass by
--- evaluating the return clause when the FMark pops.
+-- | A return clause runs when the mark pops, in the handler's own
+-- environment. It is what lets a handler change the answer type.
 returnClauseTests :: TestTree
 returnClauseTests =
   testGroup
-    "Return clauses (not implemented yet)"
+    "Return clauses"
     [ testCase "A return clause runs when the body performs nothing" $
         "handle 1 with reader { return r -> 99; read x k -> k x }"
           `evaluatesToValue` VLit (LInt 99),

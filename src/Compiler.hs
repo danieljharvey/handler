@@ -100,13 +100,14 @@ step (Eval (Var v) (Env env) k) =
     Nothing -> Stuck (VarNotFound v)
 step (Eval (Handle expr handler) env k) =
   More (Eval expr env (FMark handler env : k))
--- TODO: run the return clause here.
---
--- When hReturn is Just (x, rbody), evaluate rbody with x bound to val in the
--- handler's own environment henv, under continuation k. Today the value
--- passes straight through, which is the implicit @return x -> x@ only.
-step (Apply val (FMark _ _ : k)) =
-  More (Apply val k)
+-- The body finished without performing, so the mark pops. A return clause
+-- runs in the handler's own environment. No return clause means the implicit
+-- @return x -> x@, so the value passes straight through.
+step (Apply val (FMark handler henv : k)) =
+  case hReturn handler of
+    Nothing -> More (Apply val k)
+    Just (identifier, body) ->
+      More (Eval body (envWithBinding identifier val henv) k)
 step (Apply val (FFun (VCont captured) : k)) =
   More (Apply val (captured <> k))
 step (Eval (Perform effect operation arg) env k) =
