@@ -131,7 +131,10 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
-    other-modules:    UnifySpec
+    other-modules:    EvalSpec
+                    , Helpers
+                    , ParserSpec
+                    , UnifySpec
     ghc-options:      -main-is TestMain
 
     -- Test dependencies.
