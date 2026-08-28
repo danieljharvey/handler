@@ -61,6 +61,9 @@ library
     -- Modules exported by the library.
     exposed-modules:  Compiler
                     , Compiler.Types
+                    , Compiler.Core.Types
+                    , Compiler.Typecheck.Types
+                    , Compiler.Typecheck.Unify
                     , Parser
 
     -- Modules included in this library but not exported.
@@ -128,6 +131,7 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
+    other-modules:    UnifySpec
     ghc-options:      -main-is TestMain
 
     -- Test dependencies.

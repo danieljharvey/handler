@@ -37,6 +37,7 @@ import Parser
   )
 import Test.Tasty
 import Test.Tasty.HUnit
+import UnifySpec (unifyTests)
 
 main :: IO ()
 main = defaultMain tests
@@ -52,7 +53,8 @@ tests =
       errorSpanTests,
       evalTests,
       deepHandlerTests,
-      returnClauseTests
+      returnClauseTests,
+      unifyTests
     ]
 
 -- | Declarations that the evaluation tests share. Keeping each effect small
