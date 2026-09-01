@@ -12,8 +12,10 @@ the one before it.
 
 ```
 Expr  ->  Typed  ->  Core  ->  Machine  ->  core.wasm  ->  component.wasm
-have       P2        P3         P4           P5             P6
+done      done      done       P4           P5             P6
 ```
+
+Phases 0 to 3 are done. Phase 4 is next, and it holds the risk.
 
 ## Where the code is today
 
@@ -23,10 +25,37 @@ have       P2        P3         P4           P5             P6
 | Continuations | **Multi-shot**. `VCont` holds a persistent `[Frame]`. Nothing invalidates it. |
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | Inferred. Hindley-Milner with scoped-label effect rows. |
-| Handlers | One clause per handler. Koka style needs a clause list and a return clause. |
+| Handlers | A clause list plus an optional return clause. |
 | Arithmetic | `+ - *` and `== < >`, plus `if` and a `bool` type. No division. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 | Recursion | `let rec f x = e in b`. One binding, always a function. |
+| Core | A-normal form, unique names, a total return clause. Two frames, not five. |
+| Data | None. No product and no sum type. That is the next real gap. |
+| Tests | Case files under `test/cases`. See its README. |
+
+## How the work is checked
+
+Almost every test is two files in a directory: a program, and what it must
+produce. `test/cases/passing/<name>` holds `input.hnd` and `output.txt`;
+`test/cases/failing/<name>` holds `input.hnd` and `error.txt`. Adding a case
+needs no Haskell and no recompilation.
+
+`Compiler.Run.run` is the pipeline in one place: parse, typecheck, evaluate.
+A case covers all three, so a change anywhere shows up as a diff in a file
+somebody can read.
+
+What a source file cannot show stays in Haskell: the shape of the tree, the
+spans, and unification.
+
+## What is missing that a real program wants
+
+No product type and no sum type. That gives you the control flow of `Either`
+and of a list, but no way to return one. `test/cases/passing` has state,
+early exit, a folded writer and a multi-shot resume; none of them can carry
+a pair.
+
+Pairs would unlock a collecting writer, a real `Either`, and a scheduler that
+holds more than one continuation.
 
 ## Phase 0 — settle three semantics questions
 
@@ -71,7 +100,7 @@ recursive loop runs in constant continuation space.
 Shipped: the same interpreter, with arithmetic and the decisions recorded
 here.
 
-## Phase 1 — effect declarations
+## Phase 1 — effect declarations. Done.
 
 A prerequisite of the typechecker, not a follow-on. `perform read ()` cannot
 know its result type, and the machine cannot know which handler serves it.
@@ -119,7 +148,7 @@ instead. That is what the group is for.
 - Add `NoClauseForOperation` to `EvalError`. The totality check in phase 2
   should make it unreachable.
 
-Ships: parser, AST and machine changes, with tests in `test/TestMain.hs`.
+Shipped: parser, AST and machine changes. The tests are case files now.
 
 ## Phase 2 — the typechecker. Done.
 
@@ -178,18 +207,55 @@ of uncaught effects. That set is your WIT import list. You get it for free.
 
 Shipped as `src/Compiler/Typecheck.hs`, with accept and reject cases.
 
-## Phase 3 — Core IR and the oracle
+## Phase 3 — Core IR and the oracle. Done.
 
-Build the safety net here, before the pass that can break everything.
+The safety net for phase 4 is in place.
 
-Desugar `Expr` into a small explicit `Core`. Resolve names to unique
-identifiers. Compute the free-variable set of each lambda.
+`src/Compiler/Core/Lower.hs` desugars `Expr` into `Core`. Three things happen
+in one walk:
 
-Then write a Core interpreter and test it against `Compiler.steps` on a shared
-corpus of programs. Keep `steps` forever as the reference. Every later stage
-must agree with it.
+- **A-normal form.** Every operand is an atom, so an application, a
+  primitive and a `perform` hold no half-evaluated work.
+- **Unique names.** Two `Name`s are equal exactly when they name the same
+  binder. Shadowing is gone.
+- **A total return clause.** An absent one becomes `return x -> x`.
 
-Ships: `src/Core.hs`, `src/Desugar.hs`, and a differential test harness.
+`src/Compiler/Core/Eval.hs` is a second CEK machine. A-normal form pays off
+here: it needs two frames where the surface machine needs five. `FArg` and
+`FFun` held a half-evaluated application, and `FPerform` held an effect while
+its argument ran. With atomic operands there is nothing to hold.
+
+`src/Compiler/Core/Free.hs` gives the free-variable set. `freeVarsOfLambda`
+is what phase 4 puts in the brackets of `MkClosure code_id [free vars]`.
+A recursive function does not capture its own name, because the closure knows
+its own code.
+
+**The oracle.** `test/CoreSpec.hs` runs every program under
+`test/cases/passing` through both machines and compares the rendered answer.
+The corpus is the case directory, so a new case joins the differential test
+with no Haskell and no recompilation. `Compiler.steps` stays the reference
+forever, and `Compiler.Run.run` still uses it. `runViaCore` is the one that
+goes through Core.
+
+Here is `factorial` after lowering. Every operand is an atom, and each name
+carries the unique that makes it distinct.
+
+```
+letrec fact_0 n_1
+  let t_2
+    prim PLess n_1 2
+    if t_2
+      atom 1
+      let t_4
+        let t_3
+          prim PSub n_1 1
+          app fact_0 t_3
+        prim PMul n_1 t_4
+  app fact_0 10
+```
+
+Shipped: `Compiler.Core.Lower`, `Compiler.Core.Eval`, `Compiler.Core.Free`
+and the differential harness.
 
 ## Phase 4 — closure conversion, lifting, defunctionalised CPS
 

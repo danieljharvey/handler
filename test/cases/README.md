@@ -77,3 +77,7 @@ written as a handler.
 `Compiler.Run.run` parses the source, typechecks it, then evaluates it with a
 host handler for `print`. A case therefore covers all three, and an error
 from any of them lands in `error.txt`.
+
+Every passing case is also run a second time through Core, by
+`test/CoreSpec.hs`. The two machines must give the same answer. So adding a
+passing case adds a differential test as well, for free.

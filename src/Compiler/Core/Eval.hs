@@ -1,0 +1,177 @@
+-- | A CEK machine for Core.
+--
+-- This exists to check the lowering. It must agree with "Compiler" on every
+-- program, and @Compiler.steps@ stays the reference forever.
+--
+-- Core is in A-normal form, so this machine needs two frames where the
+-- surface one needs five. @FArg@ and @FFun@ held a half-evaluated
+-- application and @FPerform@ held an effect while its argument ran. With
+-- atomic operands there is nothing to hold.
+module Compiler.Core.Eval
+  ( CoreValue (..),
+    CoreEnv (..),
+    CoreFrame (..),
+    CoreKont,
+    CoreState (..),
+    CoreStep (..),
+    coreSteps,
+    coreStepsPrintWriter,
+  )
+where
+
+import Compiler.Core.Types
+import Compiler.Types
+import Data.List (find)
+import Data.Map qualified as M
+
+data CoreValue a
+  = CVLit Lit
+  | CVClosure (CoreEnv a) Name (Core a)
+  | -- | Carries its own name, so applying it can bind that name to itself.
+    CVRecClosure (CoreEnv a) Name Name (Core a)
+  | CVCont (CoreKont a)
+  deriving (Eq, Ord)
+
+instance Show (CoreValue a) where
+  show (CVLit lit) = show lit
+  show CVClosure {} = "CVClosure"
+  show CVRecClosure {} = "CVRecClosure"
+  show (CVCont _) = "CVCont"
+
+newtype CoreEnv a = CoreEnv (M.Map Name (CoreValue a))
+  deriving newtype (Eq, Ord, Show)
+
+-- | The two frames that survive A-normal form.
+data CoreFrame a
+  = CFLet Name (CoreEnv a) (Core a)
+  | CFMark (CoreHandler (Core a)) (CoreEnv a)
+  deriving (Eq, Ord, Show)
+
+type CoreKont a = [CoreFrame a]
+
+data CoreState a
+  = CoreEval (Core a) (CoreEnv a) (CoreKont a)
+  | CoreApply (CoreValue a) (CoreKont a)
+  deriving (Eq, Ord, Show)
+
+data CoreStep a
+  = CoreMore (CoreState a)
+  | CoreDone (CoreValue a)
+  | CoreBlocked Effect Operation (CoreValue a) (CoreKont a)
+  | CoreStuck String
+  deriving (Eq, Ord, Show)
+
+coreSteps :: CoreState a -> CoreStep a
+coreSteps state = case coreStep state of
+  CoreMore next -> coreSteps next
+  other -> other
+
+-- | 'coreSteps' with the same host handler for @print@ that "Compiler" uses.
+-- The printed lines come back in the order they were printed.
+coreStepsPrintWriter :: CoreState a -> ([String], CoreStep a)
+coreStepsPrintWriter state =
+  let (writer, result) = go [] state in (reverse writer, result)
+  where
+    go writer state' = case coreSteps state' of
+      CoreBlocked _ (Operation "print") value frames ->
+        go (show value : writer) (CoreApply (CVLit LUnit) frames)
+      other -> (writer, other)
+
+-------------------------------------------------------------------------------
+-- one step
+-------------------------------------------------------------------------------
+
+coreStep :: CoreState a -> CoreStep a
+coreStep (CoreApply value []) = CoreDone value
+coreStep (CoreEval (Core _ body) env k) = case body of
+  CAtom atom -> withAtom env atom (\value -> CoreMore (CoreApply value k))
+  CLam name lambdaBody -> CoreMore (CoreApply (CVClosure env name lambdaBody) k)
+  CLet name bound letBody -> CoreMore (CoreEval bound env (CFLet name env letBody : k))
+  -- Making the closure performs nothing, so there is no frame and no step.
+  CLetRec name param lambdaBody letBody ->
+    let self = CVRecClosure env name param lambdaBody
+     in CoreMore (CoreEval letBody (bind name self env) k)
+  -- Both operands are atoms, so an application needs no frame at all.
+  CApp fn arg ->
+    withAtom env fn $ \fnValue ->
+      withAtom env arg $ \argValue ->
+        applyValue fnValue argValue k
+  CPrim op atoms -> primStep env op atoms k
+  CIf condition this that ->
+    withAtom env condition $ \value -> case value of
+      CVLit (LBool True) -> CoreMore (CoreEval this env k)
+      CVLit (LBool False) -> CoreMore (CoreEval that env k)
+      other -> CoreStuck ("cannot use " <> show other <> " as a bool")
+  -- The argument is an atom, so the handler search happens right here.
+  CPerform effect operation arg ->
+    withAtom env arg $ \value -> case splitAtHandler effect operation k of
+      Nothing -> CoreBlocked effect operation value k
+      Just (captured, clause, henv, rest) ->
+        let bound =
+              bind (ccParam clause) value $
+                bind (ccContinuation clause) (CVCont captured) henv
+         in CoreMore (CoreEval (ccBody clause) bound rest)
+  CHandle handleBody handler ->
+    CoreMore (CoreEval handleBody env (CFMark handler env : k))
+-- The body finished without performing, so the mark pops. The return clause
+-- is always there in Core, and it runs in the handler's own environment.
+coreStep (CoreApply value (CFMark handler henv : k)) =
+  let (name, returnBody) = chReturn handler
+   in CoreMore (CoreEval returnBody (bind name value henv) k)
+coreStep (CoreApply value (CFLet name env letBody : k)) =
+  CoreMore (CoreEval letBody (bind name value env) k)
+
+-- | Look an atom up. A literal is itself; a variable must be bound, because
+-- lowering gave every binder a unique name.
+withAtom :: CoreEnv a -> Atom -> (CoreValue a -> CoreStep a) -> CoreStep a
+withAtom _ (ALit lit) use = use (CVLit lit)
+withAtom (CoreEnv env) (AVar name) use = case M.lookup name env of
+  Just value -> use value
+  Nothing -> CoreStuck ("the name " <> show name <> " is not bound")
+
+applyValue :: CoreValue a -> CoreValue a -> CoreKont a -> CoreStep a
+applyValue fnValue argValue k = case fnValue of
+  CVClosure cenv name body -> CoreMore (CoreEval body (bind name argValue cenv) k)
+  -- The name is bound first, so a parameter of the same name shadows it.
+  CVRecClosure cenv name param body ->
+    CoreMore (CoreEval body (bind param argValue (bind name fnValue cenv)) k)
+  CVCont captured -> CoreMore (CoreApply argValue (captured <> k))
+  CVLit lit -> CoreStuck ("cannot apply " <> show lit <> ", it is not a function")
+
+primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
+primStep env op [left, right] k =
+  withAtom env left $ \leftValue ->
+    withAtom env right $ \rightValue -> case (leftValue, rightValue) of
+      (CVLit (LInt a), CVLit (LInt b)) -> CoreMore (CoreApply (CVLit (primOp op a b)) k)
+      (CVLit (LInt _), other) -> CoreStuck ("cannot use " <> show other <> " as an int")
+      (other, _) -> CoreStuck ("cannot use " <> show other <> " as an int")
+primStep _ op atoms _ =
+  CoreStuck (show op <> " wants two operands, not " <> show (length atoms))
+
+primOp :: PrimOp -> Int -> Int -> Lit
+primOp op a b = case op of
+  PAdd -> LInt (a + b)
+  PSub -> LInt (a - b)
+  PMul -> LInt (a * b)
+  PEq -> LBool (a == b)
+  PLess -> LBool (a < b)
+  PGreater -> LBool (a > b)
+
+bind :: Name -> CoreValue a -> CoreEnv a -> CoreEnv a
+bind name value (CoreEnv env) = CoreEnv (M.insert name value env)
+
+-- | The same search "Compiler" does. The captured continuation keeps the
+-- mark, so a resume reinstalls the handler.
+splitAtHandler ::
+  Effect ->
+  Operation ->
+  CoreKont a ->
+  Maybe (CoreKont a, CoreClause (Core a), CoreEnv a, CoreKont a)
+splitAtHandler effect operation = go []
+  where
+    go _ [] = Nothing
+    go acc (CFMark handler henv : rest)
+      | chEffect handler == effect,
+        Just clause <- find ((== operation) . ccOperation) (chClauses handler) =
+          Just (reverse (CFMark handler henv : acc), clause, henv, rest)
+    go acc (frame : rest) = go (frame : acc) rest

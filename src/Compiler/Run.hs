@@ -7,6 +7,7 @@ module Compiler.Run
   ( Outcome (..),
     RunError (..),
     run,
+    runViaCore,
     render,
     renderValue,
     renderRunError,
@@ -21,14 +22,26 @@ import Compiler
     Value (..),
     stepsPrintWriter,
   )
+import Compiler.Core.Eval
+  ( CoreEnv (..),
+    CoreState (..),
+    CoreStep (..),
+    CoreValue (..),
+    coreStepsPrintWriter,
+  )
+import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
+import Compiler.Core.Types (CoreProgram, cpBody)
 import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
   ( Effect (..),
+    Expr (..),
+    ExprF (..),
     Identifier (..),
+    Lit (..),
     Operation (..),
     Program (..),
-    Span,
+    Span (..),
   )
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -44,6 +57,7 @@ data Outcome
 data RunError
   = ParseFailed ParseError
   | TypeFailed TypeError
+  | LowerFailed LowerError
   | -- | The program performed an operation that no handler serves, and that
     -- the host does not supply either.
     Unhandled Effect Operation
@@ -55,12 +69,24 @@ data RunError
 -- | Parse the source, typecheck it, then run it with the host print handler
 -- installed.
 run :: Text -> Outcome
-run source =
-  case parseProgram source of
-    Left err -> Failed (ParseFailed err)
-    Right program -> case typecheck program of
-      Left err -> Failed (TypeFailed err)
-      Right _ -> evaluate program
+run = checked evaluate
+
+-- | The same, but lowered to Core and run by the Core machine.
+--
+-- The two must agree on every program. @test/CoreSpec.hs@ checks that on the
+-- whole case corpus.
+runViaCore :: Text -> Outcome
+runViaCore = checked $ \program -> case lowerProgram program of
+  Left err -> Failed (LowerFailed err)
+  Right core -> evaluateCore core
+
+-- | Everything before the machine, which both share.
+checked :: (Program Span -> Outcome) -> Text -> Outcome
+checked continue source = case parseProgram source of
+  Left err -> Failed (ParseFailed err)
+  Right program -> case typecheck program of
+    Left err -> Failed (TypeFailed err)
+    Right _ -> continue program
 
 evaluate :: Program Span -> Outcome
 evaluate program =
@@ -69,6 +95,25 @@ evaluate program =
     (_, Blocked effect operation _ _) -> Failed (Unhandled effect operation)
     (_, Stuck err) -> Failed (EvalFailed err)
     (_, More _) -> Failed (Internal "the machine did not finish")
+
+evaluateCore :: CoreProgram Span -> Outcome
+evaluateCore program =
+  case coreStepsPrintWriter (CoreEval (cpBody program) (CoreEnv mempty) []) of
+    (printed, CoreDone value) -> Succeeded printed (surfaceOf value)
+    (_, CoreBlocked effect operation _ _) -> Failed (Unhandled effect operation)
+    (_, CoreStuck message) -> Failed (Internal message)
+    (_, CoreMore _) -> Failed (Internal "the Core machine did not finish")
+
+-- | Only the shape of the answer is compared, so a Core value that is not a
+-- literal keeps whatever renders the same as its surface twin.
+surfaceOf :: CoreValue Span -> Value Span
+surfaceOf value = case value of
+  CVLit lit -> VLit lit
+  CVClosure {} -> VClosure (Env mempty) (Identifier "?") noExpr
+  CVRecClosure {} -> VClosure (Env mempty) (Identifier "?") noExpr
+  CVCont _ -> VCont []
+  where
+    noExpr = Expr (Span 0 0) (Lit LUnit)
 
 -------------------------------------------------------------------------------
 -- rendering
@@ -95,6 +140,7 @@ renderRunError :: Text -> RunError -> String
 renderRunError source = \case
   ParseFailed err -> renderParseError source err
   TypeFailed err -> renderTypeError source err
+  LowerFailed err -> renderLowerError source err
   Unhandled (Effect effect) (Operation operation) ->
     "no handler for " <> operation <> ", an operation of " <> effect
   EvalFailed (VarNotFound (Identifier identifier)) ->
