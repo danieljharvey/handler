@@ -59,6 +59,19 @@ Three things a source file cannot show stay in Haskell:
 - the spans it records, in the same file;
 - unification, in `test/UnifySpec.hs`, because nothing calls it yet.
 
+## Where to start reading
+
+Four cases show what the effect system is for. Each one is a classic monad
+written as a handler.
+
+| Case | What it needs |
+| --- | --- |
+| `passing/handle-perform` | reader: one resume |
+| `passing/early-exit-without-a-resume` | either: no resume |
+| `passing/writer-folded-by-the-handler` | writer: resume, then fold |
+| `passing/state-through-the-answer-type` | state: the return clause changes the answer type |
+| `passing/multi-shot-resume` | the list monad: two resumes from one clause |
+
 ## What a case runs
 
 `Compiler.Run.run` parses the source, typechecks it, then evaluates it with a

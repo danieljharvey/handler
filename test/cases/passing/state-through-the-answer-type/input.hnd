@@ -1,0 +1,19 @@
+-- State, out of a handler that answers a function.
+--
+-- The state is an argument that every clause threads. `return x -> \s -> x`
+-- is what makes the answer type `int -> int` instead of `int`, so the whole
+-- handle expression takes the first state.
+--
+-- get gives 10, put makes it 11, the second get gives 11, so 11 + 10 is 21.
+effect state { get : unit -> int; put : int -> unit }
+
+(handle
+   (let a = perform get () in
+    let b = perform put (a + 1) in
+    let c = perform get () in
+    c + a)
+ with state {
+   return x -> \s -> x;
+   get u k -> \s -> k s s;
+   put v k -> \s -> k () v
+ }) 10

@@ -1,0 +1,19 @@
+-- Either, as an early exit.
+--
+-- The clause ignores k, so the rest of the body never runs. That is what a
+-- zero-shot continuation buys.
+--
+-- The effect is polymorphic, so it cannot be an import. This program handles
+-- it, which is what makes it legal. See
+-- failing/type-polymorphic-effect-at-the-boundary.
+--
+-- 8 is the first n where n * n is over 50, so fail is never performed.
+effect abort { fail : unit -> a }
+
+let rec find n =
+  if n > 100 then perform fail () else (if n * n > 50 then n else find (n + 1))
+in
+handle find 1 with abort {
+  return x -> x;
+  fail u k -> 0
+}
