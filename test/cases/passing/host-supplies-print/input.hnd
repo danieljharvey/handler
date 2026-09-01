@@ -1,0 +1,3 @@
+effect writer { print : int -> unit }
+
+perform print 42

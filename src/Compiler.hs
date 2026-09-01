@@ -63,10 +63,12 @@ steps state =
     More nextState -> steps nextState
     other -> other
 
--- steps but we implement shitty "print"
+-- | 'steps' with a host handler for @print@ bolted on.
+--
+-- The printed lines come back in the order they were printed.
 stepsPrintWriter :: State a -> ([String], Step a)
 stepsPrintWriter state =
-  go [] state
+  let (writer, result) = go [] state in (reverse writer, result)
   where
     go writer state' =
       case steps state' of

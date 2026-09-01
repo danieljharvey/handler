@@ -64,6 +64,7 @@ library
                     , Compiler.Core.Types
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
+                    , Compiler.Run
                     , Parser
 
     -- Modules included in this library but not exported.
@@ -131,8 +132,7 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
-    other-modules:    EvalSpec
-                    , Helpers
+    other-modules:    GoldenSpec
                     , ParserSpec
                     , UnifySpec
     ghc-options:      -main-is TestMain
@@ -140,10 +140,14 @@ test-suite compiler-test
     -- Test dependencies.
     build-depends:
         base ^>=4.20.2.0,
+        bytestring,
         compiler,
         containers,
+        directory,
+        filepath,
         megaparsec,
         mtl,
         tasty,
+        tasty-golden,
         tasty-hunit,
         text

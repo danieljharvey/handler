@@ -1,0 +1,4 @@
+effect a { dup : unit -> int }
+effect b { dup : unit -> int }
+
+1

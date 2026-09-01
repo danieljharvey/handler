@@ -1,32 +1,30 @@
--- | Every spec module contributes its own groups, so the tasty output keeps
--- the same shape it had when this was one file.
+-- | Two kinds of test live here.
+--
+-- Most behaviour is a case file under @test/cases@. See "GoldenSpec". Those
+-- need no recompilation, so add a case by adding two files.
+--
+-- The rest are unit tests of things a source file cannot observe: the shape
+-- of the tree the parser builds, the spans it records, and unification,
+-- which nothing calls yet.
 module TestMain (main) where
 
-import EvalSpec (deepHandlerTests, evalTests, returnClauseTests)
-import ParserSpec
-  ( declarationTests,
-    errorSpanTests,
-    parserTests,
-    resolveTests,
-    spanTests,
-  )
+import GoldenSpec (goldenTests)
+import ParserSpec (declarationTests, parserTests, spanTests)
 import Test.Tasty
 import UnifySpec (unifyTests)
 
 main :: IO ()
-main = defaultMain tests
+main = do
+  cases <- goldenTests
+  defaultMain (tests cases)
 
-tests :: TestTree
-tests =
+tests :: TestTree -> TestTree
+tests cases =
   testGroup
     "Tests"
-    [ parserTests,
+    [ cases,
+      parserTests,
       spanTests,
       declarationTests,
-      resolveTests,
-      errorSpanTests,
-      evalTests,
-      deepHandlerTests,
-      returnClauseTests,
       unifyTests
     ]

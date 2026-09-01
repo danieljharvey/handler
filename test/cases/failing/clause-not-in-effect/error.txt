@@ -1,0 +1,1 @@
+input:6:16: the effect console has no operation extra

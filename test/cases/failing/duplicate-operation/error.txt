@@ -1,0 +1,1 @@
+input:2:12: the operation dup is declared twice

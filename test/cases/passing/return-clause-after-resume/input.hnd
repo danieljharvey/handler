@@ -1,0 +1,6 @@
+effect reader { read : unit -> int }
+
+handle (perform read ()) with reader {
+  return r -> 7;
+  read x k -> k 42
+}

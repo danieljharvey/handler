@@ -15,3 +15,8 @@ build-and-test:
 
 test:
 	cabal test --test-show-details=direct
+
+# Record the output of every case file that has none, or whose output changed.
+# Read the diff before you accept it.
+accept:
+	cabal test --test-show-details=direct --test-option=--accept

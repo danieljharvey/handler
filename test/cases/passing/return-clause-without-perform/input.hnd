@@ -1,0 +1,6 @@
+effect reader { read : unit -> int }
+
+handle 1 with reader {
+  return r -> 99;
+  read x k -> k x
+}

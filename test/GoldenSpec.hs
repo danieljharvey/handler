@@ -1,0 +1,108 @@
+-- | The case-file test suite.
+--
+-- A case is a directory. @test/cases/passing/<name>@ holds @input.hnd@ and
+-- the @output.txt@ that running it must produce. @test/cases/failing/<name>@
+-- holds @input.hnd@ and the @error.txt@ it must produce instead.
+--
+-- The directories are read when the suite starts, so a new case needs no
+-- recompilation. Write @input.hnd@, run @just accept@ to record the result,
+-- then read what it recorded before you commit it.
+module GoldenSpec (goldenTests) where
+
+import Compiler.Run (Outcome (..), render, run)
+import Data.ByteString qualified as BS
+import Data.List (sort)
+import Data.Maybe (catMaybes, fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import System.Directory (doesFileExist, listDirectory)
+import System.FilePath ((</>))
+import Test.Tasty
+import Test.Tasty.Golden.Advanced (goldenTest)
+
+-- | Where the cases live, relative to the package root. Cabal runs the test
+-- suite from there.
+casesDir :: FilePath
+casesDir = "test" </> "cases"
+
+goldenTests :: IO TestTree
+goldenTests = do
+  passing <- group "passing" "output.txt" mustSucceed
+  failing <- group "failing" "error.txt" mustFail
+  pure (testGroup "Cases" [passing, failing])
+
+-- | Build one group from one directory of cases. A directory with no
+-- @input.hnd@ is not a case, so it is skipped.
+group :: FilePath -> FilePath -> (Text -> Outcome -> String) -> IO TestTree
+group name recorded check = do
+  let dir = casesDir </> name
+  entries <- sort <$> listDirectory dir
+  cases <- traverse (one dir recorded check) entries
+  pure (testGroup name (catMaybes cases))
+
+one ::
+  FilePath ->
+  FilePath ->
+  (Text -> Outcome -> String) ->
+  FilePath ->
+  IO (Maybe TestTree)
+one dir recorded check caseName = do
+  hasInput <- doesFileExist inputPath
+  pure $
+    if hasInput
+      then Just (goldenCase caseName recordedPath produce)
+      else Nothing
+  where
+    inputPath = dir </> caseName </> "input.hnd"
+    recordedPath = dir </> caseName </> recorded
+    produce = do
+      source <- readUtf8 inputPath
+      pure (Just (TE.encodeUtf8 (T.pack (check source (run source)))))
+
+-- | Compare what the case produced with what is recorded.
+--
+-- A missing recorded file is 'Nothing'. That is a failure, not a pass, so
+-- nobody records a result by accident. @--accept@ reads the recorded value
+-- too, so the check has to live in the comparison and not in the read.
+goldenCase :: TestName -> FilePath -> IO (Maybe BS.ByteString) -> TestTree
+goldenCase name recordedPath produce =
+  goldenTest name readRecorded produce compareWith update
+  where
+    readRecorded = do
+      present <- doesFileExist recordedPath
+      if present then Just <$> BS.readFile recordedPath else pure Nothing
+    update = maybe (pure ()) (BS.writeFile recordedPath)
+    compareWith Nothing _ =
+      pure . Just $
+        recordedPath <> " does not exist. Run `just accept` to record it."
+    compareWith (Just expected) actual
+      | Just expected == actual = pure Nothing
+      | otherwise = pure (Just (difference expected (fromMaybe mempty actual)))
+
+-- | Both texts in full. A case file is a handful of lines, so this says more
+-- than a diff would.
+difference :: BS.ByteString -> BS.ByteString -> String
+difference expected actual =
+  "recorded:\n"
+    <> indent expected
+    <> "produced:\n"
+    <> indent actual
+  where
+    indent = unlines . map ("  " <>) . lines . T.unpack . TE.decodeUtf8
+
+readUtf8 :: FilePath -> IO Text
+readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
+
+-- | A passing case must produce a value. An error is reported in full, so
+-- the report says what went wrong, not only that something did.
+mustSucceed :: Text -> Outcome -> String
+mustSucceed source outcome = case outcome of
+  Succeeded {} -> render source outcome
+  Failed {} -> "unexpected failure:\n" <> render source outcome
+
+-- | A failing case must produce an error.
+mustFail :: Text -> Outcome -> String
+mustFail source outcome = case outcome of
+  Failed {} -> render source outcome
+  Succeeded {} -> "unexpected success:\n" <> render source outcome

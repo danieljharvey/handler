@@ -1,0 +1,6 @@
+input:2:1:
+  |
+2 | <empty line>
+  | ^
+unexpected end of input
+expecting '_' or letter
