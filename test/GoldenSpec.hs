@@ -7,6 +7,9 @@
 -- The directories are read when the suite starts, so a new case needs no
 -- recompilation. Write @input.hnd@, run @just accept@ to record the result,
 -- then read what it recorded before you commit it.
+--
+-- A case that also holds a @PENDING@ file is one the compiler cannot serve
+-- yet. It must fail, and it passes the suite by failing. See 'pendingCase'.
 module GoldenSpec (goldenTests) where
 
 import Compiler.Run (Outcome (..), render, run)
@@ -49,12 +52,18 @@ one ::
   IO (Maybe TestTree)
 one dir recorded check caseName = do
   hasInput <- doesFileExist inputPath
+  isPending <- doesFileExist pendingPath
   pure $
     if hasInput
-      then Just (goldenCase caseName recordedPath produce)
+      then
+        Just $
+          if isPending
+            then pendingCase (caseName <> " (pending)") recordedPath produce
+            else goldenCase caseName recordedPath produce
       else Nothing
   where
     inputPath = dir </> caseName </> "input.hnd"
+    pendingPath = dir </> caseName </> "PENDING"
     recordedPath = dir </> caseName </> recorded
     produce = do
       source <- readUtf8 inputPath
@@ -67,11 +76,8 @@ one dir recorded check caseName = do
 -- too, so the check has to live in the comparison and not in the read.
 goldenCase :: TestName -> FilePath -> IO (Maybe BS.ByteString) -> TestTree
 goldenCase name recordedPath produce =
-  goldenTest name readRecorded produce compareWith update
+  goldenTest name (readRecorded recordedPath) produce compareWith update
   where
-    readRecorded = do
-      present <- doesFileExist recordedPath
-      if present then Just <$> BS.readFile recordedPath else pure Nothing
     update = maybe (pure ()) (BS.writeFile recordedPath)
     compareWith Nothing _ =
       pure . Just $
@@ -79,6 +85,31 @@ goldenCase name recordedPath produce =
     compareWith (Just expected) actual
       | Just expected == actual = pure Nothing
       | otherwise = pure (Just (difference expected (fromMaybe mempty actual)))
+
+-- | A case the compiler cannot serve yet. The recorded file says what it
+-- must produce once it can.
+--
+-- The test passes while the two differ, and fails the moment they agree.
+-- That is what tells you the work is done. Delete the @PENDING@ file then.
+--
+-- Recording is off, so @just accept@ cannot overwrite an expectation that
+-- was written by hand before the code to meet it existed.
+pendingCase :: TestName -> FilePath -> IO (Maybe BS.ByteString) -> TestTree
+pendingCase name recordedPath produce =
+  goldenTest name (readRecorded recordedPath) produce compareWith (const (pure ()))
+  where
+    compareWith expected actual
+      | expected /= actual = pure Nothing
+      | otherwise =
+          pure . Just $
+            "this case now produces what "
+              <> recordedPath
+              <> " records. Delete the PENDING file beside it."
+
+readRecorded :: FilePath -> IO (Maybe BS.ByteString)
+readRecorded path = do
+  present <- doesFileExist path
+  if present then Just <$> BS.readFile path else pure Nothing
 
 -- | Both texts in full. A case file is a handful of lines, so this says more
 -- than a diff would.

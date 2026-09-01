@@ -1,0 +1,3 @@
+Waiting for the typechecker, roadmap phase 2.
+
+print takes an int, so an argument of unit is a type error.

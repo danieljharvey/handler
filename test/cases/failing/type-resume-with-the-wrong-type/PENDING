@@ -1,0 +1,3 @@
+Waiting for the typechecker, roadmap phase 2.
+
+read gives an int, so the continuation takes an int.

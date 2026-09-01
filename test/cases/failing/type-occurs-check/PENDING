@@ -1,0 +1,3 @@
+Waiting for the typechecker, roadmap phase 2.
+
+Solving x for the type of x -> b would put x inside its own solution.

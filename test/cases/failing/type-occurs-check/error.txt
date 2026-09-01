@@ -1,0 +1,1 @@
+input:1:17: cannot build an infinite type

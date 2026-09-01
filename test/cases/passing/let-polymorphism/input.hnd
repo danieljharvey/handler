@@ -1,0 +1,5 @@
+-- A let binding generalises, so f serves an int and a unit.
+-- A monomorphic let would reject this.
+let f = \x -> x in
+let a = f 1 in
+f ()

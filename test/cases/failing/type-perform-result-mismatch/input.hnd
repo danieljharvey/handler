@@ -1,0 +1,6 @@
+effect reader { read : unit -> unit }
+effect writer { print : int -> unit }
+
+handle (perform print (perform read ())) with reader {
+  read x k -> k ()
+}
