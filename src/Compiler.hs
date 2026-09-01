@@ -83,9 +83,15 @@ stepsPrintWriter state =
     go writer state' =
       case steps state' of
         -- if we encounter IO printing, add it to our "writer" and continue
-        Blocked _ (Operation "print") v frames ->
-          go (show v : writer) (Apply (VLit LUnit) frames)
+        Blocked _ operation v frames
+          | isHostPrint operation ->
+              go (printed v : writer) (Apply (VLit LUnit) frames)
         other -> (writer, other)
+
+-- | A host writes the text of a string, not the way it is written in source.
+printed :: Value a -> String
+printed (VLit lit) = printedForm lit
+printed other = show other
 
 step :: State a -> Step a
 step (Apply val []) = Done val
@@ -145,8 +151,9 @@ step (Apply leftVal (FPrimRight op env right : k)) =
   More (Eval right env (FPrimLeft op leftVal : k))
 step (Apply rightVal (FPrimLeft op leftVal : k)) =
   case (leftVal, rightVal) of
-    (VLit (LInt a), VLit (LInt b)) -> More (Apply (VLit (primOp op a b)) k)
-    (VLit (LInt _), other) -> Stuck (ExpectedIntValue other)
+    (VLit left, VLit right)
+      | Just answer <- applyPrim op left right -> More (Apply (VLit answer) k)
+    (VLit _, other) -> Stuck (ExpectedIntValue other)
     (other, _) -> Stuck (ExpectedIntValue other)
 step (Eval (Expr _ (If condition this that)) env k) =
   More (Eval condition env (FIf env this that : k))
@@ -155,17 +162,6 @@ step (Apply val (FIf env this that : k)) =
     VLit (LBool True) -> More (Eval this env k)
     VLit (LBool False) -> More (Eval that env k)
     other -> Stuck (ExpectedBoolValue other)
-
--- | The typechecker rejects every other operand, so this only ever sees
--- ints.
-primOp :: PrimOp -> Int -> Int -> Lit
-primOp op a b = case op of
-  PAdd -> LInt (a + b)
-  PSub -> LInt (a - b)
-  PMul -> LInt (a * b)
-  PEq -> LBool (a == b)
-  PLess -> LBool (a < b)
-  PGreater -> LBool (a > b)
 
 envWithBinding :: Identifier -> Value a -> Env a -> Env a
 envWithBinding identifier val (Env env) =

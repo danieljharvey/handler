@@ -16,11 +16,13 @@ module Compiler.Wasm.Emit (Host (..), emitModule, hostOperations) where
 
 import Compiler.Machine.Types
 import Compiler.Types
-import Compiler.Wasm.Host (wasi)
+import Compiler.Wasm.Host (memory, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
-import Data.List (nub)
+import Data.Char (isAscii, isPrint, ord)
+import Data.List (elemIndex, nub)
 import Data.Map qualified as M
+import Numeric (showHex)
 
 -- | Every operation of every declared effect, in a fixed order.
 --
@@ -68,6 +70,7 @@ emitModule host program =
     ["(module"]
       <> [hostSection host program]
       <> [types]
+      <> [dataSegments program]
       <> [declareFuncs]
       <> [helpers]
       <> map (emitBlock program) (M.toList (mpBlocks program))
@@ -102,7 +105,8 @@ entry program =
 
 -- | What the module needs from outside itself.
 hostSection :: Host -> MachineProgram -> String
-hostSection Wasi _ = wasi
+-- An import has to come before a memory, so the order here is not free.
+hostSection Wasi _ = wasi <> memory
 hostSection (Component imported) program =
   unlines
     [ "  (import \""
@@ -117,12 +121,13 @@ hostSection (Component imported) program =
         <> "))"
     | (number, effect, operation, sig) <- importedOperations imported program
     ]
+    <> memory
   where
+    -- The canonical ABI carries a string as a pointer and a length, so one
+    -- parameter becomes two.
     signature sig =
-      concat
-        [ " (param i32)" | carries (opParam sig)
-        ]
-        <> concat [" (result i32)" | carries (opResult sig)]
+      concat (replicate (flatWidth (opParam sig)) " (param i32)")
+        <> concat (replicate (flatWidth (opResult sig)) " (result i32)")
 
 -- | Send an unhandled operation to the host, by its number.
 hostDispatch :: Host -> MachineProgram -> String
@@ -139,6 +144,11 @@ hostDispatch host program =
         "      (call $print " <> unbox "(local.get $arg)" <> ")",
         "      (return (struct.new $Num (i32.const 0)))))"
       ]
+    call Wasi (number, _, Operation "print_string") =
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+        "      (call $printString (local.get $arg))",
+        "      (return (struct.new $Num (i32.const 0)))))"
+      ]
     call Wasi _ = []
     -- In a component every operation that can arrive here is an import, so
     -- nothing else is reachable.
@@ -153,17 +163,41 @@ hostDispatch host program =
     end Component {} = "    (unreachable))"
     importCall number sig
       | carries (opResult sig) = "(struct.new $Num " <> callImport number sig <> ")"
-      | otherwise = "(struct.new $Num (block (result i32) " <> callImport number sig <> " (i32.const 0)))"
+      | otherwise =
+          "(struct.new $Num (block (result i32) "
+            <> callImport number sig
+            <> " (i32.const 0)))"
+    -- A string argument is copied out of the GC heap first. That copy is the
+    -- whole cost of the boundary, and there is no instruction that skips it.
     callImport number sig =
-      "(call $imp"
-        <> show number
-        <> concat [" " <> unbox "(local.get $arg)" | carries (opParam sig)]
-        <> ")"
+      "(call $imp" <> show number <> argument (opParam sig) <> ")"
+    argument TUnit = ""
+    argument TString =
+      " (i32.const "
+        <> show stringArea
+        <> ") (call $copyToMemory (local.get $arg) (i32.const "
+        <> show stringArea
+        <> "))"
+    argument _ = " " <> unbox "(local.get $arg)"
 
--- | Whether a boundary type is carried as a number. Unit is not.
+-- | Whether a boundary type is carried at all. Unit is not.
 carries :: Ty -> Bool
 carries TUnit = False
 carries _ = True
+
+-- | How many @i32@ values a boundary type flattens to.
+--
+-- A string is two: where its bytes start in linear memory, and how many
+-- there are.
+flatWidth :: Ty -> Int
+flatWidth TUnit = 0
+flatWidth TString = 2
+flatWidth _ = 1
+
+-- | Where a string is put on its way out. Anything before this is the
+-- printer's line buffer.
+stringArea :: Int
+stringArea = 128
 
 importedOperations ::
   [Effect] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]
@@ -188,6 +222,71 @@ signatureOf imported program effect operation =
 
 blockName :: BlockId -> String
 blockName (BlockId n) = "$b" <> show n
+
+-------------------------------------------------------------------------------
+-- string literals
+-------------------------------------------------------------------------------
+
+-- | Every distinct string the program mentions, in a fixed order.
+--
+-- A literal becomes a passive data segment, and @array.new_data@ copies it
+-- into a fresh GC array each time it is evaluated.
+stringLiterals :: MachineProgram -> [String]
+stringLiterals program =
+  nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
+  where
+    ofBody body = case body of
+      BPrim _ operands rest -> concatMap ofOperand operands <> ofBody rest
+      BClosure _ captures rest -> concatMap ofOperand captures <> ofBody rest
+      BIf condition this that ->
+        ofOperand condition <> ofBody this <> ofBody that
+      BReturn value -> ofOperand value
+      BTail fn arg -> concatMap ofOperand [fn, arg]
+      BPerform _ _ arg -> ofOperand arg
+      BPush _ captures rest -> concatMap ofOperand captures <> ofBody rest
+      BMark handler rest -> ofHandler handler <> ofBody rest
+    ofHandler handler =
+      concatMap ofOperand (snd (mhReturn handler))
+        <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
+    ofOperand (OLit (LString text)) = [text]
+    ofOperand _ = []
+
+dataSegments :: MachineProgram -> String
+dataSegments program =
+  unlines
+    [ "  (data $str" <> show index <> " " <> quoted text <> ")"
+    | (index, text) <- zip [(0 :: Int) ..] (stringLiterals program)
+    ]
+
+-- | A WAT string. Anything but a plain printable ASCII character goes out as
+-- a hex escape, so the text is bytes and not guesswork.
+quoted :: String -> String
+quoted text = "\"" <> concatMap escape text <> "\""
+  where
+    escape c
+      | c == '"' = "\\\""
+      | c == '\\' = "\\\\"
+      | isAscii c && isPrint c = [c]
+      | otherwise = concatMap hex (utf8 c)
+    hex byte = "\\" <> pad (showHex byte "")
+    pad [d] = ['0', d]
+    pad digits = digits
+
+-- | UTF-8 bytes of one character.
+utf8 :: Char -> [Int]
+utf8 c
+  | n < 0x80 = [n]
+  | n < 0x800 = [0xC0 + n `div` 64, 0x80 + n `mod` 64]
+  | n < 0x10000 =
+      [0xE0 + n `div` 4096, 0x80 + (n `div` 64) `mod` 64, 0x80 + n `mod` 64]
+  | otherwise =
+      [ 0xF0 + n `div` 262144,
+        0x80 + (n `div` 4096) `mod` 64,
+        0x80 + (n `div` 64) `mod` 64,
+        0x80 + n `mod` 64
+      ]
+  where
+    n = ord c
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -227,13 +326,13 @@ localCount = go 0
 emitBody :: MachineProgram -> Int -> Int -> Body -> String
 emitBody program indent slot body = case body of
   BPrim op operands rest ->
-    line (setLocal slot (box (prim op operands)))
+    line (setLocal slot (prim program op operands))
       <> emitBody program indent (slot + 1) rest
   BClosure blockId captures rest ->
     line (setLocal slot (closure blockId captures))
       <> emitBody program indent (slot + 1) rest
   BIf condition this that ->
-    line ("(if " <> unbox (operand condition))
+    line ("(if " <> unbox (operand program condition))
       <> line "  (then"
       <> emitBody program (indent + 4) slot this
       <> line "    (unreachable))"
@@ -241,13 +340,13 @@ emitBody program indent slot body = case body of
       <> emitBody program (indent + 4) slot that
       <> line "    (unreachable)))"
   BReturn value ->
-    line ("(return_call $ret " <> operand value <> " (local.get $k))")
+    line ("(return_call $ret " <> operand program value <> " (local.get $k))")
   BTail fn arg ->
     line
       ( "(return_call $apply "
-          <> operand fn
+          <> operand program fn
           <> " "
-          <> operand arg
+          <> operand program arg
           <> " (local.get $k))"
       )
   BPerform effect operation arg ->
@@ -257,7 +356,7 @@ emitBody program indent slot body = case body of
           <> ") (i32.const "
           <> show (operationNumber program operation)
           <> ") "
-          <> operand arg
+          <> operand program arg
           <> " (local.get $k))"
       )
   -- A push replaces the continuation this block holds. The old one becomes
@@ -277,21 +376,44 @@ emitBody program indent slot body = case body of
   where
     line text = replicate indent ' ' <> text <> "\n"
     setLocal index value = "(local.set $l" <> show index <> " " <> value <> ")"
-    box value = "(struct.new $Num " <> value <> ")"
-    prim op operands = case map operand operands of
-      [left, right] ->
-        "(" <> primInstruction op <> " " <> unbox left <> " " <> unbox right <> ")"
-      _ -> "(unreachable)"
     closure blockId captures =
       "(struct.new $Closure (ref.func " <> blockName blockId <> ") " <> env captures <> ")"
     env captures =
       "(array.new_fixed $Env "
         <> show (length captures)
-        <> concatMap ((" " <>) . operand) captures
+        <> concatMap ((" " <>) . operand program) captures
         <> ")"
 
-operand :: Operand -> String
-operand = \case
+-- | @++@ works on GC arrays, so it is a call. The rest are one instruction
+-- on two unboxed numbers.
+prim :: MachineProgram -> PrimOp -> [Operand] -> String
+prim program op operands = case (op, map (operand program) operands) of
+  (PConcat, [left, right]) -> "(call $concat " <> left <> " " <> right <> ")"
+  (_, [left, right]) ->
+    "(struct.new $Num ("
+      <> primInstruction op
+      <> " "
+      <> unbox left
+      <> " "
+      <> unbox right
+      <> "))"
+  _ -> "(unreachable)"
+
+-- | Where a block finds a value, as an expression.
+--
+-- A string literal needs the program, because it becomes a copy of a data
+-- segment and the segment is named by its position.
+operand :: MachineProgram -> Operand -> String
+operand program (OLit (LString text)) =
+  case elemIndex text (stringLiterals program) of
+    Just index ->
+      "(struct.new $Str (array.new_data $Bytes $str"
+        <> show index
+        <> " (i32.const 0) (i32.const "
+        <> show (length (concatMap utf8 text))
+        <> ")))"
+    Nothing -> "(unreachable)"
+operand _ other = case other of
   OLit lit -> "(struct.new $Num (i32.const " <> show (scalar lit) <> "))"
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
@@ -306,6 +428,7 @@ scalar = \case
   LInt n -> n
   LBool True -> 1
   LBool False -> 0
+  LString _ -> 0
   LUnit -> 0
 
 unbox :: String -> String
@@ -319,6 +442,7 @@ primInstruction = \case
   PEq -> "i32.eq"
   PLess -> "i32.lt_s"
   PGreater -> "i32.gt_s"
+  PConcat -> "unreachable"
 
 mark :: MachineProgram -> MHandler -> String
 mark program handler =
@@ -345,7 +469,7 @@ mark program handler =
     envOf captures =
       "(array.new_fixed $Env "
         <> show (length captures)
-        <> concatMap ((" " <>) . operand) captures
+        <> concatMap ((" " <>) . operand program) captures
         <> ")"
 
 effectNumber :: MachineProgram -> Effect -> Int

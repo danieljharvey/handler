@@ -24,6 +24,11 @@ types =
     [ "  (rec",
       "    (type $Value (sub (struct)))",
       "    (type $Num (sub $Value (struct (field $v i32))))",
+      -- A string is a GC array of bytes. Nothing about it lives in linear
+      -- memory, which is what makes the boundary cost real: getting one out
+      -- to a host means copying it byte by byte.
+      "    (type $Bytes (array (mut i8)))",
+      "    (type $Str (sub $Value (struct (field $bytes (ref $Bytes)))))",
       "    (type $Env (array (ref $Value)))",
       "    (type $Code (func (param (ref $Value))         ;; param",
       "                      (param (ref null $Value))    ;; self",
@@ -93,6 +98,35 @@ helpers =
       "",
       -- Apply a function value. A closure enters its block; a captured
       -- continuation is put back on top of the current one.
+      -- The cost of a boundary, in full. A string lives in the GC heap, and
+      -- fd_write reads linear memory, so every byte is copied across by hand.
+      -- There is no instruction that does it.
+      "  (func $copyToMemory (param $s (ref $Value)) (param $at i32) (result i32)",
+      "    (local $b (ref $Bytes)) (local $i i32) (local $n i32)",
+      "    (local.set $b (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s))))",
+      "    (local.set $n (array.len (local.get $b)))",
+      "    (block $done (loop $byte",
+      "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
+      "      (i32.store8 (i32.add (local.get $at) (local.get $i))",
+      "        (array.get_u $Bytes (local.get $b) (local.get $i)))",
+      "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+      "      (br $byte)))",
+      "    (local.get $n))",
+      "",
+      -- @++@. A fresh array, then both halves copied into it.
+      "  (func $concat (param $a (ref $Value)) (param $b (ref $Value))",
+      "        (result (ref $Value))",
+      "    (local $x (ref $Bytes)) (local $y (ref $Bytes)) (local $out (ref $Bytes))",
+      "    (local.set $x (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $a))))",
+      "    (local.set $y (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $b))))",
+      "    (local.set $out (array.new_default $Bytes",
+      "      (i32.add (array.len (local.get $x)) (array.len (local.get $y)))))",
+      "    (array.copy $Bytes $Bytes (local.get $out) (i32.const 0)",
+      "      (local.get $x) (i32.const 0) (array.len (local.get $x)))",
+      "    (array.copy $Bytes $Bytes (local.get $out) (array.len (local.get $x))",
+      "      (local.get $y) (i32.const 0) (array.len (local.get $y)))",
+      "    (struct.new $Str (local.get $out)))",
+      "",
       "  (func $apply (param $fn (ref $Value)) (param $arg (ref $Value))",
       "        (param $k (ref null $Frame)) (result (ref $Value))",
       "    (local $c (ref $Closure))",

@@ -36,6 +36,13 @@ print: 42
 ()
 ```
 
+A printed string prints its own text, not the way it is written in source.
+
+```
+print: hello, world
+()
+```
+
 `error.txt` holds the rendered error, the same text a user sees.
 
 ```

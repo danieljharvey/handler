@@ -29,6 +29,7 @@ import Compiler.Wasm.Wit
     packageName,
     renderWitError,
     witImports,
+    witInterfaces,
     witWorld,
   )
 import Data.ByteString qualified as BS
@@ -118,10 +119,17 @@ component source = case frontEnd source of
             writeFile (dir </> "wit" </> "program.wit") world
             writeFile (dir </> "core.wat") (emitModule (Component imports) machine)
             let needed = witImports (pDecls program) imports
-            build dir answerType needed
+            case witInterfaces (pDecls program) imports of
+              Left err -> pure (Left (show err))
+              Right interfaces -> build dir answerType needed interfaces
 
-build :: FilePath -> Type -> [(Effect, [OpSig])] -> IO (Either String String)
-build dir answerType needed =
+build ::
+  FilePath ->
+  Type ->
+  [(Effect, [OpSig])] ->
+  String ->
+  IO (Either String String)
+build dir answerType needed interfaces =
   runSteps
     [ ("assemble", ["parse", dir </> "core.wat", "-o", dir </> "core.wasm"]),
       ( "embed",
@@ -141,7 +149,7 @@ build dir answerType needed =
       ("validate", ["validate", "--features=all", dir </> "component.wasm"])
     ]
     `andThen` checkWorld dir
-    `andThen` link dir needed
+    `andThen` link dir needed interfaces
     `andThen` invoke dir answerType
 
 -- | The component must conform to the world the compiler wrote.
@@ -160,11 +168,12 @@ checkWorld dir =
 --
 -- Nothing needs a body. An operation that gives a value gives zero, and the
 -- only imported operations in the corpus give unit.
-link :: FilePath -> [(Effect, [OpSig])] -> IO (Either String ())
-link _ [] = pure (Right ())
-link dir needed = do
+link :: FilePath -> [(Effect, [OpSig])] -> String -> IO (Either String ())
+link _ [] _ = pure (Right ())
+link dir needed interfaces = do
   createDirectoryIfMissing True (dir </> "hostwit" </> "deps")
-  writeFile (dir </> "hostwit" </> "deps" </> "program.wit") (hostDeps needed)
+  -- The same interface text the compiler wrote, so the host cannot drift.
+  writeFile (dir </> "hostwit" </> "deps" </> "program.wit") interfaces
   writeFile (dir </> "hostwit" </> "host.wit") (hostWorld needed)
   writeFile (dir </> "host.wat") (hostModule needed)
   runSteps
@@ -217,23 +226,6 @@ invoke dir answerType = do
 -- the host that does nothing
 -------------------------------------------------------------------------------
 
-hostDeps :: [(Effect, [OpSig])] -> String
-hostDeps needed =
-  unlines $
-    ["package " <> packageName <> ";", ""] <> concatMap interface needed
-  where
-    interface (effect, ops) =
-      ["interface " <> interfaceName effect <> " {"]
-        <> ["  " <> signature sig | sig <- ops]
-        <> ["}", ""]
-    signature sig =
-      functionName (opName sig)
-        <> ": func("
-        <> concat ["v: s32" | carries (opParam sig)]
-        <> ")"
-        <> concat [" -> s32" | carries (opResult sig)]
-        <> ";"
-
 hostWorld :: [(Effect, [OpSig])] -> String
 hostWorld needed =
   unlines $
@@ -243,10 +235,20 @@ hostWorld needed =
          ]
       <> ["}"]
 
+-- | A host that does nothing but exist.
+--
+-- It still needs a memory and a @cabi_realloc@, because the side that
+-- __receives__ a string has to find room for it. The side that sends one
+-- does not: our component writes the bytes into its own memory and hands
+-- over a pointer.
 hostModule :: [(Effect, [OpSig])] -> String
 hostModule needed =
   unlines $
-    ["(module"]
+    [ "(module",
+      "  (memory (export \"memory\") 1)",
+      "  (func (export \"cabi_realloc\")",
+      "    (param i32 i32 i32 i32) (result i32) (i32.const 256))"
+    ]
       <> [ "  (func (export \""
              <> packageName
              <> "/"
@@ -254,18 +256,21 @@ hostModule needed =
              <> "#"
              <> functionName (opName sig)
              <> "\")"
-             <> concat [" (param i32)" | carries (opParam sig)]
-             <> concat [" (result i32)" | carries (opResult sig)]
-             <> concat [" (i32.const 0)" | carries (opResult sig)]
+             <> concat (replicate (flatWidth (opParam sig)) " (param i32)")
+             <> concat (replicate (flatWidth (opResult sig)) " (result i32)")
+             <> concat (replicate (flatWidth (opResult sig)) " (i32.const 0)")
              <> ")"
          | (effect, ops) <- needed,
            sig <- ops
          ]
       <> [")"]
 
-carries :: Ty -> Bool
-carries TUnit = False
-carries _ = True
+-- | How many @i32@ values a boundary type flattens to. A string is two: a
+-- pointer into linear memory and a length.
+flatWidth :: Ty -> Int
+flatWidth TUnit = 0
+flatWidth TString = 2
+flatWidth _ = 1
 
 -------------------------------------------------------------------------------
 -- running the tools

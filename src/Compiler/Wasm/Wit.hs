@@ -12,6 +12,7 @@ module Compiler.Wasm.Wit
     WitError (..),
     renderWitError,
     witImports,
+    witInterfaces,
     packageName,
     worldName,
     interfaceName,
@@ -58,14 +59,25 @@ witImports decls imports =
 -- itself never appears.
 witWorld :: [EffectDecl] -> [Effect] -> Either WitError String
 witWorld decls imports = do
-  interfaces <- traverse renderInterface imported
+  interfaces <- witInterfaces decls imports
   pure $
-    unlines $
-      ["package " <> packageName <> ";", ""]
-        <> concat interfaces
-        <> ["world " <> worldName <> " {"]
-        <> ["  import " <> interfaceName (edName decl) <> ";" | decl <- imported]
-        <> ["  export run: func() -> s32;", "}"]
+    interfaces
+      <> unlines
+        ( ["world " <> worldName <> " {"]
+            <> ["  import " <> interfaceName (edName decl) <> ";" | decl <- imported]
+            <> ["  export run: func() -> s32;", "}"]
+        )
+  where
+    imported = [decl | decl <- decls, edName decl `elem` imports]
+
+-- | The package and its interfaces, with no world.
+--
+-- A host that implements the interfaces needs exactly this, so there is one
+-- of it and the two cannot drift apart.
+witInterfaces :: [EffectDecl] -> [Effect] -> Either WitError String
+witInterfaces decls imports = do
+  interfaces <- traverse renderInterface imported
+  pure (unlines (["package " <> packageName <> ";", ""] <> concat interfaces))
   where
     imported = [decl | decl <- decls, edName decl `elem` imports]
 
@@ -94,6 +106,7 @@ renderFunction effect sig = do
       TInt -> Right (Just "s32")
       -- The ABI carries a bool as a number, so the roadmap's rule holds.
       TBool -> Right (Just "s32")
+      TString -> Right (Just "string")
       _ -> Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | WIT names are kebab-case, so an underscore becomes a hyphen.

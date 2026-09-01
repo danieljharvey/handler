@@ -167,6 +167,11 @@ operation = Operation . T.unpack <$> name
 integer :: Parser Int
 integer = lexeme L.decimal
 
+-- | @"text"@, with the usual escapes. 'L.charLiteral' reads one character of
+-- Haskell-style source, which is what @\n@ and @\"@ need.
+stringLiteral :: Parser String
+stringLiteral = lexeme (char '"' *> manyTill L.charLiteral (char '"'))
+
 -------------------------------------------------------------------------------
 -- spans
 -------------------------------------------------------------------------------
@@ -202,6 +207,7 @@ atomTypeParser =
   where
     toType "int" = TInt
     toType "bool" = TBool
+    toType "string" = TString
     toType "unit" = TUnit
     toType other = TVar (TyVar $ T.unpack other)
 
@@ -389,8 +395,14 @@ comparisonOp =
       PGreater <$ operatorSymbol ">"
     ]
 
+-- | @++@ has to be tried before @+@, or the first half is taken alone.
 additiveOp :: Parser PrimOp
-additiveOp = choice [PAdd <$ operatorSymbol "+", PSub <$ operatorSymbol "-"]
+additiveOp =
+  choice
+    [ PConcat <$ operatorSymbol "++",
+      PAdd <$ operatorSymbol "+",
+      PSub <$ operatorSymbol "-"
+    ]
 
 multiplicativeOp :: Parser PrimOp
 multiplicativeOp = PMul <$ operatorSymbol "*"
@@ -416,6 +428,7 @@ atomParser =
     [ parensParser,
       performParser,
       spanned (Lit . LInt <$> integer),
+      spanned (Lit . LString <$> stringLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
       spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)

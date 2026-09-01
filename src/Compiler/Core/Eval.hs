@@ -73,13 +73,19 @@ coreStepsPrintWriter state =
   let (writer, result) = go [] state in (reverse writer, result)
   where
     go writer state' = case coreSteps state' of
-      CoreBlocked _ (Operation "print") value frames ->
-        go (show value : writer) (CoreApply (CVLit LUnit) frames)
+      CoreBlocked _ operation value frames
+        | isHostPrint operation ->
+            go (printed value : writer) (CoreApply (CVLit LUnit) frames)
       other -> (writer, other)
 
 -------------------------------------------------------------------------------
 -- one step
 -------------------------------------------------------------------------------
+
+-- | A host writes the text of a string, not the way it is written in source.
+printed :: CoreValue a -> String
+printed (CVLit lit) = printedForm lit
+printed other = show other
 
 coreStep :: CoreState a -> CoreStep a
 coreStep (CoreApply value []) = CoreDone value
@@ -142,20 +148,16 @@ primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
 primStep env op [left, right] k =
   withAtom env left $ \leftValue ->
     withAtom env right $ \rightValue -> case (leftValue, rightValue) of
-      (CVLit (LInt a), CVLit (LInt b)) -> CoreMore (CoreApply (CVLit (primOp op a b)) k)
-      (CVLit (LInt _), other) -> CoreStuck ("cannot use " <> show other <> " as an int")
-      (other, _) -> CoreStuck ("cannot use " <> show other <> " as an int")
+      (CVLit leftLit, CVLit rightLit)
+        | Just answer <- applyPrim op leftLit rightLit ->
+            CoreMore (CoreApply (CVLit answer) k)
+      (CVLit _, other) -> CoreStuck (wrongOperand other)
+      (other, _) -> CoreStuck (wrongOperand other)
 primStep _ op atoms _ =
   CoreStuck (show op <> " wants two operands, not " <> show (length atoms))
 
-primOp :: PrimOp -> Int -> Int -> Lit
-primOp op a b = case op of
-  PAdd -> LInt (a + b)
-  PSub -> LInt (a - b)
-  PMul -> LInt (a * b)
-  PEq -> LBool (a == b)
-  PLess -> LBool (a < b)
-  PGreater -> LBool (a > b)
+wrongOperand :: CoreValue a -> String
+wrongOperand value = "cannot use " <> show value <> " as an operand"
 
 bind :: Name -> CoreValue a -> CoreEnv a -> CoreEnv a
 bind name value (CoreEnv env) = CoreEnv (M.insert name value env)

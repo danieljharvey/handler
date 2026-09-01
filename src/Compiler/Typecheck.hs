@@ -65,6 +65,7 @@ surfaceVars :: Ty -> S.Set TyVar
 surfaceVars = \case
   TInt -> mempty
   TBool -> mempty
+  TString -> mempty
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -108,6 +109,7 @@ typeFree = \case
   TypeVar var -> S.singleton var
   TypeInt -> mempty
   TypeBool -> mempty
+  TypeString -> mempty
   TypeUnit -> mempty
   TypeFun from _ to -> typeFree from <> typeFree to
 
@@ -116,6 +118,7 @@ rowFreeOfType = \case
   TypeVar _ -> mempty
   TypeInt -> mempty
   TypeBool -> mempty
+  TypeString -> mempty
   TypeUnit -> mempty
   TypeFun from row to -> rowFreeOfType from <> rowFree row <> rowFreeOfType to
 
@@ -149,6 +152,7 @@ fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
 fromSurface assign = \case
   TInt -> pure TypeInt
   TBool -> pure TypeBool
+  TString -> pure TypeString
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->
@@ -193,6 +197,7 @@ infer :: OpEnv -> TypeEnv -> Expr Span -> Infer (Type, Row)
 infer ops env (Expr ann body) = case body of
   Lit (LInt _) -> (,) TypeInt <$> freshRow
   Lit (LBool _) -> (,) TypeBool <$> freshRow
+  Lit (LString _) -> (,) TypeString <$> freshRow
   Lit LUnit -> (,) TypeUnit <$> freshRow
   Var identifier -> case M.lookup identifier env of
     Nothing -> throwType (UnboundVariable ann identifier)
@@ -208,8 +213,9 @@ infer ops env (Expr ann body) = case body of
   Prim op left right -> do
     (leftType, leftRow) <- infer ops env left
     (rightType, rightRow) <- infer ops env right
-    unify (exprAnn left) TypeInt leftType
-    unify (exprAnn right) TypeInt rightType
+    operand <- fromSurface mempty (primOperandType op)
+    unify (exprAnn left) operand leftType
+    unify (exprAnn right) operand rightType
     row <- freshRow
     unifyRow ann leftRow row
     unifyRow ann rightRow row
@@ -411,6 +417,7 @@ renderType names@(Names typeNames _) = \case
   TypeVar var -> M.findWithDefault "?" var typeNames
   TypeInt -> "int"
   TypeBool -> "bool"
+  TypeString -> "string"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -440,6 +447,7 @@ typeVarsInOrder = \case
   TypeVar var -> [var]
   TypeInt -> []
   TypeBool -> []
+  TypeString -> []
   TypeUnit -> []
   TypeFun from _ to -> typeVarsInOrder from <> typeVarsInOrder to
 
@@ -448,6 +456,7 @@ rowVarsOfTypeInOrder = \case
   TypeVar _ -> []
   TypeInt -> []
   TypeBool -> []
+  TypeString -> []
   TypeUnit -> []
   TypeFun from row to ->
     rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to

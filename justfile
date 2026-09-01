@@ -16,6 +16,14 @@ build-and-test:
 test:
 	cabal test --test-show-details=direct
 
+# Every warning, in one go.
+#
+# `cabal build` answers "Up to date" and prints nothing once a module is
+# built, so a warning shows once and is then invisible. This asks GHC
+# directly, so it says the same thing every time.
+warnings:
+	cabal exec -- ghc -Wall -fno-code -XGHC2024 -isrc $(find src -name '*.hs')
+
 # Compile one file to a WasmGC module and print it.
 wat file:
 	cabal run -v0 compiler -- {{file}}

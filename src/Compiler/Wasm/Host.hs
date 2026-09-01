@@ -13,22 +13,29 @@
 -- > 16..63  the line to write
 -- > 64..95  digits, in reverse, while a number is being formatted
 -- > 100     where fd_write puts the count it wrote
+-- > 128..   a string on its way to a host that reads linear memory
 --
 -- The line starts at 16 and not at 8, because the iovec length field takes
 -- bytes 4 to 7. A marker byte at 7 would be overwritten by it.
-module Compiler.Wasm.Host (wasi, marker) where
+module Compiler.Wasm.Host (memory, wasi, marker) where
 
 -- | The prefix of the line that says an operation reached no handler. The
 -- number after it is the operation's runtime number.
 marker :: String
 marker = "!"
 
+-- | One page, in both host modes.
+--
+-- A component with a string import needs it too, because the canonical ABI
+-- reads a string out of linear memory and ours live in the GC heap.
+memory :: String
+memory = "  (memory (export \"memory\") 1)\n"
+
 wasi :: String
 wasi =
   unlines
     [ "  (import \"wasi_snapshot_preview1\" \"fd_write\"",
       "    (func $fd_write (param i32 i32 i32 i32) (result i32)))",
-      "  (memory (export \"memory\") 1)",
       "",
       -- Write the decimal form of a number at 16, then a newline. The digits
       -- come out backwards, so they are laid down at 64 and copied back.
@@ -73,6 +80,12 @@ wasi =
       "",
       "  (func $print (param $n i32)",
       "    (call $write (call $format (local.get $n))))",
+      "",
+      "  (func $printString (param $s (ref $Value))",
+      "    (local $n i32)",
+      "    (local.set $n (call $copyToMemory (local.get $s) (i32.const 16)))",
+      "    (i32.store8 (i32.add (i32.const 16) (local.get $n)) (i32.const 10))",
+      "    (call $write (i32.add (local.get $n) (i32.const 1))))",
       "",
       -- The marker line, then a trap. The runner turns it into the same
       -- message the other machines give.

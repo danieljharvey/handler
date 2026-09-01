@@ -98,21 +98,28 @@ machineStepsPrintWriter program state =
   let (writer, result) = go [] state in (reverse writer, result)
   where
     go writer state' = case machineSteps program state' of
-      MBlocked _ (Operation "print") value frames ->
-        go (show value : writer) (MRet (MLit LUnit) frames)
+      MBlocked _ operation value frames
+        | isHostPrint operation ->
+            go (printed value : writer) (MRet (MLit LUnit) frames)
       other -> (writer, other)
 
 -------------------------------------------------------------------------------
 -- one step
 -------------------------------------------------------------------------------
 
+-- | A host writes the text of a string, not the way it is written in source.
+printed :: MValue -> String
+printed (MLit lit) = printedForm lit
+printed other = show other
+
 machineStep :: MachineProgram -> MState -> MStep
 machineStep program (MExec body act k) = case body of
   BPrim op operands rest -> withAll act operands $ \values -> case values of
-    [MLit (LInt a), MLit (LInt b)] ->
-      MMore (MExec rest (pushLocal (MLit (primOp op a b)) act) k)
-    [MLit (LInt _), other] -> MStuck ("cannot use " <> show other <> " as an int")
-    (other : _) -> MStuck ("cannot use " <> show other <> " as an int")
+    [MLit left, MLit right]
+      | Just answer <- applyPrim op left right ->
+          MMore (MExec rest (pushLocal (MLit answer) act) k)
+    [MLit _, other] -> MStuck ("cannot use " <> show other <> " as an operand")
+    (other : _) -> MStuck ("cannot use " <> show other <> " as an operand")
     [] -> MStuck (show op <> " wants two operands, not none")
   BClosure blockId captures rest -> withAll act captures $ \values ->
     MMore (MExec rest (pushLocal (MClosure blockId (Seq.fromList values)) act) k)
@@ -215,12 +222,3 @@ splitAtHandler effect operation = go []
       where
         findClause = find (\(op, _, _) -> op == operation) . rhClauses
     go acc (frame : rest) = go (frame : acc) rest
-
-primOp :: PrimOp -> Int -> Int -> Lit
-primOp op a b = case op of
-  PAdd -> LInt (a + b)
-  PSub -> LInt (a - b)
-  PMul -> LInt (a * b)
-  PEq -> LBool (a == b)
-  PLess -> LBool (a < b)
-  PGreater -> LBool (a > b)

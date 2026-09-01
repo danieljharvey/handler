@@ -35,7 +35,8 @@ imports.
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
 | Component | Every case builds a component, and its world is the entry point's effect row. |
-| Data | None. No product and no sum type. That is the next real gap. |
+| Strings | A GC array of bytes. `++` and literals. They cross a component boundary. |
+| Data | No product and no sum type. That is the next real gap. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
@@ -61,6 +62,31 @@ a pair.
 
 Pairs would unlock a collecting writer, a real `Either`, and a scheduler that
 holds more than one continuation.
+
+## What the boundary really costs
+
+Strings were added to find that out, because a number tells you nothing. Four
+things came out of it, all measured rather than assumed.
+
+**A GC value does not cross by itself.** A string is a `$Bytes` array in the
+GC heap. Every host that reads linear memory, WASI included, needs the bytes
+copied over one at a time. `$copyToMemory` in `Compiler.Wasm.Runtime` is that
+loop, and there is no instruction that skips it.
+
+**A record parameter is free; a record result is not.** A `record` of two
+`s32` flattens to two core parameters and needs no memory at all. The same
+record as a __result__ fails with `module does not export a memory named
+memory`, because more than one flat result goes through a return area. So
+product types would only have shown half the problem.
+
+**The receiving side pays, not the sender.** A component that takes a string
+must export `cabi_realloc`, because it has to find room for the bytes. Ours
+sends strings and needs no such thing.
+
+**The entry point is still `s32`.** A program whose answer is a string cannot
+say so yet. `run: func() -> s32` is hard coded, and a string answer would
+need the world to say `run: func() -> string` and the return area to be
+written. That is the next piece of this, and it is the same work in reverse.
 
 ## Phase 0 — settle three semantics questions
 

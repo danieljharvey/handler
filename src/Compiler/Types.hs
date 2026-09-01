@@ -23,7 +23,11 @@ module Compiler.Types
     Identifier (..),
     Lit (..),
     PrimOp (..),
+    primOperandType,
     primResultType,
+    applyPrim,
+    printedForm,
+    isHostPrint,
   )
 where
 
@@ -146,6 +150,7 @@ data Program a = Program
 data Ty
   = TInt
   | TBool
+  | TString
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
@@ -162,7 +167,15 @@ data PrimOp
   | PEq
   | PLess
   | PGreater
+  | -- | @++@. The one operator that does not take two ints.
+    PConcat
   deriving (Eq, Ord, Show)
+
+-- | What an operator takes. Both operands are the same type.
+primOperandType :: PrimOp -> Ty
+primOperandType = \case
+  PConcat -> TString
+  _ -> TInt
 
 -- | What an operator gives back. The arithmetic ones give an int, the
 -- comparisons a bool.
@@ -174,6 +187,7 @@ primResultType = \case
   PEq -> TBool
   PLess -> TBool
   PGreater -> TBool
+  PConcat -> TString
 
 -- | The effect label. Handlers match on this.
 newtype Effect = Effect String
@@ -193,6 +207,7 @@ newtype Identifier = Identifier String
 data Lit
   = LInt Int
   | LBool Bool
+  | LString String
   | LUnit
   deriving (Eq, Ord)
 
@@ -200,4 +215,37 @@ instance Show Lit where
   show (LInt i) = show i
   show (LBool True) = "true"
   show (LBool False) = "false"
+  show (LString text) = show text
   show LUnit = "()"
+
+-- | The operations the built-in host implements.
+--
+-- Everything else that goes unhandled is an error under the test host and an
+-- import in a component. One list, so all four machines agree.
+isHostPrint :: Operation -> Bool
+isHostPrint (Operation name) = name `elem` ["print", "print_string"]
+
+-- | What a host writes when a program prints this value.
+--
+-- A string prints as its own text. Everything else prints as it is written
+-- in the source, which is what 'Show' already gives.
+printedForm :: Lit -> String
+printedForm (LString text) = text
+printedForm other = show other
+
+-- | Run an operator on two values.
+--
+-- One definition, because three machines run these and they have to agree.
+-- 'Nothing' means an operand of the wrong shape, which the typechecker rules
+-- out, so only a machine has to stay total.
+applyPrim :: PrimOp -> Lit -> Lit -> Maybe Lit
+applyPrim PConcat (LString a) (LString b) = Just (LString (a <> b))
+applyPrim op (LInt a) (LInt b) = Just $ case op of
+  PAdd -> LInt (a + b)
+  PSub -> LInt (a - b)
+  PMul -> LInt (a * b)
+  PEq -> LBool (a == b)
+  PLess -> LBool (a < b)
+  PGreater -> LBool (a > b)
+  PConcat -> LInt (a + b)
+applyPrim _ _ _ = Nothing
