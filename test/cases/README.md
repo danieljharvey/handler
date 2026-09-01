@@ -6,10 +6,15 @@ Adding a case needs no Haskell and no recompilation.
 ```
 test/cases/passing/<name>/input.hnd    the program
 test/cases/passing/<name>/output.txt   what it evaluates to
+test/cases/passing/<name>/world.wit    the WIT world it compiles to
 
 test/cases/failing/<name>/input.hnd    the program
 test/cases/failing/<name>/error.txt    the error it must give
 ```
+
+`world.wit` is the effect row of the entry point, written as a world. An
+effect the program handles itself does not appear in it. `just accept`
+records it like any other file.
 
 ## Add a case
 
@@ -104,5 +109,6 @@ two differential tests as well, for free, whether the case passes or fails.
 
 A passing case is also put through two more checks. `test/MachineSpec.hs`
 lowers it and checks that every offset in the defunctionalised code is in
-range. `test/ComponentSpec.hs` builds it into a WebAssembly component, checks
-the world matches its effect row, and runs it.
+range. `test/ComponentSpec.hs` builds it into a WebAssembly component, checks the
+component conforms to `world.wit` with `wasm-tools component targets`, and
+runs it.

@@ -4,9 +4,11 @@
 -- claim the roadmap makes.
 --
 -- * __The world is the effect row.__ An effect the program handles itself
---   never appears. One it leaves alone becomes an imported interface.
--- * __The component is real.__ It validates, and the world read back out of
---   it names the interfaces the compiler wrote.
+--   never appears. One it leaves alone becomes an imported interface. The
+--   world is recorded beside the case as @world.wit@, so a change to it is a
+--   diff somebody reads.
+-- * __The component is real.__ It validates, and @wasm-tools component
+--   targets@ says it conforms to that exact world, signatures and all.
 -- * __It runs.__ A component with no imports runs on its own. One with
 --   imports is composed with a host that does nothing but exist, which is
 --   enough to show the import is satisfiable and the program runs through it.
@@ -25,14 +27,17 @@ import Compiler.Wasm.Wit
   ( functionName,
     interfaceName,
     packageName,
+    renderWitError,
     witImports,
     witWorld,
   )
 import Data.ByteString qualified as BS
-import Data.List (isInfixOf, sort)
+import Data.List (sort)
 import Data.Maybe (catMaybes)
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Golden (goldenCase)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -61,13 +66,32 @@ one caseName = do
   present <- doesFileExist inputPath
   pure $
     if present
-      then Just . testCase caseName $ do
-        source <- TE.decodeUtf8 <$> BS.readFile inputPath
-        answer <- component source
-        answer @?= reference source
+      then
+        Just $
+          testGroup
+            caseName
+            [ goldenCase "world" worldPath (Just . TE.encodeUtf8 . T.pack <$> world),
+              testCase "runs" $ do
+                source <- readUtf8 inputPath
+                answer <- component source
+                answer @?= reference source
+            ]
       else Nothing
   where
     inputPath = passingDir </> caseName </> "input.hnd"
+    worldPath = passingDir </> caseName </> "world.wit"
+    world = worldOf <$> readUtf8 inputPath
+
+readUtf8 :: FilePath -> IO Text
+readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
+
+-- | The world the compiler writes for this program.
+worldOf :: Text -> String
+worldOf source = case frontEnd source of
+  Left _ -> "the program does not typecheck\n"
+  Right (program, _, imports) ->
+    either (\err -> renderWitError (const "") err <> "\n") id $
+      witWorld (pDecls program) imports
 
 -- | The reference machine's answer, without the printed lines.
 reference :: Text -> Either String String
@@ -116,26 +140,21 @@ build dir answerType needed =
       ),
       ("validate", ["validate", "--features=all", dir </> "component.wasm"])
     ]
-    `andThen` checkWorld dir needed
+    `andThen` checkWorld dir
     `andThen` link dir needed
     `andThen` invoke dir answerType
 
--- | The world read back out of the component must name what we wrote.
-checkWorld :: FilePath -> [(Effect, [OpSig])] -> IO (Either String ())
-checkWorld dir needed = do
-  (code, out, err) <-
-    wasmTools ["component", "wit", dir </> "component.wasm"]
-  pure $ case code of
-    ExitFailure _ -> Left ("component wit: " <> err)
-    ExitSuccess ->
-      case [ wanted
-           | (effect, ops) <- needed,
-             wanted <- interfaceName effect : map (functionName . opName) ops,
-             not (wanted `isInfixOf` out)
-           ] of
-        [] -> Right ()
-        (missing : _) ->
-          Left ("the world does not mention " <> missing <> ":\n" <> out)
+-- | The component must conform to the world the compiler wrote.
+--
+-- @component targets@ checks the whole shape, so a wrong signature is caught
+-- and not only a wrong name.
+checkWorld :: FilePath -> IO (Either String ())
+checkWorld dir =
+  runSteps
+    [ ( "conform",
+        ["component", "targets", dir </> "wit", "--world", "program", dir </> "component.wasm"]
+      )
+    ]
 
 -- | Give every imported interface a host that does nothing, then compose.
 --

@@ -17,10 +17,11 @@ module GoldenSpec (goldenTests) where
 import Compiler.Run (Outcome (..), render, run, runViaCore, runViaMachine)
 import Data.ByteString qualified as BS
 import Data.List (sort)
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Golden (goldenCase, readRecorded)
 import System.Directory (doesFileExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty
@@ -126,23 +127,6 @@ machines =
     ("wasm", runViaWasm)
   ]
 
--- | Compare what the case produced with what is recorded.
---
--- A missing recorded file is 'Nothing'. That is a failure, not a pass, so
--- nobody records a result by accident. @--accept@ reads the recorded value
--- too, so the check has to live in the comparison and not in the read.
-goldenCase :: TestName -> FilePath -> IO (Maybe BS.ByteString) -> TestTree
-goldenCase name recordedPath produce =
-  goldenTest name (readRecorded recordedPath) produce compareWith update
-  where
-    update = maybe (pure ()) (BS.writeFile recordedPath)
-    compareWith Nothing _ =
-      pure . Just $
-        recordedPath <> " does not exist. Run `just accept` to record it."
-    compareWith (Just expected) actual
-      | Just expected == actual = pure Nothing
-      | otherwise = pure (Just (difference expected (fromMaybe mempty actual)))
-
 -- | A case the compiler cannot serve yet. The recorded file says what it
 -- must produce once it can.
 --
@@ -162,22 +146,6 @@ pendingCase name recordedPath produce =
             "this case now produces what "
               <> recordedPath
               <> " records. Delete the PENDING file beside it."
-
-readRecorded :: FilePath -> IO (Maybe BS.ByteString)
-readRecorded path = do
-  present <- doesFileExist path
-  if present then Just <$> BS.readFile path else pure Nothing
-
--- | Both texts in full. A case file is a handful of lines, so this says more
--- than a diff would.
-difference :: BS.ByteString -> BS.ByteString -> String
-difference expected actual =
-  "recorded:\n"
-    <> indent expected
-    <> "produced:\n"
-    <> indent actual
-  where
-    indent = unlines . map ("  " <>) . lines . T.unpack . TE.decodeUtf8
 
 readUtf8 :: FilePath -> IO Text
 readUtf8 path = TE.decodeUtf8 <$> BS.readFile path

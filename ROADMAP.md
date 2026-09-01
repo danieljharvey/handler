@@ -461,10 +461,11 @@ world program {
 }
 ```
 
-**How it is checked.** `test/ComponentSpec.hs` puts every passing case
-through the whole flow: assemble, `component embed`, `component new`,
-`validate`, then read the world back out with `component wit` and check it
-names the interfaces the compiler wrote. A component with no imports is run
+**How it is checked.** The world is recorded beside every passing case as
+`world.wit`, so a change to it is a diff somebody reads.
+`test/ComponentSpec.hs` puts each case through the whole flow: assemble,
+`component embed`, `component new`, `validate`, then `component targets` to
+check the component conforms to that exact world, signatures and all. A component with no imports is run
 on its own; one with imports is composed with a generated host that does
 nothing but exist, which is enough to show the import is satisfiable and the
 program runs through it. The answer is compared with the reference machine.
