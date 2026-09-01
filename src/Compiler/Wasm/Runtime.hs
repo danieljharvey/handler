@@ -1,0 +1,196 @@
+-- | The part of the module that is the same for every program.
+--
+-- The type group is the machine of "Compiler.Machine.Eval", written as GC
+-- structs. A value, a closure, a captured continuation, and a frame that is
+-- either a return frame or a handler mark.
+--
+-- The five functions are the steps that are not per-block: hand a value to
+-- the continuation, apply a function, perform an operation, resume a
+-- captured continuation, and copy one frame.
+module Compiler.Wasm.Runtime (types, helpers) where
+
+-- | The recursive type group.
+--
+-- @$Num@ boxes every scalar. The typechecker already proved which of int,
+-- bool and unit a value is, so nothing needs a runtime tag: false is 0 and
+-- unit is 0.
+--
+-- @$Code@ is one signature for every block, so any block can
+-- @return_call_ref@ any other. The four registers are its parameters, and
+-- only the block that finds a null continuation returns.
+types :: String
+types =
+  unlines
+    [ "  (rec",
+      "    (type $Value (sub (struct)))",
+      "    (type $Num (sub $Value (struct (field $v i32))))",
+      "    (type $Env (array (ref $Value)))",
+      "    (type $Code (func (param (ref $Value))         ;; param",
+      "                      (param (ref null $Value))    ;; self",
+      "                      (param (ref null $Value))    ;; cont",
+      "                      (param (ref $Env))           ;; env",
+      "                      (param (ref null $Frame))    ;; k",
+      "                      (result (ref $Value))))",
+      "    (type $Closure (sub $Value (struct (field $code (ref $Code))",
+      "                                       (field $env (ref $Env)))))",
+      -- A captured continuation is the head of the frame list plus how many
+      -- frames belong to it. Counting beats a boundary pointer, because the
+      -- count is worked out during the search anyway.
+      "    (type $Cont (sub $Value (struct (field $head (ref null $Frame))",
+      "                                    (field $depth i32))))",
+      "    (type $Clause (struct (field $op i32)",
+      "                          (field $code (ref $Code))",
+      "                          (field $env (ref $Env))))",
+      "    (type $Clauses (array (ref $Clause)))",
+      "    (type $Frame (sub (struct (field $tag i32)",
+      "                              (field $next (ref null $Frame)))))",
+      "    (type $Return (sub $Frame (struct (field $tag i32)",
+      "                                      (field $next (ref null $Frame))",
+      "                                      (field $code (ref $Code))",
+      "                                      (field $env (ref $Env)))))",
+      "    (type $Mark (sub $Frame (struct (field $tag i32)",
+      "                                    (field $next (ref null $Frame))",
+      "                                    (field $effect i32)",
+      "                                    (field $rcode (ref $Code))",
+      "                                    (field $renv (ref $Env))",
+      "                                    (field $clauses (ref $Clauses))))))"
+    ]
+
+-- | The steps that are not per-block.
+--
+-- Tag 0 is a return frame and tag 1 is a handler mark. Every jump between
+-- blocks is a @return_call@, so the native stack never grows.
+helpers :: String
+helpers =
+  unlines
+    [ -- Hand a value to the continuation. An empty one ends the program; a
+      -- return frame runs its block; a mark pops and runs the return clause.
+      "  (func $ret (param $v (ref $Value)) (param $k (ref null $Frame))",
+      "        (result (ref $Value))",
+      "    (local $f (ref $Frame))",
+      "    (local $r (ref $Return))",
+      "    (local $m (ref $Mark))",
+      "    (if (ref.is_null (local.get $k)) (then (return (local.get $v))))",
+      "    (local.set $f (ref.as_non_null (local.get $k)))",
+      "    (if (i32.eqz (struct.get $Frame $tag (local.get $f)))",
+      "      (then",
+      "        (local.set $r (ref.cast (ref $Return) (local.get $f)))",
+      "        (return_call_ref $Code",
+      "          (local.get $v)",
+      "          (ref.null $Value)",
+      "          (ref.null $Value)",
+      "          (struct.get $Return $env (local.get $r))",
+      "          (struct.get $Frame $next (local.get $f))",
+      "          (struct.get $Return $code (local.get $r)))))",
+      "    (local.set $m (ref.cast (ref $Mark) (local.get $f)))",
+      "    (return_call_ref $Code",
+      "      (local.get $v)",
+      "      (ref.null $Value)",
+      "      (ref.null $Value)",
+      "      (struct.get $Mark $renv (local.get $m))",
+      "      (struct.get $Frame $next (local.get $f))",
+      "      (struct.get $Mark $rcode (local.get $m))))",
+      "",
+      -- Apply a function value. A closure enters its block; a captured
+      -- continuation is put back on top of the current one.
+      "  (func $apply (param $fn (ref $Value)) (param $arg (ref $Value))",
+      "        (param $k (ref null $Frame)) (result (ref $Value))",
+      "    (local $c (ref $Closure))",
+      "    (local $t (ref $Cont))",
+      "    (if (ref.test (ref $Cont) (local.get $fn))",
+      "      (then",
+      "        (local.set $t (ref.cast (ref $Cont) (local.get $fn)))",
+      "        (return_call $ret",
+      "          (local.get $arg)",
+      "          (call $relink",
+      "            (struct.get $Cont $head (local.get $t))",
+      "            (struct.get $Cont $depth (local.get $t))",
+      "            (local.get $k)))))",
+      "    (local.set $c (ref.cast (ref $Closure) (local.get $fn)))",
+      "    (return_call_ref $Code",
+      "      (local.get $arg)",
+      "      (local.get $fn)",
+      "      (ref.null $Value)",
+      "      (struct.get $Closure $env (local.get $c))",
+      "      (local.get $k)",
+      "      (struct.get $Closure $code (local.get $c))))",
+      "",
+      -- Copy the first @depth@ frames of @head@ and hang the copy on @tail@.
+      -- Nothing is mutated in place, so a captured continuation stays good
+      -- however many times it is resumed.
+      "  (func $relink (param $head (ref null $Frame)) (param $depth i32)",
+      "        (param $tail (ref null $Frame)) (result (ref null $Frame))",
+      "    (local $i i32)",
+      "    (local $f (ref $Frame))",
+      "    (local $out (ref null $Frame))",
+      "    (if (i32.eqz (local.get $depth)) (then (return (local.get $tail))))",
+      "    (local.set $f (ref.as_non_null (local.get $head)))",
+      "    (local.set $out",
+      "      (call $relink",
+      "        (struct.get $Frame $next (local.get $f))",
+      "        (i32.sub (local.get $depth) (i32.const 1))",
+      "        (local.get $tail)))",
+      "    (return_call $copy (local.get $f) (local.get $out)))",
+      "",
+      "  (func $copy (param $f (ref $Frame)) (param $next (ref null $Frame))",
+      "        (result (ref null $Frame))",
+      "    (local $r (ref $Return))",
+      "    (local $m (ref $Mark))",
+      "    (if (i32.eqz (struct.get $Frame $tag (local.get $f)))",
+      "      (then",
+      "        (local.set $r (ref.cast (ref $Return) (local.get $f)))",
+      "        (return (struct.new $Return (i32.const 0) (local.get $next)",
+      "          (struct.get $Return $code (local.get $r))",
+      "          (struct.get $Return $env (local.get $r))))))",
+      "    (local.set $m (ref.cast (ref $Mark) (local.get $f)))",
+      "    (struct.new $Mark (i32.const 1) (local.get $next)",
+      "      (struct.get $Mark $effect (local.get $m))",
+      "      (struct.get $Mark $rcode (local.get $m))",
+      "      (struct.get $Mark $renv (local.get $m))",
+      "      (struct.get $Mark $clauses (local.get $m))))",
+      "",
+      -- Find the innermost mark for the effect that has a clause for the
+      -- operation. The captured part keeps the mark, so a resume reinstalls
+      -- the handler. These are deep handlers, as phase 0 settled.
+      "  (func $perform (param $effect i32) (param $op i32) (param $arg (ref $Value))",
+      "        (param $k (ref null $Frame)) (result (ref $Value))",
+      "    (local $f (ref null $Frame))",
+      "    (local $m (ref $Mark))",
+      "    (local $cs (ref $Clauses))",
+      "    (local $c (ref $Clause))",
+      "    (local $depth i32)",
+      "    (local $i i32)",
+      "    (local.set $f (local.get $k))",
+      "    (block $none",
+      "      (loop $walk",
+      "        (br_if $none (ref.is_null (local.get $f)))",
+      "        (local.set $depth (i32.add (local.get $depth) (i32.const 1)))",
+      "        (if (i32.eq (struct.get $Frame $tag (ref.as_non_null (local.get $f))) (i32.const 1))",
+      "          (then",
+      "            (local.set $m (ref.cast (ref $Mark) (ref.as_non_null (local.get $f))))",
+      "            (if (i32.eq (struct.get $Mark $effect (local.get $m)) (local.get $effect))",
+      "              (then",
+      "                (local.set $cs (struct.get $Mark $clauses (local.get $m)))",
+      "                (local.set $i (i32.const 0))",
+      "                (block $noclause",
+      "                  (loop $find",
+      "                    (br_if $noclause",
+      "                      (i32.ge_u (local.get $i) (array.len (local.get $cs))))",
+      "                    (local.set $c (array.get $Clauses (local.get $cs) (local.get $i)))",
+      "                    (if (i32.eq (struct.get $Clause $op (local.get $c)) (local.get $op))",
+      "                      (then",
+      "                        (return_call_ref $Code",
+      "                          (local.get $arg)",
+      "                          (ref.null $Value)",
+      "                          (struct.new $Cont (local.get $k) (local.get $depth))",
+      "                          (struct.get $Clause $env (local.get $c))",
+      "                          (struct.get $Frame $next (ref.as_non_null (local.get $f)))",
+      "                          (struct.get $Clause $code (local.get $c)))))",
+      "                    (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+      "                    (br $find)))))))",
+      "        (local.set $f (struct.get $Frame $next (ref.as_non_null (local.get $f))))",
+      "        (br $walk)))",
+      -- Nothing in the program handles it, so it is an import. An import
+      -- returns once, which makes a host effect one-shot.
+      "    (return_call $ret (call $host (local.get $op) (local.get $arg)) (local.get $k)))"
+    ]

@@ -25,6 +25,8 @@ import System.Directory (doesFileExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty
 import Test.Tasty.Golden.Advanced (goldenTest)
+import Test.Tasty.HUnit (testCase)
+import WasmSpec (runViaWasm, wasmTooOld)
 
 -- | Where the cases live, relative to the package root. Cabal runs the test
 -- suite from there.
@@ -33,26 +35,43 @@ casesDir = "test" </> "cases"
 
 goldenTests :: IO TestTree
 goldenTests = do
-  passing <- group "passing" "output.txt" mustSucceed
-  failing <- group "failing" "error.txt" mustFail
-  pure (testGroup "Cases" [passing, failing])
+  -- The WasmGC back end needs tools from flake.nix. Say so once, and leave
+  -- it out rather than fail every case with the same message.
+  tooOld <- wasmTooOld
+  let running = case tooOld of
+        Nothing -> machines
+        Just _ -> filter ((/= "wasm") . fst) machines
+  passing <- group running "passing" "output.txt" mustSucceed
+  failing <- group running "failing" "error.txt" mustFail
+  pure $
+    testGroup "Cases" $
+      [passing, failing]
+        <> [ testGroup "WasmGC is not checked" [testCase why (pure ())]
+           | Just why <- [tooOld]
+           ]
 
 -- | Build one group from one directory of cases. A directory with no
 -- @input.hnd@ is not a case, so it is skipped.
-group :: FilePath -> FilePath -> (Text -> Outcome -> String) -> IO TestTree
-group name recorded check = do
+group ::
+  [(String, Text -> IO Outcome)] ->
+  FilePath ->
+  FilePath ->
+  (Text -> Outcome -> String) ->
+  IO TestTree
+group running name recorded check = do
   let dir = casesDir </> name
   entries <- sort <$> listDirectory dir
-  cases <- traverse (one dir recorded check) entries
+  cases <- traverse (one running dir recorded check) entries
   pure (testGroup name (catMaybes cases))
 
 one ::
+  [(String, Text -> IO Outcome)] ->
   FilePath ->
   FilePath ->
   (Text -> Outcome -> String) ->
   FilePath ->
   IO (Maybe TestTree)
-one dir recorded check caseName = do
+one running dir recorded check caseName = do
   hasInput <- doesFileExist inputPath
   isPending <- doesFileExist pendingPath
   pure $
@@ -69,7 +88,8 @@ one dir recorded check caseName = do
     recordedPath = dir </> caseName </> recorded
     produce = do
       source <- readUtf8 inputPath
-      pure (Just (TE.encodeUtf8 (T.pack (everyMachine check source))))
+      answer <- everyMachine running check source
+      pure (Just (TE.encodeUtf8 (T.pack answer)))
 
 -- | Run the case on every machine and compare.
 --
@@ -80,24 +100,30 @@ one dir recorded check caseName = do
 -- A disagreement is reported in place of an answer. No recorded file can
 -- match that text, so the case fails and the report shows every answer. Which
 -- machines agree says which pass broke it.
-everyMachine :: (Text -> Outcome -> String) -> Text -> String
-everyMachine check source
-  | all ((== reference) . snd) rest = reference
-  | otherwise = "the machines disagree.\n" <> concatMap report answers
+everyMachine ::
+  [(String, Text -> IO Outcome)] ->
+  (Text -> Outcome -> String) ->
+  Text ->
+  IO String
+everyMachine running check source = do
+  answers <- traverse ask running
+  pure $ case answers of
+    ((_, reference) : rest)
+      | all ((== reference) . snd) rest -> reference
+    _ -> "the machines disagree.\n" <> concatMap report answers
   where
-    answers = [(name, check source (machine source)) | (name, machine) <- machines]
-    (_, reference) = head answers
-    rest = tail answers
+    ask (name, machine) = (,) name . check source <$> machine source
     report (name, answer) = name <> ":\n" <> indent answer
     indent = unlines . map ("  " <>) . lines
 
 -- | The reference first. The rest are in the order the passes run, so the
 -- first one that differs names the pass at fault.
-machines :: [(String, Text -> Outcome)]
+machines :: [(String, Text -> IO Outcome)]
 machines =
-  [ ("reference", run),
-    ("core", runViaCore),
-    ("machine", runViaMachine)
+  [ ("reference", pure . run),
+    ("core", pure . runViaCore),
+    ("machine", pure . runViaMachine),
+    ("wasm", runViaWasm)
   ]
 
 -- | Compare what the case produced with what is recorded.

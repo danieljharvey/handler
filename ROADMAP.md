@@ -12,11 +12,10 @@ the one before it.
 
 ```
 Expr  ->  Typed  ->  Core  ->  Machine  ->  core.wasm  ->  component.wasm
-done      done      done       done         P5             P6
+done      done      done       done         done           P6
 ```
 
-Phases 0 to 4 are done. Phase 5 is next, and the roadmap calls it
-transcription.
+Phases 0 to 5 are done. Phase 6 is next: the component and the WIT world.
 
 ## Where the code is today
 
@@ -32,8 +31,9 @@ transcription.
 | Recursion | `let rec f x = e in b`. One binding, always a function. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
+| WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
 | Data | None. No product and no sum type. That is the next real gap. |
-| Tests | Case files under `test/cases`, each run on all three machines. |
+| Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
 
@@ -334,7 +334,7 @@ that only a different input would reach.
 Shipped: `Compiler.Machine.Types`, `Compiler.Machine.Lower`,
 `Compiler.Machine.Eval` and the well-formedness check.
 
-## Phase 5 — WasmGC backend
+## Phase 5 — WasmGC backend. Done.
 
 Mechanical once phase 4 lands. No allocator, no lifetimes.
 
@@ -369,7 +369,36 @@ Declare one recursive type group. Values and frames become GC structs.
   validates, and it answers 3628800. At a million deep it answers in 0.22
   seconds, so `return_call_ref` does keep the stack flat.
 
-Ships: a core module that runs the corpus under `wasmtime`.
+`src/Compiler/Wasm/Runtime.hs` holds the type group and the five steps that
+are not per-block: hand a value to the continuation, apply, perform, relink a
+captured continuation, and copy one frame. `Compiler.Wasm.Emit` writes one
+Wasm function per block. `Compiler.Wasm.Host` is WASI: `print` formats a
+decimal line to standard output.
+
+Two things the design settled along the way.
+
+Every scalar is one `$Num` box. The typechecker already proved which of int,
+bool and unit a value is, so nothing needs a runtime tag: false is 0 and unit
+is 0. Only an `i32` crosses the boundary, so the runner renders the answer
+from the entry point's type.
+
+`$Closure` and `$Return` are the same shape, a `$Code` and an `$Env`, because
+"Compiler.Machine.Eval" already treats a closure and a return frame as one
+thing.
+
+**How it is checked.** `test/WasmSpec.hs` is a fourth machine in the same
+list the other three are in, so every case is assembled, run under wasmtime,
+and compared. It is the only one in `IO`, which is why that list is
+`Text -> IO Outcome`.
+
+Standard output carries the answer: every printed line, then the number
+`run` gave back. An operation with no handler writes a line starting with `!`
+and traps, so the runner names it instead of reporting a bare trap.
+
+If wasmtime is missing or too old, the suite says so once and leaves that
+machine out. A green suite that ran nothing is worse than a red one.
+
+Shipped: a module that runs the whole corpus under `wasmtime`.
 
 ## Phase 6 — component and WIT
 

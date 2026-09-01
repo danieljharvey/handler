@@ -1,0 +1,88 @@
+-- | The host side of the module: WASI, and printing an integer.
+--
+-- An unhandled operation is an import. The only one this host implements is
+-- @print@, which writes a decimal line to standard output. Anything else
+-- writes a marker line and traps, so the runner can say which operation had
+-- no handler instead of only that something went wrong.
+--
+-- Memory is one page, laid out as:
+--
+-- > 0..3    the iovec base pointer
+-- > 4..7    the iovec length
+-- > 15      room for one byte in front of the line
+-- > 16..63  the line to write
+-- > 64..95  digits, in reverse, while a number is being formatted
+-- > 100     where fd_write puts the count it wrote
+--
+-- The line starts at 16 and not at 8, because the iovec length field takes
+-- bytes 4 to 7. A marker byte at 7 would be overwritten by it.
+module Compiler.Wasm.Host (wasi, marker) where
+
+-- | The prefix of the line that says an operation reached no handler. The
+-- number after it is the operation's runtime number.
+marker :: String
+marker = "!"
+
+wasi :: String
+wasi =
+  unlines
+    [ "  (import \"wasi_snapshot_preview1\" \"fd_write\"",
+      "    (func $fd_write (param i32 i32 i32 i32) (result i32)))",
+      "  (memory (export \"memory\") 1)",
+      "",
+      -- Write the decimal form of a number at 16, then a newline. The digits
+      -- come out backwards, so they are laid down at 64 and copied back.
+      "  (func $format (param $n i32) (result i32)",
+      "    (local $i i32) (local $negative i32) (local $out i32)",
+      "    (local.set $i (i32.const 64))",
+      "    (if (i32.lt_s (local.get $n) (i32.const 0))",
+      "      (then",
+      "        (local.set $negative (i32.const 1))",
+      "        (local.set $n (i32.sub (i32.const 0) (local.get $n)))))",
+      "    (if (i32.eqz (local.get $n))",
+      "      (then",
+      "        (i32.store8 (local.get $i) (i32.const 48))",
+      "        (local.set $i (i32.add (local.get $i) (i32.const 1))))",
+      "      (else",
+      "        (block $done (loop $digits",
+      "          (br_if $done (i32.eqz (local.get $n)))",
+      "          (i32.store8 (local.get $i)",
+      "            (i32.add (i32.const 48) (i32.rem_u (local.get $n) (i32.const 10))))",
+      "          (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+      "          (local.set $n (i32.div_u (local.get $n) (i32.const 10)))",
+      "          (br $digits)))))",
+      "    (local.set $out (i32.const 16))",
+      "    (if (local.get $negative)",
+      "      (then",
+      "        (i32.store8 (local.get $out) (i32.const 45))",
+      "        (local.set $out (i32.add (local.get $out) (i32.const 1)))))",
+      "    (block $copied (loop $reverse",
+      "      (br_if $copied (i32.le_u (local.get $i) (i32.const 64)))",
+      "      (local.set $i (i32.sub (local.get $i) (i32.const 1)))",
+      "      (i32.store8 (local.get $out) (i32.load8_u (local.get $i)))",
+      "      (local.set $out (i32.add (local.get $out) (i32.const 1)))",
+      "      (br $reverse)))",
+      "    (i32.store8 (local.get $out) (i32.const 10))",
+      "    (i32.sub (i32.add (local.get $out) (i32.const 1)) (i32.const 16)))",
+      "",
+      "  (func $write (param $len i32)",
+      "    (i32.store (i32.const 0) (i32.const 16))",
+      "    (i32.store (i32.const 4) (local.get $len))",
+      "    (drop (call $fd_write (i32.const 1) (i32.const 0) (i32.const 1)",
+      "      (i32.const 100))))",
+      "",
+      "  (func $print (param $n i32)",
+      "    (call $write (call $format (local.get $n))))",
+      "",
+      -- The marker line, then a trap. The runner turns it into the same
+      -- message the other machines give.
+      "  (func $unhandled (param $op i32)",
+      "    (local $len i32)",
+      "    (local.set $len (call $format (local.get $op)))",
+      "    (i32.store8 (i32.const 15) (i32.const " <> show (fromEnum '!') <> "))",
+      "    (i32.store (i32.const 0) (i32.const 15))",
+      "    (i32.store (i32.const 4) (i32.add (local.get $len) (i32.const 1)))",
+      "    (drop (call $fd_write (i32.const 1) (i32.const 0) (i32.const 1)",
+      "      (i32.const 100)))",
+      "    (unreachable))"
+    ]

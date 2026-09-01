@@ -68,6 +68,9 @@ library
                     , Compiler.Machine.Types
                     , Compiler.Machine.Lower
                     , Compiler.Machine.Eval
+                    , Compiler.Wasm.Runtime
+                    , Compiler.Wasm.Host
+                    , Compiler.Wasm.Emit
                     , Compiler.Typecheck
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
@@ -109,7 +112,8 @@ executable compiler
     -- Other library packages from which modules are imported.
     build-depends:
         base ^>=4.20.2.0,
-        compiler
+        compiler,
+        text
 
     -- Directories containing source files.
     hs-source-dirs:   app
@@ -142,6 +146,7 @@ test-suite compiler-test
     other-modules:    CoreSpec
                     , GoldenSpec
                     , MachineSpec
+                    , WasmSpec
                     , ParserSpec
                     , UnifySpec
     ghc-options:      -main-is TestMain
@@ -157,6 +162,8 @@ test-suite compiler-test
         megaparsec,
         mtl,
         tasty,
+        process,
         tasty-golden,
+        temporary,
         tasty-hunit,
         text

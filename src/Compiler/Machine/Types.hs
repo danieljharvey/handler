@@ -103,7 +103,7 @@ renderMachineProgram :: MachineProgram -> String
 renderMachineProgram program =
   unlines
     [ header blockId block <> "\n" <> renderBody 2 (bBody block)
-      | (blockId, block) <- M.toList (mpBlocks program)
+    | (blockId, block) <- M.toList (mpBlocks program)
     ]
   where
     header blockId block =
@@ -148,7 +148,7 @@ renderHandler handler =
   where
     clauses =
       [ operation <> "=" <> renderTarget (blockId, captures)
-        | (Operation operation, blockId, captures) <- mhClauses handler
+      | (Operation operation, blockId, captures) <- mhClauses handler
       ]
     renderTarget (blockId, captures) = show blockId <> renderCaptures captures
 

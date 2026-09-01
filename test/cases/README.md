@@ -78,9 +78,10 @@ written as a handler.
 host handler for `print`. A case therefore covers all three, and an error
 from any of them lands in `error.txt`.
 
-Every case runs on three machines: the reference, `Compiler.steps`; the same
-program lowered to Core; and the same program lowered again to the
-defunctionalised machine. All three must give the same answer. A disagreement
+Every case runs on four machines: the reference, `Compiler.steps`; the same
+program lowered to Core; the same program lowered again to the
+defunctionalised machine; and that machine written out as WasmGC and run
+under `wasmtime`. All four must give the same answer. A disagreement
 is reported in place of the answer, so no recorded file can match it and the
 case fails:
 
@@ -93,6 +94,10 @@ core:
 machine:
   6235301
 ```
+
+The WasmGC machine needs `wasm-tools` and `wasmtime` from `flake.nix`, so run
+`just test` inside `nix develop`. Outside it, the suite says so once and
+leaves that machine out.
 
 The first machine that differs names the pass at fault. So adding a case adds
 two differential tests as well, for free, whether the case passes or fails.

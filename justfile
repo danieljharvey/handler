@@ -16,6 +16,10 @@ build-and-test:
 test:
 	cabal test --test-show-details=direct
 
+# Compile one file to a WasmGC module and print it.
+wat file:
+	cabal run -v0 compiler -- {{file}}
+
 # Record the output of every case file that has none, or whose output changed.
 # Read the diff before you accept it.
 accept:

@@ -10,6 +10,7 @@ module Compiler.Run
     runViaCore,
     runViaMachine,
     render,
+    frontEnd,
     renderValue,
     renderCoreValue,
     renderMachineValue,
@@ -44,7 +45,7 @@ import Compiler.Machine.Eval
 import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Typecheck (renderTypeError, typecheck)
-import Compiler.Typecheck.Types (TypeError)
+import Compiler.Typecheck.Types (Type, TypeError)
 import Compiler.Types
   ( Effect (..),
     Identifier (..),
@@ -107,11 +108,19 @@ runViaMachine = checked $ \program -> case lowerProgram program of
 
 -- | Everything before the machine, which they all share.
 checked :: (Program Span -> Outcome) -> Text -> Outcome
-checked continue source = case parseProgram source of
-  Left err -> Failed (ParseFailed err)
+checked continue source = either id (continue . fst) (frontEnd source)
+
+-- | Parse and typecheck.
+--
+-- 'Left' is the outcome to report as it stands. 'Right' is the program and
+-- the type of its entry point, which a back end needs when it can only carry
+-- an @i32@ across its boundary.
+frontEnd :: Text -> Either Outcome (Program Span, Type)
+frontEnd source = case parseProgram source of
+  Left err -> Left (Failed (ParseFailed err))
   Right program -> case typecheck program of
-    Left err -> Failed (TypeFailed err)
-    Right _ -> continue program
+    Left err -> Left (Failed (TypeFailed err))
+    Right (ty, _) -> Right (program, ty)
 
 evaluate :: Program Span -> Outcome
 evaluate program =
