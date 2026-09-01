@@ -1,0 +1,1 @@
+input:2:29: cannot match {x : int} with {x : int, y : int}

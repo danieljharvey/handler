@@ -36,6 +36,12 @@ print: 42
 ()
 ```
 
+A record prints with its fields in label order.
+
+```
+{x = 1, y = 20}
+```
+
 A printed string prints its own text, not the way it is written in source.
 
 ```

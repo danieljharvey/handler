@@ -1,0 +1,3 @@
+-- A record type has no row variable yet, so the record has to be known where
+-- the field is read. This is the limit of closed records.
+\r -> r.x

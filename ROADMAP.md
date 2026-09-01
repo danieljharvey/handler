@@ -36,7 +36,7 @@ imports.
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
 | Component | Every case builds a component, and its world is the entry point's effect row. |
 | Strings | A GC array of bytes. `++` and literals. They cross a component boundary. |
-| Data | No product and no sum type. That is the next real gap. |
+| Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. No sum type yet. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
@@ -53,15 +53,42 @@ somebody can read.
 What a source file cannot show stays in Haskell: the shape of the tree, the
 spans, and unification.
 
-## What is missing that a real program wants
+## Records, and what closed means
 
-No product type and no sum type. That gives you the control flow of `Either`
-and of a list, but no way to return one. `test/cases/passing` has state,
-early exit, a folded writer and a multi-shot resume; none of them can carry
-a pair.
+`{ x = 1, y = 2 }` builds one, `r.x` reads one, and `{ x : int, y : int }` is
+its type. Fields are kept in label order, so `{ y = 2, x = 1 }` is the same
+record written differently. They run left to right as written, so their
+effects keep the order the source has.
 
-Pairs would unlock a collecting writer, a real `Either`, and a scheduler that
-holds more than one continuation.
+**Closed** means a record type names every field it has. There is no row
+variable, so `\r -> r.x` does not typecheck: the record has to be known where
+the field is read. See
+`test/cases/failing/type-field-needs-a-known-record`.
+
+That is the one thing left undone, and the machinery for it is already here.
+`Compiler.Typecheck.Types` says the effect row is "the record row with the
+field type removed". Putting the type back gives open records, and
+`Compiler.Typecheck.Unify` carries over. It needs `Row` to take a payload and
+`Subst` to keep a second map, the way it already keeps types and rows apart.
+
+**A field is found by looking, not by an offset.** Nothing after the
+typechecker knows a record's shape, so a record carries its labels as small
+integers beside its values, and `$field` scans them. Type-directed
+compilation would turn that scan into one index. The label lists are short,
+so this is honest rather than clever.
+
+**A record does not cross the boundary.** `witWorld` rejects one as a payload
+too big, the same as any type that is not a number, unit or a string. The
+experiment that chose strings over records says why this is the easier half:
+a record parameter flattens to scalars and needs no memory, and only a record
+result needs a return area.
+
+## What is still missing
+
+No sum type. That is what `Either`, `option` and a list need, and it is what
+makes a handler able to answer with a result instead of an early exit with a
+default. Variants are row-shaped too, so they get cheaper once open records
+land.
 
 ## What the boundary really costs
 

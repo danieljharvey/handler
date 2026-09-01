@@ -23,7 +23,7 @@ module Compiler.Machine.Types
   )
 where
 
-import Compiler.Types (Effect (..), EffectDecl, Lit, Operation (..), PrimOp)
+import Compiler.Types (Effect (..), EffectDecl, Label (..), Lit, Operation (..), PrimOp)
 import Data.List (intercalate)
 import Data.Map qualified as M
 
@@ -64,6 +64,10 @@ data Body
     BPrim PrimOp [Operand] Body
   | -- | Bind the next local to a new closure over those values.
     BClosure BlockId [Operand] Body
+  | -- | Bind the next local to a record. The fields arrive in label order.
+    BRecord [(Label, Operand)] Body
+  | -- | Bind the next local to one field of a record.
+    BField Operand Label Body
   | BIf Operand Body Body
   | -- | Hand the value to the current continuation.
     BReturn Operand
@@ -124,6 +128,15 @@ renderBody indent body = case body of
     line (show op <> " " <> unwords (map renderOperand operands)) <> next rest
   BClosure blockId captures rest ->
     line ("closure " <> show blockId <> " " <> renderCaptures captures) <> next rest
+  BRecord fields rest ->
+    line
+      ( "record {"
+          <> intercalate ", " [name <> " = " <> renderOperand v | (Label name, v) <- fields]
+          <> "}"
+      )
+      <> next rest
+  BField record (Label name) rest ->
+    line ("field " <> renderOperand record <> "." <> name) <> next rest
   BIf condition this that ->
     line ("if " <> renderOperand condition)
       <> renderBody (indent + 2) this

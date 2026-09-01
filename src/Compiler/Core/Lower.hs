@@ -101,6 +101,15 @@ lower scope (Expr ann body) = case body of
     (leftAtom, wrapLeft) <- atomise scope left
     (rightAtom, wrapRight) <- atomise scope right
     pure (wrapLeft (wrapRight (Core ann (CPrim op [leftAtom, rightAtom]))))
+  -- The fields are lowered in the order they were written, so their effects
+  -- still run left to right. Only the finished list is sorted.
+  Record fields -> do
+    lowered <- traverse (atomiseField scope) fields
+    let wraps = foldr ((.) . snd) id lowered
+    pure (wraps (Core ann (CRecord (sortFields (map fst lowered)))))
+  Field record name -> do
+    (recordAtom, wrapRecord) <- atomise scope record
+    pure (wrapRecord (Core ann (CField recordAtom name)))
   If condition this that -> do
     (conditionAtom, wrapCondition) <- atomise scope condition
     this' <- lower scope this
@@ -112,6 +121,12 @@ lower scope (Expr ann body) = case body of
   Handle handleBody handler -> do
     handleBody' <- lower scope handleBody
     Core ann . CHandle handleBody' <$> lowerHandler ann scope handler
+
+atomiseField ::
+  Scope -> (Label, Expr Span) -> Lower ((Label, Atom), Core Span -> Core Span)
+atomiseField scope (name, expr) = do
+  (atom, wrap) <- atomise scope expr
+  pure ((name, atom), wrap)
 
 -- | Lower an expression to an atom.
 --

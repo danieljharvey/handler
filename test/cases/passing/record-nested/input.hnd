@@ -1,0 +1,2 @@
+let outer = { inner = { deep = 7 }, other = 1 } in
+outer.inner.deep

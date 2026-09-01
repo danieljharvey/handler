@@ -1,0 +1,5 @@
+-- A record is closed, so its type names every field it has. The fields are
+-- kept in label order, which is why { y = .., x = .. } and { x = .., y = .. }
+-- are the same record.
+let point = { y = 20, x = 1 } in
+point.x + point.y

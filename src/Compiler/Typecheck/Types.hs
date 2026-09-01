@@ -39,7 +39,7 @@ module Compiler.Typecheck.Types
   )
 where
 
-import Compiler.Types (Effect, Identifier, Operation, Span)
+import Compiler.Types (Effect, Identifier, Label, Operation, Span)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
@@ -62,6 +62,9 @@ data Type
   | TypeInt
   | TypeBool
   | TypeString
+  | -- | A closed record. The fields are kept in label order, so two records
+    -- with the same fields are the same type however they were written.
+    TypeRecord [(Label, Type)]
   | TypeUnit
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
@@ -124,6 +127,7 @@ applyType subst = go
     go TypeInt = TypeInt
     go TypeBool = TypeBool
     go TypeString = TypeString
+    go (TypeRecord fields) = TypeRecord [(name, go ty) | (name, ty) <- fields]
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
 
@@ -161,6 +165,10 @@ data TypeError
   | -- | Unifying these rows would bind one tail twice.
     RecursiveRow Span Row Row
   | UnboundVariable Span Identifier
+  | -- | The record has no such field. Records are closed, so this is known.
+    NoSuchField Span Label Type
+  | -- | The thing before the dot is not a record.
+    NotARecord Span Label Type
   | -- | The parser's resolve pass rejects this already, so it should not
     -- arise. The case keeps the lookup total.
     UnknownOperation Span Operation

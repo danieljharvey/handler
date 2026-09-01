@@ -183,6 +183,12 @@ lowerBody ctx (Core _ core) = case core of
   CApp fn arg -> BTail <$> atomOperand ctx fn <*> atomOperand ctx arg
   CPerform effect operation arg ->
     BPerform effect operation <$> atomOperand ctx arg
+  CRecord fields -> do
+    operands <- traverse (\(name, atom) -> (,) name <$> atomOperand ctx atom) fields
+    pure (BRecord operands (BReturn (OLocal (ctxNextLocal ctx))))
+  CField record name -> do
+    operand <- atomOperand ctx record
+    pure (BField operand name (BReturn (OLocal (ctxNextLocal ctx))))
   CIf condition this that ->
     BIf
       <$> atomOperand ctx condition
@@ -205,6 +211,12 @@ lowerLet ctx name bound rest = case coreBody bound of
   CPrim op atoms -> do
     operands <- traverse (atomOperand ctx) atoms
     BPrim op operands <$> lowerBody (bindLocal name ctx) rest
+  CRecord fields -> do
+    operands <- traverse (\(field, atom) -> (,) field <$> atomOperand ctx atom) fields
+    BRecord operands <$> lowerBody (bindLocal name ctx) rest
+  CField record field -> do
+    operand <- atomOperand ctx record
+    BField operand field <$> lowerBody (bindLocal name ctx) rest
   CLam param lambdaBody -> do
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
     BClosure blockId captures <$> lowerBody (bindLocal name ctx) rest

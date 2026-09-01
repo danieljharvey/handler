@@ -21,6 +21,8 @@ module Compiler.Types
     Effect (..),
     Operation (..),
     Identifier (..),
+    Label (..),
+    sortFields,
     Lit (..),
     PrimOp (..),
     primOperandType,
@@ -31,6 +33,7 @@ module Compiler.Types
   )
 where
 
+import Data.List (sortOn)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -74,6 +77,11 @@ data ExprF e
   | Lit Lit
   | Lambda Identifier e
   | App e e
+  | -- | @{ x = 1, y = 2 }@. The fields stay in the order they were written,
+    -- so their effects run left to right.
+    Record [(Label, e)]
+  | -- | @r.x@
+    Field e Label
   | Let Identifier e e
   | -- | @let rec name param = lambda body in let body@.
     --
@@ -151,6 +159,9 @@ data Ty
   = TInt
   | TBool
   | TString
+  | -- | @{ x : int, y : string }@. Closed: there is no row variable yet, so
+    -- a record type names every field it has.
+    TRecord [(Label, Ty)]
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
@@ -196,6 +207,17 @@ newtype Effect = Effect String
 -- | One operation within an effect. @perform@ names this.
 newtype Operation = Operation String
   deriving newtype (Eq, Ord, Show)
+
+-- | The name of one field of a record.
+newtype Label = Label String
+  deriving newtype (Eq, Ord, Show)
+
+-- | Fields in label order.
+--
+-- Two records with the same fields are the same record however they were
+-- written, so everything that compares or lays out fields sorts them first.
+sortFields :: [(Label, a)] -> [(Label, a)]
+sortFields = sortOn fst
 
 -- | The name of a type variable in a signature.
 newtype TyVar = TyVar String

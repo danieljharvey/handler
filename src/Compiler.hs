@@ -13,7 +13,7 @@ module Compiler
 where
 
 import Compiler.Types
-import Data.List (find)
+import Data.List (find, intercalate)
 import Data.Map qualified as M
 
 -------------------------------------------------------------------------------
@@ -28,6 +28,7 @@ data Value a
     -- it binds that name to this same value. Nothing is mutated, which is
     -- what keeps a multi-shot resume sound.
     VRecClosure (Env a) Identifier Identifier (Expr a)
+  | VRecord [(Label, Value a)]
   | VCont (Kont a)
   deriving (Eq, Ord)
 
@@ -35,6 +36,8 @@ instance Show (Value a) where
   show (VLit l) = show l
   show (VClosure _ _ _) = "VClosure"
   show VRecClosure {} = "VRecClosure"
+  show (VRecord fields) =
+    "{" <> intercalate ", " [name <> " = " <> show v | (Label name, v) <- fields] <> "}"
   show (VCont _) = "VCont"
 
 newtype Env a = Env (M.Map Identifier (Value a))
@@ -51,6 +54,9 @@ data Frame a
   | -- | The right operand is evaluating. Hold the left one, already a value.
     FPrimLeft PrimOp (Value a)
   | FIf (Env a) (Expr a) (Expr a)
+  | -- | Fields already done, the label being worked on, and what is left.
+    FRecord [(Label, Value a)] Label (Env a) [(Label, Expr a)]
+  | FField Label
   deriving (Eq, Ord, Show)
 
 type Kont a = [Frame a]
@@ -155,6 +161,20 @@ step (Apply rightVal (FPrimLeft op leftVal : k)) =
       | Just answer <- applyPrim op left right -> More (Apply (VLit answer) k)
     (VLit _, other) -> Stuck (ExpectedIntValue other)
     (other, _) -> Stuck (ExpectedIntValue other)
+-- A record runs its fields left to right, as written.
+step (Eval (Expr _ (Record fields)) env k) = case fields of
+  [] -> More (Apply (VRecord []) k)
+  ((name, expr) : rest) -> More (Eval expr env (FRecord [] name env rest : k))
+step (Apply val (FRecord done name env rest : k)) =
+  case rest of
+    [] -> More (Apply (VRecord (sortFields ((name, val) : done))) k)
+    ((next, expr) : more) ->
+      More (Eval expr env (FRecord ((name, val) : done) next env more : k))
+step (Eval (Expr _ (Field record name)) env k) =
+  More (Eval record env (FField name : k))
+step (Apply val (FField name : k)) = case val of
+  VRecord fields | Just found <- lookup name fields -> More (Apply found k)
+  other -> Stuck (ExpectedRecordValue other)
 step (Eval (Expr _ (If condition this that)) env k) =
   More (Eval condition env (FIf env this that : k))
 step (Apply val (FIf env this that : k)) =
@@ -198,4 +218,5 @@ data EvalError a
   | ExpectedFunctionValue (Value a)
   | ExpectedIntValue (Value a)
   | ExpectedBoolValue (Value a)
+  | ExpectedRecordValue (Value a)
   deriving (Eq, Ord, Show)

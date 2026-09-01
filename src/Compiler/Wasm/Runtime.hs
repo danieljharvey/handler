@@ -29,6 +29,13 @@ types =
       -- to a host means copying it byte by byte.
       "    (type $Bytes (array (mut i8)))",
       "    (type $Str (sub $Value (struct (field $bytes (ref $Bytes)))))",
+      -- A record carries its labels, as small integers, beside its values.
+      -- Nothing downstream of the typechecker knows a record's shape, so a
+      -- field is found by looking, not by an offset. Type-directed
+      -- compilation would turn that scan into one index.
+      "    (type $Labels (array i32))",
+      "    (type $Record (sub $Value (struct (field $labels (ref $Labels))",
+      "                                      (field $values (ref $Env)))))",
       "    (type $Env (array (ref $Value)))",
       "    (type $Code (func (param (ref $Value))         ;; param",
       "                      (param (ref null $Value))    ;; self",
@@ -112,6 +119,22 @@ helpers =
       "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
       "      (br $byte)))",
       "    (local.get $n))",
+      "",
+      -- Find one field. The label list is short, so a scan is honest.
+      "  (func $field (param $r (ref $Value)) (param $label i32)",
+      "        (result (ref $Value))",
+      "    (local $rec (ref $Record)) (local $labels (ref $Labels)) (local $i i32)",
+      "    (local.set $rec (ref.cast (ref $Record) (local.get $r)))",
+      "    (local.set $labels (struct.get $Record $labels (local.get $rec)))",
+      "    (block $missing (loop $look",
+      "      (br_if $missing (i32.ge_u (local.get $i) (array.len (local.get $labels))))",
+      "      (if (i32.eq (array.get $Labels (local.get $labels) (local.get $i))",
+      "                  (local.get $label))",
+      "        (then (return (array.get $Env",
+      "          (struct.get $Record $values (local.get $rec)) (local.get $i)))))",
+      "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+      "      (br $look)))",
+      "    (unreachable))",
       "",
       -- @++@. A fresh array, then both halves copied into it.
       "  (func $concat (param $a (ref $Value)) (param $b (ref $Value))",

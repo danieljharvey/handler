@@ -17,7 +17,7 @@ where
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
-import Data.List (nub)
+import Data.List (intercalate, nub)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -66,6 +66,7 @@ surfaceVars = \case
   TInt -> mempty
   TBool -> mempty
   TString -> mempty
+  TRecord fields -> foldMap (surfaceVars . snd) fields
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -110,6 +111,7 @@ typeFree = \case
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
+  TypeRecord fields -> foldMap (typeFree . snd) fields
   TypeUnit -> mempty
   TypeFun from _ to -> typeFree from <> typeFree to
 
@@ -119,6 +121,7 @@ rowFreeOfType = \case
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
+  TypeRecord fields -> foldMap (rowFreeOfType . snd) fields
   TypeUnit -> mempty
   TypeFun from row to -> rowFreeOfType from <> rowFree row <> rowFreeOfType to
 
@@ -153,6 +156,9 @@ fromSurface assign = \case
   TInt -> pure TypeInt
   TBool -> pure TypeBool
   TString -> pure TypeString
+  TRecord fields ->
+    TypeRecord . sortFields
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->
@@ -209,6 +215,22 @@ infer ops env (Expr ann body) = case body of
     (result, row) <- infer ops (M.insert identifier (mono param) env) lambdaBody
     (,) (TypeFun param row result) <$> freshRow
   App fn arg -> inferApp ops env ann fn arg
+  -- The fields run left to right, as written, but the type sorts them, so
+  -- @{x = 1, y = 2}@ and @{y = 2, x = 1}@ are the same record.
+  Record fields -> do
+    row <- freshRow
+    typed <- traverse (inferField ops env row) fields
+    pure (TypeRecord (sortFields typed), row)
+  -- A closed record, so the record's type has to be known here. There is no
+  -- row variable yet, which is why @\r -> r.x@ does not typecheck.
+  Field record name -> do
+    (recordType, row) <- infer ops env record
+    recordType' <- zonkType recordType
+    case recordType' of
+      TypeRecord fields -> case lookup name fields of
+        Just fieldType -> pure (fieldType, row)
+        Nothing -> throwType (NoSuchField ann name recordType')
+      other -> throwType (NotARecord ann name other)
   -- Both operands are ints. The operator decides what comes back.
   Prim op left right -> do
     (leftType, leftRow) <- infer ops env left
@@ -274,6 +296,14 @@ infer ops env (Expr ann body) = case body of
       _ <- rewriteRow ann (oiEffect info) row
       pure (result, row)
   Handle handleBody handler -> inferHandle ops env handler handleBody
+
+-- | One field of a record, in the row the whole record runs in.
+inferField ::
+  OpEnv -> TypeEnv -> Row -> (Label, Expr Span) -> Infer (Label, Type)
+inferField ops env row (name, expr) = do
+  (fieldType, fieldRow) <- infer ops env expr
+  unifyRow (exprAnn expr) fieldRow row
+  pure (name, fieldType)
 
 -- | Only these may be generalised.
 isValue :: Expr a -> Bool
@@ -364,6 +394,8 @@ typeErrorSpan = \case
   MissingLabel s _ _ -> s
   RecursiveRow s _ _ -> s
   UnboundVariable s _ -> s
+  NoSuchField s _ _ -> s
+  NotARecord s _ _ -> s
   UnknownOperation s _ -> s
   PolymorphicBoundaryEffect s _ -> s
 
@@ -380,10 +412,18 @@ typeErrorMessage = \case
   MissingLabel _ (Effect label) _ -> "the effect " <> label <> " is not available here"
   UnboundVariable _ (Identifier identifier) ->
     "the variable " <> identifier <> " is not in scope"
+  NoSuchField _ (Label name) recordType ->
+    "there is no field " <> name <> " in " <> renderOne recordType
+  NotARecord _ (Label name) other ->
+    "cannot read the field " <> name <> " of " <> renderOne other
   UnknownOperation _ (Operation operation) ->
     "no effect declares the operation " <> operation
   PolymorphicBoundaryEffect _ (Effect label) ->
     "the effect " <> label <> " is polymorphic, so it cannot be an import"
+
+-- | One type on its own.
+renderOne :: Type -> String
+renderOne ty = fst (renderBoth ty ty)
 
 -- | Names for the variables of two types, shared, so the same variable reads
 -- the same in both halves of a message.
@@ -418,6 +458,10 @@ renderType names@(Names typeNames _) = \case
   TypeInt -> "int"
   TypeBool -> "bool"
   TypeString -> "string"
+  TypeRecord fields ->
+    "{"
+      <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- fields]
+      <> "}"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -448,6 +492,7 @@ typeVarsInOrder = \case
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
+  TypeRecord fields -> concatMap (typeVarsInOrder . snd) fields
   TypeUnit -> []
   TypeFun from _ to -> typeVarsInOrder from <> typeVarsInOrder to
 
@@ -457,6 +502,7 @@ rowVarsOfTypeInOrder = \case
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
+  TypeRecord fields -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeUnit -> []
   TypeFun from row to ->
     rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to

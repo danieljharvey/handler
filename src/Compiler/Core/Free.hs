@@ -27,6 +27,8 @@ freeVars (Core _ body) = case body of
     S.delete name (S.delete param (freeVars lambdaBody) <> freeVars letBody)
   CApp fn arg -> ofAtom fn <> ofAtom arg
   CPrim _ atoms -> foldMap ofAtom atoms
+  CRecord fields -> foldMap (ofAtom . snd) fields
+  CField record _ -> ofAtom record
   CIf condition this that ->
     ofAtom condition <> freeVars this <> freeVars that
   CPerform _ _ arg -> ofAtom arg

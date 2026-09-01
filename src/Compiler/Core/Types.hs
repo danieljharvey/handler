@@ -22,7 +22,7 @@ module Compiler.Core.Types
   )
 where
 
-import Compiler.Types (Effect, EffectDecl, Lit, Operation, PrimOp)
+import Compiler.Types (Effect, EffectDecl, Label, Lit, Operation, PrimOp)
 
 -- | A name with a unique. Shadowing is gone by the time Core is built, so
 -- two names are equal exactly when their uniques match.
@@ -62,6 +62,10 @@ data CoreF e
     CLetRec Name Name e e
   | CApp Atom Atom
   | CPrim PrimOp [Atom]
+  | -- | The fields are in label order by the time they get here, so nothing
+    -- downstream has to sort them.
+    CRecord [(Label, Atom)]
+  | CField Atom Label
   | -- | The condition is an atom, so nothing is left half-evaluated when the
     -- branch is taken.
     CIf Atom e e

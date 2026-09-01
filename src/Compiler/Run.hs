@@ -49,10 +49,12 @@ import Compiler.Typecheck.Types (Type, TypeError)
 import Compiler.Types
   ( Effect (..),
     Identifier (..),
+    Label (..),
     Operation (..),
     Program (..),
     Span,
   )
+import Data.List (intercalate)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Parser (ParseError, parseProgram, renderParseError)
@@ -168,6 +170,8 @@ renderValue :: Value a -> String
 renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
 renderValue VRecClosure {} = "<function>"
+renderValue (VRecord fields) =
+  "{" <> intercalate ", " [name <> " = " <> renderValue v | (Label name, v) <- fields] <> "}"
 renderValue (VCont _) = "<continuation>"
 
 -- | The same shapes, from the other machine. The two must line up, because
@@ -176,11 +180,19 @@ renderCoreValue :: CoreValue a -> String
 renderCoreValue (CVLit lit) = show lit
 renderCoreValue CVClosure {} = "<function>"
 renderCoreValue CVRecClosure {} = "<function>"
+renderCoreValue (CVRecord fields) =
+  "{"
+    <> intercalate ", " [name <> " = " <> renderCoreValue v | (Label name, v) <- fields]
+    <> "}"
 renderCoreValue (CVCont _) = "<continuation>"
 
 renderMachineValue :: MValue -> String
 renderMachineValue (MLit lit) = show lit
 renderMachineValue MClosure {} = "<function>"
+renderMachineValue (MRecord fields) =
+  "{"
+    <> intercalate ", " [name <> " = " <> renderMachineValue v | (Label name, v) <- fields]
+    <> "}"
 renderMachineValue (MCont _) = "<continuation>"
 
 renderRunError :: Text -> RunError -> String
@@ -199,6 +211,8 @@ renderRunError source = \case
     "cannot use " <> renderValue value <> " as an int"
   EvalFailed (ExpectedBoolValue value) ->
     "cannot use " <> renderValue value <> " as a bool"
+  EvalFailed (ExpectedRecordValue value) ->
+    "cannot read a field of " <> renderValue value <> ", it is not a record"
   Internal message -> "internal error: " <> message
 
 -- | Megaparsec ends its report with a newline. Drop it, so 'render' decides.

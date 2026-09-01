@@ -22,6 +22,7 @@ import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
 import Data.List (elemIndex, nub)
 import Data.Map qualified as M
+import Data.Maybe (fromMaybe)
 import Numeric (showHex)
 
 -- | Every operation of every declared effect, in a fixed order.
@@ -237,6 +238,8 @@ stringLiterals program =
   where
     ofBody body = case body of
       BPrim _ operands rest -> concatMap ofOperand operands <> ofBody rest
+      BRecord fields rest -> concatMap (ofOperand . snd) fields <> ofBody rest
+      BField source _ rest -> ofOperand source <> ofBody rest
       BClosure _ captures rest -> concatMap ofOperand captures <> ofBody rest
       BIf condition this that ->
         ofOperand condition <> ofBody this <> ofBody that
@@ -316,6 +319,8 @@ localCount = go 0
     go n body = case body of
       BPrim _ _ rest -> go (n + 1) rest
       BClosure _ _ rest -> go (n + 1) rest
+      BRecord _ rest -> go (n + 1) rest
+      BField _ _ rest -> go (n + 1) rest
       BIf _ this that -> max (go n this) (go n that)
       BPush _ _ rest -> go n rest
       BMark _ rest -> go n rest
@@ -330,6 +335,21 @@ emitBody program indent slot body = case body of
       <> emitBody program indent (slot + 1) rest
   BClosure blockId captures rest ->
     line (setLocal slot (closure blockId captures))
+      <> emitBody program indent (slot + 1) rest
+  BRecord fields rest ->
+    line (setLocal slot (record program fields))
+      <> emitBody program indent (slot + 1) rest
+  BField source name rest ->
+    line
+      ( setLocal
+          slot
+          ( "(call $field "
+              <> operand program source
+              <> " (i32.const "
+              <> show (labelNumber program name)
+              <> "))"
+          )
+      )
       <> emitBody program indent (slot + 1) rest
   BIf condition this that ->
     line ("(if " <> unbox (operand program condition))
@@ -383,6 +403,36 @@ emitBody program indent slot body = case body of
         <> show (length captures)
         <> concatMap ((" " <>) . operand program) captures
         <> ")"
+
+-- | A record is two arrays side by side: its labels, as numbers, and its
+-- values.
+record :: MachineProgram -> [(Label, Operand)] -> String
+record program fields =
+  "(struct.new $Record (array.new_fixed $Labels "
+    <> show (length fields)
+    <> concatMap (\(name, _) -> " (i32.const " <> show (labelNumber program name) <> ")") fields
+    <> ") (array.new_fixed $Env "
+    <> show (length fields)
+    <> concatMap ((" " <>) . operand program . snd) fields
+    <> "))"
+
+-- | Every label the program mentions gets a number, so a lookup compares an
+-- @i32@ and never a string.
+labelNumber :: MachineProgram -> Label -> Int
+labelNumber program name = fromMaybe (-1) (elemIndex name (labels program))
+
+labels :: MachineProgram -> [Label]
+labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
+  where
+    ofBody body = case body of
+      BPrim _ _ rest -> ofBody rest
+      BClosure _ _ rest -> ofBody rest
+      BRecord fields rest -> map fst fields <> ofBody rest
+      BField _ name rest -> name : ofBody rest
+      BIf _ this that -> ofBody this <> ofBody that
+      BPush _ _ rest -> ofBody rest
+      BMark _ rest -> ofBody rest
+      _ -> []
 
 -- | @++@ works on GC arrays, so it is a call. The rest are one instruction
 -- on two unboxed numbers.

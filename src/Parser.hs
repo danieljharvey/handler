@@ -18,6 +18,7 @@ import Compiler.Types
     ExprF (..),
     Handler (..),
     Identifier (..),
+    Label (..),
     Lit (..),
     OpSig (..),
     Operation (..),
@@ -34,7 +35,7 @@ import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Void (Void)
-import Text.Megaparsec hiding (ParseError)
+import Text.Megaparsec hiding (Label, ParseError, label)
 import Text.Megaparsec.Char
 import Text.Megaparsec.Char.Lexer qualified as L
 
@@ -202,6 +203,7 @@ atomTypeParser :: Parser Ty
 atomTypeParser =
   choice
     [ between (symbol "(") (symbol ")") typeParser,
+      TRecord <$> braces (fieldTypeParser `sepEndBy` symbol ","),
       toType <$> name
     ]
   where
@@ -210,6 +212,13 @@ atomTypeParser =
     toType "string" = TString
     toType "unit" = TUnit
     toType other = TVar (TyVar $ T.unpack other)
+
+-- | @x : int@, one field of a record type.
+fieldTypeParser :: Parser (Label, Ty)
+fieldTypeParser = (,) <$> fieldLabel <* symbol ":" <*> typeParser
+
+fieldLabel :: Parser Label
+fieldLabel = Label . T.unpack <$> name
 
 -------------------------------------------------------------------------------
 -- declarations
@@ -421,11 +430,24 @@ applicationParser = foldl1 apply <$> some atomParser
     apply fn arg =
       Expr (mergeSpan (exprAnn fn) (exprAnn arg)) (App fn arg)
 
--- | @perform@ is an atom, so it takes part in arithmetic without brackets.
+-- | An atom, then any number of @.field@ suffixes.
+--
+-- The dot binds tighter than application, so @f r.x@ applies @f@ to @r.x@.
+-- No space is allowed before the dot, which is what keeps it out of the way
+-- of everything else.
 atomParser :: Parser (Expr Span)
-atomParser =
+atomParser = do
+  start <- getOffset
+  first <- headParser
+  labels <- many (try (char '.') *> fieldLabel)
+  end <- getOffset
+  pure (foldl (\record field -> Expr (Span start end) (Field record field)) first labels)
+
+headParser :: Parser (Expr Span)
+headParser =
   choice
     [ parensParser,
+      recordParser,
       performParser,
       spanned (Lit . LInt <$> integer),
       spanned (Lit . LString <$> stringLiteral),
@@ -433,6 +455,12 @@ atomParser =
       spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)
     ]
+
+-- | @{ x = 1, y = 2 }@
+recordParser :: Parser (Expr Span)
+recordParser = spanned (Record <$> braces (fieldParser `sepEndBy` symbol ","))
+  where
+    fieldParser = (,) <$> fieldLabel <* symbol "=" <*> exprParser
 
 -- | @()@ is the unit literal. @(expr)@ groups an expression, and the span
 -- widens to take in the brackets.

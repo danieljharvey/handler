@@ -21,7 +21,7 @@ where
 
 import Compiler.Core.Types
 import Compiler.Types
-import Data.List (find)
+import Data.List (find, intercalate)
 import Data.Map qualified as M
 
 data CoreValue a
@@ -29,6 +29,7 @@ data CoreValue a
   | CVClosure (CoreEnv a) Name (Core a)
   | -- | Carries its own name, so applying it can bind that name to itself.
     CVRecClosure (CoreEnv a) Name Name (Core a)
+  | CVRecord [(Label, CoreValue a)]
   | CVCont (CoreKont a)
   deriving (Eq, Ord)
 
@@ -36,6 +37,8 @@ instance Show (CoreValue a) where
   show (CVLit lit) = show lit
   show CVClosure {} = "CVClosure"
   show CVRecClosure {} = "CVRecClosure"
+  show (CVRecord fields) =
+    "{" <> intercalate ", " [name <> " = " <> show v | (Label name, v) <- fields] <> "}"
   show (CVCont _) = "CVCont"
 
 newtype CoreEnv a = CoreEnv (M.Map Name (CoreValue a))
@@ -103,6 +106,13 @@ coreStep (CoreEval (Core _ body) env k) = case body of
       withAtom env arg $ \argValue ->
         applyValue fnValue argValue k
   CPrim op atoms -> primStep env op atoms k
+  -- Every field is an atom, so a record is built in one step.
+  CRecord fields -> withAtoms env (map snd fields) $ \values ->
+    CoreMore (CoreApply (CVRecord (zip (map fst fields) values)) k)
+  CField record name -> withAtom env record $ \value -> case value of
+    CVRecord fields
+      | Just found <- lookup name fields -> CoreMore (CoreApply found k)
+    other -> CoreStuck ("cannot read a field of " <> show other)
   CIf condition this that ->
     withAtom env condition $ \value -> case value of
       CVLit (LBool True) -> CoreMore (CoreEval this env k)
@@ -135,6 +145,13 @@ withAtom (CoreEnv env) (AVar name) use = case M.lookup name env of
   Just value -> use value
   Nothing -> CoreStuck ("the name " <> show name <> " is not bound")
 
+-- | Look several atoms up, keeping the order.
+withAtoms ::
+  CoreEnv a -> [Atom] -> ([CoreValue a] -> CoreStep a) -> CoreStep a
+withAtoms _ [] use = use []
+withAtoms env (atom : rest) use =
+  withAtom env atom (\value -> withAtoms env rest (use . (value :)))
+
 applyValue :: CoreValue a -> CoreValue a -> CoreKont a -> CoreStep a
 applyValue fnValue argValue k = case fnValue of
   CVClosure cenv name body -> CoreMore (CoreEval body (bind name argValue cenv) k)
@@ -142,7 +159,7 @@ applyValue fnValue argValue k = case fnValue of
   CVRecClosure cenv name param body ->
     CoreMore (CoreEval body (bind param argValue (bind name fnValue cenv)) k)
   CVCont captured -> CoreMore (CoreApply argValue (captured <> k))
-  CVLit lit -> CoreStuck ("cannot apply " <> show lit <> ", it is not a function")
+  other -> CoreStuck ("cannot apply " <> show other <> ", it is not a function")
 
 primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
 primStep env op [left, right] k =

@@ -27,7 +27,7 @@ where
 
 import Compiler.Machine.Types
 import Compiler.Types
-import Data.List (find)
+import Data.List (find, intercalate)
 import Data.Map qualified as M
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
@@ -35,12 +35,15 @@ import Data.Sequence qualified as Seq
 data MValue
   = MLit Lit
   | MClosure BlockId (Seq MValue)
+  | MRecord [(Label, MValue)]
   | MCont MKont
   deriving (Eq, Ord)
 
 instance Show MValue where
   show (MLit lit) = show lit
   show MClosure {} = "MClosure"
+  show (MRecord fields) =
+    "{" <> intercalate ", " [name <> " = " <> show v | (Label name, v) <- fields] <> "}"
   show (MCont _) = "MCont"
 
 -- | A handler, with its captures already taken.
@@ -123,6 +126,13 @@ machineStep program (MExec body act k) = case body of
     [] -> MStuck (show op <> " wants two operands, not none")
   BClosure blockId captures rest -> withAll act captures $ \values ->
     MMore (MExec rest (pushLocal (MClosure blockId (Seq.fromList values)) act) k)
+  BRecord fields rest -> withAll act (map snd fields) $ \values ->
+    MMore (MExec rest (pushLocal (MRecord (zip (map fst fields) values)) act) k)
+  BField record name rest -> with act record $ \value -> case value of
+    MRecord fields
+      | Just found <- lookup name fields ->
+          MMore (MExec rest (pushLocal found act) k)
+    other -> MStuck ("cannot read a field of " <> show other)
   BIf condition this that -> with act condition $ \value -> case value of
     MLit (LBool True) -> MMore (MExec this act k)
     MLit (LBool False) -> MMore (MExec that act k)
@@ -159,7 +169,7 @@ applyValue program fnValue argValue k = case fnValue of
   MClosure blockId env ->
     enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty) k
   MCont captured -> MMore (MRet argValue (captured <> k))
-  MLit lit -> MStuck ("cannot apply " <> show lit <> ", it is not a function")
+  other -> MStuck ("cannot apply " <> show other <> ", it is not a function")
 
 clauseActivation :: MValue -> MKont -> Seq MValue -> MActivation
 clauseActivation value captured env =

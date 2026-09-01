@@ -1,0 +1,4 @@
+-- A record field can hold anything, including a closure over a let binding.
+let n = 10 in
+let ops = { twice = \x -> x * 2, add = \x -> x + n } in
+ops.twice (ops.add 5)

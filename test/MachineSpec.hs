@@ -83,6 +83,10 @@ faults program =
           <> concatMap (operand envSize bound) captures
           <> inBody envSize (bound + 1) rest
       -- Both arms start from the same locals, and each lays down its own.
+      BRecord fields rest ->
+        concatMap (operand envSize bound . snd) fields <> inBody envSize (bound + 1) rest
+      BField record _ rest ->
+        operand envSize bound record <> inBody envSize (bound + 1) rest
       BIf condition this that ->
         operand envSize bound condition
           <> inBody envSize bound this

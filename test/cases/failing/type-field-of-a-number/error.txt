@@ -1,0 +1,1 @@
+input:1:1: cannot read the field x of int
