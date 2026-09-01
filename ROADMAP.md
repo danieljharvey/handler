@@ -31,7 +31,7 @@ Phases 0 to 3 are done. Phase 4 is next, and it holds the risk.
 | Recursion | `let rec f x = e in b`. One binding, always a function. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Data | None. No product and no sum type. That is the next real gap. |
-| Tests | Case files under `test/cases`. See its README. |
+| Tests | Case files under `test/cases`, each run on both machines. |
 
 ## How the work is checked
 
@@ -230,12 +230,15 @@ is what phase 4 puts in the brackets of `MkClosure code_id [free vars]`.
 A recursive function does not capture its own name, because the closure knows
 its own code.
 
-**The oracle.** `test/CoreSpec.hs` runs every program under
-`test/cases/passing` through both machines and compares the rendered answer.
-The corpus is the case directory, so a new case joins the differential test
-with no Haskell and no recompilation. `Compiler.steps` stays the reference
-forever, and `Compiler.Run.run` still uses it. `runViaCore` is the one that
-goes through Core.
+**The oracle.** Every case runs on both machines, on every build. That check
+lives in the golden driver itself, so no case can skip it, and it covers the
+failing cases as well as the passing ones. A disagreement is reported in
+place of the answer, so the recorded file cannot match it.
+
+`Compiler.steps` stays the reference forever. `Compiler.Run.run` still uses
+it, and `runViaCore` is the one that goes through Core. `Outcome` holds a
+rendered answer, so it belongs to neither machine and the two compare as
+text.
 
 Here is `factorial` after lowering. Every operand is an atom, and each name
 carries the unique that makes it distinct.

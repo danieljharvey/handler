@@ -1,56 +1,22 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The differential test: the Core machine must agree with the reference.
+-- | Tests for the Core modules that a case file cannot show.
 --
--- Every program under @test/cases/passing@ is run twice, once by
--- @Compiler.steps@ and once by the Core machine, and the two answers must
--- render the same. @Compiler.steps@ is the reference forever, so this is the
--- test that says whether the lowering is right.
---
--- The corpus is the case directory, so a new case joins this test with no
--- Haskell and no recompilation.
-module CoreSpec (coreTests, freeVarTests) where
+-- Whether Core evaluates a program the same way the reference machine does
+-- is checked by every case, in "GoldenSpec". What is left is the
+-- free-variable set, which no program can print.
+module CoreSpec (freeVarTests) where
 
 import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Core.Types
-import Compiler.Run (render, run, runViaCore)
 import Compiler.Types (Span)
-import Data.ByteString qualified as BS
 import Data.List (sort)
-import Data.Maybe (catMaybes)
 import Data.Set qualified as S
 import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
 import Parser (parseProgram)
-import System.Directory (doesFileExist, listDirectory)
-import System.FilePath ((</>))
 import Test.Tasty
 import Test.Tasty.HUnit
-
-passingDir :: FilePath
-passingDir = "test" </> "cases" </> "passing"
-
-coreTests :: IO TestTree
-coreTests = do
-  entries <- sort <$> listDirectory passingDir
-  cases <- traverse one entries
-  pure (testGroup "Core agrees with the reference machine" (catMaybes cases))
-
-one :: FilePath -> IO (Maybe TestTree)
-one caseName = do
-  present <- doesFileExist inputPath
-  pure $
-    if present
-      then Just . testCase caseName $ do
-        source <- readUtf8 inputPath
-        render source (runViaCore source) @?= render source (run source)
-      else Nothing
-  where
-    inputPath = passingDir </> caseName </> "input.hnd"
-
-readUtf8 :: FilePath -> IO Text
-readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
 
 -------------------------------------------------------------------------------
 -- free variables

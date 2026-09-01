@@ -78,6 +78,18 @@ written as a handler.
 host handler for `print`. A case therefore covers all three, and an error
 from any of them lands in `error.txt`.
 
-Every passing case is also run a second time through Core, by
-`test/CoreSpec.hs`. The two machines must give the same answer. So adding a
-passing case adds a differential test as well, for free.
+Every case runs twice: once on the reference machine, `Compiler.steps`, and
+once lowered to Core. The two must give the same answer. A disagreement is
+reported in place of the answer, so no recorded file can match it and the
+case fails:
+
+```
+the two machines disagree.
+reference:
+  3
+core:
+  4
+```
+
+That means adding a case adds a differential test as well, for free, whether
+the case passes or fails.

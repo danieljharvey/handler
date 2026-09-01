@@ -8,7 +8,7 @@
 -- which nothing calls yet.
 module TestMain (main) where
 
-import CoreSpec (coreTests, freeVarTests)
+import CoreSpec (freeVarTests)
 import GoldenSpec (goldenTests)
 import ParserSpec (declarationTests, parserTests, spanTests)
 import Test.Tasty
@@ -17,17 +17,15 @@ import UnifySpec (unifyTests)
 main :: IO ()
 main = do
   cases <- goldenTests
-  core <- coreTests
   -- Recursion means a case can fail to stop. Five seconds is far more than
   -- any of them needs.
-  defaultMain (localOption (mkTimeout 5000000) (tests cases core))
+  defaultMain (localOption (mkTimeout 5000000) (tests cases))
 
-tests :: TestTree -> TestTree -> TestTree
-tests cases core =
+tests :: TestTree -> TestTree
+tests cases =
   testGroup
     "Tests"
     [ cases,
-      core,
       freeVarTests,
       parserTests,
       spanTests,

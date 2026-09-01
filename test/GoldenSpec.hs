@@ -10,9 +10,12 @@
 --
 -- A case that also holds a @PENDING@ file is one the compiler cannot serve
 -- yet. It must fail, and it passes the suite by failing. See 'pendingCase'.
+--
+-- Every case runs twice, once on the reference machine and once through
+-- Core. See 'bothMachines'.
 module GoldenSpec (goldenTests) where
 
-import Compiler.Run (Outcome (..), render, run)
+import Compiler.Run (Outcome (..), render, run, runViaCore)
 import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Maybe (catMaybes, fromMaybe)
@@ -67,7 +70,28 @@ one dir recorded check caseName = do
     recordedPath = dir </> caseName </> recorded
     produce = do
       source <- readUtf8 inputPath
-      pure (Just (TE.encodeUtf8 (T.pack (check source (run source)))))
+      pure (Just (TE.encodeUtf8 (T.pack (bothMachines check source))))
+
+-- | Run the case on both machines and compare.
+--
+-- @Compiler.steps@ is the reference. Core has to match it on every program,
+-- not only on the ones somebody remembered to check, so the comparison lives
+-- here rather than in a spec of its own.
+--
+-- A disagreement is reported in place of an answer. No recorded file can
+-- match that text, so the case fails and the report shows both halves.
+bothMachines :: (Text -> Outcome -> String) -> Text -> String
+bothMachines check source
+  | reference == viaCore = reference
+  | otherwise =
+      "the two machines disagree.\nreference:\n"
+        <> indent reference
+        <> "core:\n"
+        <> indent viaCore
+  where
+    reference = check source (run source)
+    viaCore = check source (runViaCore source)
+    indent = unlines . map ("  " <>) . lines
 
 -- | Compare what the case produced with what is recorded.
 --

@@ -10,6 +10,7 @@ module Compiler.Run
     runViaCore,
     render,
     renderValue,
+    renderCoreValue,
     renderRunError,
   )
 where
@@ -35,22 +36,22 @@ import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
   ( Effect (..),
-    Expr (..),
-    ExprF (..),
     Identifier (..),
-    Lit (..),
     Operation (..),
     Program (..),
-    Span (..),
+    Span,
   )
 import Data.Text (Text)
 import Data.Text qualified as T
 import Parser (ParseError, parseProgram, renderParseError)
 
 -- | What running a source file produced.
+--
+-- The value is already rendered, so an 'Outcome' belongs to neither machine
+-- and the two can be compared.
 data Outcome
   = -- | The lines the host printed, in order, and the final value.
-    Succeeded [String] (Value Span)
+    Succeeded [String] String
   | Failed RunError
 
 -- | Every way a source file can fail to produce a value.
@@ -91,7 +92,7 @@ checked continue source = case parseProgram source of
 evaluate :: Program Span -> Outcome
 evaluate program =
   case stepsPrintWriter (Eval (pBody program) (Env mempty) []) of
-    (printed, Done value) -> Succeeded printed value
+    (printed, Done value) -> Succeeded printed (renderValue value)
     (_, Blocked effect operation _ _) -> Failed (Unhandled effect operation)
     (_, Stuck err) -> Failed (EvalFailed err)
     (_, More _) -> Failed (Internal "the machine did not finish")
@@ -99,21 +100,10 @@ evaluate program =
 evaluateCore :: CoreProgram Span -> Outcome
 evaluateCore program =
   case coreStepsPrintWriter (CoreEval (cpBody program) (CoreEnv mempty) []) of
-    (printed, CoreDone value) -> Succeeded printed (surfaceOf value)
+    (printed, CoreDone value) -> Succeeded printed (renderCoreValue value)
     (_, CoreBlocked effect operation _ _) -> Failed (Unhandled effect operation)
     (_, CoreStuck message) -> Failed (Internal message)
     (_, CoreMore _) -> Failed (Internal "the Core machine did not finish")
-
--- | Only the shape of the answer is compared, so a Core value that is not a
--- literal keeps whatever renders the same as its surface twin.
-surfaceOf :: CoreValue Span -> Value Span
-surfaceOf value = case value of
-  CVLit lit -> VLit lit
-  CVClosure {} -> VClosure (Env mempty) (Identifier "?") noExpr
-  CVRecClosure {} -> VClosure (Env mempty) (Identifier "?") noExpr
-  CVCont _ -> VCont []
-  where
-    noExpr = Expr (Span 0 0) (Lit LUnit)
 
 -------------------------------------------------------------------------------
 -- rendering
@@ -126,7 +116,7 @@ surfaceOf value = case value of
 -- ends in exactly one newline.
 render :: Text -> Outcome -> String
 render _ (Succeeded printed value) =
-  unlines (map ("print: " <>) printed <> [renderValue value])
+  unlines (map ("print: " <>) printed <> [value])
 render source (Failed err) =
   trimEnd (renderRunError source err) <> "\n"
 
@@ -135,6 +125,14 @@ renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
 renderValue VRecClosure {} = "<function>"
 renderValue (VCont _) = "<continuation>"
+
+-- | The same shapes, from the other machine. The two must line up, because
+-- an answer is compared as text.
+renderCoreValue :: CoreValue a -> String
+renderCoreValue (CVLit lit) = show lit
+renderCoreValue CVClosure {} = "<function>"
+renderCoreValue CVRecClosure {} = "<function>"
+renderCoreValue (CVCont _) = "<continuation>"
 
 renderRunError :: Text -> RunError -> String
 renderRunError source = \case
