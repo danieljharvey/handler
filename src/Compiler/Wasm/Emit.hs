@@ -12,12 +12,13 @@
 -- The operations the program does not handle become imports. That set is the
 -- effect row the typechecker already worked out, which is the same list
 -- phase 6 turns into a WIT world.
-module Compiler.Wasm.Emit (emitModule, hostOperations) where
+module Compiler.Wasm.Emit (Host (..), emitModule, hostOperations) where
 
 import Compiler.Machine.Types
 import Compiler.Types
 import Compiler.Wasm.Host (wasi)
 import Compiler.Wasm.Runtime (helpers, types)
+import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.List (nub)
 import Data.Map qualified as M
 
@@ -48,16 +49,29 @@ operationNumbers decls =
 -- the module
 -------------------------------------------------------------------------------
 
-emitModule :: MachineProgram -> String
-emitModule program =
+-- | Where an unhandled operation goes.
+--
+-- 'Wasi' keeps the module self-contained: it writes a decimal line to
+-- standard output and needs no host beyond WASI. That is what the test suite
+-- runs on every case.
+--
+-- 'Component' makes each unhandled operation a real import, named the way
+-- the component model names it. Nothing else can be performed unhandled,
+-- because the effect row says so.
+data Host
+  = Wasi
+  | Component [Effect]
+
+emitModule :: Host -> MachineProgram -> String
+emitModule host program =
   unlines $
     ["(module"]
-      <> [wasi]
+      <> [hostSection host program]
       <> [types]
       <> [declareFuncs]
       <> [helpers]
       <> map (emitBlock program) (M.toList (mpBlocks program))
-      <> [hostDispatch program]
+      <> [hostDispatch host program]
       <> [entry program]
       <> [")"]
   where
@@ -86,25 +100,91 @@ entry program =
       "    " <> unbox "(local.get $answer)" <> ")"
     ]
 
+-- | What the module needs from outside itself.
+hostSection :: Host -> MachineProgram -> String
+hostSection Wasi _ = wasi
+hostSection (Component imported) program =
+  unlines
+    [ "  (import \""
+        <> packageName
+        <> "/"
+        <> interfaceName effect
+        <> "\" \""
+        <> functionName operation
+        <> "\" (func $imp"
+        <> show number
+        <> signature sig
+        <> "))"
+    | (number, effect, operation, sig) <- importedOperations imported program
+    ]
+  where
+    signature sig =
+      concat
+        [ " (param i32)" | carries (opParam sig)
+        ]
+        <> concat [" (result i32)" | carries (opResult sig)]
+
 -- | Send an unhandled operation to the host, by its number.
---
--- The host implements @print@ and nothing else. Any other operation writes a
--- marker line and traps, so the runner can name it.
-hostDispatch :: MachineProgram -> String
-hostDispatch program =
+hostDispatch :: Host -> MachineProgram -> String
+hostDispatch host program =
   unlines $
     ["  (func $host (param $op i32) (param $arg (ref $Value)) (result (ref $Value))"]
-      <> concatMap printable (hostOperations program)
-      <> [ "    (call $unhandled (local.get $op))",
-           "    (unreachable))"
-         ]
+      <> concatMap (call host) (hostOperations program)
+      <> [end host]
   where
-    printable (number, _, Operation "print") =
+    -- Under WASI the host knows one operation. Any other writes a marker
+    -- line and traps, so the runner can name it.
+    call Wasi (number, _, Operation "print") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
         "      (call $print " <> unbox "(local.get $arg)" <> ")",
         "      (return (struct.new $Num (i32.const 0)))))"
       ]
-    printable _ = []
+    call Wasi _ = []
+    -- In a component every operation that can arrive here is an import, so
+    -- nothing else is reachable.
+    call (Component imported) (number, effect, operation) =
+      case signatureOf imported program effect operation of
+        Nothing -> []
+        Just sig ->
+          [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+            "      (return " <> importCall number sig <> ")))"
+          ]
+    end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
+    end Component {} = "    (unreachable))"
+    importCall number sig
+      | carries (opResult sig) = "(struct.new $Num " <> callImport number sig <> ")"
+      | otherwise = "(struct.new $Num (block (result i32) " <> callImport number sig <> " (i32.const 0)))"
+    callImport number sig =
+      "(call $imp"
+        <> show number
+        <> concat [" " <> unbox "(local.get $arg)" | carries (opParam sig)]
+        <> ")"
+
+-- | Whether a boundary type is carried as a number. Unit is not.
+carries :: Ty -> Bool
+carries TUnit = False
+carries _ = True
+
+importedOperations ::
+  [Effect] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]
+importedOperations imported program =
+  [ (number, effect, operation, sig)
+  | (number, effect, operation) <- hostOperations program,
+    effect `elem` imported,
+    Just sig <- [signatureOf imported program effect operation]
+  ]
+
+signatureOf :: [Effect] -> MachineProgram -> Effect -> Operation -> Maybe OpSig
+signatureOf imported program effect operation =
+  case [ sig
+       | decl <- mpDecls program,
+         edName decl == effect,
+         edName decl `elem` imported,
+         sig <- edOps decl,
+         opName sig == operation
+       ] of
+    (sig : _) -> Just sig
+    [] -> Nothing
 
 blockName :: BlockId -> String
 blockName (BlockId n) = "$b" <> show n

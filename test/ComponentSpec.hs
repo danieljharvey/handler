@@ -1,0 +1,271 @@
+-- | Phase 6: the component and its WIT world.
+--
+-- Every passing case is turned into a component and run. Each check is a
+-- claim the roadmap makes.
+--
+-- * __The world is the effect row.__ An effect the program handles itself
+--   never appears. One it leaves alone becomes an imported interface.
+-- * __The component is real.__ It validates, and the world read back out of
+--   it names the interfaces the compiler wrote.
+-- * __It runs.__ A component with no imports runs on its own. One with
+--   imports is composed with a host that does nothing but exist, which is
+--   enough to show the import is satisfiable and the program runs through it.
+--
+-- The answer is compared, not the printed lines. The host here throws those
+-- away, and the WASI machine in "GoldenSpec" checks them on every case.
+module ComponentSpec (componentTests) where
+
+import Compiler.Core.Lower (lowerProgram)
+import Compiler.Machine.Lower (lowerMachine)
+import Compiler.Run (Outcome (..), frontEnd, render, run)
+import Compiler.Typecheck.Types (Type)
+import Compiler.Types (Effect, OpSig (..), Ty (..), pDecls)
+import Compiler.Wasm.Emit (Host (..), emitModule)
+import Compiler.Wasm.Wit
+  ( functionName,
+    interfaceName,
+    packageName,
+    witImports,
+    witWorld,
+  )
+import Data.ByteString qualified as BS
+import Data.List (isInfixOf, sort)
+import Data.Maybe (catMaybes)
+import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
+import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory)
+import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (readProcessWithExitCode)
+import Test.Tasty
+import Test.Tasty.HUnit
+import Text.Read (readMaybe)
+import WasmSpec (renderAnswer, wasmTooOld)
+
+passingDir :: FilePath
+passingDir = "test" </> "cases" </> "passing"
+
+componentTests :: IO TestTree
+componentTests = do
+  tooOld <- wasmTooOld
+  case tooOld of
+    Just why -> pure (testGroup "Components" [testCase why (pure ())])
+    Nothing -> do
+      entries <- sort <$> listDirectory passingDir
+      cases <- traverse one entries
+      pure (testGroup "Components" (catMaybes cases))
+
+one :: FilePath -> IO (Maybe TestTree)
+one caseName = do
+  present <- doesFileExist inputPath
+  pure $
+    if present
+      then Just . testCase caseName $ do
+        source <- TE.decodeUtf8 <$> BS.readFile inputPath
+        answer <- component source
+        answer @?= reference source
+      else Nothing
+  where
+    inputPath = passingDir </> caseName </> "input.hnd"
+
+-- | The reference machine's answer, without the printed lines.
+reference :: Text -> Either String String
+reference source = case run source of
+  Succeeded _ value -> Right value
+  failed -> Left (render source failed)
+
+-------------------------------------------------------------------------------
+-- building
+-------------------------------------------------------------------------------
+
+component :: Text -> IO (Either String String)
+component source = case frontEnd source of
+  Left outcome -> pure (Left (render source outcome))
+  Right (program, answerType, imports) ->
+    case (lowerProgram program, witWorld (pDecls program) imports) of
+      (Left err, _) -> pure (Left (show err))
+      (_, Left err) -> pure (Left (show err))
+      (Right core, Right world) -> case lowerMachine core of
+        Left err -> pure (Left (show err))
+        Right machine ->
+          withSystemTempDirectory "component" $ \dir -> do
+            createDirectoryIfMissing True (dir </> "wit")
+            writeFile (dir </> "wit" </> "program.wit") world
+            writeFile (dir </> "core.wat") (emitModule (Component imports) machine)
+            let needed = witImports (pDecls program) imports
+            build dir answerType needed
+
+build :: FilePath -> Type -> [(Effect, [OpSig])] -> IO (Either String String)
+build dir answerType needed =
+  runSteps
+    [ ("assemble", ["parse", dir </> "core.wat", "-o", dir </> "core.wasm"]),
+      ( "embed",
+        [ "component",
+          "embed",
+          dir </> "wit",
+          "--world",
+          "program",
+          dir </> "core.wasm",
+          "-o",
+          dir </> "embedded.wasm"
+        ]
+      ),
+      ( "encode",
+        ["component", "new", dir </> "embedded.wasm", "-o", dir </> "component.wasm"]
+      ),
+      ("validate", ["validate", "--features=all", dir </> "component.wasm"])
+    ]
+    `andThen` checkWorld dir needed
+    `andThen` link dir needed
+    `andThen` invoke dir answerType
+
+-- | The world read back out of the component must name what we wrote.
+checkWorld :: FilePath -> [(Effect, [OpSig])] -> IO (Either String ())
+checkWorld dir needed = do
+  (code, out, err) <-
+    wasmTools ["component", "wit", dir </> "component.wasm"]
+  pure $ case code of
+    ExitFailure _ -> Left ("component wit: " <> err)
+    ExitSuccess ->
+      case [ wanted
+           | (effect, ops) <- needed,
+             wanted <- interfaceName effect : map (functionName . opName) ops,
+             not (wanted `isInfixOf` out)
+           ] of
+        [] -> Right ()
+        (missing : _) ->
+          Left ("the world does not mention " <> missing <> ":\n" <> out)
+
+-- | Give every imported interface a host that does nothing, then compose.
+--
+-- Nothing needs a body. An operation that gives a value gives zero, and the
+-- only imported operations in the corpus give unit.
+link :: FilePath -> [(Effect, [OpSig])] -> IO (Either String ())
+link _ [] = pure (Right ())
+link dir needed = do
+  createDirectoryIfMissing True (dir </> "hostwit" </> "deps")
+  writeFile (dir </> "hostwit" </> "deps" </> "program.wit") (hostDeps needed)
+  writeFile (dir </> "hostwit" </> "host.wit") (hostWorld needed)
+  writeFile (dir </> "host.wat") (hostModule needed)
+  runSteps
+    [ ("assemble the host", ["parse", dir </> "host.wat", "-o", dir </> "host.wasm"]),
+      ( "embed the host",
+        [ "component",
+          "embed",
+          dir </> "hostwit",
+          "--world",
+          "host",
+          dir </> "host.wasm",
+          "-o",
+          dir </> "hostembedded.wasm"
+        ]
+      ),
+      ( "encode the host",
+        [ "component",
+          "new",
+          dir </> "hostembedded.wasm",
+          "-o",
+          dir </> "hostcomponent.wasm"
+        ]
+      ),
+      ( "compose",
+        [ "compose",
+          dir </> "component.wasm",
+          "-d",
+          dir </> "hostcomponent.wasm",
+          "-o",
+          dir </> "linked.wasm"
+        ]
+      )
+    ]
+
+invoke :: FilePath -> Type -> IO (Either String String)
+invoke dir answerType = do
+  linked <- doesFileExist (dir </> "linked.wasm")
+  let target = if linked then dir </> "linked.wasm" else dir </> "component.wasm"
+  (code, out, err) <-
+    readProcessWithExitCode "wasmtime" ["run", "--invoke", "run()", target] ""
+  pure $ case (code, readMaybe (lastLine out)) of
+    (ExitSuccess, Just n) -> Right (renderAnswer answerType n)
+    _ -> Left ("wasmtime: " <> unwords (take 12 (words (out <> " " <> err))))
+  where
+    lastLine text = case reverse (lines text) of
+      (final : _) -> final
+      [] -> ""
+
+-------------------------------------------------------------------------------
+-- the host that does nothing
+-------------------------------------------------------------------------------
+
+hostDeps :: [(Effect, [OpSig])] -> String
+hostDeps needed =
+  unlines $
+    ["package " <> packageName <> ";", ""] <> concatMap interface needed
+  where
+    interface (effect, ops) =
+      ["interface " <> interfaceName effect <> " {"]
+        <> ["  " <> signature sig | sig <- ops]
+        <> ["}", ""]
+    signature sig =
+      functionName (opName sig)
+        <> ": func("
+        <> concat ["v: s32" | carries (opParam sig)]
+        <> ")"
+        <> concat [" -> s32" | carries (opResult sig)]
+        <> ";"
+
+hostWorld :: [(Effect, [OpSig])] -> String
+hostWorld needed =
+  unlines $
+    ["package handler:host;", "", "world host {"]
+      <> [ "  export " <> packageName <> "/" <> interfaceName effect <> ";"
+         | (effect, _) <- needed
+         ]
+      <> ["}"]
+
+hostModule :: [(Effect, [OpSig])] -> String
+hostModule needed =
+  unlines $
+    ["(module"]
+      <> [ "  (func (export \""
+             <> packageName
+             <> "/"
+             <> interfaceName effect
+             <> "#"
+             <> functionName (opName sig)
+             <> "\")"
+             <> concat [" (param i32)" | carries (opParam sig)]
+             <> concat [" (result i32)" | carries (opResult sig)]
+             <> concat [" (i32.const 0)" | carries (opResult sig)]
+             <> ")"
+         | (effect, ops) <- needed,
+           sig <- ops
+         ]
+      <> [")"]
+
+carries :: Ty -> Bool
+carries TUnit = False
+carries _ = True
+
+-------------------------------------------------------------------------------
+-- running the tools
+-------------------------------------------------------------------------------
+
+wasmTools :: [String] -> IO (ExitCode, String, String)
+wasmTools args = readProcessWithExitCode "wasm-tools" args ""
+
+runSteps :: [(String, [String])] -> IO (Either String ())
+runSteps [] = pure (Right ())
+runSteps ((what, args) : rest) = do
+  (code, _, err) <- wasmTools args
+  case code of
+    ExitFailure _ -> pure (Left (what <> ": " <> unwords (take 20 (words err))))
+    ExitSuccess -> runSteps rest
+
+andThen :: IO (Either String a) -> IO (Either String b) -> IO (Either String b)
+andThen first second = do
+  result <- first
+  case result of
+    Left err -> pure (Left err)
+    Right _ -> second

@@ -20,6 +20,15 @@ test:
 wat file:
 	cabal run -v0 compiler -- {{file}}
 
+# Compile one file to the pieces a component needs, then build the component.
+component file dir:
+	cabal run -v0 compiler -- --component {{dir}} {{file}}
+	wasm-tools parse {{dir}}/core.wat -o {{dir}}/core.wasm
+	wasm-tools component embed {{dir}}/wit --world program \
+		{{dir}}/core.wasm -o {{dir}}/embedded.wasm
+	wasm-tools component new {{dir}}/embedded.wasm -o {{dir}}/component.wasm
+	wasm-tools component wit {{dir}}/component.wasm
+
 # Record the output of every case file that has none, or whose output changed.
 # Read the diff before you accept it.
 accept:

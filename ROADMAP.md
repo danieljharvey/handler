@@ -12,10 +12,12 @@ the one before it.
 
 ```
 Expr  ->  Typed  ->  Core  ->  Machine  ->  core.wasm  ->  component.wasm
-done      done      done       done         done           P6
+done      done      done       done         done           done
 ```
 
-Phases 0 to 5 are done. Phase 6 is next: the component and the WIT world.
+Every phase is done. A source file becomes a component that wasmtime runs,
+and the effects it does not handle become the interfaces that component
+imports.
 
 ## Where the code is today
 
@@ -32,6 +34,7 @@ Phases 0 to 5 are done. Phase 6 is next: the component and the WIT world.
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
+| Component | Every case builds a component, and its world is the entry point's effect row. |
 | Data | None. No product and no sum type. That is the next real gap. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
@@ -400,7 +403,7 @@ machine out. A green suite that ran nothing is worse than a red one.
 
 Shipped: a module that runs the whole corpus under `wasmtime`.
 
-## Phase 6 — component and WIT
+## Phase 6 — component and WIT. Done.
 
 The phase 2 effect row and the phase 1 signatures meet here.
 
@@ -436,7 +439,45 @@ Treat this as an optimisation, not as the compilation rule.
 
 An import returns once, which makes host effects one-shot and tail-resumptive.
 
-Ships: a component that a JavaScript or `wasmtime` host can run.
+`Compiler.Wasm.Wit` writes the world. `Compiler.Wasm.Emit` has a second host
+mode where each unhandled operation is a real import, named the way the
+component model names it. `compiler --component <dir> <file>` writes both
+beside each other.
+
+The claim that this phase gets the import list for free turned out to be
+true. `witWorld` takes the declarations and the effect row, and that is all
+it takes. An effect the program handles itself never appears.
+
+```
+package handler:program;
+
+interface writer {
+  print: func(v: s32);
+}
+
+world program {
+  import writer;
+  export run: func() -> s32;
+}
+```
+
+**How it is checked.** `test/ComponentSpec.hs` puts every passing case
+through the whole flow: assemble, `component embed`, `component new`,
+`validate`, then read the world back out with `component wit` and check it
+names the interfaces the compiler wrote. A component with no imports is run
+on its own; one with imports is composed with a generated host that does
+nothing but exist, which is enough to show the import is satisfiable and the
+program runs through it. The answer is compared with the reference machine.
+
+The printed lines are not compared there, because that host throws them away.
+The WASI machine in the golden driver already checks them on every case.
+
+Two notes for later. `wasm-tools compose` is deprecated in favour of `wac`,
+which is not in nixpkgs yet. And a host that really prints would need a
+preview1 adapter, which the wasmtime package does not ship, so the host used
+in the tests is a stub.
+
+Shipped: a component that `wasmtime` runs.
 
 ## Risk
 

@@ -70,6 +70,7 @@ library
                     , Compiler.Machine.Eval
                     , Compiler.Wasm.Runtime
                     , Compiler.Wasm.Host
+                    , Compiler.Wasm.Wit
                     , Compiler.Wasm.Emit
                     , Compiler.Typecheck
                     , Compiler.Typecheck.Types
@@ -113,6 +114,8 @@ executable compiler
     build-depends:
         base ^>=4.20.2.0,
         compiler,
+        directory,
+        filepath,
         text
 
     -- Directories containing source files.
@@ -143,7 +146,8 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
-    other-modules:    CoreSpec
+    other-modules:    ComponentSpec
+                    , CoreSpec
                     , GoldenSpec
                     , MachineSpec
                     , WasmSpec

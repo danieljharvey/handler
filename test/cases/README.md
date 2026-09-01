@@ -102,5 +102,7 @@ leaves that machine out.
 The first machine that differs names the pass at fault. So adding a case adds
 two differential tests as well, for free, whether the case passes or fails.
 
-A passing case is also lowered by `test/MachineSpec.hs`, which checks that
-every offset in the defunctionalised code is in range.
+A passing case is also put through two more checks. `test/MachineSpec.hs`
+lowers it and checks that every offset in the defunctionalised code is in
+range. `test/ComponentSpec.hs` builds it into a WebAssembly component, checks
+the world matches its effect row, and runs it.

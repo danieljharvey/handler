@@ -11,14 +11,14 @@
 -- @wasmtime --invoke@ prints after them. So standard output is every printed
 -- line, then the answer. An operation with no handler writes a line starting
 -- with @!@ and traps.
-module WasmSpec (runViaWasm, wasmTooOld) where
+module WasmSpec (runViaWasm, wasmTooOld, renderAnswer) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), RunError (..), frontEnd)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Effect, Operation)
-import Compiler.Wasm.Emit (emitModule, hostOperations)
+import Compiler.Wasm.Emit (Host (..), emitModule, hostOperations)
 import Control.Exception (SomeException, try)
 import Data.List (isPrefixOf)
 import Data.Text (Text)
@@ -60,12 +60,12 @@ wasmTooOld = do
 runViaWasm :: Text -> IO Outcome
 runViaWasm source = case frontEnd source of
   Left outcome -> pure outcome
-  Right (program, answerType) -> case lowerProgram program of
+  Right (program, answerType, _) -> case lowerProgram program of
     Left err -> pure (Failed (LowerFailed err))
     Right core -> case lowerMachine core of
       Left err -> pure (Failed (MachineFailed err))
       Right machine ->
-        execute answerType (hostOperations machine) (emitModule machine)
+        execute answerType (hostOperations machine) (emitModule Wasi machine)
 
 execute :: Type -> [(Int, Effect, Operation)] -> String -> IO Outcome
 execute answerType operations wat = withSystemTempDirectory "handler" $ \dir -> do

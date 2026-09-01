@@ -1,31 +1,64 @@
--- | Compile one source file to a WasmGC module and print it.
+-- | The command line.
 --
--- @compiler path.hnd@. This is the debugging window on the back end: the
--- text it prints is what @wasm-tools@ assembles and @wasmtime@ runs.
+-- > compiler <file.hnd>                 print the self-contained WASI module
+-- > compiler --component <dir> <file>   write the pieces a component needs
+--
+-- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
+-- them into a component with:
+--
+-- > wasm-tools parse core.wat -o core.wasm
+-- > wasm-tools component embed wit --world program core.wasm -o embedded.wasm
+-- > wasm-tools component new embedded.wasm -o component.wasm
 module Main (main) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Wasm.Emit (emitModule)
+import Compiler.Machine.Types (MachineProgram)
+import Compiler.Typecheck (renderTypeError, typecheck)
+import Compiler.Types (Effect, Program, Span, pDecls, renderPosition)
+import Compiler.Wasm.Emit (Host (..), emitModule)
+import Compiler.Wasm.Wit (renderWitError, witWorld)
+import Data.Text (Text)
 import Data.Text.IO qualified as TIO
 import Parser (parseProgram, renderParseError)
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die)
+import System.FilePath ((</>))
 
 main :: IO ()
 main = do
   args <- getArgs
   case args of
-    [path] -> compile path
-    _ -> die "usage: compiler <file.hnd>"
+    [path] -> compile path (\_ _ machine -> putStr (emitModule Wasi machine))
+    ["--component", dir, path] -> compile path (componentPieces dir)
+    _ -> die "usage: compiler [--component <dir>] <file.hnd>"
 
-compile :: FilePath -> IO ()
-compile path = do
+-- | Read, parse, typecheck and lower, then hand the pieces on.
+--
+-- The effect row of the entry point is what the world is built from, so it
+-- travels with the program.
+compile ::
+  FilePath ->
+  (Text -> ([Effect], Program Span) -> MachineProgram -> IO ()) ->
+  IO ()
+compile path use = do
   source <- TIO.readFile path
-  case parseProgram source of
-    Left err -> die (renderParseError source err)
-    Right program -> case lowerProgram program of
-      Left err -> die (show err)
-      Right core -> case lowerMachine core of
-        Left err -> die (show err)
-        Right machine -> putStr (emitModule machine)
+  program <- orDie (renderParseError source) (parseProgram source)
+  (_, imports) <- orDie (renderTypeError source) (typecheck program)
+  core <- orDie show (lowerProgram program)
+  machine <- orDie show (lowerMachine core)
+  use source (imports, program) machine
+  where
+    orDie render = either (die . render) pure
+
+-- | Write the core module and the world beside each other.
+componentPieces ::
+  FilePath -> Text -> ([Effect], Program Span) -> MachineProgram -> IO ()
+componentPieces dir source (imports, program) machine = do
+  world <-
+    either (die . renderWitError (renderPosition source)) pure $
+      witWorld (pDecls program) imports
+  createDirectoryIfMissing True (dir </> "wit")
+  writeFile (dir </> "wit" </> "program.wit") world
+  writeFile (dir </> "core.wat") (emitModule (Component imports) machine)

@@ -108,19 +108,22 @@ runViaMachine = checked $ \program -> case lowerProgram program of
 
 -- | Everything before the machine, which they all share.
 checked :: (Program Span -> Outcome) -> Text -> Outcome
-checked continue source = either id (continue . fst) (frontEnd source)
+checked continue source =
+  either id (\(program, _, _) -> continue program) (frontEnd source)
 
 -- | Parse and typecheck.
 --
--- 'Left' is the outcome to report as it stands. 'Right' is the program and
--- the type of its entry point, which a back end needs when it can only carry
--- an @i32@ across its boundary.
-frontEnd :: Text -> Either Outcome (Program Span, Type)
+-- 'Left' is the outcome to report as it stands. 'Right' is the program, the
+-- type of its entry point, and the effects it does not handle.
+--
+-- A back end needs the type when it can carry only an @i32@ across its
+-- boundary, and the effects when it has to declare them as imports.
+frontEnd :: Text -> Either Outcome (Program Span, Type, [Effect])
 frontEnd source = case parseProgram source of
   Left err -> Left (Failed (ParseFailed err))
   Right program -> case typecheck program of
     Left err -> Left (Failed (TypeFailed err))
-    Right (ty, _) -> Right (program, ty)
+    Right (ty, imports) -> Right (program, ty, imports)
 
 evaluate :: Program Span -> Outcome
 evaluate program =
