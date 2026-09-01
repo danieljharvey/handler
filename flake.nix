@@ -22,10 +22,15 @@
             ghc910
             pkgs.haskellPackages.cabal-install
             pkgs.watchexec
-	    pkgs.haskell-language-server
+            pkgs.haskell-language-server
             pkgs.ormolu
             pkgs.just
-      	    pkgs.git
+            pkgs.git
+            # The WasmGC backend. wasm-tools assembles and validates, and
+            # wasmtime runs. Both are pinned here, so a check does not depend
+            # on whatever is on PATH.
+            pkgs.wasmtime
+            pkgs.wasm-tools
           ];
         };
 

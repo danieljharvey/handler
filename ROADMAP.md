@@ -350,13 +350,24 @@ Declare one recursive type group. Values and frames become GC structs.
                              (field $next (ref null $Frame))))))
 ```
 
-- `Kont` is a nullable linked list of `$Frame`. Multi-shot resume copies one
-  pointer, because the list is never mutated.
+- `Kont` is a nullable linked list of `$Frame`. Capturing one is a single
+  pointer, because the list is never mutated. Resuming is not: the captured
+  part has to be relinked onto the new tail, so it costs the length of that
+  part. The Haskell machines pay the same, so nothing is lost, but do not
+  plan for O(1).
 - Dispatch with `return_call_ref` so the machine loop does not grow the stack.
 - Each effect label gets a small integer at compile time, held in the frame's
   `$tag`. The handler search is then a linear scan comparing one `i32`.
-- Check current engine support for both WasmGC and tail calls before you
-  commit.
+- Engine support is checked. `flake.nix` pins wasmtime 47 and wasm-tools
+  1.256. Both WasmGC and tail calls work with no feature flags. Whatever
+  wasmtime is on `PATH` may not: version 24 answers `not implemented: GC
+  operators not yet implemented`, so run the checks inside `nix develop`.
+- `ref.func $f` needs `(elem declare func $f)` or the module does not
+  validate.
+- The design is proven against a real program. `factorial` was hand written
+  in the shape this backend will emit, from the block dump in phase 4. It
+  validates, and it answers 3628800. At a million deep it answers in 0.22
+  seconds, so `return_call_ref` does keep the stack flat.
 
 Ships: a core module that runs the corpus under `wasmtime`.
 
