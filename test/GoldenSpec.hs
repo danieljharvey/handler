@@ -54,7 +54,7 @@ goldenTests = do
 -- | Build one group from one directory of cases. A directory with no
 -- @input.hnd@ is not a case, so it is skipped.
 group ::
-  [(String, Text -> IO Outcome)] ->
+  [(String, Text -> IO (Maybe Outcome))] ->
   FilePath ->
   FilePath ->
   (Text -> Outcome -> String) ->
@@ -66,7 +66,7 @@ group running name recorded check = do
   pure (testGroup name (catMaybes cases))
 
 one ::
-  [(String, Text -> IO Outcome)] ->
+  [(String, Text -> IO (Maybe Outcome))] ->
   FilePath ->
   FilePath ->
   (Text -> Outcome -> String) ->
@@ -101,29 +101,33 @@ one running dir recorded check caseName = do
 -- A disagreement is reported in place of an answer. No recorded file can
 -- match that text, so the case fails and the report shows every answer. Which
 -- machines agree says which pass broke it.
+-- | A machine that cannot run a program at all answers 'Nothing', and is
+-- left out of the comparison. Only the WasmGC back ends do that, and only
+-- when the program answers with something the boundary cannot carry. The
+-- recorded @world.wit@ says so for those cases, so nothing goes quiet.
 everyMachine ::
-  [(String, Text -> IO Outcome)] ->
+  [(String, Text -> IO (Maybe Outcome))] ->
   (Text -> Outcome -> String) ->
   Text ->
   IO String
 everyMachine running check source = do
-  answers <- traverse ask running
+  answers <- catMaybes <$> traverse ask running
   pure $ case answers of
     ((_, reference) : rest)
       | all ((== reference) . snd) rest -> reference
     _ -> "the machines disagree.\n" <> concatMap report answers
   where
-    ask (name, machine) = (,) name . check source <$> machine source
+    ask (name, machine) = fmap ((,) name . check source) <$> machine source
     report (name, answer) = name <> ":\n" <> indent answer
     indent = unlines . map ("  " <>) . lines
 
 -- | The reference first. The rest are in the order the passes run, so the
 -- first one that differs names the pass at fault.
-machines :: [(String, Text -> IO Outcome)]
+machines :: [(String, Text -> IO (Maybe Outcome))]
 machines =
-  [ ("reference", pure . run),
-    ("core", pure . runViaCore),
-    ("machine", pure . runViaMachine),
+  [ ("reference", pure . Just . run),
+    ("core", pure . Just . runViaCore),
+    ("machine", pure . Just . runViaMachine),
     ("wasm", runViaWasm)
   ]
 

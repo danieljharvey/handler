@@ -120,6 +120,23 @@ helpers =
       "      (br $byte)))",
       "    (local.get $n))",
       "",
+      "  (func $byteLength (param $s (ref $Value)) (result i32)",
+      "    (array.len (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s)))))",
+      "",
+      -- Read a string back out of linear memory. The other half of
+      -- @$copyToMemory@: a host answers in bytes, and a value has to be a GC
+      -- array before anything here can hold it.
+      "  (func $fromMemory (param $at i32) (param $len i32) (result (ref $Value))",
+      "    (local $b (ref $Bytes)) (local $i i32)",
+      "    (local.set $b (array.new_default $Bytes (local.get $len)))",
+      "    (block $done (loop $byte",
+      "      (br_if $done (i32.ge_u (local.get $i) (local.get $len)))",
+      "      (array.set $Bytes (local.get $b) (local.get $i)",
+      "        (i32.load8_u (i32.add (local.get $at) (local.get $i))))",
+      "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+      "      (br $byte)))",
+      "    (struct.new $Str (local.get $b)))",
+      "",
       -- Find one field. The label list is short, so a scan is honest.
       "  (func $field (param $r (ref $Value)) (param $label i32)",
       "        (result (ref $Value))",

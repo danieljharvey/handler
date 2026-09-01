@@ -6,5 +6,5 @@ interface writer {
 
 world program {
   import writer;
-  export run: func() -> s32;
+  export run: func();
 }

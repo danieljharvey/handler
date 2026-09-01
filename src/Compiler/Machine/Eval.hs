@@ -102,6 +102,8 @@ machineStepsPrintWriter program state =
   where
     go writer state' = case machineSteps program state' of
       MBlocked _ operation value frames
+        | isHostRead operation ->
+            go writer (MRet (MLit (LString "")) frames)
         | isHostPrint operation ->
             go (printed value : writer) (MRet (MLit LUnit) frames)
       other -> (writer, other)

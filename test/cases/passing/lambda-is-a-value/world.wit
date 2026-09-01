@@ -1,5 +1,1 @@
-package handler:program;
-
-world program {
-  export run: func() -> s32;
-}
+: the program answers with something the boundary cannot carry. Only a number, a bool, a string or unit can leave a component

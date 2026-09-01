@@ -12,11 +12,19 @@
 -- The operations the program does not handle become imports. That set is the
 -- effect row the typechecker already worked out, which is the same list
 -- phase 6 turns into a WIT world.
-module Compiler.Wasm.Emit (Host (..), emitModule, hostOperations) where
+module Compiler.Wasm.Emit
+  ( Host (..),
+    Answer (..),
+    answerOf,
+    emitModule,
+    hostOperations,
+  )
+where
 
 import Compiler.Machine.Types
+import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
-import Compiler.Wasm.Host (memory, wasi)
+import Compiler.Wasm.Host (memory, returnArea, stringArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
@@ -64,9 +72,31 @@ operationNumbers decls =
 data Host
   = Wasi
   | Component [Effect]
+  deriving (Eq)
 
-emitModule :: Host -> MachineProgram -> String
-emitModule host program =
+-- | How a program's answer type reaches the boundary.
+--
+-- Anything else has no answer there, which "Compiler.Wasm.Wit" reports.
+answerOf :: Type -> Maybe Answer
+answerOf = \case
+  TypeUnit -> Just AnswersNothing
+  TypeInt -> Just AnswersNumber
+  TypeBool -> Just AnswersNumber
+  TypeString -> Just AnswersString
+  _ -> Nothing
+
+-- | What the exported @run@ hands back.
+--
+-- A component says so in its world. The WASI module is nobody's component,
+-- so it prints a string answer instead and hands back nothing that matters.
+data Answer
+  = AnswersNothing
+  | AnswersNumber
+  | AnswersString
+  deriving (Eq)
+
+emitModule :: Host -> Answer -> MachineProgram -> String
+emitModule host answer program =
   unlines $
     ["(module"]
       <> [hostSection host program]
@@ -76,7 +106,7 @@ emitModule host program =
       <> [helpers]
       <> map (emitBlock program) (M.toList (mpBlocks program))
       <> [hostDispatch host program]
-      <> [entry program]
+      <> [entry host answer program]
       <> [")"]
   where
     -- ref.func needs the function declared, or the module does not validate.
@@ -85,24 +115,47 @@ emitModule host program =
         <> unwords (map blockName (M.keys (mpBlocks program)))
         <> ")"
 
--- | The entry point. It hands the machine a unit and unboxes the answer, so
--- the boundary carries an @s32@ and nothing else.
-entry :: MachineProgram -> String
-entry program =
-  unlines
-    [ "  (func (export \"run\") (result i32)",
+-- | The entry point.
+--
+-- It hands the machine a unit and then answers in whatever way the boundary
+-- can carry. A string leaves as a pointer to eight bytes holding where its
+-- own bytes start and how many there are, which is what the canonical ABI
+-- asks an export for.
+entry :: Host -> Answer -> MachineProgram -> String
+entry host answer program =
+  unlines $
+    [ "  (func (export \"run\")" <> result,
       "    (local $answer (ref $Value))",
+      "    (local $at i32) (local $len i32)",
       "    (local.set $answer",
       "      (call " <> blockName (mpEntry program),
       "        (struct.new $Num (i32.const 0))",
       "        (ref.null $Value) (ref.null $Value)",
-      "        (array.new_fixed $Env 0) (ref.null $Frame)))",
-      -- A function or a captured continuation cannot cross the boundary. The
-      -- runner knows the entry point's type, so it renders those itself.
-      "    (if (i32.eqz (ref.test (ref $Num) (local.get $answer)))",
-      "      (then (return (i32.const 0))))",
-      "    " <> unbox "(local.get $answer)" <> ")"
+      "        (array.new_fixed $Env 0) (ref.null $Frame)))"
     ]
+      <> body
+      <> ["    )"]
+  where
+    -- The WASI module is nobody's component, so it always answers with a
+    -- number and prints a string instead of handing one over.
+    result
+      | host == Wasi = " (result i32)"
+      | answer == AnswersNothing = ""
+      | otherwise = " (result i32)"
+    body = case (host, answer) of
+      (Wasi, AnswersString) ->
+        ["    (call $printString (local.get $answer))", "    (i32.const 0)"]
+      (Wasi, _) -> ["    " <> unbox "(local.get $answer)"]
+      (_, AnswersNothing) -> []
+      (_, AnswersNumber) -> ["    " <> unbox "(local.get $answer)"]
+      (_, AnswersString) ->
+        [ "    (local.set $len (call $byteLength (local.get $answer)))",
+          "    (local.set $at (call $realloc (local.get $len)))",
+          "    (drop (call $copyToMemory (local.get $answer) (local.get $at)))",
+          "    (i32.store (i32.const " <> show returnArea <> ") (local.get $at))",
+          "    (i32.store (i32.const " <> show (returnArea + 4) <> ") (local.get $len))",
+          "    (i32.const " <> show returnArea <> ")"
+        ]
 
 -- | What the module needs from outside itself.
 hostSection :: Host -> MachineProgram -> String
@@ -125,10 +178,14 @@ hostSection (Component imported) program =
     <> memory
   where
     -- The canonical ABI carries a string as a pointer and a length, so one
-    -- parameter becomes two.
+    -- parameter becomes two. A result too wide for one value comes back
+    -- through a pointer the caller supplies, so it is a parameter as well.
     signature sig =
       concat (replicate (flatWidth (opParam sig)) " (param i32)")
-        <> concat (replicate (flatWidth (opResult sig)) " (result i32)")
+        <> case flatWidth (opResult sig) of
+          0 -> ""
+          1 -> " (result i32)"
+          _ -> " (param i32)"
 
 -- | Send an unhandled operation to the host, by its number.
 hostDispatch :: Host -> MachineProgram -> String
@@ -150,6 +207,12 @@ hostDispatch host program =
         "      (call $printString (local.get $arg))",
         "      (return (struct.new $Num (i32.const 0)))))"
       ]
+    -- The host reads nothing and says so, so an operation that answers with
+    -- a string has somewhere to come from.
+    call Wasi (number, _, Operation "read_string") =
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+        "      (return (call $fromMemory (i32.const 0) (i32.const 0)))))"
+      ]
     call Wasi _ = []
     -- In a component every operation that can arrive here is an import, so
     -- nothing else is reachable.
@@ -162,16 +225,31 @@ hostDispatch host program =
           ]
     end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
     end Component {} = "    (unreachable))"
-    importCall number sig
-      | carries (opResult sig) = "(struct.new $Num " <> callImport number sig <> ")"
-      | otherwise =
-          "(struct.new $Num (block (result i32) "
-            <> callImport number sig
-            <> " (i32.const 0)))"
+    -- Three shapes of answer: a number comes straight back, a string comes
+    -- back through the return area, and unit comes back as nothing.
+    importCall number sig = case opResult sig of
+      TString ->
+        "(block (result (ref $Value)) "
+          <> callImport number sig
+          <> " (call $fromMemory (i32.load (i32.const "
+          <> show returnArea
+          <> ")) (i32.load (i32.const "
+          <> show (returnArea + 4)
+          <> "))))"
+      TUnit ->
+        "(struct.new $Num (block (result i32) "
+          <> callImport number sig
+          <> " (i32.const 0)))"
+      _ -> "(struct.new $Num " <> callImport number sig <> ")"
     -- A string argument is copied out of the GC heap first. That copy is the
     -- whole cost of the boundary, and there is no instruction that skips it.
     callImport number sig =
-      "(call $imp" <> show number <> argument (opParam sig) <> ")"
+      "(call $imp"
+        <> show number
+        <> argument (opParam sig)
+        <> concat
+          [" (i32.const " <> show returnArea <> ")" | flatWidth (opResult sig) > 1]
+        <> ")"
     argument TUnit = ""
     argument TString =
       " (i32.const "
@@ -181,11 +259,6 @@ hostDispatch host program =
         <> "))"
     argument _ = " " <> unbox "(local.get $arg)"
 
--- | Whether a boundary type is carried at all. Unit is not.
-carries :: Ty -> Bool
-carries TUnit = False
-carries _ = True
-
 -- | How many @i32@ values a boundary type flattens to.
 --
 -- A string is two: where its bytes start in linear memory, and how many
@@ -194,11 +267,6 @@ flatWidth :: Ty -> Int
 flatWidth TUnit = 0
 flatWidth TString = 2
 flatWidth _ = 1
-
--- | Where a string is put on its way out. Anything before this is the
--- printer's line buffer.
-stringArea :: Int
-stringArea = 128
 
 importedOperations ::
   [Effect] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]

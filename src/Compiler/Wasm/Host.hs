@@ -13,11 +13,14 @@
 -- > 16..63  the line to write
 -- > 64..95  digits, in reverse, while a number is being formatted
 -- > 100     where fd_write puts the count it wrote
--- > 128..   a string on its way to a host that reads linear memory
+-- > 128..255 a string on its way to a host that reads linear memory
+-- > 256..263 where a host writes the pointer and length of a string it gives
+-- >          back
+-- > 1024..   the bump heap that @cabi_realloc@ hands out
 --
 -- The line starts at 16 and not at 8, because the iovec length field takes
 -- bytes 4 to 7. A marker byte at 7 would be overwritten by it.
-module Compiler.Wasm.Host (memory, wasi, marker) where
+module Compiler.Wasm.Host (memory, wasi, marker, stringArea, returnArea) where
 
 -- | The prefix of the line that says an operation reached no handler. The
 -- number after it is the operation's runtime number.
@@ -28,8 +31,41 @@ marker = "!"
 --
 -- A component with a string import needs it too, because the canonical ABI
 -- reads a string out of linear memory and ours live in the GC heap.
+-- | Where a string is put on its way out. Anything before this is the
+-- printer's line buffer.
+stringArea :: Int
+stringArea = 128
+
+-- | Eight bytes: a pointer and a length, written by whoever answers with a
+-- string.
+returnArea :: Int
+returnArea = 256
+
+-- | One page, in both host modes, with the allocator the canonical ABI
+-- insists on.
+--
+-- A host that hands us a string writes it into our memory, and it asks
+-- @cabi_realloc@ where. This one only ever moves forward: a program that
+-- crosses the boundary enough times runs out of page, and that is a real
+-- limit rather than a hidden one.
 memory :: String
-memory = "  (memory (export \"memory\") 1)\n"
+memory =
+  unlines
+    [ "  (memory (export \"memory\") 1)",
+      "  (global $heap (mut i32) (i32.const 1024))",
+      "  (func $realloc (param $size i32) (result i32)",
+      "    (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const 1)",
+      "      (local.get $size)))",
+      "  (func $cabi_realloc (export \"cabi_realloc\")",
+      "    (param $old i32) (param $oldSize i32) (param $align i32)",
+      "    (param $newSize i32) (result i32)",
+      "    (local $at i32)",
+      "    (global.set $heap",
+      "      (i32.and (i32.add (global.get $heap) (i32.const 7)) (i32.const -8)))",
+      "    (local.set $at (global.get $heap))",
+      "    (global.set $heap (i32.add (global.get $heap) (local.get $newSize)))",
+      "    (local.get $at))"
+    ]
 
 wasi :: String
 wasi =

@@ -92,28 +92,50 @@ land.
 
 ## What the boundary really costs
 
-Strings were added to find that out, because a number tells you nothing. Four
-things came out of it, all measured rather than assumed.
+Strings were added to find that out, because a number tells you nothing.
+Everything here was measured, not assumed.
 
 **A GC value does not cross by itself.** A string is a `$Bytes` array in the
-GC heap. Every host that reads linear memory, WASI included, needs the bytes
-copied over one at a time. `$copyToMemory` in `Compiler.Wasm.Runtime` is that
-loop, and there is no instruction that skips it.
+GC heap. Every host that reads linear memory needs the bytes copied one at a
+time. `$copyToMemory` and `$fromMemory` in `Compiler.Wasm.Runtime` are those
+two loops, and there is no instruction that skips them.
 
 **A record parameter is free; a record result is not.** A `record` of two
-`s32` flattens to two core parameters and needs no memory at all. The same
-record as a __result__ fails with `module does not export a memory named
-memory`, because more than one flat result goes through a return area. So
+`s32` flattens to two core parameters and needs no memory. The same record as
+a __result__ fails with `module does not export a memory named memory`. So
 product types would only have shown half the problem.
 
-**The receiving side pays, not the sender.** A component that takes a string
-must export `cabi_realloc`, because it has to find room for the bytes. Ours
-sends strings and needs no such thing.
+**The two directions are not the same shape.** This is the one that cost the
+most time, twice.
 
-**The entry point is still `s32`.** A program whose answer is a string cannot
-say so yet. `run: func() -> s32` is hard coded, and a string answer would
-need the world to say `run: func() -> string` and the return area to be
-written. That is the next piece of this, and it is the same work in reverse.
+| | Import, answering with a string | Export, answering with a string |
+| --- | --- | --- |
+| Core shape | a trailing `(param i32)` to write into | `(result i32)`, a pointer it wrote |
+| Who allocates | the caller | the callee |
+
+An import is handed room and fills it. An export finds its own room and says
+where. Getting them the wrong way round gives `type mismatch for function
+read-string: expected [] -> [I32] but found [I32] -> []`.
+
+**The receiving side needs `cabi_realloc`.** A component that takes a string
+must export it, because it has to find room for the bytes. Ours exports one
+now, a bump allocator over the same page, because a host that answers with a
+string writes into our memory and asks us where.
+
+**What crosses, and what does not.** Every row here was run.
+
+| | Parameter | Result |
+| --- | --- | --- |
+| `unit` | yes | yes |
+| `int`, `bool` | yes | yes |
+| `string` | yes | yes |
+| record | no | no |
+
+The entry point says what it really answers with: `func()` for unit,
+`-> s32`, `-> bool` or `-> string`. A program that answers with a record or a
+function has no component at all, and the compiler says so instead of handing
+back a number that means nothing. `test/cases/passing/lambda-is-a-value`
+records that refusal as its world.
 
 ## Phase 0 — settle three semantics questions
 

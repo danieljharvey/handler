@@ -21,8 +21,8 @@ import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), frontEnd, render, run)
 import Compiler.Typecheck.Types (Type)
-import Compiler.Types (Effect, OpSig (..), Ty (..), pDecls)
-import Compiler.Wasm.Emit (Host (..), emitModule)
+import Compiler.Types (Effect, OpSig (..), Ty (..), exprAnn, pBody, pDecls)
+import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
   ( functionName,
     interfaceName,
@@ -46,8 +46,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Process (readProcessWithExitCode)
 import Test.Tasty
 import Test.Tasty.HUnit
-import Text.Read (readMaybe)
-import WasmSpec (renderAnswer, wasmTooOld)
+import WasmSpec (wasmTooOld)
 
 passingDir :: FilePath
 passingDir = "test" </> "cases" </> "passing"
@@ -74,8 +73,13 @@ one caseName = do
             [ goldenCase "world" worldPath (Just . TE.encodeUtf8 . T.pack <$> world),
               testCase "runs" $ do
                 source <- readUtf8 inputPath
-                answer <- component source
-                answer @?= reference source
+                -- A program the boundary cannot answer for has no component.
+                -- The recorded world says why, so it does not go quiet.
+                case answerType source >>= answerOf of
+                  Nothing -> pure ()
+                  Just _ -> do
+                    answer <- component source
+                    answer @?= reference source
             ]
       else Nothing
   where
@@ -90,9 +94,14 @@ readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
 worldOf :: Text -> String
 worldOf source = case frontEnd source of
   Left _ -> "the program does not typecheck\n"
-  Right (program, _, imports) ->
+  Right (program, resultType, imports) ->
     either (\err -> renderWitError (const "") err <> "\n") id $
-      witWorld (pDecls program) imports
+      witWorld (exprAnn (pBody program)) resultType (pDecls program) imports
+
+answerType :: Text -> Maybe Type
+answerType source = case frontEnd source of
+  Right (_, ty, _) -> Just ty
+  Left _ -> Nothing
 
 -- | The reference machine's answer, without the printed lines.
 reference :: Text -> Either String String
@@ -107,29 +116,33 @@ reference source = case run source of
 component :: Text -> IO (Either String String)
 component source = case frontEnd source of
   Left outcome -> pure (Left (render source outcome))
-  Right (program, answerType, imports) ->
-    case (lowerProgram program, witWorld (pDecls program) imports) of
+  Right (program, resultType, imports) ->
+    case ( lowerProgram program,
+           witWorld (exprAnn (pBody program)) resultType (pDecls program) imports
+         ) of
       (Left err, _) -> pure (Left (show err))
       (_, Left err) -> pure (Left (show err))
-      (Right core, Right world) -> case lowerMachine core of
-        Left err -> pure (Left (show err))
-        Right machine ->
+      (Right core, Right world) -> case (lowerMachine core, answerOf resultType) of
+        (Left err, _) -> pure (Left (show err))
+        (_, Nothing) -> pure (Left "the answer cannot cross the boundary")
+        (Right machine, Just answer) ->
           withSystemTempDirectory "component" $ \dir -> do
             createDirectoryIfMissing True (dir </> "wit")
             writeFile (dir </> "wit" </> "program.wit") world
-            writeFile (dir </> "core.wat") (emitModule (Component imports) machine)
+            writeFile
+              (dir </> "core.wat")
+              (emitModule (Component imports) answer machine)
             let needed = witImports (pDecls program) imports
             case witInterfaces (pDecls program) imports of
               Left err -> pure (Left (show err))
-              Right interfaces -> build dir answerType needed interfaces
+              Right interfaces -> build dir needed interfaces
 
 build ::
   FilePath ->
-  Type ->
   [(Effect, [OpSig])] ->
   String ->
   IO (Either String String)
-build dir answerType needed interfaces =
+build dir needed interfaces =
   runSteps
     [ ("assemble", ["parse", dir </> "core.wat", "-o", dir </> "core.wasm"]),
       ( "embed",
@@ -150,7 +163,7 @@ build dir answerType needed interfaces =
     ]
     `andThen` checkWorld dir
     `andThen` link dir needed interfaces
-    `andThen` invoke dir answerType
+    `andThen` invoke dir
 
 -- | The component must conform to the world the compiler wrote.
 --
@@ -208,21 +221,26 @@ link dir needed interfaces = do
       )
     ]
 
-invoke :: FilePath -> Type -> IO (Either String String)
-invoke dir answerType = do
+-- | Run it and take what it said.
+--
+-- The component answers with the real value now, so there is nothing to
+-- reconstruct: @wasmtime@ prints @3@, @true@, @()@ or a quoted string, which
+-- is what the reference machine renders too.
+invoke :: FilePath -> IO (Either String String)
+invoke dir = do
   linked <- doesFileExist (dir </> "linked.wasm")
   let target = if linked then dir </> "linked.wasm" else dir </> "component.wasm"
   (code, out, err) <-
     readProcessWithExitCode "wasmtime" ["run", "--invoke", "run()", target] ""
-  pure $ case (code, readMaybe (lastLine out)) of
-    (ExitSuccess, Just n) -> Right (renderAnswer answerType n)
+  pure $ case code of
+    ExitSuccess -> Right (lastLine out)
     _ -> Left ("wasmtime: " <> unwords (take 12 (words (out <> " " <> err))))
   where
     lastLine text = case reverse (lines text) of
       (final : _) -> final
-      [] -> ""
+      [] -> "()"
 
--------------------------------------------------------------------------------
+----------------------------------------------------------------------------
 -- the host that does nothing
 -------------------------------------------------------------------------------
 
@@ -257,8 +275,7 @@ hostModule needed =
              <> functionName (opName sig)
              <> "\")"
              <> concat (replicate (flatWidth (opParam sig)) " (param i32)")
-             <> concat (replicate (flatWidth (opResult sig)) " (result i32)")
-             <> concat (replicate (flatWidth (opResult sig)) " (i32.const 0)")
+             <> answers (opResult sig)
              <> ")"
          | (effect, ops) <- needed,
            sig <- ops
@@ -271,6 +288,22 @@ flatWidth :: Ty -> Int
 flatWidth TUnit = 0
 flatWidth TString = 2
 flatWidth _ = 1
+
+-- | What the stub answers with.
+--
+-- The two directions are not the same shape. An __import__ that answers with
+-- a string takes a pointer to write into, but an __export__ hands back a
+-- pointer to eight bytes it wrote itself. This is the export side, so the
+-- stub returns a pointer to an empty string.
+answers :: Ty -> String
+answers ty = case flatWidth ty of
+  0 -> ""
+  1 -> " (result i32) (i32.const 0)"
+  _ ->
+    " (result i32)"
+      <> " (i32.store (i32.const 256) (i32.const 0))"
+      <> " (i32.store (i32.const 260) (i32.const 0))"
+      <> " (i32.const 256)"
 
 -------------------------------------------------------------------------------
 -- running the tools

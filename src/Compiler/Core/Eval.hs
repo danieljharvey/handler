@@ -77,6 +77,8 @@ coreStepsPrintWriter state =
   where
     go writer state' = case coreSteps state' of
       CoreBlocked _ operation value frames
+        | isHostRead operation ->
+            go writer (CoreApply (CVLit (LString "")) frames)
         | isHostPrint operation ->
             go (printed value : writer) (CoreApply (CVLit LUnit) frames)
       other -> (writer, other)

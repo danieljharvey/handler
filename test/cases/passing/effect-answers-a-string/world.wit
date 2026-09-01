@@ -1,0 +1,11 @@
+package handler:program;
+
+interface host {
+  read-string: func() -> string;
+  print-string: func(v: string);
+}
+
+world program {
+  import host;
+  export run: func();
+}

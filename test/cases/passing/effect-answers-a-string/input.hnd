@@ -1,0 +1,7 @@
+-- An operation that answers with a string. The host writes the bytes into
+-- our memory and tells us where, and $fromMemory copies them into the GC
+-- heap. The built-in host reads nothing, so the line is empty.
+effect host { read_string : unit -> string; print_string : string -> unit }
+
+let line = perform read_string () in
+perform print_string ("[" ++ line ++ "]")

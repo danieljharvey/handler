@@ -11,6 +11,7 @@ module Compiler.Wasm.Wit
   ( witWorld,
     WitError (..),
     renderWitError,
+    witAnswer,
     witImports,
     witInterfaces,
     packageName,
@@ -20,6 +21,7 @@ module Compiler.Wasm.Wit
   )
 where
 
+import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
 import Data.List (intercalate)
 
@@ -33,17 +35,39 @@ worldName = "program"
 --
 -- The typechecker already rejects a polymorphic effect at the entry point,
 -- so what is left is a payload bigger than a number, such as a function.
-data WitError = PayloadTooBig Span Effect Operation
+data WitError
+  = PayloadTooBig Span Effect Operation
+  | -- | The program answers with something the boundary cannot carry, such
+    -- as a function or a record.
+    AnswerCannotCross Span
   deriving (Eq, Ord, Show)
 
 renderWitError :: (Span -> String) -> WitError -> String
-renderWitError position (PayloadTooBig ann (Effect effect) (Operation operation)) =
-  position ann
-    <> ": "
-    <> operation
-    <> " of "
-    <> effect
-    <> " cannot be an import, because only a number or unit crosses the boundary"
+renderWitError position = \case
+  PayloadTooBig ann (Effect effect) (Operation operation) ->
+    position ann
+      <> ": "
+      <> operation
+      <> " of "
+      <> effect
+      <> " cannot be an import, because only a number, a string or unit"
+      <> " crosses the boundary"
+  AnswerCannotCross ann ->
+    position ann
+      <> ": the program answers with something the boundary cannot carry."
+      <> " Only a number, a bool, a string or unit can leave a component"
+
+-- | What the exported @run@ answers with, as a WIT type.
+--
+-- 'Nothing' is unit, which is no result at all. A function or a record has
+-- no answer here, and saying so beats returning a number that means nothing.
+witAnswer :: Span -> Type -> Either WitError (Maybe String)
+witAnswer ann = \case
+  TypeUnit -> Right Nothing
+  TypeInt -> Right (Just "s32")
+  TypeBool -> Right (Just "bool")
+  TypeString -> Right (Just "string")
+  _ -> Left (AnswerCannotCross ann)
 
 -- | The interfaces the world imports, with the operations of each.
 --
@@ -57,15 +81,16 @@ witImports decls imports =
 --
 -- @imports@ is the entry point's effect row, so an effect the program handles
 -- itself never appears.
-witWorld :: [EffectDecl] -> [Effect] -> Either WitError String
-witWorld decls imports = do
+witWorld :: Span -> Type -> [EffectDecl] -> [Effect] -> Either WitError String
+witWorld ann answerType decls imports = do
   interfaces <- witInterfaces decls imports
+  answer <- witAnswer ann answerType
   pure $
     interfaces
       <> unlines
         ( ["world " <> worldName <> " {"]
             <> ["  import " <> interfaceName (edName decl) <> ";" | decl <- imported]
-            <> ["  export run: func() -> s32;", "}"]
+            <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
         )
   where
     imported = [decl | decl <- decls, edName decl `elem` imports]
@@ -105,7 +130,7 @@ renderFunction effect sig = do
       TUnit -> Right Nothing
       TInt -> Right (Just "s32")
       -- The ABI carries a bool as a number, so the roadmap's rule holds.
-      TBool -> Right (Just "s32")
+      TBool -> Right (Just "bool")
       TString -> Right (Just "string")
       _ -> Left (PayloadTooBig (opSpan sig) effect (opName sig))
 

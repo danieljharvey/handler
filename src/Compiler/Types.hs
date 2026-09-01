@@ -30,6 +30,7 @@ module Compiler.Types
     applyPrim,
     printedForm,
     isHostPrint,
+    isHostRead,
   )
 where
 
@@ -246,6 +247,14 @@ instance Show Lit where
 -- import in a component. One list, so all four machines agree.
 isHostPrint :: Operation -> Bool
 isHostPrint (Operation name) = name `elem` ["print", "print_string"]
+
+-- | The host reads nothing, and says so with an empty string.
+--
+-- It exists so an operation that __answers__ with a string has somewhere to
+-- come from. A real host would read a line; this one is a stub, and every
+-- machine gives the same empty answer so they still agree.
+isHostRead :: Operation -> Bool
+isHostRead (Operation name) = name == "read_string"
 
 -- | What a host writes when a program prints this value.
 --

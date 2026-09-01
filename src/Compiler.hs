@@ -90,6 +90,8 @@ stepsPrintWriter state =
       case steps state' of
         -- if we encounter IO printing, add it to our "writer" and continue
         Blocked _ operation v frames
+          | isHostRead operation ->
+              go writer (Apply (VLit (LString "")) frames)
           | isHostPrint operation ->
               go (printed v : writer) (Apply (VLit LUnit) frames)
         other -> (writer, other)

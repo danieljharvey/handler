@@ -17,8 +17,9 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Run (render, run)
 import Compiler.Typecheck (renderTypeError, typecheck)
-import Compiler.Types (Effect, Program, Span, pDecls, renderPosition)
-import Compiler.Wasm.Emit (Host (..), emitModule)
+import Compiler.Typecheck.Types (Type)
+import Compiler.Types (Effect, Program, Span, exprAnn, pBody, pDecls, renderPosition)
+import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
@@ -32,7 +33,11 @@ main :: IO ()
 main = do
   args <- getArgs
   case args of
-    [path] -> compile path (\_ _ machine -> putStr (emitModule Wasi machine))
+    [path] ->
+      compile path $ \_ (_, answerType, _) machine ->
+        case answerOf answerType of
+          Nothing -> die "the program answers with something wasm cannot carry"
+          Just answer -> putStr (emitModule Wasi answer machine)
     ["--run", path] -> do
       source <- TIO.readFile path
       putStr (render source (run source))
@@ -45,25 +50,28 @@ main = do
 -- travels with the program.
 compile ::
   FilePath ->
-  (Text -> ([Effect], Program Span) -> MachineProgram -> IO ()) ->
+  (Text -> ([Effect], Type, Program Span) -> MachineProgram -> IO ()) ->
   IO ()
 compile path use = do
   source <- TIO.readFile path
   program <- orDie (renderParseError source) (parseProgram source)
-  (_, imports) <- orDie (renderTypeError source) (typecheck program)
+  (answerType, imports) <- orDie (renderTypeError source) (typecheck program)
   core <- orDie show (lowerProgram program)
   machine <- orDie show (lowerMachine core)
-  use source (imports, program) machine
+  use source (imports, answerType, program) machine
   where
-    orDie render = either (die . render) pure
+    orDie report = either (die . report) pure
 
 -- | Write the core module and the world beside each other.
 componentPieces ::
-  FilePath -> Text -> ([Effect], Program Span) -> MachineProgram -> IO ()
-componentPieces dir source (imports, program) machine = do
+  FilePath -> Text -> ([Effect], Type, Program Span) -> MachineProgram -> IO ()
+componentPieces dir source (imports, answerType, program) machine = do
   world <-
     either (die . renderWitError (renderPosition source)) pure $
-      witWorld (pDecls program) imports
+      witWorld (exprAnn (pBody program)) answerType (pDecls program) imports
+  answer <-
+    maybe (die "the program answers with something wasm cannot carry") pure $
+      answerOf answerType
   createDirectoryIfMissing True (dir </> "wit")
   writeFile (dir </> "wit" </> "program.wit") world
-  writeFile (dir </> "core.wat") (emitModule (Component imports) machine)
+  writeFile (dir </> "core.wat") (emitModule (Component imports) answer machine)

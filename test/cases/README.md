@@ -12,9 +12,11 @@ test/cases/failing/<name>/input.hnd    the program
 test/cases/failing/<name>/error.txt    the error it must give
 ```
 
-`world.wit` is the effect row of the entry point, written as a world. An
-effect the program handles itself does not appear in it. `just accept`
-records it like any other file.
+`world.wit` is the effect row of the entry point, written as a world, plus
+what the program answers with. An effect the program handles itself does not
+appear in it. If the answer is something the boundary cannot carry, the file
+records the refusal instead, and the WasmGC machines are left out of that
+case. `just accept` records it like any other file.
 
 ## Add a case
 
