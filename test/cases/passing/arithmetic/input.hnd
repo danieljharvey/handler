@@ -1,0 +1,2 @@
+-- Multiplication binds tighter than addition, and addition goes to the left.
+1 + 2 * 3 - 4

@@ -1,0 +1,3 @@
+-- A comparison gives a bool, and < takes two ints, so chaining is not an
+-- expression.
+1 < 2 < 3

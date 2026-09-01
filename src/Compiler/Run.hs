@@ -100,6 +100,10 @@ renderRunError source = \case
     "the variable " <> identifier <> " is not in scope"
   EvalFailed (ExpectedFunctionValue value) ->
     "cannot apply " <> renderValue value <> ", it is not a function"
+  EvalFailed (ExpectedIntValue value) ->
+    "cannot use " <> renderValue value <> " as an int"
+  EvalFailed (ExpectedBoolValue value) ->
+    "cannot use " <> renderValue value <> " as a bool"
   Internal message -> "internal error: " <> message
 
 -- | Megaparsec ends its report with a newline. Drop it, so 'render' decides.

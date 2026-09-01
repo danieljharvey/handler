@@ -60,6 +60,7 @@ newtype RowVarId = RowVarId Int
 data Type
   = TypeVar TypeVarId
   | TypeInt
+  | TypeBool
   | TypeUnit
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
@@ -120,6 +121,7 @@ applyType subst = go
   where
     go (TypeVar var) = maybe (TypeVar var) (applyType subst) (M.lookup var (substTypes subst))
     go TypeInt = TypeInt
+    go TypeBool = TypeBool
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
 

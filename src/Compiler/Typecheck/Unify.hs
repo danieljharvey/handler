@@ -29,6 +29,7 @@ unify ann left right = do
     go (TypeVar a) ty = bindType ann a ty
     go ty (TypeVar a) = bindType ann a ty
     go TypeInt TypeInt = pure ()
+    go TypeBool TypeBool = pure ()
     go TypeUnit TypeUnit = pure ()
     go (TypeFun fromA rowA toA) (TypeFun fromB rowB toB) = do
       unify ann fromA fromB
@@ -111,6 +112,7 @@ occursType var = go
   where
     go (TypeVar other) = other == var
     go TypeInt = False
+    go TypeBool = False
     go TypeUnit = False
     go (TypeFun from _ to) = go from || go to
 

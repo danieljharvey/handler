@@ -1,0 +1,2 @@
+-- The lexer must not read the minus of x - 1 as the first half of an arrow.
+(\x -> x - 1) 10

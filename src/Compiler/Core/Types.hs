@@ -19,11 +19,10 @@ module Compiler.Core.Types
     CoreHandler (..),
     CoreClause (..),
     CoreProgram (..),
-    PrimOp (..),
   )
 where
 
-import Compiler.Types (Effect, EffectDecl, Lit, Operation)
+import Compiler.Types (Effect, EffectDecl, Lit, Operation, PrimOp)
 
 -- | A name with a unique. Shadowing is gone by the time Core is built, so
 -- two names are equal exactly when their uniques match.
@@ -60,6 +59,9 @@ data CoreF e
     CLet Name e e
   | CApp Atom Atom
   | CPrim PrimOp [Atom]
+  | -- | The condition is an atom, so nothing is left half-evaluated when the
+    -- branch is taken.
+    CIf Atom e e
   | CPerform Effect Operation Atom
   | CHandle e (CoreHandler e)
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
@@ -95,9 +97,3 @@ data CoreProgram a = CoreProgram
     cpBody :: Core a
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
-
-data PrimOp
-  = PAdd
-  | PSub
-  | PMul
-  deriving (Eq, Ord, Show)

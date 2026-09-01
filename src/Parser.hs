@@ -21,6 +21,7 @@ import Compiler.Types
     Lit (..),
     OpSig (..),
     Operation (..),
+    PrimOp (..),
     Program (..),
     Span (..),
     Ty (..),
@@ -120,7 +121,20 @@ symbol = L.symbol spaceConsumer
 
 -- | Words that cannot be an identifier.
 keywords :: [Text]
-keywords = ["let", "in", "handle", "with", "perform", "effect", "return"]
+keywords =
+  [ "let",
+    "in",
+    "handle",
+    "with",
+    "perform",
+    "effect",
+    "return",
+    "if",
+    "then",
+    "else",
+    "true",
+    "false"
+  ]
 
 identifierChar :: Parser Char
 identifierChar = alphaNumChar <|> char '_' <|> char '\''
@@ -186,6 +200,7 @@ atomTypeParser =
     ]
   where
     toType "int" = TInt
+    toType "bool" = TBool
     toType "unit" = TUnit
     toType other = TVar (TyVar $ T.unpack other)
 
@@ -224,15 +239,29 @@ braces = between (symbol "{") (symbol "}")
 -- expressions
 -------------------------------------------------------------------------------
 
+-- | An expression.
+--
+-- The first four take the rest of the input as their body, so they cannot be
+-- an operand. Write brackets around one to put it in an expression.
 exprParser :: Parser (Expr Span)
 exprParser =
   choice
     [ lambdaParser,
       letParser,
       handleParser,
-      performParser,
-      applicationParser
+      ifParser,
+      comparisonParser
     ]
+
+-- | @if cond then this else that@
+ifParser :: Parser (Expr Span)
+ifParser = spanned $ do
+  keyword "if"
+  condition <- exprParser
+  keyword "then"
+  this <- exprParser
+  keyword "else"
+  If condition this <$> exprParser
 
 -- | @\\x -> body@
 lambdaParser :: Parser (Expr Span)
@@ -307,6 +336,52 @@ performParser = spanned $ do
   keyword "perform"
   Perform (Effect "") <$> operation <*> atomParser
 
+-- | Comparison binds loosest, and does not chain. @a < b < c@ is not an
+-- expression, because @a < b@ is a bool and @<@ takes two ints.
+comparisonParser :: Parser (Expr Span)
+comparisonParser = do
+  left <- additiveParser
+  option left (binary left <$> comparisonOp <*> additiveParser)
+
+additiveParser :: Parser (Expr Span)
+additiveParser = leftAssociative multiplicativeParser additiveOp
+
+multiplicativeParser :: Parser (Expr Span)
+multiplicativeParser = leftAssociative applicationParser multiplicativeOp
+
+-- | One or more operands, folded to the left.
+leftAssociative :: Parser (Expr Span) -> Parser PrimOp -> Parser (Expr Span)
+leftAssociative operand operator = do
+  first <- operand
+  rest <- many ((,) <$> operator <*> operand)
+  pure (foldl step first rest)
+  where
+    step left (op, right) = binary left op right
+
+binary :: Expr Span -> PrimOp -> Expr Span -> Expr Span
+binary left op right =
+  Expr (mergeSpan (exprAnn left) (exprAnn right)) (Prim op left right)
+
+comparisonOp :: Parser PrimOp
+comparisonOp =
+  choice
+    [ PEq <$ operatorSymbol "==",
+      PLess <$ operatorSymbol "<",
+      PGreater <$ operatorSymbol ">"
+    ]
+
+additiveOp :: Parser PrimOp
+additiveOp = choice [PAdd <$ operatorSymbol "+", PSub <$ operatorSymbol "-"]
+
+multiplicativeOp :: Parser PrimOp
+multiplicativeOp = PMul <$ operatorSymbol "*"
+
+-- | Match an operator, and not a longer one that starts with it. Without
+-- this, @-@ takes the first half of an arrow.
+operatorSymbol :: Text -> Parser ()
+operatorSymbol op =
+  lexeme (try (string op *> notFollowedBy (oneOf ("=<>-+*" :: String))))
+
 -- | One or more atoms. Application goes to the left. Each App node spans
 -- from the start of the function to the end of the argument.
 applicationParser :: Parser (Expr Span)
@@ -315,11 +390,15 @@ applicationParser = foldl1 apply <$> some atomParser
     apply fn arg =
       Expr (mergeSpan (exprAnn fn) (exprAnn arg)) (App fn arg)
 
+-- | @perform@ is an atom, so it takes part in arithmetic without brackets.
 atomParser :: Parser (Expr Span)
 atomParser =
   choice
     [ parensParser,
+      performParser,
       spanned (Lit . LInt <$> integer),
+      spanned (Lit (LBool True) <$ keyword "true"),
+      spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)
     ]
 

@@ -64,6 +64,7 @@ polymorphicEffects decls =
 surfaceVars :: Ty -> S.Set TyVar
 surfaceVars = \case
   TInt -> mempty
+  TBool -> mempty
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -106,6 +107,7 @@ typeFree :: Type -> S.Set TypeVarId
 typeFree = \case
   TypeVar var -> S.singleton var
   TypeInt -> mempty
+  TypeBool -> mempty
   TypeUnit -> mempty
   TypeFun from _ to -> typeFree from <> typeFree to
 
@@ -113,6 +115,7 @@ rowFreeOfType :: Type -> S.Set RowVarId
 rowFreeOfType = \case
   TypeVar _ -> mempty
   TypeInt -> mempty
+  TypeBool -> mempty
   TypeUnit -> mempty
   TypeFun from row to -> rowFreeOfType from <> rowFree row <> rowFreeOfType to
 
@@ -145,6 +148,7 @@ instantiateOp info = do
 fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
 fromSurface assign = \case
   TInt -> pure TypeInt
+  TBool -> pure TypeBool
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->
@@ -188,6 +192,7 @@ rowLabels = \case
 infer :: OpEnv -> TypeEnv -> Expr Span -> Infer (Type, Row)
 infer ops env (Expr ann body) = case body of
   Lit (LInt _) -> (,) TypeInt <$> freshRow
+  Lit (LBool _) -> (,) TypeBool <$> freshRow
   Lit LUnit -> (,) TypeUnit <$> freshRow
   Var identifier -> case M.lookup identifier env of
     Nothing -> throwType (UnboundVariable ann identifier)
@@ -199,6 +204,29 @@ infer ops env (Expr ann body) = case body of
     (result, row) <- infer ops (M.insert identifier (mono param) env) lambdaBody
     (,) (TypeFun param row result) <$> freshRow
   App fn arg -> inferApp ops env ann fn arg
+  -- Both operands are ints. The operator decides what comes back.
+  Prim op left right -> do
+    (leftType, leftRow) <- infer ops env left
+    (rightType, rightRow) <- infer ops env right
+    unify (exprAnn left) TypeInt leftType
+    unify (exprAnn right) TypeInt rightType
+    row <- freshRow
+    unifyRow ann leftRow row
+    unifyRow ann rightRow row
+    result <- fromSurface mempty (primResultType op)
+    pure (result, row)
+  -- One branch runs, but either may, so both share a type and a row.
+  If condition this that -> do
+    (conditionType, conditionRow) <- infer ops env condition
+    unify (exprAnn condition) TypeBool conditionType
+    (thisType, thisRow) <- infer ops env this
+    (thatType, thatRow) <- infer ops env that
+    unify (exprAnn that) thisType thatType
+    row <- freshRow
+    unifyRow ann conditionRow row
+    unifyRow ann thisRow row
+    unifyRow ann thatRow row
+    pure (thisType, row)
   Let identifier bound letBody -> do
     (boundType, boundRow) <- infer ops env bound
     -- Generalise values only. That is the syntactic value restriction.
@@ -366,6 +394,7 @@ renderType :: Names -> Type -> String
 renderType names@(Names typeNames _) = \case
   TypeVar var -> M.findWithDefault "?" var typeNames
   TypeInt -> "int"
+  TypeBool -> "bool"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -394,6 +423,7 @@ typeVarsInOrder :: Type -> [TypeVarId]
 typeVarsInOrder = \case
   TypeVar var -> [var]
   TypeInt -> []
+  TypeBool -> []
   TypeUnit -> []
   TypeFun from _ to -> typeVarsInOrder from <> typeVarsInOrder to
 
@@ -401,6 +431,7 @@ rowVarsOfTypeInOrder :: Type -> [RowVarId]
 rowVarsOfTypeInOrder = \case
   TypeVar _ -> []
   TypeInt -> []
+  TypeBool -> []
   TypeUnit -> []
   TypeFun from row to ->
     rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to

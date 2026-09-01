@@ -1,0 +1,2 @@
+-- A comparison gives a bool.
+1 + 1 == 2

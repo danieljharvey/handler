@@ -24,7 +24,7 @@ have       P2        P3         P4           P5             P6
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | Inferred. Hindley-Milner with scoped-label effect rows. |
 | Handlers | One clause per handler. Koka style needs a clause list and a return clause. |
-| Arithmetic | None. `LInt` exists but no operator consumes it. |
+| Arithmetic | `+ - *` and `== < >`, plus `if` and a `bool` type. No division. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 
 ## Phase 0 — settle three semantics questions
@@ -40,14 +40,23 @@ escaped to the host. Shallow handlers do buy one idiom, serving each operation
 with a different handler, but that idiom needs recursion and the language has
 none.
 
-**Arithmetic.** Add integer primitives. The typechecker needs base types that
-do something, and no test program can compute a number today.
+**Arithmetic. Done.** `+ - *` give an int, `== < >` give a bool, and
+`if c then a else b` branches on one. `bool` is a base type beside `int` and
+`unit`.
+
+Division is missing. It needs an answer for a zero divisor, and that is a
+decision, not an operator. Take it with the effect system: `div` can be an
+operation of an effect that the caller handles.
+
+There is no unary minus, and no `&&` or `||`. Write `0 - x`, and nest an
+`if`.
 
 **Immutability.** Multi-shot resume is sound only because `Kont` is a
 persistent list. Never add mutable closure state. Write this down as a rule
 now.
 
-Ships: the same interpreter, with `+` and a decision recorded in the repo.
+Shipped: the same interpreter, with arithmetic and the decisions recorded
+here.
 
 ## Phase 1 — effect declarations
 

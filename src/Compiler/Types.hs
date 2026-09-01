@@ -22,6 +22,8 @@ module Compiler.Types
     Operation (..),
     Identifier (..),
     Lit (..),
+    PrimOp (..),
+    primResultType,
   )
 where
 
@@ -69,6 +71,10 @@ data ExprF e
   | Lambda Identifier e
   | App e e
   | Let Identifier e e
+  | -- | A binary operator. Both operands are ints.
+    Prim PrimOp e e
+  | -- | The condition is a bool, and the two branches share one type.
+    If e e e
   | -- | The effect label is resolved from the declarations, so the machine
     -- never needs a signature environment. The parser fills it in.
     Perform Effect Operation e
@@ -128,14 +134,40 @@ data Program a = Program
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 
--- | The machine ignores these. They are here so the parser is written once.
--- Phase 2 adds an effect row to TFun and a proper type variable.
+-- | The type of an operation's parameter or result, as written in a
+-- signature. "Compiler.Typecheck" turns one of these into the type it infers
+-- in, which also carries an effect row on every arrow.
 data Ty
   = TInt
+  | TBool
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
   deriving (Eq, Ord, Show)
+
+-- | The built-in binary operators.
+--
+-- Every one takes two ints. Division is missing on purpose: it needs an
+-- answer for a zero divisor, and that is a decision, not an operator.
+data PrimOp
+  = PAdd
+  | PSub
+  | PMul
+  | PEq
+  | PLess
+  | PGreater
+  deriving (Eq, Ord, Show)
+
+-- | What an operator gives back. The arithmetic ones give an int, the
+-- comparisons a bool.
+primResultType :: PrimOp -> Ty
+primResultType = \case
+  PAdd -> TInt
+  PSub -> TInt
+  PMul -> TInt
+  PEq -> TBool
+  PLess -> TBool
+  PGreater -> TBool
 
 -- | The effect label. Handlers match on this.
 newtype Effect = Effect String
@@ -154,9 +186,12 @@ newtype Identifier = Identifier String
 
 data Lit
   = LInt Int
+  | LBool Bool
   | LUnit
   deriving (Eq, Ord)
 
 instance Show Lit where
   show (LInt i) = show i
+  show (LBool True) = "true"
+  show (LBool False) = "false"
   show LUnit = "()"

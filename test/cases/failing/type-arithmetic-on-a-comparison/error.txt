@@ -1,0 +1,1 @@
+input:1:5: cannot match int with bool

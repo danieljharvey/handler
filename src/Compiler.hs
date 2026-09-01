@@ -41,6 +41,11 @@ data Frame a
   | FLet Identifier (Env a) (Expr a)
   | FPerform Effect Operation
   | FMark (Handler (Expr a)) (Env a)
+  | -- | The left operand is evaluating. Hold the operator and the right one.
+    FPrimRight PrimOp (Env a) (Expr a)
+  | -- | The right operand is evaluating. Hold the left one, already a value.
+    FPrimLeft PrimOp (Value a)
+  | FIf (Env a) (Expr a) (Expr a)
   deriving (Eq, Ord, Show)
 
 type Kont a = [Frame a]
@@ -122,6 +127,34 @@ step (Eval (Expr _ (Let identifier bound body)) env k) =
   More (Eval bound env (FLet identifier env body : k))
 step (Apply val (FLet identifier env body : k)) =
   More (Eval body (envWithBinding identifier val env) k)
+-- Left to right, the same order an application uses.
+step (Eval (Expr _ (Prim op left right)) env k) =
+  More (Eval left env (FPrimRight op env right : k))
+step (Apply leftVal (FPrimRight op env right : k)) =
+  More (Eval right env (FPrimLeft op leftVal : k))
+step (Apply rightVal (FPrimLeft op leftVal : k)) =
+  case (leftVal, rightVal) of
+    (VLit (LInt a), VLit (LInt b)) -> More (Apply (VLit (primOp op a b)) k)
+    (VLit (LInt _), other) -> Stuck (ExpectedIntValue other)
+    (other, _) -> Stuck (ExpectedIntValue other)
+step (Eval (Expr _ (If condition this that)) env k) =
+  More (Eval condition env (FIf env this that : k))
+step (Apply val (FIf env this that : k)) =
+  case val of
+    VLit (LBool True) -> More (Eval this env k)
+    VLit (LBool False) -> More (Eval that env k)
+    other -> Stuck (ExpectedBoolValue other)
+
+-- | The typechecker rejects every other operand, so this only ever sees
+-- ints.
+primOp :: PrimOp -> Int -> Int -> Lit
+primOp op a b = case op of
+  PAdd -> LInt (a + b)
+  PSub -> LInt (a - b)
+  PMul -> LInt (a * b)
+  PEq -> LBool (a == b)
+  PLess -> LBool (a < b)
+  PGreater -> LBool (a > b)
 
 envWithBinding :: Identifier -> Value a -> Env a -> Env a
 envWithBinding identifier val (Env env) =
@@ -151,7 +184,11 @@ findClause :: Operation -> Handler e -> Maybe (Clause e)
 findClause operation handler =
   find ((== operation) . cOperation) (hClauses handler)
 
+-- | The typechecker rules all of these out. The machine still has to be
+-- total, so they stay.
 data EvalError a
   = VarNotFound Identifier
   | ExpectedFunctionValue (Value a)
+  | ExpectedIntValue (Value a)
+  | ExpectedBoolValue (Value a)
   deriving (Eq, Ord, Show)
