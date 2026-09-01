@@ -22,7 +22,7 @@ have       P2        P3         P4           P5             P6
 | Semantics | **Deep** handlers. `splitAtHandler` keeps the `FMark` in `captured`, so a resume reinstalls it. |
 | Continuations | **Multi-shot**. `VCont` holds a persistent `[Frame]`. Nothing invalidates it. |
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
-| Types | None. `Effect` is a bare `String`. `hParam` carries no type. |
+| Types | Inferred. Hindley-Milner with scoped-label effect rows. |
 | Handlers | One clause per handler. Koka style needs a clause list and a return clause. |
 | Arithmetic | None. `LInt` exists but no operator consumes it. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
@@ -99,10 +99,18 @@ instead. That is what the group is for.
 
 Ships: parser, AST and machine changes, with tests in `test/TestMain.hs`.
 
-## Phase 2 — the typechecker
+## Phase 2 — the typechecker. Done.
 
-Your next port of call. It also produces the import list for phase 6, at no
-extra cost.
+`src/Compiler/Typecheck.hs` holds it. `typecheck` returns the type of the
+entry point and the effects it does not handle, which is the import list for
+phase 6. The cases under `test/cases` cover it.
+
+One thing the rule turns out to forbid: a handler around a resumption. The
+continuation carries the row that is left after the handler runs, and
+handling anything more from it asks for a row that contains itself. See
+`test/cases/failing/handler-around-a-resume`.
+
+The rest of this section is the design it follows.
 
 Types are `Int`, `Unit`, and an arrow that carries an effect row:
 `a -{row}-> b`. Use Hindley-Milner inference with row unification, in the
@@ -146,7 +154,7 @@ only, the syntactic value restriction.
 **The payoff.** The effect row of the top-level expression is exactly the set
 of uncaught effects. That set is your WIT import list. You get it for free.
 
-Ships: `src/Typecheck.hs`, plus accept and reject tests.
+Shipped as `src/Compiler/Typecheck.hs`, with accept and reject cases.
 
 ## Phase 3 — Core IR and the oracle
 

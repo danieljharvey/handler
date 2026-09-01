@@ -1,0 +1,16 @@
+-- A handler around a resumption has no type.
+--
+-- k carries the row that is left after this handler runs. Handling reader
+-- again inside the clause takes one reader off that row, and the clause body
+-- must answer with the row it started with. No finite row does both.
+--
+-- The machine runs this program. It prints 1, because the resume reinstalls
+-- the outer handler and the inner handler never serves anything.
+effect reader { read : unit -> int }
+effect writer { print : int -> unit }
+
+handle
+  (let a = perform read () in let b = perform read () in perform print b)
+with reader {
+  read x k -> (handle k 1 with reader { read y k2 -> k2 2 })
+}

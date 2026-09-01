@@ -1,4 +1,0 @@
-Waiting for the typechecker, roadmap phase 2.
-
-Every clause answers the type the handle expression answers. The body
-gives an int and there is no return clause, so the clause must give one.

@@ -1,0 +1,412 @@
+-- | Hindley-Milner inference with an effect row on every arrow.
+--
+-- The row half follows Leijen's scoped labels. A row carries effect
+-- __labels__, never operation names, so a row is the record row with the
+-- field type removed. "Compiler.Typecheck.Unify" holds that machinery.
+--
+-- Two rules keep the rest honest. Every pure term gets a fresh open row tail,
+-- never 'RowEmpty', or two effects cannot be sequenced. The tails are closed
+-- to empty once, at the top level, and the labels left over are the effects
+-- the program does not handle. That set is the import list for phase 6.
+module Compiler.Typecheck
+  ( typecheck,
+    renderTypeError,
+  )
+where
+
+import Compiler.Typecheck.Types
+import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
+import Compiler.Types
+import Data.List (nub)
+import Data.Map qualified as M
+import Data.Set qualified as S
+import Data.Text (Text)
+
+-------------------------------------------------------------------------------
+-- environments
+-------------------------------------------------------------------------------
+
+-- | What a variable stands for. A lambda parameter holds a 'mono' scheme, a
+-- let binding of a value holds a generalised one.
+type TypeEnv = M.Map Identifier Scheme
+
+-- | The signature of one operation, and the effect that declares it.
+data OpInfo = OpInfo
+  { oiEffect :: Effect,
+    oiParam :: Ty,
+    oiResult :: Ty
+  }
+
+-- | Operation names are unique across all effects, so one map serves.
+type OpEnv = M.Map Operation OpInfo
+
+operationEnv :: [EffectDecl] -> OpEnv
+operationEnv decls =
+  M.fromList
+    [ (opName sig, OpInfo (edName decl) (opParam sig) (opResult sig))
+    | decl <- decls,
+      sig <- edOps decl
+    ]
+
+-- | The effects whose signatures mention a type variable.
+--
+-- Such an effect cannot be an import, because the host cannot make a value of
+-- unknown type. It must be handled inside the program.
+polymorphicEffects :: [EffectDecl] -> S.Set Effect
+polymorphicEffects decls =
+  S.fromList
+    [ edName decl
+    | decl <- decls,
+      sig <- edOps decl,
+      not (S.null (surfaceVars (opParam sig) <> surfaceVars (opResult sig)))
+    ]
+
+surfaceVars :: Ty -> S.Set TyVar
+surfaceVars = \case
+  TInt -> mempty
+  TUnit -> mempty
+  TVar var -> S.singleton var
+  TFun from to -> surfaceVars from <> surfaceVars to
+
+-------------------------------------------------------------------------------
+-- schemes
+-------------------------------------------------------------------------------
+
+mono :: Type -> Scheme
+mono = Scheme [] []
+
+-- | Give the scheme's quantified variables fresh solvable ones.
+instantiate :: Scheme -> Infer Type
+instantiate (Scheme typeVars rowVars ty) = do
+  types <- traverse (\var -> (,) var <$> freshType) typeVars
+  rows <- traverse (\var -> (,) var <$> freshRow) rowVars
+  pure (applyType (Subst (M.fromList types) (M.fromList rows)) ty)
+
+-- | Quantify over what the environment does not already hold.
+generalise :: TypeEnv -> Type -> Infer Scheme
+generalise env ty = do
+  ty' <- zonkType ty
+  subst <- currentSubst
+  let bound = map (applyScheme subst) (M.elems env)
+      boundTypeVars = foldMap schemeTypeFree bound
+      boundRowVars = foldMap schemeRowFree bound
+  pure
+    Scheme
+      { schemeTypeVars = S.toList (typeFree ty' `S.difference` boundTypeVars),
+        schemeRowVars = S.toList (rowFreeOfType ty' `S.difference` boundRowVars),
+        schemeType = ty'
+      }
+  where
+    schemeTypeFree scheme =
+      typeFree (schemeType scheme) `S.difference` S.fromList (schemeTypeVars scheme)
+    schemeRowFree scheme =
+      rowFreeOfType (schemeType scheme) `S.difference` S.fromList (schemeRowVars scheme)
+
+typeFree :: Type -> S.Set TypeVarId
+typeFree = \case
+  TypeVar var -> S.singleton var
+  TypeInt -> mempty
+  TypeUnit -> mempty
+  TypeFun from _ to -> typeFree from <> typeFree to
+
+rowFreeOfType :: Type -> S.Set RowVarId
+rowFreeOfType = \case
+  TypeVar _ -> mempty
+  TypeInt -> mempty
+  TypeUnit -> mempty
+  TypeFun from row to -> rowFreeOfType from <> rowFree row <> rowFreeOfType to
+
+rowFree :: Row -> S.Set RowVarId
+rowFree = \case
+  RowEmpty -> mempty
+  RowVar var -> S.singleton var
+  RowExtend _ rest -> rowFree rest
+
+-------------------------------------------------------------------------------
+-- signatures
+-------------------------------------------------------------------------------
+
+-- | Read one operation's parameter and result type.
+--
+-- A signature may be polymorphic, as in @fail : unit -> a@. Both halves share
+-- one assignment, so the same name means the same variable, and a fresh
+-- assignment is made at every use.
+instantiateOp :: OpInfo -> Infer (Type, Type)
+instantiateOp info = do
+  let names = S.toList (surfaceVars (oiParam info) <> surfaceVars (oiResult info))
+  pairs <- traverse (\name -> (,) name <$> freshType) names
+  let assign = M.fromList pairs
+  (,) <$> fromSurface assign (oiParam info) <*> fromSurface assign (oiResult info)
+
+-- | Turn a signature into an inference type.
+--
+-- A signature carries no effect annotation, so an arrow inside one gets a
+-- fresh open row.
+fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
+fromSurface assign = \case
+  TInt -> pure TypeInt
+  TUnit -> pure TypeUnit
+  TVar name -> maybe freshType pure (M.lookup name assign)
+  TFun from to ->
+    TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
+
+-------------------------------------------------------------------------------
+-- inference
+-------------------------------------------------------------------------------
+
+-- | Typecheck a program. The effects in the result are the ones it does not
+-- handle, which is what phase 6 turns into imports.
+typecheck :: Program Span -> Either TypeError (Type, [Effect])
+typecheck program = runInfer $ do
+  let ops = operationEnv (pDecls program)
+      polymorphic = polymorphicEffects (pDecls program)
+      ann = exprAnn (pBody program)
+  (ty, row) <- infer ops mempty (pBody program)
+  closeRow row
+  imports <- nub . rowLabels <$> zonkRow row
+  mapM_ (boundaryCheck ann polymorphic) imports
+  (,) <$> zonkType ty <*> pure imports
+  where
+    boundaryCheck ann polymorphic label
+      | S.member label polymorphic = throwType (PolymorphicBoundaryEffect ann label)
+      | otherwise = pure ()
+
+-- | Close the one open tail left at the top level. Every effect the program
+-- performs is then a label in the row, and nothing else is.
+closeRow :: Row -> Infer ()
+closeRow row = do
+  row' <- zonkRow row
+  maybe (pure ()) (\var -> extendSubst (singleRow var RowEmpty)) (rowTail row')
+
+rowLabels :: Row -> [Effect]
+rowLabels = \case
+  RowEmpty -> []
+  RowVar _ -> []
+  RowExtend label rest -> label : rowLabels rest
+
+-- | The type of an expression, and the effects one evaluation of it performs.
+infer :: OpEnv -> TypeEnv -> Expr Span -> Infer (Type, Row)
+infer ops env (Expr ann body) = case body of
+  Lit (LInt _) -> (,) TypeInt <$> freshRow
+  Lit LUnit -> (,) TypeUnit <$> freshRow
+  Var identifier -> case M.lookup identifier env of
+    Nothing -> throwType (UnboundVariable ann identifier)
+    Just scheme -> (,) <$> instantiate scheme <*> freshRow
+  -- The body's row moves onto the arrow. Making the closure performs nothing,
+  -- so the lambda itself gets a fresh open row.
+  Lambda identifier lambdaBody -> do
+    param <- freshType
+    (result, row) <- infer ops (M.insert identifier (mono param) env) lambdaBody
+    (,) (TypeFun param row result) <$> freshRow
+  App fn arg -> inferApp ops env ann fn arg
+  Let identifier bound letBody -> do
+    (boundType, boundRow) <- infer ops env bound
+    -- Generalise values only. That is the syntactic value restriction.
+    scheme <-
+      if isValue bound
+        then generalise env boundType
+        else pure (mono boundType)
+    (result, row) <- infer ops (M.insert identifier scheme env) letBody
+    unifyRow ann boundRow row
+    pure (result, row)
+  -- The label comes from the declaration, not from the field the parser
+  -- filled in. Both read the same table, and this way the row and the
+  -- signature cannot disagree.
+  Perform _ operation arg -> case M.lookup operation ops of
+    Nothing -> throwType (UnknownOperation ann operation)
+    Just info -> do
+      (param, result) <- instantiateOp info
+      (argType, argRow) <- infer ops env arg
+      unify (exprAnn arg) param argType
+      row <- freshRow
+      unifyRow ann argRow row
+      -- The row must carry the effect's label. An open tail grows to take it.
+      _ <- rewriteRow ann (oiEffect info) row
+      pure (result, row)
+  Handle handleBody handler -> inferHandle ops env handler handleBody
+
+-- | Only these may be generalised.
+isValue :: Expr a -> Bool
+isValue (Expr _ body) = case body of
+  Var _ -> True
+  Lit _ -> True
+  Lambda _ _ -> True
+  _ -> False
+
+-- | Applying a function absorbs the arrow's row back into the current one.
+--
+-- The function's type is taken apart by hand when it is already an arrow, so
+-- a mismatched argument is reported at the argument and not at the whole
+-- application.
+inferApp :: OpEnv -> TypeEnv -> Span -> Expr Span -> Expr Span -> Infer (Type, Row)
+inferApp ops env ann fn arg = do
+  (fnType, fnRow) <- infer ops env fn
+  (argType, argRow) <- infer ops env arg
+  result <- freshType
+  row <- freshRow
+  fnType' <- zonkType fnType
+  case fnType' of
+    TypeFun param callRow returned -> do
+      unify (exprAnn arg) param argType
+      unifyRow ann callRow row
+      unify ann returned result
+    other -> unify (exprAnn fn) other (TypeFun argType row result)
+  unifyRow ann fnRow row
+  unifyRow ann argRow row
+  pure (result, row)
+
+-- | The handle rule.
+--
+-- The body runs in @\<E | eps>@ and everything else runs in @eps@: the return
+-- clause, every operation clause, and the continuation each clause binds.
+-- That the continuation carries @eps@ and not @\<E | eps>@ is the deep
+-- handler rule. A resume reinstalls the handler, so the effect is already
+-- served and does not come back.
+--
+-- Every clause answers the same type, which is what the handle expression
+-- answers.
+inferHandle :: OpEnv -> TypeEnv -> Handler (Expr Span) -> Expr Span -> Infer (Type, Row)
+inferHandle ops env handler handleBody = do
+  residual <- freshRow
+  (bodyType, bodyRow) <- infer ops env handleBody
+  unifyRow (exprAnn handleBody) bodyRow (RowExtend (hEffect handler) residual)
+  answer <- freshType
+  case hReturn handler of
+    -- No return clause means the implicit @return x -> x@.
+    Nothing -> unify (exprAnn handleBody) bodyType answer
+    Just (identifier, returnBody) -> do
+      (returnType, returnRow) <- infer ops (M.insert identifier (mono bodyType) env) returnBody
+      unify (exprAnn returnBody) answer returnType
+      unifyRow (exprAnn returnBody) returnRow residual
+  mapM_ (inferClause ops env residual answer) (hClauses handler)
+  pure (answer, residual)
+
+inferClause :: OpEnv -> TypeEnv -> Row -> Type -> Clause (Expr Span) -> Infer ()
+inferClause ops env residual answer clause =
+  case M.lookup (cOperation clause) ops of
+    Nothing -> throwType (UnknownOperation ann (cOperation clause))
+    Just info -> do
+      (param, result) <- instantiateOp info
+      let bound =
+            M.insert (cParam clause) (mono param)
+              . M.insert (cContinuation clause) (mono (TypeFun result residual answer))
+              $ env
+      (clauseType, clauseRow) <- infer ops bound (cBody clause)
+      unify ann answer clauseType
+      unifyRow ann clauseRow residual
+  where
+    ann = exprAnn (cBody clause)
+
+-------------------------------------------------------------------------------
+-- rendering
+-------------------------------------------------------------------------------
+
+renderTypeError :: Text -> TypeError -> String
+renderTypeError source err =
+  renderPosition source (typeErrorSpan err) <> ": " <> typeErrorMessage err
+
+typeErrorSpan :: TypeError -> Span
+typeErrorSpan = \case
+  TypeMismatch s _ _ -> s
+  RowMismatch s _ _ -> s
+  OccursCheck s _ _ -> s
+  RowOccursCheck s _ _ -> s
+  MissingLabel s _ _ -> s
+  RecursiveRow s _ _ -> s
+  UnboundVariable s _ -> s
+  UnknownOperation s _ -> s
+  PolymorphicBoundaryEffect s _ -> s
+
+typeErrorMessage :: TypeError -> String
+typeErrorMessage = \case
+  TypeMismatch _ left right ->
+    let (a, b) = renderBoth left right in "cannot match " <> a <> " with " <> b
+  RowMismatch _ left right ->
+    let (a, b) = renderBothRows left right
+     in "cannot match the effects " <> a <> " with " <> b
+  OccursCheck {} -> "cannot build an infinite type"
+  RowOccursCheck {} -> "cannot build an infinite effect row"
+  RecursiveRow {} -> "cannot build an infinite effect row"
+  MissingLabel _ (Effect label) _ -> "the effect " <> label <> " is not available here"
+  UnboundVariable _ (Identifier identifier) ->
+    "the variable " <> identifier <> " is not in scope"
+  UnknownOperation _ (Operation operation) ->
+    "no effect declares the operation " <> operation
+  PolymorphicBoundaryEffect _ (Effect label) ->
+    "the effect " <> label <> " is polymorphic, so it cannot be an import"
+
+-- | Names for the variables of two types, shared, so the same variable reads
+-- the same in both halves of a message.
+data Names = Names (M.Map TypeVarId String) (M.Map RowVarId String)
+
+renderBoth :: Type -> Type -> (String, String)
+renderBoth left right = (renderType names left, renderType names right)
+  where
+    names =
+      nameVars
+        (typeVarsInOrder left <> typeVarsInOrder right)
+        (rowVarsOfTypeInOrder left <> rowVarsOfTypeInOrder right)
+
+renderBothRows :: Row -> Row -> (String, String)
+renderBothRows left right = (renderRow names left, renderRow names right)
+  where
+    names = nameVars [] (rowVarsInOrder left <> rowVarsInOrder right)
+
+nameVars :: [TypeVarId] -> [RowVarId] -> Names
+nameVars typeVars rowVars =
+  Names
+    (M.fromList (zip (nub typeVars) (alphabet "abcdefghijklmnopqrstuvwxyz")))
+    (M.fromList (zip (nub rowVars) (alphabet "e")))
+  where
+    alphabet letters =
+      [[letter] | letter <- letters]
+        <> [letter : show n | n <- [(1 :: Int) ..], letter <- letters]
+
+renderType :: Names -> Type -> String
+renderType names@(Names typeNames _) = \case
+  TypeVar var -> M.findWithDefault "?" var typeNames
+  TypeInt -> "int"
+  TypeUnit -> "unit"
+  TypeFun from row to ->
+    renderAtom names from <> arrow names row <> renderType names to
+
+-- | An arrow on the left of an arrow needs brackets.
+renderAtom :: Names -> Type -> String
+renderAtom names ty = case ty of
+  TypeFun {} -> "(" <> renderType names ty <> ")"
+  _ -> renderType names ty
+
+-- | A closed empty row says nothing, so it is left off.
+arrow :: Names -> Row -> String
+arrow names row = case row of
+  RowEmpty -> " -> "
+  _ -> " -{" <> renderRow names row <> "}-> "
+
+renderRow :: Names -> Row -> String
+renderRow names@(Names _ rowNames) row = case row of
+  RowEmpty -> ""
+  RowVar var -> M.findWithDefault "?" var rowNames
+  RowExtend (Effect label) rest -> case renderRow names rest of
+    "" -> label
+    shown -> label <> ", " <> shown
+
+typeVarsInOrder :: Type -> [TypeVarId]
+typeVarsInOrder = \case
+  TypeVar var -> [var]
+  TypeInt -> []
+  TypeUnit -> []
+  TypeFun from _ to -> typeVarsInOrder from <> typeVarsInOrder to
+
+rowVarsOfTypeInOrder :: Type -> [RowVarId]
+rowVarsOfTypeInOrder = \case
+  TypeVar _ -> []
+  TypeInt -> []
+  TypeUnit -> []
+  TypeFun from row to ->
+    rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to
+
+rowVarsInOrder :: Row -> [RowVarId]
+rowVarsInOrder = \case
+  RowEmpty -> []
+  RowVar var -> [var]
+  RowExtend _ rest -> rowVarsInOrder rest

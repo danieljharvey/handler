@@ -49,9 +49,7 @@ says, the test fails and tells you to delete the `PENDING` file.
 written by hand, before the code to meet it exists, so nothing may overwrite
 it.
 
-The typechecker cases under `failing/type-*` work this way. Their line and
-column numbers are a guess at where phase 2 will point. Read each diff and
-re-record it when the typechecker lands.
+No case is pending today.
 
 ## What is not a case file
 
@@ -61,9 +59,8 @@ Three things a source file cannot show stay in Haskell:
 - the spans it records, in the same file;
 - unification, in `test/UnifySpec.hs`, because nothing calls it yet.
 
-## Cases that change when the typechecker lands
+## What a case runs
 
-Three cases give a runtime error today that becomes a type error in phase 2:
-`apply-a-non-function`, `variable-not-in-scope` and
-`no-handler-for-the-operation`. The program is rejected either way, so they
-are not pending. Re-record them when the message changes.
+`Compiler.Run.run` parses the source, typechecks it, then evaluates it with a
+host handler for `print`. A case therefore covers all three, and an error
+from any of them lands in `error.txt`.

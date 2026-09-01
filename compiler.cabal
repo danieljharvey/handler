@@ -62,6 +62,7 @@ library
     exposed-modules:  Compiler
                     , Compiler.Types
                     , Compiler.Core.Types
+                    , Compiler.Typecheck
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run

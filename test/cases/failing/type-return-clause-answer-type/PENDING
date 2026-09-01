@@ -1,4 +1,0 @@
-Waiting for the typechecker, roadmap phase 2.
-
-The return clause sets the answer type to unit, so every operation
-clause must answer unit too.

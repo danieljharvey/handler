@@ -21,6 +21,8 @@ import Compiler
     Value (..),
     stepsPrintWriter,
   )
+import Compiler.Typecheck (renderTypeError, typecheck)
+import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
   ( Effect (..),
     Identifier (..),
@@ -41,6 +43,7 @@ data Outcome
 -- | Every way a source file can fail to produce a value.
 data RunError
   = ParseFailed ParseError
+  | TypeFailed TypeError
   | -- | The program performed an operation that no handler serves, and that
     -- the host does not supply either.
     Unhandled Effect Operation
@@ -49,17 +52,23 @@ data RunError
     -- it cannot, so this cannot happen. The case keeps the match total.
     Internal String
 
--- | Parse the source, then run it with the host print handler installed.
+-- | Parse the source, typecheck it, then run it with the host print handler
+-- installed.
 run :: Text -> Outcome
 run source =
   case parseProgram source of
     Left err -> Failed (ParseFailed err)
-    Right program ->
-      case stepsPrintWriter (Eval (pBody program) (Env mempty) []) of
-        (printed, Done value) -> Succeeded printed value
-        (_, Blocked effect operation _ _) -> Failed (Unhandled effect operation)
-        (_, Stuck err) -> Failed (EvalFailed err)
-        (_, More _) -> Failed (Internal "the machine did not finish")
+    Right program -> case typecheck program of
+      Left err -> Failed (TypeFailed err)
+      Right _ -> evaluate program
+
+evaluate :: Program Span -> Outcome
+evaluate program =
+  case stepsPrintWriter (Eval (pBody program) (Env mempty) []) of
+    (printed, Done value) -> Succeeded printed value
+    (_, Blocked effect operation _ _) -> Failed (Unhandled effect operation)
+    (_, Stuck err) -> Failed (EvalFailed err)
+    (_, More _) -> Failed (Internal "the machine did not finish")
 
 -------------------------------------------------------------------------------
 -- rendering
@@ -84,6 +93,7 @@ renderValue (VCont _) = "<continuation>"
 renderRunError :: Text -> RunError -> String
 renderRunError source = \case
   ParseFailed err -> renderParseError source err
+  TypeFailed err -> renderTypeError source err
   Unhandled (Effect effect) (Operation operation) ->
     "no handler for " <> operation <> ", an operation of " <> effect
   EvalFailed (VarNotFound (Identifier identifier)) ->

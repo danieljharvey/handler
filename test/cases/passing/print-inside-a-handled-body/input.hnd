@@ -1,9 +1,10 @@
--- The resume reinstalls the handler that captured it, not the one around it.
+-- The handler serves both reads, and the print reaches the host through the
+-- row the handler leaves behind.
 effect reader { read : unit -> int }
 effect writer { print : int -> unit }
 
 handle
   (let a = perform read () in let b = perform read () in perform print b)
 with reader {
-  read x k -> (handle k 1 with reader { read y k2 -> k2 2 })
+  read x k -> k 1
 }

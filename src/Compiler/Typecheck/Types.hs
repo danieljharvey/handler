@@ -39,7 +39,7 @@ module Compiler.Typecheck.Types
   )
 where
 
-import Compiler.Types (Effect, Identifier, Span)
+import Compiler.Types (Effect, Identifier, Operation, Span)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
@@ -157,6 +157,9 @@ data TypeError
   | -- | Unifying these rows would bind one tail twice.
     RecursiveRow Span Row Row
   | UnboundVariable Span Identifier
+  | -- | The parser's resolve pass rejects this already, so it should not
+    -- arise. The case keeps the lookup total.
+    UnknownOperation Span Operation
   | -- | An effect at the entry point must be monomorphic, because the host
     -- cannot make a value of unknown type.
     PolymorphicBoundaryEffect Span Effect

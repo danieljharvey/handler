@@ -1,3 +1,0 @@
-Waiting for the typechecker, roadmap phase 2.
-
-read takes a unit and gives an int, so x is a unit and k takes an int.

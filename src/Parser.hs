@@ -26,6 +26,7 @@ import Compiler.Types
     Ty (..),
     TyVar (..),
     mergeSpan,
+    renderPosition,
   )
 import Data.Map qualified as M
 import Data.Set qualified as S
@@ -85,15 +86,7 @@ resolveMessage = \case
 renderParseError :: Text -> ParseError -> String
 renderParseError _ (Syntax message) = message
 renderParseError source (Resolve err) =
-  position source (resolveSpan err) <> ": " <> resolveMessage err
-
-position :: Text -> Span -> String
-position source (Span start _) =
-  "input:" <> show line <> ":" <> show column
-  where
-    prefix = T.take start source
-    line = T.count "\n" prefix + 1
-    column = T.length (T.takeWhileEnd (/= '\n') prefix) + 1
+  renderPosition source (resolveSpan err) <> ": " <> resolveMessage err
 
 -- | Parse a whole program: the effect declarations, then one expression.
 --

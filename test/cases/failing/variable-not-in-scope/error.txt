@@ -1,1 +1,1 @@
-the variable x is not in scope
+input:1:1: the variable x is not in scope

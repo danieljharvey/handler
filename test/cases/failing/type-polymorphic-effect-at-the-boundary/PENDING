@@ -1,4 +1,0 @@
-Waiting for the typechecker, roadmap phase 2.
-
-An unhandled effect becomes a component import. The host cannot make a
-value of unknown type, so abort must be handled inside the program.
