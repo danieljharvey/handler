@@ -24,12 +24,17 @@ import Data.Map qualified as M
 data Value a
   = VLit Lit
   | VClosure (Env a) Identifier (Expr a)
+  | -- | A function that can call itself. It carries its own name, so applying
+    -- it binds that name to this same value. Nothing is mutated, which is
+    -- what keeps a multi-shot resume sound.
+    VRecClosure (Env a) Identifier Identifier (Expr a)
   | VCont (Kont a)
   deriving (Eq, Ord)
 
 instance Show (Value a) where
   show (VLit l) = show l
   show (VClosure _ _ _) = "VClosure"
+  show VRecClosure {} = "VRecClosure"
   show (VCont _) = "VCont"
 
 newtype Env a = Env (M.Map Identifier (Value a))
@@ -121,12 +126,18 @@ step (Apply fnVal (FArg env arg : k)) =
   More (Eval arg env (FFun fnVal : k))
 step (Apply argVal (FFun (VClosure cenv identifier body) : k)) =
   More (Eval body (envWithBinding identifier argVal cenv) k)
+-- The name is bound first, so a parameter of the same name shadows it.
+step (Apply argVal (FFun self@(VRecClosure cenv name param body) : k)) =
+  More (Eval body (envWithBinding param argVal (envWithBinding name self cenv)) k)
 step (Apply _ (FFun other : _)) =
   Stuck (ExpectedFunctionValue other)
 step (Eval (Expr _ (Let identifier bound body)) env k) =
   More (Eval bound env (FLet identifier env body : k))
 step (Apply val (FLet identifier env body : k)) =
   More (Eval body (envWithBinding identifier val env) k)
+-- Making the closure performs nothing, so there is no frame and no step.
+step (Eval (Expr _ (LetRec name param lambdaBody letBody)) env k) =
+  More (Eval letBody (envWithBinding name (VRecClosure env name param lambdaBody) env) k)
 -- Left to right, the same order an application uses.
 step (Eval (Expr _ (Prim op left right)) env k) =
   More (Eval left env (FPrimRight op env right : k))

@@ -57,6 +57,9 @@ data CoreF e
     CLam Name e
   | -- | The only sequencing form. Every intermediate result gets a name.
     CLet Name e e
+  | -- | A function that can call itself. Closure conversion in phase 4 turns
+    -- this into an ordinary closure whose code block knows its own id.
+    CLetRec Name Name e e
   | CApp Atom Atom
   | CPrim PrimOp [Atom]
   | -- | The condition is an atom, so nothing is left half-evaluated when the

@@ -119,6 +119,24 @@ parserTests =
                       ]
                   }
             ),
+      testCase "A recursive binding names its parameter" $
+        "let rec f x = x in f"
+          `parsesTo` e
+            ( LetRec
+                (Identifier "f")
+                (Identifier "x")
+                (e (Var (Identifier "x")))
+                (e (Var (Identifier "f")))
+            ),
+      testCase "A second parameter becomes a nested lambda" $
+        "let rec f x y = y in f"
+          `parsesTo` e
+            ( LetRec
+                (Identifier "f")
+                (Identifier "x")
+                (e (Lambda (Identifier "y") (e (Var (Identifier "y")))))
+                (e (Var (Identifier "f")))
+            ),
       testCase "A handler takes a return clause" $
         "handle 1 with reader { return r -> r; read x k -> k 42 }"
           `parsesWithDeclsTo` e

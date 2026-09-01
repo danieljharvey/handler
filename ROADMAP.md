@@ -26,6 +26,7 @@ have       P2        P3         P4           P5             P6
 | Handlers | One clause per handler. Koka style needs a clause list and a return clause. |
 | Arithmetic | `+ - *` and `== < >`, plus `if` and a `bool` type. No division. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
+| Recursion | `let rec f x = e in b`. One binding, always a function. |
 
 ## Phase 0 — settle three semantics questions
 
@@ -37,8 +38,8 @@ Each one changes the typing rules. Decide before you write them, not after.
 Under the old shallow rule the handler was consumed by the first `perform`.
 Two reads in a row could not reach the same handler, and the second one
 escaped to the host. Shallow handlers do buy one idiom, serving each operation
-with a different handler, but that idiom needs recursion and the language has
-none.
+with a different handler, but that idiom needs a handler around a resumption,
+which the phase 2 rule gives no type.
 
 **Arithmetic. Done.** `+ - *` give an int, `== < >` give a bool, and
 `if c then a else b` branches on one. `bool` is a base type beside `int` and
@@ -54,6 +55,18 @@ There is no unary minus, and no `&&` or `||`. Write `0 - x`, and nest an
 **Immutability.** Multi-shot resume is sound only because `Kont` is a
 persistent list. Never add mutable closure state. Write this down as a rule
 now.
+
+**Recursion. Done.** `let rec f x = e in b`, with one or more parameters. A
+recursive binding is always a function, so nothing has to tie a knot through
+a mutable environment. `VRecClosure` carries its own name and binds it when
+applied.
+
+Recursion is monomorphic inside the function and generalised outside it. One
+binding at a time: there is no mutual recursion yet.
+
+`Kont` is a heap list, not the machine stack, so depth costs memory and
+nothing else. A tail call pops its frames before the body runs, so a tail
+recursive loop runs in constant continuation space.
 
 Shipped: the same interpreter, with arithmetic and the decisions recorded
 here.

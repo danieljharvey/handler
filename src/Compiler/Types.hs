@@ -71,6 +71,12 @@ data ExprF e
   | Lambda Identifier e
   | App e e
   | Let Identifier e e
+  | -- | @let rec name param = lambda body in let body@.
+    --
+    -- A recursive binding is always a function. There is no syntax for a
+    -- recursive value, because the machine cannot build one without a
+    -- mutable environment.
+    LetRec Identifier Identifier e e
   | -- | A binary operator. Both operands are ints.
     Prim PrimOp e e
   | -- | The condition is a bool, and the two branches share one type.

@@ -129,6 +129,7 @@ keywords =
     "perform",
     "effect",
     "return",
+    "rec",
     "if",
     "then",
     "else",
@@ -271,15 +272,33 @@ lambdaParser = spanned $ do
   _ <- symbol "->"
   Lambda arg <$> exprParser
 
--- | @let x = expr in body@
+-- | @let x = expr in body@, or @let rec f x = expr in body@.
+--
+-- A recursive binding names its parameters, so it can only be a function.
+-- That is the whole restriction: there is no syntax for a recursive value.
 letParser :: Parser (Expr Span)
 letParser = spanned $ do
   keyword "let"
-  var <- identifier
-  _ <- symbol "="
-  bound <- exprParser
-  keyword "in"
-  Let var bound <$> exprParser
+  recursive <- optional (keyword "rec")
+  case recursive of
+    Nothing -> do
+      var <- identifier
+      _ <- symbol "="
+      bound <- exprParser
+      keyword "in"
+      Let var bound <$> exprParser
+    Just () -> do
+      self <- identifier
+      param <- identifier
+      more <- many identifier
+      _ <- symbol "="
+      lambdaBody <- exprParser
+      keyword "in"
+      LetRec self param (foldr nested lambdaBody more) <$> exprParser
+  where
+    -- @let rec f x y = e@ is @f x = \y -> e@. A made-up lambda takes the span
+    -- of the body it wraps.
+    nested param body = Expr (exprAnn body) (Lambda param body)
 
 -- | @handle expr with console { return x -> x; print_int i k -> k () }@
 --

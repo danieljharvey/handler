@@ -88,6 +88,7 @@ render source (Failed err) =
 renderValue :: Value a -> String
 renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
+renderValue VRecClosure {} = "<function>"
 renderValue (VCont _) = "<continuation>"
 
 renderRunError :: Text -> RunError -> String

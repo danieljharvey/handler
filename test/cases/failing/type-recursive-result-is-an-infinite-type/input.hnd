@@ -1,0 +1,2 @@
+-- f gives back f, so its result type contains itself.
+let rec f x = f in 1

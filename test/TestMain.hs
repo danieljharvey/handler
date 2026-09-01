@@ -16,7 +16,9 @@ import UnifySpec (unifyTests)
 main :: IO ()
 main = do
   cases <- goldenTests
-  defaultMain (tests cases)
+  -- Recursion means a case can fail to stop. Five seconds is far more than
+  -- any of them needs.
+  defaultMain (localOption (mkTimeout 5000000) (tests cases))
 
 tests :: TestTree -> TestTree
 tests cases =

@@ -240,6 +240,22 @@ infer ops env (Expr ann body) = case body of
   -- The label comes from the declaration, not from the field the parser
   -- filled in. Both read the same table, and this way the row and the
   -- signature cannot disagree.
+  -- Recursion is monomorphic inside the function and general outside it. The
+  -- bound value is a lambda, so generalising keeps the value restriction.
+  LetRec name param lambdaBody letBody -> do
+    paramType <- freshType
+    resultType <- freshType
+    lambdaRow <- freshRow
+    let self = TypeFun paramType lambdaRow resultType
+        inner =
+          M.insert param (mono paramType)
+            . M.insert name (mono self)
+            $ env
+    (bodyType, bodyRow) <- infer ops inner lambdaBody
+    unify (exprAnn lambdaBody) resultType bodyType
+    unifyRow (exprAnn lambdaBody) lambdaRow bodyRow
+    scheme <- generalise env self
+    infer ops (M.insert name scheme env) letBody
   Perform _ operation arg -> case M.lookup operation ops of
     Nothing -> throwType (UnknownOperation ann operation)
     Just info -> do
