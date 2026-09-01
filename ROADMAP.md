@@ -12,10 +12,11 @@ the one before it.
 
 ```
 Expr  ->  Typed  ->  Core  ->  Machine  ->  core.wasm  ->  component.wasm
-done      done      done       P4           P5             P6
+done      done      done       done         P5             P6
 ```
 
-Phases 0 to 3 are done. Phase 4 is next, and it holds the risk.
+Phases 0 to 4 are done. Phase 5 is next, and the roadmap calls it
+transcription.
 
 ## Where the code is today
 
@@ -30,8 +31,9 @@ Phases 0 to 3 are done. Phase 4 is next, and it holds the risk.
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 | Recursion | `let rec f x = e in b`. One binding, always a function. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
+| Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | Data | None. No product and no sum type. That is the next real gap. |
-| Tests | Case files under `test/cases`, each run on both machines. |
+| Tests | Case files under `test/cases`, each run on all three machines. |
 
 ## How the work is checked
 
@@ -236,9 +238,8 @@ failing cases as well as the passing ones. A disagreement is reported in
 place of the answer, so the recorded file cannot match it.
 
 `Compiler.steps` stays the reference forever. `Compiler.Run.run` still uses
-it, and `runViaCore` is the one that goes through Core. `Outcome` holds a
-rendered answer, so it belongs to neither machine and the two compare as
-text.
+it; `runViaCore` and `runViaMachine` are the later stages. `Outcome` holds a
+rendered answer, so it belongs to no machine and they compare as text.
 
 Here is `factorial` after lowering. Every operand is an atom, and each name
 carries the unique that makes it distinct.
@@ -260,24 +261,78 @@ letrec fact_0 n_1
 Shipped: `Compiler.Core.Lower`, `Compiler.Core.Eval`, `Compiler.Core.Free`
 and the differential harness.
 
-## Phase 4 — closure conversion, lifting, defunctionalised CPS
+## Phase 4 — closure conversion, lifting, defunctionalised CPS. Done.
 
-The largest phase and the main risk. Nothing here touches WASM.
+The three passes are one walk in `src/Compiler/Machine/Lower.hs`, because
+each asks the same question at the same place: what does this piece of code
+need from outside itself?
 
-Three passes, in this order:
+1. **Closure conversion.** A lambda becomes a block plus a list of values to
+   capture. `Compiler.Core.Free` says what to capture and the list order
+   fixes the layout, so a captured value is reached by position. A recursive
+   function reaches itself through the `OSelf` register, so it never captures
+   itself.
+2. **Lambda lifting.** A block goes into one flat map as it is built, so
+   nothing nests.
+3. **CPS and defunctionalisation.** A `let` whose bound expression is a call,
+   a perform or a handle turns into a frame: the rest of the block becomes
+   its own block, and what it still needs becomes that block's environment.
+   The frame variants are therefore made for the program.
 
-1. **Closure conversion.** A lambda becomes `MkClosure code_id [free vars]`.
-   The environment layout is fixed at compile time, so the runtime `Map`
-   disappears.
-2. **Lambda lifting.** Every code block moves to a flat top-level list.
-3. **CPS and defunctionalisation.** Each continuation point becomes a frame
-   variant, generated per program rather than the fixed five you have now.
+A block ends in one of four ways. It returns a value to the continuation, it
+tail calls, it performs, or it pushes something and carries on. Nothing is
+half-evaluated, because Core is already in A-normal form.
 
-The output is the machine you already wrote, specialised to one program.
-Interpret it in Haskell and run it against the phase 3 oracle. Do not move on
-until they agree.
+A closure and a return frame are the same shape: a block, plus a vector of
+values. Entering either binds one incoming value to `OParam`. That is what
+phase 5 turns into two GC structs over one code reference.
 
-Ships: a defunctionalised machine that passes the same corpus as `steps`.
+Nothing in `src/Compiler/Machine/Eval.hs` looks a name up. A value comes from
+a fixed offset in the environment, a fixed offset in the block's own locals,
+or one of three registers: the incoming value, the closure being run, and the
+continuation a handler clause was given.
+
+Here is `factorial`:
+
+```
+0 k_t env[1]
+  PMul env0 param
+  return local0
+
+1 rec_fact env[0]
+  PLess param 2
+  if local0
+    return 1
+  else
+    push 0 [param]
+    PSub param 1
+    tail self local1
+
+2 main env[0]  -- entry
+  closure 1 []
+  tail local0 10
+```
+
+`rec_fact` captures nothing. The recursive call pushes block 0 holding `n`,
+then tail calls itself, and block 0 does the multiply when the answer comes
+back. A tail call pushes no frame, so a tail recursive loop runs in constant
+continuation space, the same as the reference machine.
+
+**How it is checked.** Two ways, both over the whole corpus.
+
+Every case runs on all three machines and the answers must match. A
+disagreement names the machines, so the first one that differs names the pass
+at fault.
+
+`test/MachineSpec.hs` lowers every passing case and checks the code is well
+formed: every block a body names exists, every capture list is as long as the
+block it feeds expects, every `OEnv` index is inside the environment, and
+every `OLocal` index names a local already bound. A case file cannot show
+that, because a program can give the right answer while holding an offset
+that only a different input would reach.
+
+Shipped: `Compiler.Machine.Types`, `Compiler.Machine.Lower`,
+`Compiler.Machine.Eval` and the well-formedness check.
 
 ## Phase 5 — WasmGC backend
 
@@ -345,9 +400,13 @@ Ships: a component that a JavaScript or `wasmtime` host can run.
 
 ## Risk
 
-Risk sits in phase 4. Phases 5 and 6 are transcription once the machine is
-correct. Spend the effort on the phase 3 oracle, because it is the only thing
-that will tell you the CPS pass is wrong.
+Phase 4 is done and the oracle held. It found nothing, because every case
+agreed on the first run, and a deliberate fault in either the machine or the
+lowering was caught at once.
+
+Phases 5 and 6 are transcription. The shapes to declare in WasmGC are the
+ones `Compiler.Machine.Eval` already has: a value, a closure, a frame, and a
+nullable linked list of frames.
 
 Not covered: optimisation, runtime error reporting, source positions in
 diagnostics, and any effect payload larger than an integer.

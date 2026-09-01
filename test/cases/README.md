@@ -78,18 +78,24 @@ written as a handler.
 host handler for `print`. A case therefore covers all three, and an error
 from any of them lands in `error.txt`.
 
-Every case runs twice: once on the reference machine, `Compiler.steps`, and
-once lowered to Core. The two must give the same answer. A disagreement is
-reported in place of the answer, so no recorded file can match it and the
+Every case runs on three machines: the reference, `Compiler.steps`; the same
+program lowered to Core; and the same program lowered again to the
+defunctionalised machine. All three must give the same answer. A disagreement
+is reported in place of the answer, so no recorded file can match it and the
 case fails:
 
 ```
-the two machines disagree.
+the machines disagree.
 reference:
-  3
+  3628800
 core:
-  4
+  3628800
+machine:
+  6235301
 ```
 
-That means adding a case adds a differential test as well, for free, whether
-the case passes or fails.
+The first machine that differs names the pass at fault. So adding a case adds
+two differential tests as well, for free, whether the case passes or fails.
+
+A passing case is also lowered by `test/MachineSpec.hs`, which checks that
+every offset in the defunctionalised code is in range.

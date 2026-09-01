@@ -1,0 +1,226 @@
+-- | The defunctionalised machine.
+--
+-- This is the machine the WasmGC backend transcribes. Nothing here looks a
+-- name up. A value comes from a fixed offset in the closure environment, a
+-- fixed offset in the block's own locals, or one of three registers: the
+-- incoming value, the closure being run, and the continuation a handler
+-- clause was given.
+--
+-- A closure and a return frame are the same thing: a block plus a vector of
+-- values. That is what makes the frame variants per-program instead of
+-- built in.
+--
+-- 'MKont' is a persistent list, so a multi-shot resume copies one pointer.
+-- The rule from phase 0 of the roadmap still holds here.
+module Compiler.Machine.Eval
+  ( MValue (..),
+    MFrame (..),
+    MKont,
+    MActivation (..),
+    MState (..),
+    MStep (..),
+    machineSteps,
+    machineStepsPrintWriter,
+    entryState,
+  )
+where
+
+import Compiler.Machine.Types
+import Compiler.Types
+import Data.List (find)
+import Data.Map qualified as M
+import Data.Sequence (Seq, (|>))
+import Data.Sequence qualified as Seq
+
+data MValue
+  = MLit Lit
+  | MClosure BlockId (Seq MValue)
+  | MCont MKont
+  deriving (Eq, Ord)
+
+instance Show MValue where
+  show (MLit lit) = show lit
+  show MClosure {} = "MClosure"
+  show (MCont _) = "MCont"
+
+-- | A handler, with its captures already taken.
+data MRuntimeHandler = MRuntimeHandler
+  { rhEffect :: Effect,
+    rhReturn :: (BlockId, Seq MValue),
+    rhClauses :: [(Operation, BlockId, Seq MValue)]
+  }
+  deriving (Eq, Ord, Show)
+
+data MFrame
+  = MFReturn BlockId (Seq MValue)
+  | MFMark MRuntimeHandler
+  deriving (Eq, Ord, Show)
+
+type MKont = [MFrame]
+
+-- | The registers a block reads, plus the two vectors.
+data MActivation = MActivation
+  { acParam :: MValue,
+    acSelf :: Maybe MValue,
+    acCont :: Maybe MValue,
+    acEnv :: Seq MValue,
+    acLocals :: Seq MValue
+  }
+  deriving (Eq, Ord, Show)
+
+data MState
+  = MExec Body MActivation MKont
+  | MRet MValue MKont
+  deriving (Eq, Ord, Show)
+
+data MStep
+  = MMore MState
+  | MDone MValue
+  | MBlocked Effect Operation MValue MKont
+  | MStuck String
+  deriving (Eq, Ord, Show)
+
+-- | The state that runs a whole program. The entry block takes nothing, so
+-- its registers are never read.
+entryState :: MachineProgram -> Either String MState
+entryState program = case M.lookup (mpEntry program) (mpBlocks program) of
+  Nothing -> Left ("no entry block " <> show (mpEntry program))
+  Just block -> Right (MExec (bBody block) (MActivation (MLit LUnit) Nothing Nothing mempty mempty) [])
+
+machineSteps :: MachineProgram -> MState -> MStep
+machineSteps program state = case machineStep program state of
+  MMore next -> machineSteps program next
+  other -> other
+
+-- | The same host handler for @print@ that the other two machines use.
+machineStepsPrintWriter :: MachineProgram -> MState -> ([String], MStep)
+machineStepsPrintWriter program state =
+  let (writer, result) = go [] state in (reverse writer, result)
+  where
+    go writer state' = case machineSteps program state' of
+      MBlocked _ (Operation "print") value frames ->
+        go (show value : writer) (MRet (MLit LUnit) frames)
+      other -> (writer, other)
+
+-------------------------------------------------------------------------------
+-- one step
+-------------------------------------------------------------------------------
+
+machineStep :: MachineProgram -> MState -> MStep
+machineStep program (MExec body act k) = case body of
+  BPrim op operands rest -> withAll act operands $ \values -> case values of
+    [MLit (LInt a), MLit (LInt b)] ->
+      MMore (MExec rest (pushLocal (MLit (primOp op a b)) act) k)
+    [MLit (LInt _), other] -> MStuck ("cannot use " <> show other <> " as an int")
+    (other : _) -> MStuck ("cannot use " <> show other <> " as an int")
+    [] -> MStuck (show op <> " wants two operands, not none")
+  BClosure blockId captures rest -> withAll act captures $ \values ->
+    MMore (MExec rest (pushLocal (MClosure blockId (Seq.fromList values)) act) k)
+  BIf condition this that -> with act condition $ \value -> case value of
+    MLit (LBool True) -> MMore (MExec this act k)
+    MLit (LBool False) -> MMore (MExec that act k)
+    other -> MStuck ("cannot use " <> show other <> " as a bool")
+  BReturn operand -> with act operand (\value -> MMore (MRet value k))
+  BTail fn arg -> with act fn $ \fnValue ->
+    with act arg $ \argValue -> applyValue program fnValue argValue k
+  BPerform effect operation arg -> with act arg $ \value ->
+    case splitAtHandler effect operation k of
+      Nothing -> MBlocked effect operation value k
+      Just (captured, blockId, env, rest) ->
+        enter program blockId (clauseActivation value captured env) rest
+  BPush blockId captures rest -> withAll act captures $ \values ->
+    MMore (MExec rest act (MFReturn blockId (Seq.fromList values) : k))
+  BMark handler rest -> case runtimeHandler act handler of
+    Left message -> MStuck message
+    Right runtime -> MMore (MExec rest act (MFMark runtime : k))
+machineStep _ (MRet value []) = MDone value
+machineStep program (MRet value (MFReturn blockId env : k)) =
+  enter program blockId (MActivation value Nothing Nothing env mempty) k
+-- The body finished without performing, so the mark pops and the return
+-- block runs. Core made that block total, so there is always one.
+machineStep program (MRet value (MFMark handler : k)) =
+  let (blockId, env) = rhReturn handler
+   in enter program blockId (MActivation value Nothing Nothing env mempty) k
+
+enter :: MachineProgram -> BlockId -> MActivation -> MKont -> MStep
+enter program blockId act k = case M.lookup blockId (mpBlocks program) of
+  Nothing -> MStuck ("no block " <> show blockId)
+  Just block -> MMore (MExec (bBody block) act k)
+
+applyValue :: MachineProgram -> MValue -> MValue -> MKont -> MStep
+applyValue program fnValue argValue k = case fnValue of
+  MClosure blockId env ->
+    enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty) k
+  MCont captured -> MMore (MRet argValue (captured <> k))
+  MLit lit -> MStuck ("cannot apply " <> show lit <> ", it is not a function")
+
+clauseActivation :: MValue -> MKont -> Seq MValue -> MActivation
+clauseActivation value captured env =
+  MActivation value Nothing (Just (MCont captured)) env mempty
+
+-------------------------------------------------------------------------------
+-- operands
+-------------------------------------------------------------------------------
+
+with :: MActivation -> Operand -> (MValue -> MStep) -> MStep
+with act operand use = either MStuck use (resolve act operand)
+
+withAll :: MActivation -> [Operand] -> ([MValue] -> MStep) -> MStep
+withAll act operands use = either MStuck use (traverse (resolve act) operands)
+
+resolve :: MActivation -> Operand -> Either String MValue
+resolve act = \case
+  OLit lit -> Right (MLit lit)
+  OParam -> Right (acParam act)
+  OCont -> note "cont read outside a handler clause" (acCont act)
+  OSelf -> note "self read outside a closure" (acSelf act)
+  OEnv index -> at "env" index (acEnv act)
+  OLocal index -> at "local" index (acLocals act)
+  where
+    note message = maybe (Left message) Right
+    at what index values = case Seq.lookup index values of
+      Just value -> Right value
+      Nothing -> Left (what <> " " <> show index <> " is out of range")
+
+pushLocal :: MValue -> MActivation -> MActivation
+pushLocal value act = act {acLocals = acLocals act |> value}
+
+runtimeHandler :: MActivation -> MHandler -> Either String MRuntimeHandler
+runtimeHandler act handler = do
+  rhReturn <- target (mhReturn handler)
+  rhClauses <- traverse clause (mhClauses handler)
+  pure MRuntimeHandler {rhEffect = mhEffect handler, rhReturn, rhClauses}
+  where
+    target (blockId, captures) =
+      (,) blockId . Seq.fromList <$> traverse (resolve act) captures
+    clause (operation, blockId, captures) = do
+      (_, env) <- target (blockId, captures)
+      pure (operation, blockId, env)
+
+-------------------------------------------------------------------------------
+-- handlers
+-------------------------------------------------------------------------------
+
+-- | The same search the other two machines do. The captured continuation
+-- keeps the mark, so a resume reinstalls the handler.
+splitAtHandler ::
+  Effect -> Operation -> MKont -> Maybe (MKont, BlockId, Seq MValue, MKont)
+splitAtHandler effect operation = go []
+  where
+    go _ [] = Nothing
+    go acc (MFMark handler : rest)
+      | rhEffect handler == effect,
+        Just (_, blockId, env) <- findClause handler =
+          Just (reverse (MFMark handler : acc), blockId, env, rest)
+      where
+        findClause = find (\(op, _, _) -> op == operation) . rhClauses
+    go acc (frame : rest) = go (frame : acc) rest
+
+primOp :: PrimOp -> Int -> Int -> Lit
+primOp op a b = case op of
+  PAdd -> LInt (a + b)
+  PSub -> LInt (a - b)
+  PMul -> LInt (a * b)
+  PEq -> LBool (a == b)
+  PLess -> LBool (a < b)
+  PGreater -> LBool (a > b)

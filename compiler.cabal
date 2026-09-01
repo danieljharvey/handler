@@ -65,6 +65,9 @@ library
                     , Compiler.Core.Lower
                     , Compiler.Core.Eval
                     , Compiler.Core.Free
+                    , Compiler.Machine.Types
+                    , Compiler.Machine.Lower
+                    , Compiler.Machine.Eval
                     , Compiler.Typecheck
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
@@ -138,6 +141,7 @@ test-suite compiler-test
     main-is:          TestMain.hs
     other-modules:    CoreSpec
                     , GoldenSpec
+                    , MachineSpec
                     , ParserSpec
                     , UnifySpec
     ghc-options:      -main-is TestMain

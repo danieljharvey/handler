@@ -8,9 +8,11 @@ module Compiler.Run
     RunError (..),
     run,
     runViaCore,
+    runViaMachine,
     render,
     renderValue,
     renderCoreValue,
+    renderMachineValue,
     renderRunError,
   )
 where
@@ -32,6 +34,15 @@ import Compiler.Core.Eval
   )
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Types (CoreProgram, cpBody)
+import Compiler.Machine.Eval
+  ( MState,
+    MStep (..),
+    MValue (..),
+    entryState,
+    machineStepsPrintWriter,
+  )
+import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
+import Compiler.Machine.Types (MachineProgram)
 import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
@@ -59,6 +70,7 @@ data RunError
   = ParseFailed ParseError
   | TypeFailed TypeError
   | LowerFailed LowerError
+  | MachineFailed MachineError
   | -- | The program performed an operation that no handler serves, and that
     -- the host does not supply either.
     Unhandled Effect Operation
@@ -81,7 +93,19 @@ runViaCore = checked $ \program -> case lowerProgram program of
   Left err -> Failed (LowerFailed err)
   Right core -> evaluateCore core
 
--- | Everything before the machine, which both share.
+-- | The same, but taken all the way to the defunctionalised machine.
+--
+-- All three must agree on every program. The case suite checks that.
+runViaMachine :: Text -> Outcome
+runViaMachine = checked $ \program -> case lowerProgram program of
+  Left err -> Failed (LowerFailed err)
+  Right core -> case lowerMachine core of
+    Left err -> Failed (MachineFailed err)
+    Right machine -> case entryState machine of
+      Left message -> Failed (Internal message)
+      Right start -> evaluateMachine machine start
+
+-- | Everything before the machine, which they all share.
 checked :: (Program Span -> Outcome) -> Text -> Outcome
 checked continue source = case parseProgram source of
   Left err -> Failed (ParseFailed err)
@@ -104,6 +128,14 @@ evaluateCore program =
     (_, CoreBlocked effect operation _ _) -> Failed (Unhandled effect operation)
     (_, CoreStuck message) -> Failed (Internal message)
     (_, CoreMore _) -> Failed (Internal "the Core machine did not finish")
+
+evaluateMachine :: MachineProgram -> MState -> Outcome
+evaluateMachine program start =
+  case machineStepsPrintWriter program start of
+    (printed, MDone value) -> Succeeded printed (renderMachineValue value)
+    (_, MBlocked effect operation _ _) -> Failed (Unhandled effect operation)
+    (_, MStuck message) -> Failed (Internal message)
+    (_, MMore _) -> Failed (Internal "the defunctionalised machine did not finish")
 
 -------------------------------------------------------------------------------
 -- rendering
@@ -134,11 +166,17 @@ renderCoreValue CVClosure {} = "<function>"
 renderCoreValue CVRecClosure {} = "<function>"
 renderCoreValue (CVCont _) = "<continuation>"
 
+renderMachineValue :: MValue -> String
+renderMachineValue (MLit lit) = show lit
+renderMachineValue MClosure {} = "<function>"
+renderMachineValue (MCont _) = "<continuation>"
+
 renderRunError :: Text -> RunError -> String
 renderRunError source = \case
   ParseFailed err -> renderParseError source err
   TypeFailed err -> renderTypeError source err
   LowerFailed err -> renderLowerError source err
+  MachineFailed err -> renderMachineError err
   Unhandled (Effect effect) (Operation operation) ->
     "no handler for " <> operation <> ", an operation of " <> effect
   EvalFailed (VarNotFound (Identifier identifier)) ->
