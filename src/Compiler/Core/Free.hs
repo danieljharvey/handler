@@ -29,6 +29,10 @@ freeVars (Core _ body) = case body of
   CPrim _ atoms -> foldMap ofAtom atoms
   CRecord fields -> foldMap (ofAtom . snd) fields
   CField record _ -> ofAtom record
+  CVariant _ payload -> ofAtom payload
+  CMatch subject arms ->
+    ofAtom subject
+      <> foldMap (\(_, bound, armBody) -> S.delete bound (freeVars armBody)) arms
   CIf condition this that ->
     ofAtom condition <> freeVars this <> freeVars that
   CPerform _ _ arg -> ofAtom arg

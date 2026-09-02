@@ -87,6 +87,12 @@ faults program =
         concatMap (operand envSize bound . snd) fields <> inBody envSize (bound + 1) rest
       BField record _ rest ->
         operand envSize bound record <> inBody envSize (bound + 1) rest
+      BVariant _ payload rest ->
+        operand envSize bound payload <> inBody envSize (bound + 1) rest
+      -- Every arm binds the payload, so each starts one local further on.
+      BMatch subject arms ->
+        operand envSize bound subject
+          <> concatMap (inBody envSize (bound + 1) . snd) arms
       BIf condition this that ->
         operand envSize bound condition
           <> inBody envSize bound this

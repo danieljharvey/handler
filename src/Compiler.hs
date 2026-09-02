@@ -29,6 +29,7 @@ data Value a
     -- what keeps a multi-shot resume sound.
     VRecClosure (Env a) Identifier Identifier (Expr a)
   | VRecord [(Label, Value a)]
+  | VVariant Label (Value a)
   | VCont (Kont a)
   deriving (Eq, Ord)
 
@@ -36,6 +37,7 @@ instance Show (Value a) where
   show (VLit l) = show l
   show (VClosure _ _ _) = "VClosure"
   show VRecClosure {} = "VRecClosure"
+  show (VVariant (Label name) payload) = name <> " " <> show payload
   show (VRecord fields) =
     "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (VCont _) = "VCont"
@@ -57,6 +59,8 @@ data Frame a
   | -- | Fields already done, the label being worked on, and what is left.
     FRecord [(Label, Value a)] Label (Env a) [(Label, Expr a)]
   | FField Label
+  | FVariant Label
+  | FMatch (Env a) [Arm (Expr a)]
   deriving (Eq, Ord, Show)
 
 type Kont a = [Frame a]
@@ -179,6 +183,16 @@ step (Eval (Expr _ (Field record name)) env k) =
 step (Apply val (FField name : k)) = case val of
   VRecord fields | Just found <- lookup name fields -> More (Apply found k)
   other -> Stuck (ExpectedRecordValue other)
+step (Eval (Expr _ (Variant name payload)) env k) =
+  More (Eval payload env (FVariant name : k))
+step (Apply val (FVariant name : k)) = More (Apply (VVariant name val) k)
+step (Eval (Expr _ (Match subject arms)) env k) =
+  More (Eval subject env (FMatch env arms : k))
+step (Apply val (FMatch env arms : k)) = case val of
+  VVariant name payload
+    | Just arm <- find ((== name) . armCase) arms ->
+        More (Eval (armBody arm) (envWithBinding (armBind arm) payload env) k)
+  other -> Stuck (ExpectedVariantValue other)
 step (Eval (Expr _ (If condition this that)) env k) =
   More (Eval condition env (FIf env this that : k))
 step (Apply val (FIf env this that : k)) =
@@ -223,4 +237,5 @@ data EvalError a
   | ExpectedIntValue (Value a)
   | ExpectedBoolValue (Value a)
   | ExpectedRecordValue (Value a)
+  | ExpectedVariantValue (Value a)
   deriving (Eq, Ord, Show)

@@ -82,6 +82,7 @@ witType types = \case
   TRecord fields -> recordName types fields
   -- The whole point of an alias: the world says what the program said.
   TNamed (TyName named) _ -> kebab named
+  TVariant _ -> "unit"
   TVar (TyVar name) -> name
   TFun {} -> "unit"
 

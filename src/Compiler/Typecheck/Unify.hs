@@ -31,6 +31,10 @@ unify ann left right = do
     go TypeInt TypeInt = pure ()
     go TypeBool TypeBool = pure ()
     go TypeString TypeString = pure ()
+    -- Closed variants, so the cases have to match exactly.
+    go (TypeVariant left') (TypeVariant right')
+      | map fst left' == map fst right' =
+          mapM_ (uncurry (unify ann)) (zip (map snd left') (map snd right'))
     -- Closed records, so the labels have to match exactly.
     go (TypeRecord left') (TypeRecord right')
       | map fst left' == map fst right' =
@@ -120,6 +124,7 @@ occursType var = go
     go TypeBool = False
     go TypeString = False
     go (TypeRecord fields) = any (go . snd) fields
+    go (TypeVariant cases) = any (go . snd) cases
     go TypeUnit = False
     go (TypeFun from _ to) = go from || go to
 

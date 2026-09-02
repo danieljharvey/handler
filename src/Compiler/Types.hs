@@ -13,6 +13,7 @@ module Compiler.Types
     ExprF (..),
     Handler (..),
     Clause (..),
+    Arm (..),
     EffectDecl (..),
     OpSig (..),
     TypeDecl (..),
@@ -86,6 +87,12 @@ data ExprF e
     Record [(Label, e)]
   | -- | @r.x@
     Field e Label
+  | -- | @Ok 1@. Which variant it belongs to is looked up from the name, the
+    -- way @perform@ looks up its effect.
+    Variant Label e
+  | -- | @match e with { Ok x -> ...; Err s -> ... }@. Every case of the
+    -- variant has an arm, and no others.
+    Match e [Arm e]
   | Let Identifier e e
   | -- | @let rec name param = lambda body in let body@.
     --
@@ -117,6 +124,14 @@ data Handler e = Handler
   { hEffect :: Effect,
     hReturn :: Maybe (Identifier, e),
     hClauses :: [Clause e]
+  }
+  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | One arm of a @match@. The payload is bound to @armBind@.
+data Arm e = Arm
+  { armCase :: Label,
+    armBind :: Identifier,
+    armBody :: e
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 
@@ -183,6 +198,10 @@ data Ty
   | -- | @{ x : int, y : string }@. Closed: there is no row variable yet, so
     -- a record type names every field it has.
     TRecord [(Label, Ty)]
+  | -- | @< Ok : int, Err : string >@. Closed, like a record: a variant type
+    -- names every case it has. A case whose payload is @unit@ carries
+    -- nothing.
+    TVariant [(Label, Ty)]
   | -- | A type alias, and what it stands for.
     --
     -- The name is carried rather than thrown away, so a world can say

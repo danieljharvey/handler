@@ -66,6 +66,9 @@ data CoreF e
     -- downstream has to sort them.
     CRecord [(Label, Atom)]
   | CField Atom Label
+  | CVariant Label Atom
+  | -- | Each arm binds the payload to its own name.
+    CMatch Atom [(Label, Name, e)]
   | -- | The condition is an atom, so nothing is left half-evaluated when the
     -- branch is taken.
     CIf Atom e e

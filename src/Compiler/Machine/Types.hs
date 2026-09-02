@@ -68,6 +68,11 @@ data Body
     BRecord [(Label, Operand)] Body
   | -- | Bind the next local to one field of a record.
     BField Operand Label Body
+  | -- | Bind the next local to a new variant value.
+    BVariant Label Operand Body
+  | -- | Every arm binds the payload as its next local, so they all start
+    -- from the same place, the way both halves of an @if@ do.
+    BMatch Operand [(Label, Body)]
   | BIf Operand Body Body
   | -- | Hand the value to the current continuation.
     BReturn Operand
@@ -137,6 +142,14 @@ renderBody indent body = case body of
       <> next rest
   BField record (Label name) rest ->
     line ("field " <> renderOperand record <> "." <> name) <> next rest
+  BVariant (Label name) payload rest ->
+    line ("variant " <> name <> " " <> renderOperand payload) <> next rest
+  BMatch subject arms ->
+    line ("match " <> renderOperand subject)
+      <> concatMap arm arms
+    where
+      arm (Label name, armBody) =
+        line ("case " <> name) <> renderBody (indent + 2) armBody
   BIf condition this that ->
     line ("if " <> renderOperand condition)
       <> renderBody (indent + 2) this

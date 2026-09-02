@@ -33,6 +33,10 @@ types =
       -- Nothing downstream of the typechecker knows a record's shape, so a
       -- field is found by looking, not by an offset. Type-directed
       -- compilation would turn that scan into one index.
+      -- A variant is which case it is, and what that case carries. The tag is
+      -- the same small integer a record uses for a field name.
+      "    (type $Variant (sub $Value (struct (field $tag i32)",
+      "                                       (field $payload (ref $Value)))))",
       "    (type $Labels (array i32))",
       "    (type $Record (sub $Value (struct (field $labels (ref $Labels))",
       "                                      (field $values (ref $Env)))))",

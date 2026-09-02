@@ -27,6 +27,7 @@ import Compiler.Types
 flatWidth :: Ty -> Int
 flatWidth = \case
   TNamed _ ty -> flatWidth ty
+  TVariant _ -> 0
   TUnit -> 0
   TString -> 2
   TRecord fields -> sum (map (flatWidth . snd) fields)
@@ -36,6 +37,7 @@ flatWidth = \case
 sizeOf :: Ty -> Int
 sizeOf ty = case ty of
   TNamed _ inner -> sizeOf inner
+  TVariant _ -> 0
   TUnit -> 0
   TString -> 8
   TRecord fields -> roundUp (alignOf ty) (end (fieldOffsets fields))
@@ -47,6 +49,7 @@ sizeOf ty = case ty of
 alignOf :: Ty -> Int
 alignOf = \case
   TNamed _ ty -> alignOf ty
+  TVariant _ -> 1
   TUnit -> 1
   TString -> 4
   TRecord [] -> 1
@@ -87,5 +90,8 @@ crosses ty = case ty of
   TString -> True
   TRecord fields ->
     all (crosses . snd) fields && flatWidth ty <= maxFlatParams
+  -- A variant would need a discriminant and a payload wide enough for every
+  -- case, and the ABI joins those in a way nothing here does yet.
+  TVariant _ -> False
   TVar _ -> False
   TFun {} -> False

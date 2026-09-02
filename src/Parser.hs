@@ -11,7 +11,8 @@ module Parser
 where
 
 import Compiler.Types
-  ( Clause (..),
+  ( Arm (..),
+    Clause (..),
     Effect (..),
     EffectDecl (..),
     Expr (..),
@@ -61,6 +62,13 @@ data ResolveError
   | ClauseNotInEffect Span Effect Operation
   | DuplicateClause Span Effect Operation
   | DuplicateType Span TyName
+  | -- | Two variant types with a case of the same name. A constructor has to
+    -- say which variant it belongs to on its own.
+    DuplicateCase Span Label
+  | UnknownCase Span Label
+  | MissingArm Span Label
+  | ArmNotInVariant Span Label
+  | DuplicateArm Span Label
   | -- | A type alias that stands for itself, directly or through others.
     RecursiveType Span TyName
   deriving (Eq, Ord, Show)
@@ -76,6 +84,11 @@ resolveSpan = \case
   ClauseNotInEffect s _ _ -> s
   DuplicateClause s _ _ -> s
   DuplicateType s _ -> s
+  DuplicateCase s _ -> s
+  UnknownCase s _ -> s
+  MissingArm s _ -> s
+  ArmNotInVariant s _ -> s
+  DuplicateArm s _ -> s
   RecursiveType s _ -> s
 
 resolveMessage :: ResolveError -> String
@@ -91,6 +104,11 @@ resolveMessage = \case
   DuplicateClause _ (Effect e) (Operation o) ->
     "the handler for " <> e <> " has two clauses for " <> o
   DuplicateType _ (TyName t) -> "the type " <> t <> " is declared twice"
+  DuplicateCase _ (Label c) -> "the case " <> c <> " is declared twice"
+  UnknownCase _ (Label c) -> "no variant declares the case " <> c
+  MissingArm _ (Label c) -> "the match has no arm for " <> c
+  ArmNotInVariant _ (Label c) -> "the variant has no case " <> c
+  DuplicateArm _ (Label c) -> "the match has two arms for " <> c
   RecursiveType _ (TyName t) -> "the type " <> t <> " stands for itself"
 
 -- | Render an error against the input it came from, with a line and column.
@@ -140,6 +158,8 @@ keywords =
     "effect",
     "return",
     "rec",
+    "type",
+    "match",
     "if",
     "then",
     "else",
@@ -155,10 +175,13 @@ keyword :: Text -> Parser ()
 keyword word = lexeme (try (string word *> notFollowedBy identifierChar))
 
 -- | Match a name that is not a keyword.
+--
+-- A name starts in lower case or with an underscore. A capital starts a
+-- constructor instead, which is what tells @Ok 1@ from an application.
 name :: Parser Text
 name = lexeme (try (nameParser >>= reject))
   where
-    nameParser = T.cons <$> (letterChar <|> char '_') <*> takeWhileP Nothing isTail
+    nameParser = T.cons <$> (lowerChar <|> char '_') <*> takeWhileP Nothing isTail
     isTail c = isAlphaNumChar c || c == '_' || c == '\''
     isAlphaNumChar c = c `elem` (['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'])
     reject word
@@ -167,6 +190,13 @@ name = lexeme (try (nameParser >>= reject))
 
 identifier :: Parser Identifier
 identifier = Identifier . T.unpack <$> name
+
+-- | @Ok@. A constructor, told from a name by its first letter.
+constructor :: Parser Label
+constructor =
+  lexeme (Label . T.unpack <$> (T.cons <$> upperChar <*> takeWhileP Nothing isTail))
+  where
+    isTail c = c `elem` (['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'] <> "_'")
 
 effect :: Parser Effect
 effect = Effect . T.unpack <$> name
@@ -213,6 +243,7 @@ atomTypeParser =
   choice
     [ between (symbol "(") (symbol ")") typeParser,
       TRecord <$> braces (fieldTypeParser `sepEndBy` symbol ","),
+      TVariant <$> angles (caseTypeParser `sepEndBy` symbol ","),
       toType <$> name
     ]
   where
@@ -221,6 +252,13 @@ atomTypeParser =
     toType "string" = TString
     toType "unit" = TUnit
     toType other = TVar (TyVar $ T.unpack other)
+
+angles :: Parser a -> Parser a
+angles = between (symbol "<") (symbol ">")
+
+-- | @Ok : int@, one case of a variant type.
+caseTypeParser :: Parser (Label, Ty)
+caseTypeParser = (,) <$> constructor <* symbol ":" <*> typeParser
 
 -- | @x : int@, one field of a record type.
 fieldTypeParser :: Parser (Label, Ty)
@@ -287,9 +325,26 @@ exprParser =
     [ lambdaParser,
       letParser,
       handleParser,
+      matchParser,
       ifParser,
       comparisonParser
     ]
+
+-- | @match e with { Ok x -> this; Err s -> that }@
+matchParser :: Parser (Expr Span)
+matchParser = spanned $ do
+  keyword "match"
+  subject <- exprParser
+  keyword "with"
+  Match subject <$> braces (armParser `sepEndBy1` symbol ";")
+
+armParser :: Parser (Arm (Expr Span))
+armParser = do
+  armCase <- constructor
+  armBind <- identifier
+  _ <- symbol "->"
+  armBody <- exprParser
+  pure Arm {armCase, armBind, armBody}
 
 -- | @if cond then this else that@
 ifParser :: Parser (Expr Span)
@@ -470,6 +525,7 @@ headParser =
   choice
     [ parensParser,
       recordParser,
+      spanned (Variant <$> constructor <*> atomParser),
       performParser,
       spanned (Lit . LInt <$> integer),
       spanned (Lit . LString <$> stringLiteral),
@@ -512,10 +568,12 @@ parensParser = do
 resolve :: Program Span -> Either ResolveError (Program Span)
 resolve (Program types decls body) = do
   aliases <- expandAliases types
+  let named = expandedTypes aliases types
+  cases <- uniqueCases named
   effects <- uniqueEffects
   operations <- uniqueOperations
   let expanded = map (expandDecl aliases) decls
-  Program (expandedTypes aliases types) expanded <$> go effects operations body
+  Program named expanded <$> go cases effects operations body
   where
     expandedTypes aliases =
       map (\t -> t {tdType = M.findWithDefault (tdType t) (tdName t) aliases})
@@ -529,6 +587,23 @@ resolve (Program types decls body) = do
             | sig <- edOps decl
             ]
         }
+    -- A constructor says which variant it belongs to on its own, the way an
+    -- operation says which effect it belongs to. So a case name is used by
+    -- one variant and no other.
+    uniqueCases named =
+      case firstDuplicate fst (allCases named) of
+        Just (repeated, _) -> Left (DuplicateCase (spanOf named repeated) repeated)
+        Nothing -> Right (M.fromList (allCases named))
+    allCases named =
+      [ (name', map fst variantCases)
+      | TypeDecl _ _ (TVariant variantCases) <- named,
+        (name', _) <- variantCases
+      ]
+    spanOf named wanted =
+      case [at | TypeDecl at _ (TVariant variantCases) <- named, wanted `elem` map fst variantCases] of
+        (at : _) -> at
+        [] -> Span 0 0
+
     uniqueEffects =
       case firstDuplicate edName decls of
         Just decl -> Left (DuplicateEffect (edSpan decl) (edName decl))
@@ -541,10 +616,16 @@ resolve (Program types decls body) = do
         Nothing ->
           Right (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
 
-    go effects operations = walk
+    go cases effects operations = walk
       where
         walk (Expr ann body') = Expr ann <$> walkF ann body'
 
+        walkF ann (Variant made payload) = case M.lookup made cases of
+          Nothing -> Left (UnknownCase ann made)
+          Just _ -> Variant made <$> walk payload
+        walkF ann (Match subject arms) = do
+          checkArms ann cases arms
+          Match <$> walk subject <*> traverse (traverse walk) arms
         walkF ann (Perform _ op arg) =
           case M.lookup op operations of
             Nothing -> Left (UnknownOperation ann op)
@@ -582,6 +663,9 @@ expandAliases types = do
       TRecord fields ->
         TRecord
           <$> traverse (\(name', field) -> (,) name' <$> walk seen decl field) fields
+      TVariant cases ->
+        TVariant
+          <$> traverse (\(name', carries) -> (,) name' <$> walk seen decl carries) cases
       TNamed named inner -> TNamed named <$> walk seen decl inner
       other -> Right other
 
@@ -595,8 +679,34 @@ substituteTy aliases = go
             TNamed (TyName spelled) found
       TFun from to -> TFun (go from) (go to)
       TRecord fields -> TRecord [(name', go field) | (name', field) <- fields]
+      TVariant cases -> TVariant [(name', go carries) | (name', carries) <- cases]
       TNamed named inner -> TNamed named (go inner)
       other -> other
+
+-- | A match must have an arm for every case of its variant, and no others.
+--
+-- Which variant is worked out from the first arm, since a case name belongs
+-- to one variant.
+checkArms ::
+  Span -> M.Map Label [Label] -> [Arm (Expr Span)] -> Either ResolveError ()
+checkArms ann cases arms = case arms of
+  [] -> Right ()
+  (first : _) -> case M.lookup (armCase first) cases of
+    Nothing -> Left (UnknownCase (armSpan first) (armCase first))
+    Just declared -> do
+      case firstDuplicate armCase arms of
+        Just arm -> Left (DuplicateArm (armSpan arm) (armCase arm))
+        Nothing -> Right ()
+      case [c | c <- declared, c `notElem` map armCase arms] of
+        (c : _) -> Left (MissingArm ann c)
+        [] -> Right ()
+      case [arm | arm <- arms, armCase arm `notElem` declared] of
+        (arm : _) -> Left (ArmNotInVariant (armSpan arm) (armCase arm))
+        [] -> Right ()
+
+-- | An arm has no span of its own, so point at its body.
+armSpan :: Arm (Expr Span) -> Span
+armSpan = exprAnn . armBody
 
 -- | A handler must supply a clause for every operation of its effect, and no
 -- others.

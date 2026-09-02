@@ -27,7 +27,7 @@ where
 import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
 import Compiler.Core.Types
 import Compiler.Machine.Types
-import Compiler.Types (Operation)
+import Compiler.Types (Label, Operation)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, gets, modify', runState)
 import Data.Map qualified as M
@@ -189,6 +189,12 @@ lowerBody ctx (Core _ core) = case core of
   CField record name -> do
     operand <- atomOperand ctx record
     pure (BField operand name (BReturn (OLocal (ctxNextLocal ctx))))
+  CVariant name payload -> do
+    operand <- atomOperand ctx payload
+    pure (BVariant name operand (BReturn (OLocal (ctxNextLocal ctx))))
+  CMatch subject arms -> do
+    operand <- atomOperand ctx subject
+    BMatch operand <$> traverse (lowerArm ctx) arms
   CIf condition this that ->
     BIf
       <$> atomOperand ctx condition
@@ -198,6 +204,12 @@ lowerBody ctx (Core _ core) = case core of
     mhandler <- lowerHandler ctx handler
     BMark mhandler <$> lowerBody ctx handleBody
   CLet name bound rest -> lowerLet ctx name bound rest
+
+-- | One arm. Its payload is the next local, so every arm starts from the
+-- same place.
+lowerArm :: Ctx -> (Label, Name, Core a) -> Lower (Label, Body)
+lowerArm ctx (name, bound, body) =
+  (,) name <$> lowerBody (bindLocal bound ctx) body
 
 -- | A binding that needs no frame is done in place. Everything else splits
 -- the block in two.
@@ -217,6 +229,9 @@ lowerLet ctx name bound rest = case coreBody bound of
   CField record field -> do
     operand <- atomOperand ctx record
     BField operand field <$> lowerBody (bindLocal name ctx) rest
+  CVariant field payload -> do
+    operand <- atomOperand ctx payload
+    BVariant field operand <$> lowerBody (bindLocal name ctx) rest
   CLam param lambdaBody -> do
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
     BClosure blockId captures <$> lowerBody (bindLocal name ctx) rest

@@ -36,12 +36,14 @@ data MValue
   = MLit Lit
   | MClosure BlockId (Seq MValue)
   | MRecord [(Label, MValue)]
+  | MVariant Label MValue
   | MCont MKont
   deriving (Eq, Ord)
 
 instance Show MValue where
   show (MLit lit) = show lit
   show MClosure {} = "MClosure"
+  show (MVariant (Label name) payload) = name <> " " <> show payload
   show (MRecord fields) =
     "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (MCont _) = "MCont"
@@ -137,6 +139,13 @@ machineStep program (MExec body act k) = case body of
       | Just found <- lookup name fields ->
           MMore (MExec rest (pushLocal found act) k)
     other -> MStuck ("cannot read a field of " <> show other)
+  BVariant name payload rest -> with act payload $ \value ->
+    MMore (MExec rest (pushLocal (MVariant name value) act) k)
+  BMatch subject arms -> with act subject $ \value -> case value of
+    MVariant name payload
+      | Just (_, chosen) <- find ((== name) . fst) arms ->
+          MMore (MExec chosen (pushLocal payload act) k)
+    other -> MStuck ("cannot match on " <> show other)
   BIf condition this that -> with act condition $ \value -> case value of
     MLit (LBool True) -> MMore (MExec this act k)
     MLit (LBool False) -> MMore (MExec that act k)

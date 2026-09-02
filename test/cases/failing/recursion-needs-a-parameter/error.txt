@@ -3,4 +3,4 @@ input:3:11:
 3 | let rec x = 1 in x
   |           ^
 unexpected '='
-expecting '_' or letter
+expecting '_' or lowercase letter

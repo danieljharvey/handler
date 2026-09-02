@@ -170,6 +170,7 @@ renderValue :: Value a -> String
 renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
 renderValue VRecClosure {} = "<function>"
+renderValue (VVariant (Label name) payload) = name <> " " <> renderValue payload
 renderValue (VRecord fields) =
   "{" <> intercalate ", " [name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
 renderValue (VCont _) = "<continuation>"
@@ -180,6 +181,8 @@ renderCoreValue :: CoreValue a -> String
 renderCoreValue (CVLit lit) = show lit
 renderCoreValue CVClosure {} = "<function>"
 renderCoreValue CVRecClosure {} = "<function>"
+renderCoreValue (CVVariant (Label name) payload) =
+  name <> " " <> renderCoreValue payload
 renderCoreValue (CVRecord fields) =
   "{"
     <> intercalate ", " [name <> ": " <> renderCoreValue v | (Label name, v) <- fields]
@@ -189,6 +192,8 @@ renderCoreValue (CVCont _) = "<continuation>"
 renderMachineValue :: MValue -> String
 renderMachineValue (MLit lit) = show lit
 renderMachineValue MClosure {} = "<function>"
+renderMachineValue (MVariant (Label name) payload) =
+  name <> " " <> renderMachineValue payload
 renderMachineValue (MRecord fields) =
   "{"
     <> intercalate ", " [name <> ": " <> renderMachineValue v | (Label name, v) <- fields]
@@ -213,6 +218,8 @@ renderRunError source = \case
     "cannot use " <> renderValue value <> " as a bool"
   EvalFailed (ExpectedRecordValue value) ->
     "cannot read a field of " <> renderValue value <> ", it is not a record"
+  EvalFailed (ExpectedVariantValue value) ->
+    "cannot match on " <> renderValue value <> ", it is not a variant"
   Internal message -> "internal error: " <> message
 
 -- | Megaparsec ends its report with a newline. Drop it, so 'render' decides.

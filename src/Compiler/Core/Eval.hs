@@ -30,6 +30,7 @@ data CoreValue a
   | -- | Carries its own name, so applying it can bind that name to itself.
     CVRecClosure (CoreEnv a) Name Name (Core a)
   | CVRecord [(Label, CoreValue a)]
+  | CVVariant Label (CoreValue a)
   | CVCont (CoreKont a)
   deriving (Eq, Ord)
 
@@ -37,6 +38,7 @@ instance Show (CoreValue a) where
   show (CVLit lit) = show lit
   show CVClosure {} = "CVClosure"
   show CVRecClosure {} = "CVRecClosure"
+  show (CVVariant (Label name) payload) = name <> " " <> show payload
   show (CVRecord fields) =
     "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (CVCont _) = "CVCont"
@@ -113,6 +115,13 @@ coreStep (CoreEval (Core _ body) env k) = case body of
   -- Every field is an atom, so a record is built in one step.
   CRecord fields -> withAtoms env (map snd fields) $ \values ->
     CoreMore (CoreApply (CVRecord (zip (map fst fields) values)) k)
+  CVariant name payload -> withAtom env payload $ \value ->
+    CoreMore (CoreApply (CVVariant name value) k)
+  CMatch subject arms -> withAtom env subject $ \value -> case value of
+    CVVariant name payload
+      | Just (_, bound, chosen) <- find (\(c, _, _) -> c == name) arms ->
+          CoreMore (CoreEval chosen (bind bound payload env) k)
+    other -> CoreStuck ("cannot match on " <> show other)
   CField record name -> withAtom env record $ \value -> case value of
     CVRecord fields
       | Just found <- lookup name fields -> CoreMore (CoreApply found k)

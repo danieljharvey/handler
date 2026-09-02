@@ -238,6 +238,13 @@ loadFrom program ty at = case ty of
       ]
   _ -> "(struct.new $Num (i32.load " <> at <> "))"
 
+tagOf :: String -> String
+tagOf value = "(struct.get $Variant $tag (ref.cast (ref $Variant) " <> value <> "))"
+
+payloadOf :: String -> String
+payloadOf value =
+  "(struct.get $Variant $payload (ref.cast (ref $Variant) " <> value <> "))"
+
 -- | One field of a record value.
 fieldOf :: MachineProgram -> Label -> String -> String
 fieldOf program name value =
@@ -387,6 +394,9 @@ stringLiterals program =
       BPrim _ operands rest -> concatMap ofOperand operands <> ofBody rest
       BRecord fields rest -> concatMap (ofOperand . snd) fields <> ofBody rest
       BField source _ rest -> ofOperand source <> ofBody rest
+      BVariant _ payload rest -> ofOperand payload <> ofBody rest
+      BMatch subject arms ->
+        ofOperand subject <> concatMap (ofBody . snd) arms
       BClosure _ captures rest -> concatMap ofOperand captures <> ofBody rest
       BIf condition this that ->
         ofOperand condition <> ofBody this <> ofBody that
@@ -468,6 +478,8 @@ localCount = go 0
       BClosure _ _ rest -> go (n + 1) rest
       BRecord _ rest -> go (n + 1) rest
       BField _ _ rest -> go (n + 1) rest
+      BVariant _ _ rest -> go (n + 1) rest
+      BMatch _ arms -> maximum (n + 1 : map (go (n + 1) . snd) arms)
       BIf _ this that -> max (go n this) (go n that)
       BPush _ _ rest -> go n rest
       BMark _ rest -> go n rest
@@ -498,6 +510,29 @@ emitBody program indent slot body = case body of
           )
       )
       <> emitBody program indent (slot + 1) rest
+  BVariant name payload rest ->
+    line
+      ( setLocal
+          slot
+          ( "(struct.new $Variant (i32.const "
+              <> show (labelNumber program name)
+              <> ") "
+              <> operand program payload
+              <> ")"
+          )
+      )
+      <> emitBody program indent (slot + 1) rest
+  -- The payload is taken out once, before the arms, because every arm binds
+  -- it at the same place.
+  BMatch subject arms ->
+    line (setLocal slot (payloadOf (operand program subject)))
+      <> concatMap (arm (tagOf (operand program subject))) arms
+      <> line "(unreachable)"
+    where
+      arm tag (name, chosen) =
+        line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber program name) <> ")) (then")
+          <> emitBody program (indent + 2) (slot + 1) chosen
+          <> line "  (unreachable)))"
   BIf condition this that ->
     line ("(if " <> unbox (operand program condition))
       <> line "  (then"
@@ -576,6 +611,8 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
       BClosure _ _ rest -> ofBody rest
       BRecord fields rest -> map fst fields <> ofBody rest
       BField _ name rest -> name : ofBody rest
+      BVariant name _ rest -> name : ofBody rest
+      BMatch _ arms -> concatMap (\(name, chosen) -> name : ofBody chosen) arms
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest

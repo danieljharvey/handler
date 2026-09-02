@@ -3,4 +3,4 @@ input:3:60:
 3 | handle 1 with console { print_int i k -> k () read_int u k -> k 1 }
   |                                                            ^
 unexpected '-'
-expecting "==", "false", "perform", "true", '"', '(', '*', '.', ';', '<', '>', '_', '{', '}', integer, or letter
+expecting "==", "false", "perform", "true", '"', '(', '*', '.', ';', '<', '>', '_', '{', '}', integer, lowercase letter, or uppercase letter

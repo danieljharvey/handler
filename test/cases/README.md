@@ -102,6 +102,7 @@ were really after:
 | `passing/writer-returns-value-and-log` | the body's answer as well as what it said |
 | `passing/state-returns-value-and-state` | the answer and the last state |
 | `passing/either-finds-an-answer` | a tag beside the value, instead of a default |
+| `passing/either-with-a-real-variant` | a variant, so the wrong case cannot be read at all |
 | `passing/operation-carries-two-things` | an operation takes one argument, so a record is how it takes two |
 | `passing/search-reports-count-and-best` | multi-shot resume folding two answers into one |
 

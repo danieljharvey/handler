@@ -38,6 +38,7 @@ imports.
 | Strings | A GC array of bytes. `++` and literals. They cross a component boundary. |
 | Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. They cross the boundary. |
 | Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
+| Variants | `type r = < Ok : int, Err : string >`, `Ok 1`, `match e with { .. }`. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
@@ -84,12 +85,49 @@ experiment that chose strings over records says why this is the easier half:
 a record parameter flattens to scalars and needs no memory, and only a record
 result needs a return area.
 
+## Variants, and how a closed one knows itself
+
+```
+type outcome = < Found : int, Missing : unit >
+
+match search 20 with {
+  Found n -> n;
+  Missing u -> 0 - 1
+}
+```
+
+A closed variant cannot be worked out from one case: `Ok 1` could belong to
+`< Ok : int >` or to `< Ok : int, Err : string >`. So a constructor says which
+variant it belongs to by its __name__, the way `perform read` says which
+effect it belongs to. Case names are unique across all variants, and the
+parser checks that, exactly as it checks operation names.
+
+A match works the same way from the other end. The arms name the variant, so
+`\r -> match r with { Ok n -> ..; Err e -> .. }` typechecks even though the
+subject's type is not known where it is written. That is the one thing closed
+__records__ cannot do, because a field name says nothing about which record it
+belongs to.
+
+Every case of the variant must have an arm, and no others. That is the same
+check a handler's clauses get.
+
+A capital letter starts a constructor and a lower one starts a name. That is
+what tells `Ok 1` from an application of a function called `Ok`.
+
+**A variant does not cross the boundary.** The canonical ABI carries one as a
+discriminant plus a payload wide enough for every case, and joining those is
+work nothing here does yet. `crosses` says no, so the compiler refuses rather
+than emitting a world it cannot honour.
+
 ## What is still missing
 
-No sum type. That is what `Either`, `option` and a list need, and it is what
-makes a handler able to answer with a result instead of an early exit with a
-default. Variants are row-shaped too, so they get cheaper once open records
-land.
+No list, and no recursive type to build one from. That is what a collecting
+writer needs, and a scheduler that holds more than one continuation.
+
+Records and variants are both closed. `\r -> r.x` still does not typecheck,
+because a field name says nothing about which record it belongs to. Open rows
+would fix that, and the machinery is half here: the effect row is the record
+row with the field type removed.
 
 ## What the boundary really costs
 

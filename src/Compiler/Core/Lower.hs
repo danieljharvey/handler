@@ -110,6 +110,13 @@ lower scope (Expr ann body) = case body of
   Field record name -> do
     (recordAtom, wrapRecord) <- atomise scope record
     pure (wrapRecord (Core ann (CField recordAtom name)))
+  Variant name payload -> do
+    (payloadAtom, wrapPayload) <- atomise scope payload
+    pure (wrapPayload (Core ann (CVariant name payloadAtom)))
+  Match subject arms -> do
+    (subjectAtom, wrapSubject) <- atomise scope subject
+    lowered <- traverse (lowerArm scope) arms
+    pure (wrapSubject (Core ann (CMatch subjectAtom lowered)))
   If condition this that -> do
     (conditionAtom, wrapCondition) <- atomise scope condition
     this' <- lower scope this
@@ -121,6 +128,11 @@ lower scope (Expr ann body) = case body of
   Handle handleBody handler -> do
     handleBody' <- lower scope handleBody
     Core ann . CHandle handleBody' <$> lowerHandler ann scope handler
+
+lowerArm :: Scope -> Arm (Expr Span) -> Lower (Label, Name, Core Span)
+lowerArm scope arm = do
+  (bound, inner) <- bind scope (armBind arm)
+  (,,) (armCase arm) bound <$> lower inner (armBody arm)
 
 atomiseField ::
   Scope -> (Label, Expr Span) -> Lower ((Label, Atom), Core Span -> Core Span)
