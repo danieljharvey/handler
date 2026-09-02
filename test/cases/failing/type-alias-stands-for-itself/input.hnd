@@ -1,0 +1,5 @@
+-- An alias has no shape of its own, so one that reaches itself has no shape
+-- at all.
+type loop = { next : loop }
+
+1

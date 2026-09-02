@@ -26,7 +26,9 @@ import Compiler.Types
     Program (..),
     Span (..),
     Ty (..),
+    TyName (..),
     TyVar (..),
+    TypeDecl (..),
     mergeSpan,
     renderPosition,
   )
@@ -58,6 +60,9 @@ data ResolveError
   | MissingClause Span Effect Operation
   | ClauseNotInEffect Span Effect Operation
   | DuplicateClause Span Effect Operation
+  | DuplicateType Span TyName
+  | -- | A type alias that stands for itself, directly or through others.
+    RecursiveType Span TyName
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -70,6 +75,8 @@ resolveSpan = \case
   MissingClause s _ _ -> s
   ClauseNotInEffect s _ _ -> s
   DuplicateClause s _ _ -> s
+  DuplicateType s _ -> s
+  RecursiveType s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -83,6 +90,8 @@ resolveMessage = \case
     "the effect " <> e <> " has no operation " <> o
   DuplicateClause _ (Effect e) (Operation o) ->
     "the handler for " <> e <> " has two clauses for " <> o
+  DuplicateType _ (TyName t) -> "the type " <> t <> " is declared twice"
+  RecursiveType _ (TyName t) -> "the type " <> t <> " stands for itself"
 
 -- | Render an error against the input it came from, with a line and column.
 renderParseError :: Text -> ParseError -> String
@@ -224,8 +233,21 @@ fieldLabel = Label . T.unpack <$> name
 -- declarations
 -------------------------------------------------------------------------------
 
+-- | Type aliases, then effect declarations, then one expression.
 programParser :: Parser (Program Span)
-programParser = Program <$> many effectDeclParser <*> exprParser
+programParser =
+  Program <$> many typeDeclParser <*> many effectDeclParser <*> exprParser
+
+-- | @type point = { x : int, y : int }@
+typeDeclParser :: Parser TypeDecl
+typeDeclParser = do
+  start <- getOffset
+  keyword "type"
+  tdName <- TyName . T.unpack <$> name
+  _ <- symbol "="
+  tdType <- typeParser
+  end <- getOffset
+  pure TypeDecl {tdSpan = Span start end, tdName, tdType}
 
 -- | @effect console { print_int : int -> unit; read : unit -> int }@
 effectDeclParser :: Parser EffectDecl
@@ -488,11 +510,25 @@ parensParser = do
 -- at the whole @handle@ expression, and a clause error points at the clause
 -- body.
 resolve :: Program Span -> Either ResolveError (Program Span)
-resolve (Program decls body) = do
+resolve (Program types decls body) = do
+  aliases <- expandAliases types
   effects <- uniqueEffects
   operations <- uniqueOperations
-  Program decls <$> go effects operations body
+  let expanded = map (expandDecl aliases) decls
+  Program (expandedTypes aliases types) expanded <$> go effects operations body
   where
+    expandedTypes aliases =
+      map (\t -> t {tdType = M.findWithDefault (tdType t) (tdName t) aliases})
+    expandDecl aliases decl =
+      decl
+        { edOps =
+            [ sig
+                { opParam = substituteTy aliases (opParam sig),
+                  opResult = substituteTy aliases (opResult sig)
+                }
+            | sig <- edOps decl
+            ]
+        }
     uniqueEffects =
       case firstDuplicate edName decls of
         Just decl -> Left (DuplicateEffect (edSpan decl) (edName decl))
@@ -517,6 +553,43 @@ resolve (Program decls body) = do
           checkHandler ann effects handler
           Handle <$> walk inner <*> traverse walk handler
         walkF _ other = traverse walk other
+
+-- | Work out what each type alias stands for.
+--
+-- An alias is not a new type: it stands for its body everywhere. One may name
+-- another, in any order, so this follows names until it reaches a shape. A
+-- name that reaches itself has no shape, and is reported instead.
+expandAliases :: [TypeDecl] -> Either ResolveError (M.Map TyName Ty)
+expandAliases types = do
+  case firstDuplicate tdName types of
+    Just decl -> Left (DuplicateType (tdSpan decl) (tdName decl))
+    Nothing -> Right ()
+  M.fromList <$> traverse expandOne types
+  where
+    raw = M.fromList [(tdName t, t) | t <- types]
+    expandOne decl = (,) (tdName decl) <$> walk mempty decl (tdType decl)
+    walk seen decl ty = case ty of
+      TVar (TyVar spelled)
+        | Just found <- M.lookup (TyName spelled) raw ->
+            if TyName spelled `S.member` seen
+              then Left (RecursiveType (tdSpan decl) (tdName decl))
+              else walk (S.insert (TyName spelled) seen) decl (tdType found)
+      TFun from to -> TFun <$> walk seen decl from <*> walk seen decl to
+      TRecord fields ->
+        TRecord
+          <$> traverse (\(name', field) -> (,) name' <$> walk seen decl field) fields
+      other -> Right other
+
+-- | Put every alias's shape in place of its name.
+substituteTy :: M.Map TyName Ty -> Ty -> Ty
+substituteTy aliases = go
+  where
+    go ty = case ty of
+      TVar (TyVar spelled)
+        | Just found <- M.lookup (TyName spelled) aliases -> found
+      TFun from to -> TFun (go from) (go to)
+      TRecord fields -> TRecord [(name', go field) | (name', field) <- fields]
+      other -> other
 
 -- | A handler must supply a clause for every operation of its effect, and no
 -- others.

@@ -21,7 +21,7 @@ import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), frontEnd, render, run)
 import Compiler.Typecheck.Types (Type)
-import Compiler.Types (Effect, OpSig (..), Ty (..), exprAnn, pBody, pDecls)
+import Compiler.Types (Effect, OpSig (..), Ty (..), exprAnn, pBody, pDecls, pTypes)
 import Compiler.Wasm.Abi (flatWidth)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
@@ -97,7 +97,12 @@ worldOf source = case frontEnd source of
   Left _ -> "the program does not typecheck\n"
   Right (program, resultType, imports) ->
     either (\err -> renderWitError (const "") err <> "\n") id $
-      witWorld (exprAnn (pBody program)) resultType (pDecls program) imports
+      witWorld
+        (exprAnn (pBody program))
+        resultType
+        (pTypes program)
+        (pDecls program)
+        imports
 
 answerType :: Text -> Maybe Type
 answerType source = case frontEnd source of
@@ -119,7 +124,12 @@ component source = case frontEnd source of
   Left outcome -> pure (Left (render source outcome))
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
-           witWorld (exprAnn (pBody program)) resultType (pDecls program) imports
+           witWorld
+             (exprAnn (pBody program))
+             resultType
+             (pTypes program)
+             (pDecls program)
+             imports
          ) of
       (Left err, _) -> pure (Left (show err))
       (_, Left err) -> pure (Left (show err))
@@ -134,7 +144,7 @@ component source = case frontEnd source of
               (dir </> "core.wat")
               (emitModule (Component imports) answer machine)
             let needed = witImports (pDecls program) imports
-            case witInterfaces (pDecls program) imports of
+            case witInterfaces (pTypes program) (pDecls program) imports of
               Left err -> pure (Left (show err))
               Right interfaces -> build dir needed interfaces
 

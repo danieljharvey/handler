@@ -65,31 +65,35 @@ renderWitError position = \case
 --
 -- 'Nothing' is unit, which is no result at all. A function cannot leave at
 -- all, and saying so beats handing back a number that means nothing.
-witAnswer :: Span -> Type -> Either WitError (Maybe String)
-witAnswer ann answerType = case toSurface answerType of
+witAnswer :: [TypeDecl] -> Span -> Type -> Either WitError (Maybe String)
+witAnswer types ann answerType = case toSurface answerType of
   Just TUnit -> Right Nothing
-  Just ty | crosses ty -> Right (Just (witType ty))
+  Just ty | crosses ty -> Right (Just (witType types ty))
   _ -> Left (AnswerCannotCross ann)
 
 -- | A type, as WIT writes it. A record is named, so it is named by where it
 -- comes in 'recordsIn'.
-witType :: Ty -> String
-witType = \case
+witType :: [TypeDecl] -> Ty -> String
+witType types = \case
   TInt -> "s32"
   -- The ABI carries a bool as a number, but WIT has a name for it.
   TBool -> "bool"
   TString -> "string"
   TUnit -> "unit"
-  TRecord fields -> recordName fields
+  TRecord fields -> recordName types fields
   TVar (TyVar name) -> name
   TFun {} -> "unit"
 
--- | WIT names a record; we do not. So the name is its place in the list of
--- records a world uses, which is stable for one program and means nothing
--- outside it. A @type@ declaration gives it a real name instead.
-recordName :: [(Label, Ty)] -> String
-recordName fields =
-  intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
+-- | WIT names a record; we do not.
+--
+-- A @type@ declaration gives one a real name, and that is the point of
+-- writing one. Without it the name is made from the labels, which is stable
+-- for one program and means nothing outside it.
+recordName :: [TypeDecl] -> [(Label, Ty)] -> String
+recordName types fields =
+  case [name | TypeDecl _ (TyName name) (TRecord same) <- types, same == fields] of
+    (name : _) -> kebab name
+    [] -> intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
 
 -- | Every record type reachable from these types, innermost first, without
 -- repeats. A record has to be declared before whatever mentions it.
@@ -114,12 +118,15 @@ witImports decls imports =
 --
 -- @imports@ is the entry point's effect row, so an effect the program handles
 -- itself never appears.
-witWorld :: Span -> Type -> [EffectDecl] -> [Effect] -> Either WitError String
-witWorld ann answerType decls imports = do
-  interfaces <- witInterfaces decls imports
-  answer <- witAnswer ann answerType
+witWorld ::
+  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Effect] -> Either WitError String
+witWorld ann answerType types decls imports = do
+  interfaces <- witInterfaces types decls imports
+  answer <- witAnswer types ann answerType
   let answerRecords =
-        concatMap renderRecord (recordsIn (maybe [] pure (toSurface answerType)))
+        concatMap
+          (renderRecord types)
+          (recordsIn (maybe [] pure (toSurface answerType)))
   pure $
     interfaces
       <> unlines
@@ -135,36 +142,36 @@ witWorld ann answerType decls imports = do
 --
 -- A host that implements the interfaces needs exactly this, so there is one
 -- of it and the two cannot drift apart.
-witInterfaces :: [EffectDecl] -> [Effect] -> Either WitError String
-witInterfaces decls imports = do
-  interfaces <- traverse renderInterface imported
+witInterfaces :: [TypeDecl] -> [EffectDecl] -> [Effect] -> Either WitError String
+witInterfaces types decls imports = do
+  interfaces <- traverse (renderInterface types) imported
   pure (unlines (["package " <> packageName <> ";", ""] <> concat interfaces))
   where
     imported = [decl | decl <- decls, edName decl `elem` imports]
 
-renderInterface :: EffectDecl -> Either WitError [String]
-renderInterface decl = do
-  functions <- traverse (renderFunction (edName decl)) (edOps decl)
+renderInterface :: [TypeDecl] -> EffectDecl -> Either WitError [String]
+renderInterface types decl = do
+  functions <- traverse (renderFunction types (edName decl)) (edOps decl)
   pure $
     ["interface " <> interfaceName (edName decl) <> " {"]
-      <> map ("  " <>) (concatMap renderRecord (recordsIn (signatureTypes decl)))
+      <> map ("  " <>) (concatMap (renderRecord types) (recordsIn (signatureTypes decl)))
       <> map ("  " <>) functions
       <> ["}", ""]
   where
     signatureTypes d = concat [[opParam sig, opResult sig] | sig <- edOps d]
 
 -- | @record rec2-x-y- { x: s32, y: s32 }@
-renderRecord :: [(Label, Ty)] -> [String]
-renderRecord fields =
+renderRecord :: [TypeDecl] -> [(Label, Ty)] -> [String]
+renderRecord types fields =
   [ "record "
-      <> recordName fields
+      <> recordName types fields
       <> " { "
-      <> intercalate ", " [name <> ": " <> witType ty | (Label name, ty) <- fields]
+      <> intercalate ", " [name <> ": " <> witType types ty | (Label name, ty) <- fields]
       <> " }"
   ]
 
-renderFunction :: Effect -> OpSig -> Either WitError String
-renderFunction effect sig = do
+renderFunction :: [TypeDecl] -> Effect -> OpSig -> Either WitError String
+renderFunction types effect sig = do
   parameter <- boundary (opParam sig)
   result <- boundary (opResult sig)
   pure $
@@ -177,7 +184,7 @@ renderFunction effect sig = do
   where
     boundary ty
       | TUnit <- ty = Right Nothing
-      | crosses ty = Right (Just (witType ty))
+      | crosses ty = Right (Just (witType types ty))
       | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | WIT names are kebab-case, so an underscore becomes a hyphen.

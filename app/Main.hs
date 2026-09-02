@@ -18,7 +18,16 @@ import Compiler.Machine.Types (MachineProgram)
 import Compiler.Run (render, run)
 import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (Type)
-import Compiler.Types (Effect, Program, Span, exprAnn, pBody, pDecls, renderPosition)
+import Compiler.Types
+  ( Effect,
+    Program,
+    Span,
+    exprAnn,
+    pBody,
+    pDecls,
+    pTypes,
+    renderPosition,
+  )
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Data.Text (Text)
@@ -71,7 +80,12 @@ componentPieces ::
 componentPieces dir source (imports, answerType, program) machine = do
   world <-
     either (die . renderWitError (renderPosition source)) pure $
-      witWorld (exprAnn (pBody program)) answerType (pDecls program) imports
+      witWorld
+        (exprAnn (pBody program))
+        answerType
+        (pTypes program)
+        (pDecls program)
+        imports
   answer <-
     maybe (die "the program answers with something wasm cannot carry") pure $
       answerOf answerType

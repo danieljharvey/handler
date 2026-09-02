@@ -1,0 +1,12 @@
+package handler:program;
+
+interface host {
+  record point { x: s32, y: s32 }
+  record person { home: point, name: string }
+  discard: func(v: person);
+}
+
+world program {
+  import host;
+  export run: func();
+}

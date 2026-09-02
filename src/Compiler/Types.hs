@@ -15,9 +15,11 @@ module Compiler.Types
     Clause (..),
     EffectDecl (..),
     OpSig (..),
+    TypeDecl (..),
     Program (..),
     Ty (..),
     TyVar (..),
+    TyName (..),
     Effect (..),
     Operation (..),
     Identifier (..),
@@ -147,9 +149,26 @@ data OpSig = OpSig
   }
   deriving (Eq, Ord, Show)
 
+-- | @type point = { x : int, y : int }@
+--
+-- An alias, not a new type. It stands for what it names everywhere, and the
+-- typechecker never sees it. Its one job is to give a shape a name, which is
+-- what WIT wants and what a reader wants.
+data TypeDecl = TypeDecl
+  { tdSpan :: Span,
+    tdName :: TyName,
+    tdType :: Ty
+  }
+  deriving (Eq, Ord, Show)
+
+-- | The name of a type alias.
+newtype TyName = TyName String
+  deriving newtype (Eq, Ord, Show)
+
 -- | Declarations, then one expression to run.
 data Program a = Program
-  { pDecls :: [EffectDecl],
+  { pTypes :: [TypeDecl],
+    pDecls :: [EffectDecl],
     pBody :: Expr a
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)

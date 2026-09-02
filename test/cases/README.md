@@ -38,10 +38,11 @@ print: 42
 ()
 ```
 
-A record prints with its fields in label order.
+A record prints with its fields in label order, the way WIT writes one, so
+all four machines compare with nothing to normalise.
 
 ```
-{x = 1, y = 20}
+{x: 1, y: 20}
 ```
 
 A printed string prints its own text, not the way it is written in source.

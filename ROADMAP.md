@@ -37,6 +37,7 @@ imports.
 | Component | Every case builds a component, and its world is the entry point's effect row. |
 | Strings | A GC array of bytes. `++` and literals. They cross a component boundary. |
 | Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. They cross the boundary. |
+| Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
@@ -139,9 +140,30 @@ box   { at: point, tag: s32 }     at.x 0, at.y 4, tag 8
 `Compiler.Wasm.Abi` holds those rules, and every number in it was measured
 against `wasm-tools` rather than read off a specification.
 
-**WIT names a record; we do not.** So a record type is named by its fields:
-`{ id : int, label : string }` becomes `record rec-id-label`. That name is
-stable for one program and means nothing outside it.
+**WIT names a record; we do not.** A `type` declaration gives one a real
+name, and that is the point of writing one:
+
+```
+type point = { x : int, y : int }
+type person = { home : point, name : string }
+```
+
+```wit
+record point { x: s32, y: s32 }
+record person { home: point, name: string }
+```
+
+An alias is not a new type. It stands for its shape everywhere, the parser
+puts the shape in place of the name, and the typechecker never sees it. One
+alias may name another, in any order. One that reaches itself has no shape,
+and the parser says so.
+
+Without an alias the name is made from the labels: `{ id : int, label :
+string }` becomes `record rec-id-label`. That is stable for one program and
+means nothing outside it.
+
+Only records get a `type` declaration in the world. WIT can alias a scalar
+too, and does not need to, because the ABI is the same either way.
 
 **What crosses, and what does not.** Every row here was run.
 
