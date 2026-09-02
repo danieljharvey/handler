@@ -32,7 +32,7 @@ module Compiler.Types
     applyPrim,
     printedForm,
     isHostPrint,
-    isHostRead,
+    hostReads,
     isHostDiscard,
   )
 where
@@ -183,6 +183,12 @@ data Ty
   | -- | @{ x : int, y : string }@. Closed: there is no row variable yet, so
     -- a record type names every field it has.
     TRecord [(Label, Ty)]
+  | -- | A type alias, and what it stands for.
+    --
+    -- The name is carried rather than thrown away, so a world can say
+    -- @inches@ where the program said @inches@. Everything that cares what a
+    -- type __is__ looks straight through it: an alias is not a new type.
+    TNamed TyName Ty
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
@@ -275,13 +281,16 @@ isHostPrint (Operation name) = name `elem` ["print", "print_string"]
 isHostDiscard :: Operation -> Bool
 isHostDiscard (Operation name) = name == "discard"
 
--- | The host reads nothing, and says so with an empty string.
+-- | What the host answers a read with.
 --
--- It exists so an operation that __answers__ with a string has somewhere to
--- come from. A real host would read a line; this one is a stub, and every
--- machine gives the same empty answer so they still agree.
-isHostRead :: Operation -> Bool
-isHostRead (Operation name) = name == "read_string"
+-- It reads nothing, so every answer is the empty one of its kind. These
+-- exist so an operation that __answers__ with something has somewhere to
+-- come from. Every machine gives the same answer, so they still agree.
+hostReads :: Operation -> Maybe Lit
+hostReads (Operation name) = case name of
+  "read_string" -> Just (LString "")
+  "read_int" -> Just (LInt 0)
+  _ -> Nothing
 
 -- | What a host writes when a program prints this value.
 --

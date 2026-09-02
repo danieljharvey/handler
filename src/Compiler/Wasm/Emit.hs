@@ -96,6 +96,7 @@ type Answer = Ty
 -- that it does.
 wasiAnswers :: Answer -> Bool
 wasiAnswers ty = case ty of
+  TNamed _ inner -> wasiAnswers inner
   TUnit -> True
   TInt -> True
   TBool -> True
@@ -178,6 +179,7 @@ entry host answer program =
 -- a length. Nothing here touches memory: this is the parameter side.
 flatten :: MachineProgram -> Ty -> String -> String
 flatten program ty value = case ty of
+  TNamed _ inner -> flatten program inner value
   TUnit -> ""
   TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
   TRecord fields ->
@@ -190,6 +192,7 @@ flatten program ty value = case ty of
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: MachineProgram -> Ty -> String -> String -> String
 storeInto program ty value at = case ty of
+  TNamed _ inner -> storeInto program inner value at
   TUnit -> ""
   TString ->
     "(i32.store "
@@ -214,6 +217,7 @@ storeInto program ty value at = case ty of
 -- | Read a value back out of linear memory at an address.
 loadFrom :: MachineProgram -> Ty -> String -> String
 loadFrom program ty at = case ty of
+  TNamed _ inner -> loadFrom program inner at
   TUnit -> "(struct.new $Num (i32.const 0))"
   TString ->
     "(call $fromMemory (i32.load "
@@ -298,6 +302,10 @@ hostDispatch host program =
     call Wasi (number, _, Operation "read_string") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
         "      (return (call $fromMemory (i32.const 0) (i32.const 0)))))"
+      ]
+    call Wasi (number, _, Operation "read_int") =
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+        "      (return (struct.new $Num (i32.const 0)))))"
       ]
     call Wasi _ = []
     -- In a component every operation that can arrive here is an import, so

@@ -68,6 +68,7 @@ surfaceVars = \case
   TBool -> mempty
   TString -> mempty
   TRecord fields -> foldMap (surfaceVars . snd) fields
+  TNamed _ ty -> surfaceVars ty
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -160,6 +161,8 @@ fromSurface assign = \case
   TRecord fields ->
     TypeRecord . sortFields
       <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
+  -- An alias is not a new type, so inference never sees the name.
+  TNamed _ ty -> fromSurface assign ty
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->

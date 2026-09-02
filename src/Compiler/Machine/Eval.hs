@@ -104,8 +104,8 @@ machineStepsPrintWriter program state =
       MBlocked _ operation value frames
         | isHostDiscard operation ->
             go writer (MRet (MLit LUnit) frames)
-        | isHostRead operation ->
-            go writer (MRet (MLit (LString "")) frames)
+        | Just answer <- hostReads operation ->
+            go writer (MRet (MLit answer) frames)
         | isHostPrint operation ->
             go (printed value : writer) (MRet (MLit LUnit) frames)
       other -> (writer, other)

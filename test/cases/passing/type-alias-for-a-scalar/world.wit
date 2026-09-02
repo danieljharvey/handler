@@ -1,0 +1,14 @@
+package handler:program;
+
+interface host {
+  type feet = s32;
+  type inches = s32;
+  record point { x: inches, y: inches }
+  read-int: func() -> feet;
+  discard: func(v: point);
+}
+
+world program {
+  import host;
+  export run: func() -> s32;
+}

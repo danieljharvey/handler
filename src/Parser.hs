@@ -573,11 +573,16 @@ expandAliases types = do
         | Just found <- M.lookup (TyName spelled) raw ->
             if TyName spelled `S.member` seen
               then Left (RecursiveType (tdSpan decl) (tdName decl))
-              else walk (S.insert (TyName spelled) seen) decl (tdType found)
+              else
+                -- Keep the name an alias used inside another alias, so a
+                -- record of inches says inches.
+                TNamed (TyName spelled)
+                  <$> walk (S.insert (TyName spelled) seen) decl (tdType found)
       TFun from to -> TFun <$> walk seen decl from <*> walk seen decl to
       TRecord fields ->
         TRecord
           <$> traverse (\(name', field) -> (,) name' <$> walk seen decl field) fields
+      TNamed named inner -> TNamed named <$> walk seen decl inner
       other -> Right other
 
 -- | Put every alias's shape in place of its name.
@@ -586,9 +591,11 @@ substituteTy aliases = go
   where
     go ty = case ty of
       TVar (TyVar spelled)
-        | Just found <- M.lookup (TyName spelled) aliases -> found
+        | Just found <- M.lookup (TyName spelled) aliases ->
+            TNamed (TyName spelled) found
       TFun from to -> TFun (go from) (go to)
       TRecord fields -> TRecord [(name', go field) | (name', field) <- fields]
+      TNamed named inner -> TNamed named (go inner)
       other -> other
 
 -- | A handler must supply a clause for every operation of its effect, and no

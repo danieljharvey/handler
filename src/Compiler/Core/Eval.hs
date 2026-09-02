@@ -79,8 +79,8 @@ coreStepsPrintWriter state =
       CoreBlocked _ operation value frames
         | isHostDiscard operation ->
             go writer (CoreApply (CVLit LUnit) frames)
-        | isHostRead operation ->
-            go writer (CoreApply (CVLit (LString "")) frames)
+        | Just answer <- hostReads operation ->
+            go writer (CoreApply (CVLit answer) frames)
         | isHostPrint operation ->
             go (printed value : writer) (CoreApply (CVLit LUnit) frames)
       other -> (writer, other)

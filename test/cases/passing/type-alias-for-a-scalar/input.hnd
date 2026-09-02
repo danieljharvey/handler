@@ -1,0 +1,15 @@
+-- An alias for a scalar says nothing new to the typechecker, and everything
+-- to a reader of the world. inches and feet are both s32, and the interface
+-- still says which is which.
+type inches = int
+type feet = int
+type point = { x : inches, y : inches }
+
+effect host {
+  read_int : unit -> feet;
+  discard : point -> unit
+}
+
+let here = perform read_int () in
+let a = perform discard { x = 1, y = 2 } in
+here

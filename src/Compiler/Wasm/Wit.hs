@@ -13,7 +13,6 @@ module Compiler.Wasm.Wit
     renderWitError,
     witAnswer,
     recordName,
-    recordsIn,
     witImports,
     witInterfaces,
     packageName,
@@ -66,7 +65,7 @@ renderWitError position = \case
 -- 'Nothing' is unit, which is no result at all. A function cannot leave at
 -- all, and saying so beats handing back a number that means nothing.
 witAnswer :: [TypeDecl] -> Span -> Type -> Either WitError (Maybe String)
-witAnswer types ann answerType = case toSurface answerType of
+witAnswer types ann answerType = case nameByShape types <$> toSurface answerType of
   Just TUnit -> Right Nothing
   Just ty | crosses ty -> Right (Just (witType types ty))
   _ -> Left (AnswerCannotCross ann)
@@ -81,6 +80,8 @@ witType types = \case
   TString -> "string"
   TUnit -> "unit"
   TRecord fields -> recordName types fields
+  -- The whole point of an alias: the world says what the program said.
+  TNamed (TyName named) _ -> kebab named
   TVar (TyVar name) -> name
   TFun {} -> "unit"
 
@@ -95,16 +96,81 @@ recordName types fields =
     (name : _) -> kebab name
     [] -> intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
 
--- | Every record type reachable from these types, innermost first, without
--- repeats. A record has to be declared before whatever mentions it.
-recordsIn :: [Ty] -> [[(Label, Ty)]]
-recordsIn = foldl add []
+-- | One thing a world has to declare before it can be mentioned.
+data Declared
+  = -- | @record point { x: s32, y: s32 }@
+    DeclaredRecord String [(Label, Ty)]
+  | -- | @type inches = s32;@
+    DeclaredAlias String Ty
+
+declaredName :: Declared -> String
+declaredName (DeclaredRecord name _) = name
+declaredName (DeclaredAlias name _) = name
+
+-- | Everything reachable from these types that needs its own line, innermost
+-- first, without repeats. A type has to be declared before whatever mentions
+-- it.
+declarationsIn :: [TypeDecl] -> [Ty] -> [Declared]
+declarationsIn types = foldl add []
   where
     add seen ty = case ty of
+      -- A named record is declared under its name, and only under its name.
+      -- Walking into it as though nobody had named it would declare it
+      -- twice.
+      TNamed (TyName named) (TRecord fields) ->
+        let deeper = foldl add seen (map snd fields)
+         in keep deeper (DeclaredRecord (kebab named) fields)
+      TNamed (TyName named) inner ->
+        let deeper = add seen inner
+         in keep deeper (DeclaredAlias (kebab named) inner)
+      -- A record nobody named still has to be declared, under a name made
+      -- from its labels.
       TRecord fields ->
-        let inner = foldl add seen (map snd fields)
-         in if fields `elem` inner then inner else inner <> [fields]
+        let deeper = foldl add seen (map snd fields)
+         in keep deeper (DeclaredRecord (recordName types fields) fields)
       _ -> seen
+    keep seen one
+      | declaredName one `elem` map declaredName seen = seen
+      | otherwise = seen <> [one]
+
+renderDeclared :: [TypeDecl] -> Declared -> String
+renderDeclared types = \case
+  DeclaredRecord name fields ->
+    "record "
+      <> name
+      <> " { "
+      <> intercalate ", " [field <> ": " <> witType types ty | (Label field, ty) <- fields]
+      <> " }"
+  DeclaredAlias name ty -> "type " <> name <> " = " <> witType types ty <> ";"
+
+-- | Give a record the name of an alias that stands for it.
+--
+-- The entry point's type comes back from inference with no name on it, so a
+-- record has to be matched by shape. Two aliases for the same record are
+-- interchangeable, so either name describes it.
+--
+-- Only records. A scalar is already fully described by @s32@, and guessing
+-- between @inches@ and @feet@ would put something in the world that is not
+-- true.
+nameByShape :: [TypeDecl] -> Ty -> Ty
+nameByShape types ty = case ty of
+  TRecord fields ->
+    let inner =
+          TRecord [(field, nameByShape types field') | (field, field') <- fields]
+     in case [name | TypeDecl _ name shape <- types, sameShape shape ty] of
+          (found : _) -> TNamed found inner
+          [] -> inner
+  other -> other
+
+-- | Two types with the alias names taken off. A name is not part of a shape.
+sameShape :: Ty -> Ty -> Bool
+sameShape left right = erase left == erase right
+  where
+    erase = \case
+      TNamed _ inner -> erase inner
+      TRecord fields -> TRecord [(field, erase ty') | (field, ty') <- fields]
+      TFun from to -> TFun (erase from) (erase to)
+      other -> other
 
 -- | The interfaces the world imports, with the operations of each.
 --
@@ -123,15 +189,14 @@ witWorld ::
 witWorld ann answerType types decls imports = do
   interfaces <- witInterfaces types decls imports
   answer <- witAnswer types ann answerType
-  let answerRecords =
-        concatMap
-          (renderRecord types)
-          (recordsIn (maybe [] pure (toSurface answerType)))
+  let answerShape = nameByShape types <$> toSurface answerType
+      answerDeclarations =
+        map (renderDeclared types) (declarationsIn types (maybe [] pure answerShape))
   pure $
     interfaces
       <> unlines
         ( ["world " <> worldName <> " {"]
-            <> map ("  " <>) answerRecords
+            <> map ("  " <>) answerDeclarations
             <> ["  import " <> interfaceName (edName decl) <> ";" | decl <- imported]
             <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
         )
@@ -154,21 +219,11 @@ renderInterface types decl = do
   functions <- traverse (renderFunction types (edName decl)) (edOps decl)
   pure $
     ["interface " <> interfaceName (edName decl) <> " {"]
-      <> map ("  " <>) (concatMap (renderRecord types) (recordsIn (signatureTypes decl)))
+      <> map (("  " <>) . renderDeclared types) (declarationsIn types (signatureTypes decl))
       <> map ("  " <>) functions
       <> ["}", ""]
   where
     signatureTypes d = concat [[opParam sig, opResult sig] | sig <- edOps d]
-
--- | @record rec2-x-y- { x: s32, y: s32 }@
-renderRecord :: [TypeDecl] -> [(Label, Ty)] -> [String]
-renderRecord types fields =
-  [ "record "
-      <> recordName types fields
-      <> " { "
-      <> intercalate ", " [name <> ": " <> witType types ty | (Label name, ty) <- fields]
-      <> " }"
-  ]
 
 renderFunction :: [TypeDecl] -> Effect -> OpSig -> Either WitError String
 renderFunction types effect sig = do

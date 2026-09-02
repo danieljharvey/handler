@@ -92,8 +92,8 @@ stepsPrintWriter state =
         Blocked _ operation v frames
           | isHostDiscard operation ->
               go writer (Apply (VLit LUnit) frames)
-          | isHostRead operation ->
-              go writer (Apply (VLit (LString "")) frames)
+          | Just answer <- hostReads operation ->
+              go writer (Apply (VLit answer) frames)
           | isHostPrint operation ->
               go (printed v : writer) (Apply (VLit LUnit) frames)
         other -> (writer, other)

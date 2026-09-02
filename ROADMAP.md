@@ -153,17 +153,38 @@ record point { x: s32, y: s32 }
 record person { home: point, name: string }
 ```
 
-An alias is not a new type. It stands for its shape everywhere, the parser
-puts the shape in place of the name, and the typechecker never sees it. One
-alias may name another, in any order. One that reaches itself has no shape,
-and the parser says so.
+A scalar alias earns its keep the same way, because the world is the only
+place the difference is visible:
+
+```
+type inches = int
+type feet = int
+```
+
+```wit
+type inches = s32;
+type feet = s32;
+record point { x: inches, y: inches }
+read-int: func() -> feet;
+```
+
+Both are `s32` and the ABI does not care, but a reader does.
+
+An alias is not a new type. `Ty` carries `TNamed`, so the name survives into
+the world, and everything that cares what a type __is__ looks straight
+through it: inference, the layout rules, and the code generator all see the
+shape. One alias may name another, in any order. One that reaches itself has
+no shape, and the parser says so.
 
 Without an alias the name is made from the labels: `{ id : int, label :
 string }` becomes `record rec-id-label`. That is stable for one program and
 means nothing outside it.
 
-Only records get a `type` declaration in the world. WIT can alias a scalar
-too, and does not need to, because the ABI is the same either way.
+**The entry point is the one place a name is guessed.** Inference gives back
+a shape with no name on it, so a record answer is matched against the
+aliases, and two aliases for the same record are interchangeable anyway. A
+scalar answer is left as `s32`: `func() -> inches` when the program really
+answers feet would be a lie, and `s32` already says everything true.
 
 **What crosses, and what does not.** Every row here was run.
 

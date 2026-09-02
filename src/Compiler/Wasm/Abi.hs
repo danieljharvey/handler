@@ -26,6 +26,7 @@ import Compiler.Types
 -- | How many @i32@ values a type flattens to.
 flatWidth :: Ty -> Int
 flatWidth = \case
+  TNamed _ ty -> flatWidth ty
   TUnit -> 0
   TString -> 2
   TRecord fields -> sum (map (flatWidth . snd) fields)
@@ -34,6 +35,7 @@ flatWidth = \case
 -- | How many bytes a type takes in linear memory.
 sizeOf :: Ty -> Int
 sizeOf ty = case ty of
+  TNamed _ inner -> sizeOf inner
   TUnit -> 0
   TString -> 8
   TRecord fields -> roundUp (alignOf ty) (end (fieldOffsets fields))
@@ -44,6 +46,7 @@ sizeOf ty = case ty of
 
 alignOf :: Ty -> Int
 alignOf = \case
+  TNamed _ ty -> alignOf ty
   TUnit -> 1
   TString -> 4
   TRecord [] -> 1
@@ -77,6 +80,7 @@ maxFlatParams = 16
 -- would spill it.
 crosses :: Ty -> Bool
 crosses ty = case ty of
+  TNamed _ inner -> crosses inner
   TUnit -> True
   TInt -> True
   TBool -> True
