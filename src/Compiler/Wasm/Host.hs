@@ -53,6 +53,17 @@ memory =
   unlines
     [ "  (memory (export \"memory\") 1)",
       "  (global $heap (mut i32) (i32.const 1024))",
+      -- A string flattens to two words. The call hands back the first and
+      -- leaves the second here, and operands are read left to right, so the
+      -- pair always belongs together.
+      "  (global $lastLen (mut i32) (i32.const 0))",
+      "  (func $lowerString (param $s (ref $Value)) (result i32)",
+      "    (local $at i32) (local $len i32)",
+      "    (local.set $len (call $byteLength (local.get $s)))",
+      "    (local.set $at (call $realloc (local.get $len)))",
+      "    (drop (call $copyToMemory (local.get $s) (local.get $at)))",
+      "    (global.set $lastLen (local.get $len))",
+      "    (local.get $at))",
       "  (func $realloc (param $size i32) (result i32)",
       "    (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const 1)",
       "      (local.get $size)))",

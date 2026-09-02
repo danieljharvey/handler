@@ -43,7 +43,7 @@ instance Show MValue where
   show (MLit lit) = show lit
   show MClosure {} = "MClosure"
   show (MRecord fields) =
-    "{" <> intercalate ", " [name <> " = " <> show v | (Label name, v) <- fields] <> "}"
+    "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (MCont _) = "MCont"
 
 -- | A handler, with its captures already taken.
@@ -102,6 +102,8 @@ machineStepsPrintWriter program state =
   where
     go writer state' = case machineSteps program state' of
       MBlocked _ operation value frames
+        | isHostDiscard operation ->
+            go writer (MRet (MLit LUnit) frames)
         | isHostRead operation ->
             go writer (MRet (MLit (LString "")) frames)
         | isHostPrint operation ->

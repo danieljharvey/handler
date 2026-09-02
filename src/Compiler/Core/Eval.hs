@@ -38,7 +38,7 @@ instance Show (CoreValue a) where
   show CVClosure {} = "CVClosure"
   show CVRecClosure {} = "CVRecClosure"
   show (CVRecord fields) =
-    "{" <> intercalate ", " [name <> " = " <> show v | (Label name, v) <- fields] <> "}"
+    "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (CVCont _) = "CVCont"
 
 newtype CoreEnv a = CoreEnv (M.Map Name (CoreValue a))
@@ -77,6 +77,8 @@ coreStepsPrintWriter state =
   where
     go writer state' = case coreSteps state' of
       CoreBlocked _ operation value frames
+        | isHostDiscard operation ->
+            go writer (CoreApply (CVLit LUnit) frames)
         | isHostRead operation ->
             go writer (CoreApply (CVLit (LString "")) frames)
         | isHostPrint operation ->

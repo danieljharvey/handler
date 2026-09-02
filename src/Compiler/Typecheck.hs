@@ -10,6 +10,7 @@
 -- the program does not handle. That set is the import list for phase 6.
 module Compiler.Typecheck
   ( typecheck,
+    toSurface,
     renderTypeError,
   )
 where
@@ -163,6 +164,20 @@ fromSurface assign = \case
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->
     TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
+
+-- | The other direction, for the types a boundary can name.
+--
+-- 'Nothing' for a variable or an arrow, because neither has a surface type
+-- that means anything at a boundary.
+toSurface :: Type -> Maybe Ty
+toSurface = \case
+  TypeInt -> Just TInt
+  TypeBool -> Just TBool
+  TypeString -> Just TString
+  TypeUnit -> Just TUnit
+  TypeRecord fields ->
+    TRecord <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) fields
+  _ -> Nothing
 
 -------------------------------------------------------------------------------
 -- inference

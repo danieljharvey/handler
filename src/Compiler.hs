@@ -37,7 +37,7 @@ instance Show (Value a) where
   show (VClosure _ _ _) = "VClosure"
   show VRecClosure {} = "VRecClosure"
   show (VRecord fields) =
-    "{" <> intercalate ", " [name <> " = " <> show v | (Label name, v) <- fields] <> "}"
+    "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (VCont _) = "VCont"
 
 newtype Env a = Env (M.Map Identifier (Value a))
@@ -90,6 +90,8 @@ stepsPrintWriter state =
       case steps state' of
         -- if we encounter IO printing, add it to our "writer" and continue
         Blocked _ operation v frames
+          | isHostDiscard operation ->
+              go writer (Apply (VLit LUnit) frames)
           | isHostRead operation ->
               go writer (Apply (VLit (LString "")) frames)
           | isHostPrint operation ->

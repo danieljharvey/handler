@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-x-y { x: s32, y: s32 }
+  export run: func() -> rec-x-y;
+}

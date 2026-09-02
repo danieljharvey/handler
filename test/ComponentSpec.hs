@@ -22,6 +22,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), frontEnd, render, run)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types (Effect, OpSig (..), Ty (..), exprAnn, pBody, pDecls)
+import Compiler.Wasm.Abi (flatWidth)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
   ( functionName,
@@ -281,13 +282,6 @@ hostModule needed =
            sig <- ops
          ]
       <> [")"]
-
--- | How many @i32@ values a boundary type flattens to. A string is two: a
--- pointer into linear memory and a length.
-flatWidth :: Ty -> Int
-flatWidth TUnit = 0
-flatWidth TString = 2
-flatWidth _ = 1
 
 -- | What the stub answers with.
 --

@@ -36,7 +36,7 @@ imports.
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
 | Component | Every case builds a component, and its world is the entry point's effect row. |
 | Strings | A GC array of bytes. `++` and literals. They cross a component boundary. |
-| Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. No sum type yet. |
+| Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. They cross the boundary. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
@@ -122,6 +122,27 @@ must export it, because it has to find room for the bytes. Ours exports one
 now, a bump allocator over the same page, because a host that answers with a
 string writes into our memory and asks us where.
 
+**A record parameter is flattened; a record result is written down.** A
+parameter becomes its fields, in order, and touches no memory. A result is
+wider than one word, so it goes through linear memory: an export writes the
+fields and hands back where it put them.
+
+A record inside a record is laid out inline, not behind a pointer. A string
+field is two words: where its bytes are, and how many.
+
+```
+point { x: s32, y: s32 }          x at 0, y at 4
+named { id: s32, label: string }  id at 0, ptr at 4, len at 8
+box   { at: point, tag: s32 }     at.x 0, at.y 4, tag 8
+```
+
+`Compiler.Wasm.Abi` holds those rules, and every number in it was measured
+against `wasm-tools` rather than read off a specification.
+
+**WIT names a record; we do not.** So a record type is named by its fields:
+`{ id : int, label : string }` becomes `record rec-id-label`. That name is
+stable for one program and means nothing outside it.
+
 **What crosses, and what does not.** Every row here was run.
 
 | | Parameter | Result |
@@ -129,7 +150,13 @@ string writes into our memory and asks us where.
 | `unit` | yes | yes |
 | `int`, `bool` | yes | yes |
 | `string` | yes | yes |
-| record | no | no |
+| record, nested or holding a string | yes | yes |
+| function | no | no |
+
+The WASI module is the one exception. It has no way to write a record down as
+text, so it declines a record answer and the golden driver leaves it out for
+those cases. A component carries one properly, and `ComponentSpec` checks
+that it does.
 
 The entry point says what it really answers with: `func()` for unit,
 `-> s32`, `-> bool` or `-> string`. A program that answers with a record or a

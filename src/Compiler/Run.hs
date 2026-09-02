@@ -171,7 +171,7 @@ renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
 renderValue VRecClosure {} = "<function>"
 renderValue (VRecord fields) =
-  "{" <> intercalate ", " [name <> " = " <> renderValue v | (Label name, v) <- fields] <> "}"
+  "{" <> intercalate ", " [name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
 renderValue (VCont _) = "<continuation>"
 
 -- | The same shapes, from the other machine. The two must line up, because
@@ -182,7 +182,7 @@ renderCoreValue CVClosure {} = "<function>"
 renderCoreValue CVRecClosure {} = "<function>"
 renderCoreValue (CVRecord fields) =
   "{"
-    <> intercalate ", " [name <> " = " <> renderCoreValue v | (Label name, v) <- fields]
+    <> intercalate ", " [name <> ": " <> renderCoreValue v | (Label name, v) <- fields]
     <> "}"
 renderCoreValue (CVCont _) = "<continuation>"
 
@@ -191,7 +191,7 @@ renderMachineValue (MLit lit) = show lit
 renderMachineValue MClosure {} = "<function>"
 renderMachineValue (MRecord fields) =
   "{"
-    <> intercalate ", " [name <> " = " <> renderMachineValue v | (Label name, v) <- fields]
+    <> intercalate ", " [name <> ": " <> renderMachineValue v | (Label name, v) <- fields]
     <> "}"
 renderMachineValue (MCont _) = "<continuation>"
 

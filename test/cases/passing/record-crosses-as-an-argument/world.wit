@@ -1,0 +1,11 @@
+package handler:program;
+
+interface host {
+  record rec-x-y { x: s32, y: s32 }
+  discard: func(v: rec-x-y);
+}
+
+world program {
+  import host;
+  export run: func();
+}

@@ -18,7 +18,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), RunError (..), frontEnd)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Effect, Operation)
-import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, hostOperations)
+import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, hostOperations, wasiAnswers)
 import Control.Exception (SomeException, try)
 import Data.List (isPrefixOf)
 import Data.Text (Text)
@@ -63,6 +63,7 @@ runViaWasm :: Text -> IO (Maybe Outcome)
 runViaWasm source = case frontEnd source of
   Left outcome -> pure (Just outcome)
   Right (program, answerType, _) -> case answerOf answerType of
+    Just answer | not (wasiAnswers answer) -> pure Nothing
     Nothing -> pure Nothing
     Just answer -> case lowerProgram program of
       Left err -> pure (Just (Failed (LowerFailed err)))

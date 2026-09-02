@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-id-label { id: s32, label: string }
+  export run: func() -> rec-id-label;
+}

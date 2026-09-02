@@ -1,0 +1,3 @@
+-- A string field is two words in the layout: where its bytes are, and how
+-- many. The bytes themselves are copied out of the GC heap.
+{ id = 7, label = "hi" }

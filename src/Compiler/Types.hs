@@ -31,6 +31,7 @@ module Compiler.Types
     printedForm,
     isHostPrint,
     isHostRead,
+    isHostDiscard,
   )
 where
 
@@ -247,6 +248,13 @@ instance Show Lit where
 -- import in a component. One list, so all four machines agree.
 isHostPrint :: Operation -> Bool
 isHostPrint (Operation name) = name `elem` ["print", "print_string"]
+
+-- | The host takes a value and does nothing with it.
+--
+-- It exists so a payload shape can be tested without inventing a use for it.
+-- A record argument has to go somewhere to be flattened, and this is where.
+isHostDiscard :: Operation -> Bool
+isHostDiscard (Operation name) = name == "discard"
 
 -- | The host reads nothing, and says so with an empty string.
 --

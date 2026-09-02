@@ -12,6 +12,8 @@ module Compiler.Wasm.Wit
     WitError (..),
     renderWitError,
     witAnswer,
+    recordName,
+    recordsIn,
     witImports,
     witInterfaces,
     packageName,
@@ -21,8 +23,10 @@ module Compiler.Wasm.Wit
   )
 where
 
-import Compiler.Typecheck.Types (Type (..))
+import Compiler.Typecheck (toSurface)
+import Compiler.Typecheck.Types (Type)
 import Compiler.Types
+import Compiler.Wasm.Abi (crosses)
 import Data.List (intercalate)
 
 packageName :: String
@@ -59,15 +63,44 @@ renderWitError position = \case
 
 -- | What the exported @run@ answers with, as a WIT type.
 --
--- 'Nothing' is unit, which is no result at all. A function or a record has
--- no answer here, and saying so beats returning a number that means nothing.
+-- 'Nothing' is unit, which is no result at all. A function cannot leave at
+-- all, and saying so beats handing back a number that means nothing.
 witAnswer :: Span -> Type -> Either WitError (Maybe String)
-witAnswer ann = \case
-  TypeUnit -> Right Nothing
-  TypeInt -> Right (Just "s32")
-  TypeBool -> Right (Just "bool")
-  TypeString -> Right (Just "string")
+witAnswer ann answerType = case toSurface answerType of
+  Just TUnit -> Right Nothing
+  Just ty | crosses ty -> Right (Just (witType ty))
   _ -> Left (AnswerCannotCross ann)
+
+-- | A type, as WIT writes it. A record is named, so it is named by where it
+-- comes in 'recordsIn'.
+witType :: Ty -> String
+witType = \case
+  TInt -> "s32"
+  -- The ABI carries a bool as a number, but WIT has a name for it.
+  TBool -> "bool"
+  TString -> "string"
+  TUnit -> "unit"
+  TRecord fields -> recordName fields
+  TVar (TyVar name) -> name
+  TFun {} -> "unit"
+
+-- | WIT names a record; we do not. So the name is its place in the list of
+-- records a world uses, which is stable for one program and means nothing
+-- outside it. A @type@ declaration gives it a real name instead.
+recordName :: [(Label, Ty)] -> String
+recordName fields =
+  intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
+
+-- | Every record type reachable from these types, innermost first, without
+-- repeats. A record has to be declared before whatever mentions it.
+recordsIn :: [Ty] -> [[(Label, Ty)]]
+recordsIn = foldl add []
+  where
+    add seen ty = case ty of
+      TRecord fields ->
+        let inner = foldl add seen (map snd fields)
+         in if fields `elem` inner then inner else inner <> [fields]
+      _ -> seen
 
 -- | The interfaces the world imports, with the operations of each.
 --
@@ -85,10 +118,13 @@ witWorld :: Span -> Type -> [EffectDecl] -> [Effect] -> Either WitError String
 witWorld ann answerType decls imports = do
   interfaces <- witInterfaces decls imports
   answer <- witAnswer ann answerType
+  let answerRecords =
+        concatMap renderRecord (recordsIn (maybe [] pure (toSurface answerType)))
   pure $
     interfaces
       <> unlines
         ( ["world " <> worldName <> " {"]
+            <> map ("  " <>) answerRecords
             <> ["  import " <> interfaceName (edName decl) <> ";" | decl <- imported]
             <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
         )
@@ -111,8 +147,21 @@ renderInterface decl = do
   functions <- traverse (renderFunction (edName decl)) (edOps decl)
   pure $
     ["interface " <> interfaceName (edName decl) <> " {"]
+      <> map ("  " <>) (concatMap renderRecord (recordsIn (signatureTypes decl)))
       <> map ("  " <>) functions
       <> ["}", ""]
+  where
+    signatureTypes d = concat [[opParam sig, opResult sig] | sig <- edOps d]
+
+-- | @record rec2-x-y- { x: s32, y: s32 }@
+renderRecord :: [(Label, Ty)] -> [String]
+renderRecord fields =
+  [ "record "
+      <> recordName fields
+      <> " { "
+      <> intercalate ", " [name <> ": " <> witType ty | (Label name, ty) <- fields]
+      <> " }"
+  ]
 
 renderFunction :: Effect -> OpSig -> Either WitError String
 renderFunction effect sig = do
@@ -126,13 +175,10 @@ renderFunction effect sig = do
       <> maybe "" (" -> " <>) result
       <> ";"
   where
-    boundary ty = case ty of
-      TUnit -> Right Nothing
-      TInt -> Right (Just "s32")
-      -- The ABI carries a bool as a number, so the roadmap's rule holds.
-      TBool -> Right (Just "bool")
-      TString -> Right (Just "string")
-      _ -> Left (PayloadTooBig (opSpan sig) effect (opName sig))
+    boundary ty
+      | TUnit <- ty = Right Nothing
+      | crosses ty = Right (Just (witType ty))
+      | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | WIT names are kebab-case, so an underscore becomes a hyphen.
 interfaceName :: Effect -> String

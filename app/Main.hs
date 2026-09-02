@@ -19,7 +19,7 @@ import Compiler.Run (render, run)
 import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types (Effect, Program, Span, exprAnn, pBody, pDecls, renderPosition)
-import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
+import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
@@ -36,8 +36,11 @@ main = do
     [path] ->
       compile path $ \_ (_, answerType, _) machine ->
         case answerOf answerType of
+          Just answer
+            | wasiAnswers answer -> putStr (emitModule Wasi answer machine)
+          Just _ ->
+            die "this module cannot say what the answer was. Build a component."
           Nothing -> die "the program answers with something wasm cannot carry"
-          Just answer -> putStr (emitModule Wasi answer machine)
     ["--run", path] -> do
       source <- TIO.readFile path
       putStr (render source (run source))

@@ -14,17 +14,20 @@
 -- phase 6 turns into a WIT world.
 module Compiler.Wasm.Emit
   ( Host (..),
-    Answer (..),
+    Answer,
     answerOf,
+    wasiAnswers,
     emitModule,
     hostOperations,
   )
 where
 
 import Compiler.Machine.Types
-import Compiler.Typecheck.Types (Type (..))
+import Compiler.Typecheck (toSurface)
+import Compiler.Typecheck.Types (Type)
 import Compiler.Types
-import Compiler.Wasm.Host (memory, returnArea, stringArea, wasi)
+import Compiler.Wasm.Abi (crosses, fieldOffsets, flatWidth, sizeOf)
+import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
@@ -74,26 +77,30 @@ data Host
   | Component [Effect]
   deriving (Eq)
 
--- | How a program's answer type reaches the boundary.
+-- | What the exported @run@ hands back, as a surface type.
 --
--- Anything else has no answer there, which "Compiler.Wasm.Wit" reports.
+-- 'Nothing' when nothing can: a function has no shape at a boundary.
 answerOf :: Type -> Maybe Answer
-answerOf = \case
-  TypeUnit -> Just AnswersNothing
-  TypeInt -> Just AnswersNumber
-  TypeBool -> Just AnswersNumber
-  TypeString -> Just AnswersString
+answerOf answerType = case toSurface answerType of
+  Just ty | crosses ty -> Just ty
   _ -> Nothing
 
--- | What the exported @run@ hands back.
+-- | The type of the answer, which decides the export's shape.
+type Answer = Ty
+
+-- | Whether the WASI module can say what the answer was.
 --
--- A component says so in its world. The WASI module is nobody's component,
--- so it prints a string answer instead and hands back nothing that matters.
-data Answer
-  = AnswersNothing
-  | AnswersNumber
-  | AnswersString
-  deriving (Eq)
+-- It has no way to write a record down as text, and no reason to: it is a
+-- module, not a component, so there is no world to say @-> rec-x-y@ in. A
+-- component carries a record answer properly, and "ComponentSpec" checks
+-- that it does.
+wasiAnswers :: Answer -> Bool
+wasiAnswers ty = case ty of
+  TUnit -> True
+  TInt -> True
+  TBool -> True
+  TString -> True
+  _ -> False
 
 emitModule :: Host -> Answer -> MachineProgram -> String
 emitModule host answer program =
@@ -140,22 +147,97 @@ entry host answer program =
     -- number and prints a string instead of handing one over.
     result
       | host == Wasi = " (result i32)"
-      | answer == AnswersNothing = ""
+      | answer == TUnit = ""
       | otherwise = " (result i32)"
     body = case (host, answer) of
-      (Wasi, AnswersString) ->
+      (Wasi, TString) ->
         ["    (call $printString (local.get $answer))", "    (i32.const 0)"]
       (Wasi, _) -> ["    " <> unbox "(local.get $answer)"]
-      (_, AnswersNothing) -> []
-      (_, AnswersNumber) -> ["    " <> unbox "(local.get $answer)"]
-      (_, AnswersString) ->
-        [ "    (local.set $len (call $byteLength (local.get $answer)))",
-          "    (local.set $at (call $realloc (local.get $len)))",
-          "    (drop (call $copyToMemory (local.get $answer) (local.get $at)))",
-          "    (i32.store (i32.const " <> show returnArea <> ") (local.get $at))",
-          "    (i32.store (i32.const " <> show (returnArea + 4) <> ") (local.get $len))",
-          "    (i32.const " <> show returnArea <> ")"
+      (_, TUnit) -> []
+      (_, TString) ->
+        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf TString) <> ")))",
+          "    " <> storeInto program TString "(local.get $answer)" "(local.get $at)",
+          "    (local.get $at)"
         ]
+      -- A record is wider than one word, so it goes through memory: write it
+      -- down and hand back where.
+      (_, TRecord fields) ->
+        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (TRecord fields)) <> ")))",
+          "    " <> storeInto program (TRecord fields) "(local.get $answer)" "(local.get $at)",
+          "    (local.get $at)"
+        ]
+      (_, _) -> ["    " <> unbox "(local.get $answer)"]
+
+-------------------------------------------------------------------------------
+-- laying a value out
+-------------------------------------------------------------------------------
+
+-- | The words a value flattens to, as WAT operands.
+--
+-- A record becomes its fields, in order, and a string becomes a pointer and
+-- a length. Nothing here touches memory: this is the parameter side.
+flatten :: MachineProgram -> Ty -> String -> String
+flatten program ty value = case ty of
+  TUnit -> ""
+  TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
+  TRecord fields ->
+    concat
+      [ flatten program fieldType (fieldOf program name value)
+      | (name, fieldType) <- fields
+      ]
+  _ -> " " <> unbox value
+
+-- | Write a value into linear memory at an address. This is the result side.
+storeInto :: MachineProgram -> Ty -> String -> String -> String
+storeInto program ty value at = case ty of
+  TUnit -> ""
+  TString ->
+    "(i32.store "
+      <> at
+      <> " (call $lowerString "
+      <> value
+      <> "))"
+      <> "(i32.store (i32.add "
+      <> at
+      <> " (i32.const 4)) (global.get $lastLen))"
+  TRecord fields ->
+    concat
+      [ storeInto
+          program
+          fieldType
+          (fieldOf program name value)
+          ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
+      | (name, fieldType, offset) <- fieldOffsets fields
+      ]
+  _ -> "(i32.store " <> at <> " " <> unbox value <> ")"
+
+-- | Read a value back out of linear memory at an address.
+loadFrom :: MachineProgram -> Ty -> String -> String
+loadFrom program ty at = case ty of
+  TUnit -> "(struct.new $Num (i32.const 0))"
+  TString ->
+    "(call $fromMemory (i32.load "
+      <> at
+      <> ") (i32.load (i32.add "
+      <> at
+      <> " (i32.const 4))))"
+  TRecord fields ->
+    record
+      program
+      [ ( name,
+          loadFrom
+            program
+            fieldType
+            ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
+        )
+      | (name, fieldType, offset) <- fieldOffsets fields
+      ]
+  _ -> "(struct.new $Num (i32.load " <> at <> "))"
+
+-- | One field of a record value.
+fieldOf :: MachineProgram -> Label -> String -> String
+fieldOf program name value =
+  "(call $field " <> value <> " (i32.const " <> show (labelNumber program name) <> "))"
 
 -- | What the module needs from outside itself.
 hostSection :: Host -> MachineProgram -> String
@@ -209,6 +291,10 @@ hostDispatch host program =
       ]
     -- The host reads nothing and says so, so an operation that answers with
     -- a string has somewhere to come from.
+    call Wasi (number, _, Operation "discard") =
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+        "      (return (struct.new $Num (i32.const 0)))))"
+      ]
     call Wasi (number, _, Operation "read_string") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
         "      (return (call $fromMemory (i32.const 0) (i32.const 0)))))"
@@ -227,20 +313,21 @@ hostDispatch host program =
     end Component {} = "    (unreachable))"
     -- Three shapes of answer: a number comes straight back, a string comes
     -- back through the return area, and unit comes back as nothing.
-    importCall number sig = case opResult sig of
-      TString ->
-        "(block (result (ref $Value)) "
-          <> callImport number sig
-          <> " (call $fromMemory (i32.load (i32.const "
-          <> show returnArea
-          <> ")) (i32.load (i32.const "
-          <> show (returnArea + 4)
-          <> "))))"
-      TUnit ->
+    -- Three shapes of answer. One word comes straight back. Anything wider
+    -- is written into the return area, so the call runs first and the value
+    -- is read out of memory afterwards. Unit is nothing at all.
+    importCall number sig = case flatWidth (opResult sig) of
+      0 ->
         "(struct.new $Num (block (result i32) "
           <> callImport number sig
           <> " (i32.const 0)))"
-      _ -> "(struct.new $Num " <> callImport number sig <> ")"
+      1 -> "(struct.new $Num " <> callImport number sig <> ")"
+      _ ->
+        "(block (result (ref $Value)) "
+          <> callImport number sig
+          <> " "
+          <> loadFrom program (opResult sig) ("(i32.const " <> show returnArea <> ")")
+          <> ")"
     -- A string argument is copied out of the GC heap first. That copy is the
     -- whole cost of the boundary, and there is no instruction that skips it.
     callImport number sig =
@@ -250,23 +337,7 @@ hostDispatch host program =
         <> concat
           [" (i32.const " <> show returnArea <> ")" | flatWidth (opResult sig) > 1]
         <> ")"
-    argument TUnit = ""
-    argument TString =
-      " (i32.const "
-        <> show stringArea
-        <> ") (call $copyToMemory (local.get $arg) (i32.const "
-        <> show stringArea
-        <> "))"
-    argument _ = " " <> unbox "(local.get $arg)"
-
--- | How many @i32@ values a boundary type flattens to.
---
--- A string is two: where its bytes start in linear memory, and how many
--- there are.
-flatWidth :: Ty -> Int
-flatWidth TUnit = 0
-flatWidth TString = 2
-flatWidth _ = 1
+    argument ty = flatten program ty "(local.get $arg)"
 
 importedOperations ::
   [Effect] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]
@@ -405,7 +476,7 @@ emitBody program indent slot body = case body of
     line (setLocal slot (closure blockId captures))
       <> emitBody program indent (slot + 1) rest
   BRecord fields rest ->
-    line (setLocal slot (record program fields))
+    line (setLocal slot (record program [(name, operand program v) | (name, v) <- fields]))
       <> emitBody program indent (slot + 1) rest
   BField source name rest ->
     line
@@ -474,14 +545,14 @@ emitBody program indent slot body = case body of
 
 -- | A record is two arrays side by side: its labels, as numbers, and its
 -- values.
-record :: MachineProgram -> [(Label, Operand)] -> String
+record :: MachineProgram -> [(Label, String)] -> String
 record program fields =
   "(struct.new $Record (array.new_fixed $Labels "
     <> show (length fields)
     <> concatMap (\(name, _) -> " (i32.const " <> show (labelNumber program name) <> ")") fields
     <> ") (array.new_fixed $Env "
     <> show (length fields)
-    <> concatMap ((" " <>) . operand program . snd) fields
+    <> concatMap ((" " <>) . snd) fields
     <> "))"
 
 -- | Every label the program mentions gets a number, so a lookup compares an

@@ -71,6 +71,7 @@ library
                     , Compiler.Wasm.Runtime
                     , Compiler.Wasm.Host
                     , Compiler.Wasm.Wit
+                    , Compiler.Wasm.Abi
                     , Compiler.Wasm.Emit
                     , Compiler.Typecheck
                     , Compiler.Typecheck.Types
