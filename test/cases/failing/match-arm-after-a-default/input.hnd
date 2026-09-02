@@ -1,0 +1,2 @@
+-- A name takes every value, so an arm after one can never run.
+match 2 with { other -> "many", 0 -> "none" }

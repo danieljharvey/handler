@@ -3,4 +3,4 @@ input:3:7:
 3 | 1 < 2 < 3
   |       ^
 unexpected '<'
-expecting "++", "false", "perform", "true", '"', '(', '*', '+', '-', '.', '_', '{', end of input, integer, lowercase letter, or uppercase letter
+expecting "++", "false", "perform", "true", '"', '(', '*', '+', '-', '.', ';', '_', '{', end of input, integer, lowercase letter, or uppercase letter

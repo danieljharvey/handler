@@ -1,0 +1,5 @@
+-- == compares two values of any one scalar type, so two strings compare by
+-- their bytes. The right hand side is built at runtime, so this is a real
+-- comparison and not two literals the compiler could fold.
+let greet name = if name == "world" then "hello, world" else "who?";
+greet ("wor" ++ "ld")

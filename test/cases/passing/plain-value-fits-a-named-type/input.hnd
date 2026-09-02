@@ -6,6 +6,6 @@ type point = { x : int, y : int }
 
 effect host { discard : point -> unit; read_int : unit -> inches }
 
-let here = perform read_int () in
-let a = perform discard { x = 1, y = 2 } in
+let here = perform read_int ();
+let a = perform discard { x = 1, y = 2 };
 here + 1

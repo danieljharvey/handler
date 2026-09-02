@@ -18,6 +18,7 @@ where
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
+import Control.Monad (unless)
 import Data.List (intercalate, nub)
 import Data.Map qualified as M
 import Data.Set qualified as S
@@ -287,13 +288,23 @@ infer ops env (Expr ann body) = case body of
         Just fieldType -> pure (fieldType, row)
         Nothing -> throwType (NoSuchField ann name recordType')
       other -> throwType (NotARecord ann name other)
-  -- Both operands are ints. The operator decides what comes back.
+  -- Both operands share one type. The operator decides what comes back.
   Prim op left right -> do
     (leftType, leftRow) <- infer ops env left
     (rightType, rightRow) <- infer ops env right
-    operand <- fromSurface mempty (primOperandType op)
-    unify (exprAnn left) operand leftType
-    unify (exprAnn right) operand rightType
+    case primOperandType op of
+      -- The operator names the type it takes, so both operands match it.
+      Just surface -> do
+        operand <- fromSurface mempty surface
+        unify (exprAnn left) operand leftType
+        unify (exprAnn right) operand rightType
+      -- @==@ takes the type it is given, so the operands match each other.
+      -- Which type that is has to be known here, the way a field read has to
+      -- know its record.
+      Nothing -> do
+        unify (exprAnn right) leftType rightType
+        shape <- shapeOf ann leftType
+        unless (comparable shape) (throwType (NotComparable ann shape))
     row <- freshRow
     unifyRow ann leftRow row
     unifyRow ann rightRow row
@@ -366,6 +377,20 @@ shapeOf ann ty = do
       found <- unfold name
       maybe (throwType (UnknownType ann name)) (shapeOf ann) found
     other -> pure other
+
+-- | What @==@ compares. Every one of these is one word at runtime, or a
+-- string, which the machines already know how to compare.
+--
+-- A record and a variant are left out because comparing one is a walk, and
+-- nothing after the typechecker knows a value's shape. A function is left
+-- out because no machine can answer.
+comparable :: Type -> Bool
+comparable = \case
+  TypeInt -> True
+  TypeBool -> True
+  TypeString -> True
+  TypeUnit -> True
+  _ -> False
 
 -- | The whole variant an arm's case belongs to.
 variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer Type
@@ -495,6 +520,7 @@ typeErrorSpan = \case
   NoSuchField s _ _ -> s
   NotARecord s _ _ -> s
   NotAVariant s _ -> s
+  NotComparable s _ -> s
   UnknownCase s _ -> s
   UnknownType s _ -> s
   UnknownOperation s _ -> s
@@ -518,6 +544,10 @@ typeErrorMessage = \case
   NotARecord _ (Label name) other ->
     "cannot read the field " <> name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
+  NotComparable _ (TypeVar _) ->
+    "== has to know what it compares, and the type is not known here"
+  NotComparable _ other ->
+    "== cannot compare " <> renderOne other <> ", it compares two scalars"
   UnknownCase _ (Label name) -> "no variant declares the case " <> name
   UnknownType _ (TyName name) -> "no type named " <> name <> " is declared"
   UnknownOperation _ (Operation operation) ->

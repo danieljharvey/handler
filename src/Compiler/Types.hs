@@ -224,24 +224,32 @@ data Ty
 
 -- | The built-in binary operators.
 --
--- Every one takes two ints. Division is missing on purpose: it needs an
--- answer for a zero divisor, and that is a decision, not an operator.
+-- Every one takes two ints, except @++@ which takes two strings and @==@
+-- which takes two of any one scalar type. Division is missing on purpose: it
+-- needs an answer for a zero divisor, and that is a decision, not an
+-- operator.
 data PrimOp
   = PAdd
   | PSub
   | PMul
-  | PEq
+  | -- | @==@. It compares an int, a bool, a string or a unit. Not a record,
+    -- a variant or a function.
+    PEq
   | PLess
   | PGreater
   | -- | @++@. The one operator that does not take two ints.
     PConcat
   deriving (Eq, Ord, Show)
 
--- | What an operator takes. Both operands are the same type.
-primOperandType :: PrimOp -> Ty
+-- | What an operator takes, when one type is the answer.
+--
+-- @==@ has no answer here. It compares two values of any one scalar type,
+-- and the typechecker decides which where the comparison is written.
+primOperandType :: PrimOp -> Maybe Ty
 primOperandType = \case
-  PConcat -> TString
-  _ -> TInt
+  PConcat -> Just TString
+  PEq -> Nothing
+  _ -> Just TInt
 
 -- | What an operator gives back. The arithmetic ones give an int, the
 -- comparisons a bool.
@@ -335,11 +343,12 @@ printedForm other = show other
 -- out, so only a machine has to stay total.
 applyPrim :: PrimOp -> Lit -> Lit -> Maybe Lit
 applyPrim PConcat (LString a) (LString b) = Just (LString (a <> b))
+-- Any two scalars of one type, so this comes before the int case.
+applyPrim PEq a b = Just (LBool (a == b))
 applyPrim op (LInt a) (LInt b) = Just $ case op of
   PAdd -> LInt (a + b)
   PSub -> LInt (a - b)
   PMul -> LInt (a * b)
-  PEq -> LBool (a == b)
   PLess -> LBool (a < b)
   PGreater -> LBool (a > b)
   PConcat -> LInt (a + b)

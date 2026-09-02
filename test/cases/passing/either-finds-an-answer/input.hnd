@@ -6,9 +6,8 @@
 effect abort { fail : unit -> a }
 
 let rec find n =
-  if n > 20 then perform fail () else (if n * n > 50 then n else find (n + 1))
-in
+  if n > 20 then perform fail () else if n * n > 50 then n else find (n + 1);
 handle find 1 with abort {
-  return x -> { ok = true, value = x };
+  return x -> { ok = true, value = x },
   fail u k -> { ok = false, value = 0 }
 }

@@ -2,6 +2,7 @@
 --
 -- > compiler <file.hnd>                 print the self-contained WASI module
 -- > compiler --run <file.hnd>           run it on the reference machine
+-- > compiler --format <file.hnd>        print the program as source again
 -- > compiler --component <dir> <file>   write the pieces a component needs
 --
 -- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
@@ -15,6 +16,7 @@ module Main (main) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
+import Compiler.Print (printProgram)
 import Compiler.Run (render, run)
 import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (Type)
@@ -55,8 +57,15 @@ main = do
     ["--run", path] -> do
       source <- TIO.readFile path
       putStr (render source (run source))
+    -- Comments are not in the tree, so this drops them. See "Compiler.Print".
+    ["--format", path] -> do
+      source <- TIO.readFile path
+      case parseProgram source of
+        Left err -> die (renderParseError source err)
+        Right program -> putStr (printProgram source program)
     ["--component", dir, path] -> compile path (componentPieces dir)
-    _ -> die "usage: compiler [--run | --component <dir>] <file.hnd>"
+    _ ->
+      die "usage: compiler [--run | --format | --component <dir>] <file.hnd>"
 
 -- | Read, parse, typecheck and lower, then hand the pieces on.
 --

@@ -1,0 +1,1 @@
+input:4:1: == cannot compare {x : int, y : int}, it compares two scalars

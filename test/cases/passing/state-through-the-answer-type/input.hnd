@@ -7,13 +7,18 @@
 -- get gives 10, put makes it 11, the second get gives 11, so 11 + 10 is 21.
 effect state { get : unit -> int; put : int -> unit }
 
-(handle
-   (let a = perform get () in
-    let b = perform put (a + 1) in
-    let c = perform get () in
-    c + a)
- with state {
-   return x -> \s -> x;
-   get u k -> \s -> k s s;
-   put v k -> \s -> k () v
- }) 10
+(
+  handle
+    (
+      let a = perform get ();
+      let b = perform put (a + 1);
+      let c = perform get ();
+      c + a
+    )
+  with state {
+    return x -> \s -> x,
+    get u k -> \s -> k s s,
+    put v k -> \s -> k () v
+  }
+)
+  10

@@ -2,9 +2,5 @@
 -- reinstalls it.
 effect reader { read : unit -> int }
 
-let rec total n =
-  if n == 0 then 0 else perform read () + total (n - 1)
-in
-handle total 4 with reader {
-  read x k -> k 5
-}
+let rec total n = if n == 0 then 0 else perform read () + total (n - 1);
+handle total 4 with reader { read x k -> k 5 }

@@ -1,1 +1,2 @@
-let f = \x -> x x in 1
+let f x = x x;
+1

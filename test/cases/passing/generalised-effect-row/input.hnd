@@ -2,6 +2,6 @@
 -- type. Each use gets a fresh row that the call site fills in.
 effect writer { print : int -> unit }
 
-let p = \x -> perform print x in
-let a = p 1 in
+let p x = perform print x;
+let a = p 1;
 p 2

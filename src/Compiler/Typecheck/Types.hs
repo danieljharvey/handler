@@ -182,6 +182,10 @@ data TypeError
     NotARecord Span Label Type
   | -- | The thing being matched is not a variant.
     NotAVariant Span Type
+  | -- | @==@ compares two scalars, and it has to know which where it is
+    -- written. A record, a variant, a function and a type still unknown are
+    -- all rejected here.
+    NotComparable Span Type
   | -- | The parser's resolve pass rejects this already.
     UnknownCase Span Label
   | UnknownType Span TyName

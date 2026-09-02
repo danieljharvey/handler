@@ -1,0 +1,3 @@
+-- == has to know what it compares, the same way a field read has to know
+-- its record. Here nothing says what x and y are.
+\x -> \y -> x == y

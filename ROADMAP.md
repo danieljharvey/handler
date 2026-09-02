@@ -28,9 +28,11 @@ imports.
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | Inferred. Hindley-Milner with scoped-label effect rows. |
 | Handlers | A clause list plus an optional return clause. |
-| Arithmetic | `+ - *` and `== < >`, plus `if` and a `bool` type. No division. |
+| Arithmetic | `+ - *` and `< >`, plus `if` and a `bool` type. No division. |
+| Equality | `==` on any one scalar type: int, bool, string or unit. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
-| Recursion | `let rec f x = e in b`. One binding, always a function. |
+| Recursion | `let rec f x = e; b`. One binding, always a function. |
+| Blocks | `let f x = e; rest`. Top level bindings. Arms and clauses take `,`. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
@@ -39,8 +41,10 @@ imports.
 | Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. They cross the boundary. |
 | Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
 | Variants | `type r = < Ok : int, Err : string >`, `Ok 1`, `match e with { .. }`. |
+| Patterns | An arm binds a record by its fields, or tests a literal. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
+| Printing | `compiler --format` writes the tree back out. Every case file is in that layout. |
 
 ## How the work is checked
 
@@ -92,7 +96,7 @@ result needs a return area.
 type outcome = < Found : int, Missing : unit >
 
 match search 20 with {
-  Found n -> n;
+  Found n -> n,
   Missing u -> 0 - 1
 }
 ```
@@ -104,7 +108,7 @@ effect it belongs to. Case names are unique across all variants, and the
 parser checks that, exactly as it checks operation names.
 
 A match works the same way from the other end. The arms name the variant, so
-`\r -> match r with { Ok n -> ..; Err e -> .. }` typechecks even though the
+`\r -> match r with { Ok n -> .., Err e -> .. }` typechecks even though the
 subject's type is not known where it is written. That is the one thing closed
 __records__ cannot do, because a field name says nothing about which record it
 belongs to.
@@ -126,8 +130,7 @@ than emitting a world it cannot honour.
 type list = < Nil : unit, Cons : { head : int, tail : list } >
 
 let rec total xs =
-  match xs with { Nil u -> 0; Cons c -> c.head + total c.tail }
-in
+  match xs with { Nil u -> 0, Cons c -> c.head + total c.tail };
 total (upto 10)
 ```
 
@@ -165,7 +168,7 @@ because a closure is built without running its body:
 ```
 type stream = { head : int, rest : unit -> stream }
 
-let rec spin u = spin u in
+let rec spin u = spin u;
 { head = 1, rest = spin }
 ```
 
@@ -179,6 +182,138 @@ one case that stops to either makes both fine.
 `type node-body depends on itself`. `crosses` walks the names it has seen and
 answers no, so the layout rules never meet a cycle.
 
+## Blocks, and where a binding may go
+
+A program is a block: bindings separated by `;`, then the expression they
+are for. There is no `in`.
+
+```
+let double x = x * 2;
+let rec sum n = if n == 0 then 0 else n + sum (n - 1);
+perform print (double 3);
+sum 10
+```
+
+A binding takes parameters, so `let f x y = e` is `let f = \x -> \y -> e`.
+An expression before a `;` is a binding too, to a name nothing reads. That
+is what makes `perform print (double 3);` a statement.
+
+**A block is in four places only**: the whole program, inside brackets, a
+match arm body, and a handler clause body. Everywhere else takes one
+expression.
+
+That rule is what makes `let f x = e; rest` read one way. If a bound
+expression could be a block, `rest` could belong either to `f` or to the
+file, and nothing in the text would say which. So a function body that
+binds needs brackets:
+
+```
+let rec eval env e = (
+  perform step ();
+  match e with { Lit n -> n, Var k -> look env k }
+);
+```
+
+**A match arm and a handler clause are separated by `,`.** They used to take
+a `;`, which now separates the statements inside one arm. A record and a
+variant already used `,`, so braces and angles read the same way
+throughout. An effect declaration still separates its signatures with `;`,
+because nothing in it is an expression.
+
+## What an arm may say
+
+An arm binds a pattern, not one name:
+
+```
+match e with {
+  Lit n -> n,
+  Add { left, right } -> value left + value right,
+  Nil -> 0
+}
+```
+
+A field pattern binds the field to its own name, and `{ inner = { width } }`
+nests. A case that carries a unit needs no pattern at all.
+
+**A pattern reads a field, so it does not change what typechecks.** A record
+still has to be known where its field is read, which is why
+`\b -> match b with { { width } -> width }` is rejected. See
+`test/cases/failing/match-pattern-needs-a-known-record`.
+
+A match on a value tests literals instead of naming cases:
+
+```
+let name n = match n with { 0 -> "none", 1 -> "one", other -> "many" };
+```
+
+Every arm before the last is a test, and the last one takes what is left. A
+literal does not cover every value, so the last arm has to bind a name. The
+one exception is a pair of `true` and `false`, which is every bool.
+
+**A match on a value is an `if` chain over `==` by the time anything else
+sees it.** The parser desugars it, the way it already turns `let f x y = e`
+into two lambdas, so `Match` in the tree is always a match on a variant and
+no other phase changed. That is also why the arms of one match are all of
+one kind: the first arm settles which.
+
+## What `==` compares
+
+`==` takes two values of any one scalar type: an int, a bool, a string or a
+unit. `<` and `>` still take two ints, because ordering a string is a
+decision and not an operator.
+
+Which type it is has to be known where the comparison is written, the way a
+field read has to know its record. `\x -> \y -> x == y` is rejected, and so
+is a record or a function on either side. See
+`test/cases/failing/type-equality-needs-a-known-type`.
+
+**Nothing after the typechecker knows the type**, so the machines decide by
+looking at the value. `applyPrim` compares two `Lit` values, and in WasmGC
+`$equal` tests for a `$Str` and calls `$bytesEqual`, or unboxes two `$Num`
+and uses `i32.eq`. That is the same honest scan `$field` does for a label.
+
+## The printer, and what a tree cannot give back
+
+`compiler --format <file>` prints the parsed program as source again.
+`Compiler.Print` is the whole of it. One line when it fits in 80 columns,
+and a broken form when it does not: every construct renders flat first and
+takes that if it fits, which is `group`.
+
+**A broken form indents from the line it is on, and never from the column it
+happens to start at.** That is the `home` column every printing function
+carries beside the column it starts at: the second one only answers whether
+the flat form fits. Aligning under an opening bracket walks off the right of
+the page as soon as anything nests, so brackets that hold something broken
+take lines of their own, and the last argument of a call keeps its line and
+breaks inside itself.
+
+Every case file is already in that layout, and `PrintSpec` fails while one
+is not. `just format` rewrites them. That way the printer is exercised by
+every program in the suite, not by examples written for it.
+
+**Three things the tree does not hold.**
+
+Comments are not in it. They are scanned out of the source again and put
+back in front of the declaration or statement they sit above, with a blank
+line where the source had one. A comment inside an expression moves to the
+statement it is in. That is the one place the text does not come back where
+it was.
+
+The parser desugars, and the printer puts every one of them back. A record
+pattern is a run of field reads off the arm's binder, a match on a value is
+an `if` chain over `==`, and `let f x y = e` is two lambdas.
+
+**Each is found by its shape, not by the names in it.** So the printer also
+tidies: an arm written as `Add p -> let left = p.left; ..` comes out as
+`Add { left, .. }`, and an `if` chain over one name comes out as a match. It
+only does that when nothing else reads the name, because the short form does
+not bind it. That is the one thing the printer changes rather than lays out.
+
+A name the parser invented starts with `$`, which no source can spell. Most
+are gone with the sugar they came from. A binder nothing reads prints as no
+pattern at all, and anything left takes `p`, `p1`, `p2`, picked so they
+collide with nothing in the program.
+
 ## What is still missing
 
 Generics. `list` holds ints and nothing else, so a list of strings is a
@@ -190,6 +325,21 @@ because a field name says nothing about which record it belongs to. A match
 does work on an unknown subject, because its arms name the variant. Open rows
 would fix the record half, and the machinery is half here: the effect row is
 the record row with the field type removed.
+
+Equality on a record or a variant. `==` compares two scalars, and a walk
+over a shape nothing downstream knows is the same problem `$field` has. The
+message says so where the comparison is written.
+
+The rest is what writing `test/cases/passing/interpreter-for-a-small-language`
+turned up, worst first:
+
+| Gap | What it costs today |
+| --- | --- |
+| No `/`, `<=`, `>=`, `!=`, `&&`, `\|\|`, `not` | `show` divides by ten by counting down, and a test reads `> 0`. |
+| No mutual recursion | `let rec` binds one function, so `even`/`odd` needs one of them inlined. |
+| No type signature | `let f : int -> int = ..` does not parse, so intent is nowhere. |
+| No `{ r with x = 3 }` | A record is rebuilt field by field. |
+| A pattern does not test | `Add { left = 0 }` is not an arm, because a case arm cannot fail. |
 
 ## What the boundary really costs
 
@@ -335,7 +485,7 @@ There is no unary minus, and no `&&` or `||`. Write `0 - x`, and nest an
 persistent list. Never add mutable closure state. Write this down as a rule
 now.
 
-**Recursion. Done.** `let rec f x = e in b`, with one or more parameters. A
+**Recursion. Done.** `let rec f x = e; b`, with one or more parameters. A
 recursive binding is always a function, so nothing has to tie a knot through
 a mutable environment. `VRecClosure` carries its own name and binds it when
 applied.

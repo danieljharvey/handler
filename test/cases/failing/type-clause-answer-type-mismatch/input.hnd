@@ -1,5 +1,3 @@
 effect reader { read : unit -> int }
 
-handle (perform read ()) with reader {
-  read x k -> ()
-}
+handle perform read () with reader { read x k -> () }

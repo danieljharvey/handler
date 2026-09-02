@@ -1,0 +1,3 @@
+-- A literal does not cover every value, so a match on one needs a last arm
+-- that binds a name.
+match 2 with { 0 -> "none", 1 -> "one" }

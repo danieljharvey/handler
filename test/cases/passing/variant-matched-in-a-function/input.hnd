@@ -4,6 +4,6 @@ type result = < Ok : int, Err : string >
 
 effect writer { print_string : string -> unit }
 
-let describe = \r -> match r with { Ok n -> "found"; Err e -> e } in
-let a = perform print_string (describe (Ok 8)) in
+let describe r = match r with { Ok -> "found", Err e -> e };
+let a = perform print_string (describe (Ok 8));
 perform print_string (describe (Err "ran out"))

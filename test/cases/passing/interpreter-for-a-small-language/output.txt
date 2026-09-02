@@ -1,0 +1,4 @@
+print: x=6; y=x+1; x*y = 42 in 9 steps
+print: x=7; if x-5 then x*10 else 0 = 70 in 9 steps
+print: y + 1, with y unbound ! unbound y
+()

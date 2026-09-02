@@ -1,4 +1,4 @@
 -- The program's answer is a string, so the world says so and the component
 -- hands back a pointer to the bytes it wrote.
-let shout = \who -> "hello, " ++ who in
+let shout who = "hello, " ++ who;
 shout "boundary"

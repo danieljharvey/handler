@@ -3,16 +3,15 @@ type outcome = < Found : int, Missing : unit >
 
 effect abort { fail : unit -> a }
 
-let search = \limit ->
-  (let rec find n =
-     if n > limit then perform fail () else (if n * n > 50 then n else find (n + 1))
-   in
-   handle find 1 with abort {
-     return x -> Found x;
-     fail u k -> Missing ()
-   })
-in
-match search 3 with {
-  Found n -> n;
-  Missing u -> 0 - 1
-}
+let search limit =
+  (
+    let rec find n =
+      if n > limit then
+        perform fail ()
+      else if n * n > 50 then
+        n
+      else
+        find (n + 1);
+    handle find 1 with abort { return x -> Found x, fail u k -> Missing () }
+  );
+match search 3 with { Found n -> n, Missing -> 0 - 1 }

@@ -33,13 +33,13 @@ freeVarTests =
       testCase "A lambda does not capture its own parameter" $
         capturedBy "\\x -> x" @?= [],
       testCase "A lambda captures what it uses from outside" $
-        capturedBy "let y = 1 in \\x -> y" @?= ["y"],
+        capturedBy "let y = 1; \\x -> y" @?= ["y"],
       testCase "A let binder is not free in its own body" $
-        freeIn "let a = 1 in a" @?= [],
+        freeIn "let a = 1; a" @?= [],
       testCase "A recursive function does not capture its own name" $
-        capturedBy "let rec f x = f x in f" @?= [],
+        capturedBy "let rec f x = f x; f" @?= [],
       testCase "A recursive function still captures the rest" $
-        capturedBy "let y = 1 in let rec f x = f y in f" @?= ["y"]
+        capturedBy "let y = 1; let rec f x = f y; f" @?= ["y"]
     ]
 
 -- | The free names of the whole program.

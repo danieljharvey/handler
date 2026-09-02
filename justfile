@@ -1,5 +1,14 @@
-format:
+format: format-cases
 	ormolu --mode inplace $(find . -name '*.hs')
+
+# Rewrite every case file in the layout Compiler.Print gives. A case that is
+# meant to fail to parse has no tree to print, so it is left as it is.
+#
+# PrintSpec fails while a case file and its printed form differ, which is
+# what sends you here.
+format-cases:
+	cabal build -v0 exe:compiler
+	tmp=$(mktemp); printer=$(cabal list-bin -v0 exe:compiler); for file in $(find test/cases -name input.hnd); do "$printer" --format "$file" 2>/dev/null > "$tmp" && cp "$tmp" "$file"; done; rm "$tmp"
 
 # watchexec reruns build-and-test when a source file changes.
 watch:

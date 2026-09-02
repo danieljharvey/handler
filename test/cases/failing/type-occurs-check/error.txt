@@ -1,1 +1,1 @@
-input:1:15: cannot build an infinite type
+input:1:11: cannot build an infinite type

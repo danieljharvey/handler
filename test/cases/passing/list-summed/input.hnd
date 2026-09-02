@@ -5,10 +5,10 @@
 -- finite.
 type list = < Nil : unit, Cons : { head : int, tail : list } >
 
-let rec total xs =
-  match xs with {
-    Nil u -> 0;
-    Cons c -> c.head + total c.tail
+let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+total (
+  Cons {
+    head = 1,
+    tail = Cons { head = 2, tail = Cons { head = 3, tail = Nil () } }
   }
-in
-total (Cons { head = 1, tail = Cons { head = 2, tail = Cons { head = 3, tail = Nil () } } })
+)

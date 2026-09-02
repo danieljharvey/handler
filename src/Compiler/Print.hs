@@ -1,0 +1,890 @@
+-- | The syntax tree, back as source.
+--
+-- One line when it fits inside 'width', and a broken form when it does not.
+-- Every construct works the same way: render it flat, and take that if it
+-- fits. See 'group'.
+--
+-- __Comments are not in the tree__, so they are read from the source again
+-- and put back before the declaration or the statement that follows them.
+-- See 'attach'. A comment inside an expression moves to the statement it is
+-- in, which is the one thing here that does not put text back where it was.
+--
+-- __The parser desugars__, and this puts every one of them back. @let f x y
+-- = e@ is two lambdas, a record pattern is a run of field reads, and a match
+-- on a value is an @if@ chain over @==@. Each is found by its shape and not
+-- by the names in it, so a program written the long way comes out the short
+-- way. That is the one thing here that changes a program rather than laying
+-- it out.
+--
+-- Printing a printed program gives the same text again, and every case file
+-- is already in that form. "PrintSpec" checks both.
+module Compiler.Print (printProgram, printExpr, printType, comments) where
+
+import Compiler.Types
+  ( Arm (..),
+    Clause (..),
+    Effect (..),
+    EffectDecl (..),
+    Expr (..),
+    ExprF (..),
+    Handler (..),
+    Identifier (..),
+    Label (..),
+    Lit (..),
+    OpSig (..),
+    Operation (..),
+    PrimOp (..),
+    Program (..),
+    Span (..),
+    Ty (..),
+    TyName (..),
+    TyVar (..),
+    TypeDecl (..),
+  )
+import Data.Char (isSpace)
+import Data.Foldable (toList)
+import Data.List (intercalate, sort)
+import Data.Map qualified as M
+import Data.Maybe (fromMaybe)
+import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text qualified as T
+
+-- | What a line is allowed to hold.
+width :: Int
+width = 80
+
+-- | What the printer needs besides the tree.
+--
+-- The comments to put back, by the offset of the thing they sit in front of,
+-- and what to call each name the parser invented. The names stay in the tree
+-- while it prints, because the shape of a desugared @match@ is found by
+-- looking for them.
+data Env = Env
+  { envBefore :: M.Map Int [String],
+    envNames :: M.Map String String
+  }
+
+-------------------------------------------------------------------------------
+-- the whole file
+-------------------------------------------------------------------------------
+
+-- | A whole program, as source, with its comments back in place.
+printProgram :: Text -> Program Span -> String
+printProgram source program =
+  concatMap declaration (pTypes program)
+    <> concatMap effectDecl (pDecls program)
+    <> lead env (spanStart (exprAnn body))
+    <> block env False 0 body
+    <> "\n"
+    <> unlines trailing
+  where
+    body = pBody program
+    (before, trailing) = attach source (comments source) (stops program)
+    env = Env before (nameTable body)
+    declaration decl =
+      lead env (spanStart (tdSpan decl)) <> typeDecl decl <> "\n"
+    effectDecl decl =
+      lead env (spanStart (edSpan decl)) <> effectSignature decl <> "\n"
+
+-- | One expression, with no comments. For a message or a test.
+printExpr :: Expr Span -> String
+printExpr e = block (Env mempty (nameTable e)) False 0 e
+
+-- | What a name is called in the output. A name the parser invented and
+-- nothing reads prints as @_@, which no arm and no binding has to say.
+spell :: Env -> Identifier -> String
+spell env (Identifier name) = case M.lookup name (envNames env) of
+  Just replacement -> replacement
+  Nothing
+    | made name -> "_"
+    | otherwise -> name
+
+-- | A name no source can spell, so the parser made it up.
+made :: String -> Bool
+made name = take 1 name == "$"
+
+-- | Whatever goes in front of the thing at this offset: its comments, and a
+-- blank line where the source had one.
+lead :: Env -> Int -> String
+lead env offset = leadLines 0 (saidBefore env offset)
+
+saidBefore :: Env -> Int -> [String]
+saidBefore env offset = fromMaybe [] (M.lookup offset (envBefore env))
+
+-- | The lines in front of something, each padded to its column. A blank
+-- line stays blank, and takes no padding with it.
+leadLines :: Int -> [String] -> String
+leadLines col said =
+  concat [(if null line then "" else pad col) <> line <> "\n" | line <- said]
+
+typeDecl :: TypeDecl -> String
+typeDecl decl = group 0 shape
+  where
+    TyName name = tdName decl
+    start = "type " <> name <> " = "
+    shape inner
+      | inner = start <> printType (length start) 0 (tdType decl)
+      | otherwise = "type " <> name <> " =\n  " <> printType 2 0 (tdType decl)
+
+-- | @effect console { print : int -> unit; read : unit -> int }@
+effectSignature :: EffectDecl -> String
+effectSignature decl = group 0 shape
+  where
+    Effect name = edName decl
+    shape flat
+      | flat = "effect " <> name <> " { " <> intercalate "; " signatures <> " }"
+      | otherwise =
+          "effect "
+            <> name
+            <> " {\n  "
+            <> intercalate ";\n  " signatures
+            <> "\n}"
+    signatures = map signature (edOps decl)
+    signature sig =
+      let Operation operation = opName sig
+       in operation
+            <> " : "
+            <> printType 2 1 (opParam sig)
+            <> " -> "
+            <> printType 2 0 (opResult sig)
+
+-------------------------------------------------------------------------------
+-- types
+-------------------------------------------------------------------------------
+
+-- | A type at a column and a level. Level 1 brackets an arrow, which is what
+-- an operation's parameter and the left of an arrow both need.
+printType :: Int -> Int -> Ty -> String
+printType col level ty = case ty of
+  TInt -> "int"
+  TBool -> "bool"
+  TString -> "string"
+  TUnit -> "unit"
+  TVar (TyVar name) -> name
+  TNamed (TyName name) -> name
+  TRecord [] -> "{}"
+  TVariant [] -> "<>"
+  TRecord fields -> group col (listShape col "{" "}" fields)
+  TVariant cases -> group col (listShape col "<" ">" cases)
+  TFun from to ->
+    wrapType (level > 0) (printType col 1 from <> " -> " <> printType col 0 to)
+
+-- | @{ x : int, y : int }@ on one line, or one field to a line with the
+-- comma in front, which is where the eye looks for it.
+listShape :: Int -> String -> String -> [(Label, Ty)] -> Bool -> String
+listShape col open close fields inner
+  | inner = open <> " " <> intercalate ", " (map (field col) fields) <> " " <> close
+  | otherwise =
+      open
+        <> " "
+        <> intercalate ("\n" <> pad col <> ", ") (map (field (col + 2)) fields)
+        <> "\n"
+        <> pad col
+        <> close
+  where
+    field at (Label name, held) = name <> " : " <> printType at 0 held
+
+-------------------------------------------------------------------------------
+-- blocks
+-------------------------------------------------------------------------------
+
+-- | The bindings, each on its own line, then the expression they are for.
+--
+-- A block sets the home column: everything a statement breaks over is
+-- indented from there, and not from wherever inside the line the thing that
+-- broke happened to start. That is what keeps a nested record or a long
+-- operator run from walking off the right of the page.
+block :: Env -> Bool -> Int -> Expr Span -> String
+block env flat home e = case exprBody e of
+  _ | Just (subject, arms) <- asValueMatch env e -> valueMatch env flat home subject arms
+  Let (Identifier "_") bound rest
+    | not (occurs "_" rest) -> statement (expr env flat home home 0 bound) rest
+  Let held bound rest -> statement (binding env flat home held bound) rest
+  LetRec self param bound rest ->
+    statement (recursiveBinding env flat home self param bound) rest
+  _ -> expr env flat home home 0 e
+  where
+    statement line rest
+      | flat = line <> "; " <> block env flat home rest
+      | otherwise =
+          line
+            <> ";\n"
+            <> leadLines home (saidBefore env (offsetOf rest))
+            <> pad home
+            <> block env flat home rest
+
+-- | A statement's offset, which is how a comment finds it.
+offsetOf :: Expr Span -> Int
+offsetOf = spanStart . exprAnn
+
+-- | @let f x y = e@. The lambdas the parser made are parameters again.
+binding :: Env -> Bool -> Int -> Identifier -> Expr Span -> String
+binding env flat home held bound =
+  header env (unwords (spell env held : map (spell env) params)) flat home core
+  where
+    (params, core) = lambdas bound
+
+-- | @let rec f x y = e@. A recursive binding always has one parameter.
+recursiveBinding :: Env -> Bool -> Int -> Identifier -> Identifier -> Expr Span -> String
+recursiveBinding env flat home self param bound =
+  header
+    env
+    (unwords ("rec" : spell env self : spell env param : map (spell env) params))
+    flat
+    home
+    core
+  where
+    (params, core) = lambdas bound
+
+-- | @let \<names> = \<body>@, with the body on the next line when it is long.
+header :: Env -> String -> Bool -> Int -> Expr Span -> String
+header env names flat home core
+  | flat = start <> expr env True home (home + length start) 0 core
+  | otherwise = group home shape
+  where
+    start = "let " <> names <> " = "
+    shape inner
+      | inner = start <> expr env True home (home + length start) 0 core
+      | otherwise =
+          "let "
+            <> names
+            <> " =\n"
+            <> pad (home + 2)
+            <> expr env False (home + 2) (home + 2) 0 core
+
+-- | The parameters a chain of lambdas names, and what is under them.
+lambdas :: Expr Span -> ([Identifier], Expr Span)
+lambdas e = case exprBody e of
+  Lambda param body -> let (params, core) = lambdas body in (param : params, core)
+  _ -> ([], e)
+
+-------------------------------------------------------------------------------
+-- expressions
+-------------------------------------------------------------------------------
+
+-- | An expression at a home column, the column it starts at, and a
+-- precedence.
+--
+-- The home column is where a broken form indents from. The start column is
+-- only used to ask whether the flat form fits.
+--
+-- 0 takes anything, 1 a comparison, 2 @+ - ++@, 3 @*@, 4 an application and
+-- 5 an atom. A construct that binds looser than the level it is asked for
+-- gets brackets.
+expr :: Env -> Bool -> Int -> Int -> Int -> Expr Span -> String
+expr env flat home col level e = case exprBody e of
+  Var held -> spell env held
+  Lit literal -> literalText literal
+  Field record (Label name) -> expr env flat home col 5 record <> "." <> name
+  Variant (Label name) payload ->
+    let opening = name <> " "
+     in wrap
+          (level > 4)
+          home
+          (opening <> expr env flat home (indented col level opening) 5 payload)
+  Perform _ (Operation operation) argument ->
+    let opening = "perform " <> operation <> " "
+     in wrap
+          (level > 4)
+          home
+          (opening <> expr env flat home (indented col level opening) 5 argument)
+  App {} ->
+    let (fn, arguments) = spine e
+        shape inner
+          | inner =
+              let rendered = expr env True home col 4 fn
+               in rendered
+                    <> concatMap (\one -> " " <> expr env True home col 5 one) arguments
+          | otherwise =
+              if fits col (takeWhile (/= '\n') hugged) then hugged else eachOwnLine
+        -- The last argument is where a record or a match usually is, so it
+        -- keeps the line it started on and breaks inside itself.
+        hugged =
+          front <> " " <> expr env False home (after col front + 1) 5 (last arguments)
+        front =
+          expr env True home col 4 fn
+            <> concatMap (\one -> " " <> expr env True home col 5 one) (init arguments)
+        eachOwnLine =
+          expr env False home col 4 fn
+            <> concatMap
+              ( \one ->
+                  "\n"
+                    <> pad (home + 2)
+                    <> expr env False (home + 2) (home + 2) 5 one
+              )
+              arguments
+     in wrap (level > 4) home (breakable flat col shape)
+  Prim op _ _ ->
+    let here = precedenceOf op
+        (first, rest) = operands here e
+        -- A comparison does not chain, so neither side may be one.
+        leftLevel = if here == 1 then 2 else here
+        shape inner
+          | inner =
+              let rendered = expr env True home col leftLevel first
+               in rendered <> concatMap (flatly rendered) rest
+          | otherwise =
+              expr env False home col leftLevel first
+                <> concatMap brokenly rest
+        flatly rendered (nextOp, operand) =
+          let opening = " " <> operatorText nextOp <> " "
+           in opening
+                <> expr
+                  env
+                  True
+                  home
+                  (after col rendered + length opening)
+                  (here + 1)
+                  operand
+        brokenly (nextOp, operand) =
+          let opening = operatorText nextOp <> " "
+              at = home + 2
+           in "\n"
+                <> pad at
+                <> opening
+                <> expr env False at (at + length opening) (here + 1) operand
+     in wrap (level > here) home (breakable flat col shape)
+  Lambda {} ->
+    let (params, core) = lambdas e
+        arrows = concatMap (\param -> "\\" <> spell env param <> " -> ") params
+     in wrap
+          (level > 0)
+          home
+          (arrows <> expr env flat home (col + length arrows) 0 core)
+  -- A binding is a block, and a block is only allowed inside brackets.
+  Let {}
+    | Just (subject, arms) <- asValueMatch env e ->
+        wrap (level > 0) home (valueMatch env flat home subject arms)
+    | otherwise -> bracketed env flat home col e
+  LetRec {} -> bracketed env flat home col e
+  Record fields -> breakable flat col (recordShape env flat home col fields)
+  If condition this that ->
+    wrap
+      (level > 0)
+      home
+      (breakable flat col (ifShape env flat home col condition this that))
+  Match subject arms ->
+    wrap
+      (level > 0)
+      home
+      (breakable flat col (matchShape env home col subject (caseArms env arms)))
+  Handle body handler ->
+    wrap
+      (level > 0)
+      home
+      (breakable flat col (handleShape env home col body handler))
+
+-- | An application, as the function and every argument it is given.
+spine :: Expr Span -> (Expr Span, [Expr Span])
+spine e = case exprBody e of
+  App fn argument ->
+    let (head', arguments) = spine fn in (head', arguments <> [argument])
+  _ -> (e, [])
+
+-- | A run of operators that bind equally, as the first operand and the rest
+-- with the operator that brought each one.
+--
+-- @a ++ b ++ c@ is one run, so it breaks as one and not as a staircase.
+operands :: Int -> Expr Span -> (Expr Span, [(PrimOp, Expr Span)])
+operands here e = case exprBody e of
+  -- A comparison does not chain, so it is one step and never a run.
+  Prim op left right
+    | precedenceOf op == here, here == 1 -> (left, [(op, right)])
+    | precedenceOf op == here ->
+        let (first, rest) = operands here left in (first, rest <> [(op, right)])
+  _ -> (e, [])
+
+-- | Where a child starts, given what is written before it and whether a
+-- bracket goes in front.
+indented :: Int -> Int -> String -> Int
+indented col level opening = col + length opening + (if level > 4 then 1 else 0)
+
+-- | Take the flat form when the caller asked for one, and otherwise when it
+-- fits.
+breakable :: Bool -> Int -> (Bool -> String) -> String
+breakable flat col shape
+  | flat = shape True
+  | otherwise = group col shape
+
+-- | @(let x = 1; x)@, or the same over several lines.
+bracketed :: Env -> Bool -> Int -> Int -> Expr Span -> String
+bracketed env flat home col e = breakable flat col shape
+  where
+    shape inner
+      | inner = "(" <> block env True (col + 1) e <> ")"
+      | otherwise =
+          "(\n"
+            <> pad (home + 2)
+            <> block env False (home + 2) e
+            <> "\n"
+            <> pad home
+            <> ")"
+
+recordShape :: Env -> Bool -> Int -> Int -> [(Label, Expr Span)] -> Bool -> String
+recordShape _ _ _ _ [] _ = "{}"
+recordShape env flat home col fields inner
+  | inner = "{ " <> intercalate ", " (map (field True) fields) <> " }"
+  | otherwise =
+      "{\n"
+        <> pad (home + 2)
+        <> intercalate (",\n" <> pad (home + 2)) (map (field False) fields)
+        <> "\n"
+        <> pad home
+        <> "}"
+  where
+    field one (Label name, held) =
+      let opening = name <> " = "
+          at = if one then col + 2 + length opening else home + 2
+       in opening <> expr env (one || flat) at (at + length opening) 0 held
+
+ifShape :: Env -> Bool -> Int -> Int -> Expr Span -> Expr Span -> Expr Span -> Bool -> String
+ifShape env flat home col condition this that inner
+  | inner =
+      "if "
+        <> expr env True home (col + 3) 1 condition
+        <> " then "
+        <> expr env True home col 0 this
+        <> " else "
+        <> expr env True home col 0 that
+  | otherwise =
+      "if "
+        <> expr env flat home (col + 3) 1 condition
+        <> " then\n"
+        <> pad (home + 2)
+        <> expr env False (home + 2) (home + 2) 0 this
+        <> "\n"
+        <> pad home
+        <> rest
+  where
+    -- A chain of them reads as one thing, so it stays at one column.
+    rest = case exprBody that of
+      If nextCondition nextThis nextThat ->
+        "else "
+          <> ifShape env flat home (home + 5) nextCondition nextThis nextThat False
+      _ ->
+        "else\n"
+          <> pad (home + 2)
+          <> expr env False (home + 2) (home + 2) 0 that
+
+matchShape :: Env -> Int -> Int -> Expr Span -> [(String, Expr Span)] -> Bool -> String
+matchShape env home col subject arms inner =
+  braced inner home start [armLine env inner home pattern body | (pattern, body) <- arms]
+  where
+    start
+      | inner = flatStart
+      | otherwise = group col opening
+    flatStart = "match " <> expr env True home (col + 6) 0 subject <> " with"
+    opening single
+      | single = flatStart
+      | otherwise =
+          "match\n"
+            <> pad (home + 2)
+            <> expr env False (home + 2) (home + 2) 0 subject
+            <> "\n"
+            <> pad home
+            <> "with"
+
+-- | The arms of a match on a variant, with the pattern each one binds.
+caseArms :: Env -> [Arm (Expr Span)] -> [(String, Expr Span)]
+caseArms env arms =
+  [ let Label name = armCase arm
+        (pattern, body) = armPattern env (armBind arm) (armBody arm)
+     in (name <> pattern, body)
+  | arm <- arms
+  ]
+
+valueMatch :: Env -> Bool -> Int -> Expr Span -> [(String, Expr Span)] -> String
+valueMatch env flat home subject arms =
+  breakable flat home (matchShape env home home subject arms)
+
+handleShape :: Env -> Int -> Int -> Expr Span -> Handler (Expr Span) -> Bool -> String
+handleShape env home col body handler inner =
+  braced inner home start (returns <> map clause (hClauses handler))
+  where
+    Effect name = hEffect handler
+    -- The body of a handle is often the whole program, so it may take lines
+    -- of its own. The clauses stay where they were.
+    start
+      | inner = flatStart
+      | otherwise = group col opening
+    flatStart = "handle " <> expr env True home (col + 7) 1 body <> " with " <> name
+    opening single
+      | single = flatStart
+      | otherwise =
+          "handle\n"
+            <> pad (home + 2)
+            <> expr env False (home + 2) (home + 2) 1 body
+            <> "\n"
+            <> pad home
+            <> "with "
+            <> name
+    returns =
+      [ armLine env inner home ("return " <> spell env held) clauseBody
+      | (held, clauseBody) <- toList (hReturn handler)
+      ]
+    clause c =
+      let Operation operation = cOperation c
+       in armLine
+            env
+            inner
+            home
+            (unwords [operation, spell env (cParam c), spell env (cContinuation c)])
+            (cBody c)
+
+-- | @Ok x -> body@. The body is a block, so it needs no brackets.
+armLine :: Env -> Bool -> Int -> String -> Expr Span -> String
+armLine env inner home pattern body
+  | inner = pattern <> " -> " <> block env True (home + 2) body
+  | otherwise = group (home + 2) shape
+  where
+    shape one
+      | one = pattern <> " -> " <> block env True (home + 2 + length pattern + 4) body
+      | otherwise =
+          pattern <> " ->\n" <> pad (home + 4) <> block env False (home + 4) body
+
+-- | @\<start> { a, b }@, or the arms one to a line.
+braced :: Bool -> Int -> String -> [String] -> String
+braced inner home start parts
+  | inner = start <> " { " <> intercalate ", " parts <> " }"
+  | otherwise =
+      start
+        <> " {\n"
+        <> pad (home + 2)
+        <> intercalate (",\n" <> pad (home + 2)) parts
+        <> "\n"
+        <> pad home
+        <> "}"
+
+-------------------------------------------------------------------------------
+-- what the parser desugared
+-------------------------------------------------------------------------------
+
+-- | An arm's pattern, and what is left of its body.
+--
+-- @Add p -> let left = p.left; let right = p.right; e@ is
+-- @Add { left, right } -> e@, and an arm nothing reads the payload of needs
+-- no pattern at all. The shape is what says so, not the name, so a match
+-- written the long way comes out the short way.
+armPattern :: Env -> Identifier -> Expr Span -> (String, Expr Span)
+armPattern env held body = case fieldPattern env held body of
+  Just (pattern, rest) -> (" " <> pattern, rest)
+  Nothing
+    | not (occurs name body) -> ("", body)
+    | otherwise -> (" " <> spell env held, body)
+  where
+    Identifier name = held
+
+-- | @{ head, tail }@, from the field reads it turns into.
+--
+-- Nothing after the fields may read the record itself, or the pattern would
+-- drop a name the body still needs.
+fieldPattern :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span)
+fieldPattern env (Identifier name) body
+  | null fields = Nothing
+  | occurs name rest = Nothing
+  | otherwise = Just ("{ " <> intercalate ", " fields <> " }", rest)
+  where
+    (fields, rest) = run body
+    run e = case exprBody e of
+      Let bound value inner
+        | Just label <- fieldOf name value ->
+            case fieldPattern env bound inner of
+              -- The field is a record the arm takes apart again.
+              Just (nested, left) ->
+                let (more, final) = run left in ((label <> " = " <> nested) : more, final)
+              Nothing ->
+                let (more, final) = run inner
+                    spelled = spell env bound
+                    entry
+                      | spelled == label = label
+                      | otherwise = label <> " = " <> spelled
+                 in (entry : more, final)
+      _ -> ([], e)
+
+-- | The label, when this expression reads a field of that record.
+fieldOf :: String -> Expr Span -> Maybe String
+fieldOf name value = case exprBody value of
+  Field record (Label label)
+    | Var (Identifier held) <- exprBody record, held == name -> Just label
+  _ -> Nothing
+
+-- | A match on a value, from the @if@ chain the parser turns one into.
+--
+-- @let s = e; if s == 0 then a else b@ is @match e with { 0 -> a, _ -> b }@.
+-- Nothing but the tests may read the name, because the match does not bind
+-- one.
+asValueMatch :: Env -> Expr Span -> Maybe (Expr Span, [(String, Expr Span)])
+asValueMatch env e = case exprBody e of
+  Let (Identifier name) subject rest
+    | not (null tests),
+      not (any (occurs name . snd) tests),
+      Just final <- lastArm name tests remaining ->
+        Just (subject, tests <> [final])
+    where
+      (tests, remaining) = chain name rest
+  _ -> Nothing
+  where
+    chain name held = case exprBody held of
+      If condition body rest
+        | Just literal <- comparedWith name condition ->
+            let (more, final) = chain name rest
+             in ((literalText literal, body) : more, final)
+      _ -> ([], held)
+
+    lastArm name tests remaining = case exprBody remaining of
+      -- @other -> body@, which is how the parser binds what is left.
+      Let bound value body
+        | Var (Identifier held) <- exprBody value,
+          held == name,
+          not (occurs name body) ->
+            Just (spell env bound, body)
+      _
+        | occurs name remaining -> Nothing
+        -- true and false are every bool, so that pair needs no last arm.
+        | [(one, _)] <- tests, Just other <- otherBool one -> Just (other, remaining)
+        | otherwise -> Just ("_", remaining)
+
+    comparedWith name condition = case exprBody condition of
+      Prim PEq left right
+        | Var (Identifier held) <- exprBody left,
+          held == name,
+          Lit literal <- exprBody right ->
+            Just literal
+      _ -> Nothing
+
+    otherBool "true" = Just "false"
+    otherBool "false" = Just "true"
+    otherBool _ = Nothing
+
+-------------------------------------------------------------------------------
+-- words and operators
+-------------------------------------------------------------------------------
+
+precedenceOf :: PrimOp -> Int
+precedenceOf = \case
+  PEq -> 1
+  PLess -> 1
+  PGreater -> 1
+  PAdd -> 2
+  PSub -> 2
+  PConcat -> 2
+  PMul -> 3
+
+operatorText :: PrimOp -> String
+operatorText = \case
+  PEq -> "=="
+  PLess -> "<"
+  PGreater -> ">"
+  PAdd -> "+"
+  PSub -> "-"
+  PConcat -> "++"
+  PMul -> "*"
+
+literalText :: Lit -> String
+literalText = \case
+  LInt n -> show n
+  LBool True -> "true"
+  LBool False -> "false"
+  LUnit -> "()"
+  LString text -> "\"" <> concatMap escape text <> "\""
+  where
+    escape '"' = "\\\""
+    escape '\\' = "\\\\"
+    escape '\n' = "\\n"
+    escape '\t' = "\\t"
+    escape character = [character]
+
+-------------------------------------------------------------------------------
+-- comments
+-------------------------------------------------------------------------------
+
+-- | Every comment in the source, and the offset it starts at.
+--
+-- The lexer throws these away, so they are found again here. A @--@ inside
+-- a string is not one, which is the only reason this has to scan at all.
+comments :: Text -> [(Int, String)]
+comments source = go 0 (T.unpack source)
+  where
+    go _ [] = []
+    go at ('"' : rest) = let (used, left) = string 1 rest in go (at + used) left
+    go at ('-' : '-' : rest) =
+      let (text, left) = break (== '\n') rest
+       in (at, "--" <> text) : go (at + 2 + length text) left
+    go at ('{' : '-' : rest) =
+      let (text, left) = untilClose rest
+       in (at, "{-" <> text) : go (at + 2 + length text) left
+    go at (_ : rest) = go (at + 1) rest
+
+    -- A string, counted to its closing quote so the offsets stay right.
+    string used ('\\' : _ : rest) = string (used + 2) rest
+    string used ('"' : rest) = (used + 1, rest)
+    string used (_ : rest) = string (used + 1) rest
+    string used [] = (used, [])
+
+    untilClose ('-' : '}' : rest) = ("-}", rest)
+    untilClose (character : rest) =
+      let (text, left) = untilClose rest in (character : text, left)
+    untilClose [] = ([], [])
+
+-- | Give every comment to the first declaration or statement after it.
+--
+-- A blank line in front of a comment, or in front of the thing itself, is
+-- kept as a blank line. Nothing else about the old layout survives.
+attach :: Text -> [(Int, String)] -> [Int] -> (M.Map Int [String], [String])
+attach source said offsets = (M.fromList entries, map snd orphans)
+  where
+    stopList = sort offsets
+    owner at = case [stop | stop <- stopList, stop > at] of
+      (stop : _) -> Just stop
+      [] -> Nothing
+    orphans = [one | one <- said, owner (fst one) == Nothing]
+    entries =
+      [ (stop, before)
+      | stop <- stopList,
+        let owned = [one | one <- said, owner (fst one) == Just stop],
+        -- The blank line belongs to the first thing that gets printed,
+        -- which is the first comment when there is one.
+        let opens = case owned of ((at, _) : _) -> at; [] -> stop,
+        let before = blankBefore source opens <> map snd owned,
+        not (null before)
+      ]
+
+-- | An empty line, when the source had one right before this offset.
+blankBefore :: Text -> Int -> [String]
+blankBefore source at
+  | at <= 0 = []
+  | T.length (T.filter (== '\n') before) > 1 = [""]
+  | otherwise = []
+  where
+    before = T.takeWhileEnd isSpace (T.take at source)
+
+-- | Where a comment may go: in front of a declaration, or in front of a
+-- statement of any block.
+stops :: Program Span -> [Int]
+stops program =
+  map (spanStart . tdSpan) (pTypes program)
+    <> map (spanStart . edSpan) (pDecls program)
+    <> blockStops (pBody program)
+
+blockStops :: Expr Span -> [Int]
+blockStops e = spanStart (exprAnn e) : rest
+  where
+    rest = case exprBody e of
+      Let _ bound body -> exprStops bound <> blockStops body
+      LetRec _ _ bound body -> exprStops bound <> blockStops body
+      _ -> innerStops e
+
+exprStops :: Expr Span -> [Int]
+exprStops e = case exprBody e of
+  Let {} -> blockStops e
+  LetRec {} -> blockStops e
+  _ -> innerStops e
+
+-- | The blocks inside an expression are an arm body, a clause body, and
+-- whatever brackets hold. Everything else is an expression again.
+innerStops :: Expr Span -> [Int]
+innerStops e = case exprBody e of
+  Match subject arms ->
+    exprStops subject <> concatMap (blockStops . armBody) arms
+  Handle body handler ->
+    exprStops body
+      <> concatMap (blockStops . snd) (toList (hReturn handler))
+      <> concatMap (blockStops . cBody) (hClauses handler)
+  other -> concatMap exprStops (toList other)
+
+-------------------------------------------------------------------------------
+-- names the parser made up
+-------------------------------------------------------------------------------
+
+-- | What to call every name the parser invented.
+--
+-- A made-up name starts with @$@, which no source can spell, so printing one
+-- would give text that does not parse. A binder nothing reads needs no name
+-- at all. The rest take the first free name of @p@, @p1@, @p2@ and so on.
+--
+-- Most of them are gone before this matters: a record pattern and a match on
+-- a value both put their made-up name back where it came from.
+nameTable :: Expr a -> M.Map String String
+nameTable e = M.fromList (zip wanted (fresh (S.union taken (S.fromList wanted))))
+  where
+    taken = namesOf e
+    wanted = [name | name <- S.toList (S.filter made (namesOf e)), occurs name e]
+    fresh used = take (length wanted) [name | name <- supply, not (S.member name used)]
+    supply = "p" : ["p" <> show (n :: Int) | n <- [1 ..]]
+
+-- | Every name the tree mentions, bound or read.
+namesOf :: Expr a -> S.Set String
+namesOf e = here <> foldMap namesOf (toList (exprBody e))
+  where
+    here = case exprBody e of
+      Var (Identifier name) -> S.singleton name
+      Lambda (Identifier param) _ -> S.singleton param
+      Let (Identifier held) _ _ -> S.singleton held
+      LetRec (Identifier self) (Identifier param) _ _ -> S.fromList [self, param]
+      Match _ arms -> S.fromList [name | Arm {armBind = Identifier name} <- arms]
+      Handle _ handler ->
+        S.fromList
+          ( [name | (Identifier name, _) <- toList (hReturn handler)]
+              <> concat
+                [ [param, continuation]
+                | Clause
+                    { cParam = Identifier param,
+                      cContinuation = Identifier continuation
+                    } <-
+                    hClauses handler
+                ]
+          )
+      _ -> mempty
+
+-- | Whether anything reads this name. Shadowing is ignored, which can only
+-- keep a binder that could have gone.
+occurs :: String -> Expr a -> Bool
+occurs wanted e = case exprBody e of
+  Var (Identifier name) -> name == wanted
+  _ -> any (occurs wanted) (toList (exprBody e))
+
+-------------------------------------------------------------------------------
+-- layout
+-------------------------------------------------------------------------------
+
+-- | Render flat, and take that when it fits on the line.
+group :: Int -> (Bool -> String) -> String
+group col shape
+  | fits col flat = flat
+  | otherwise = shape False
+  where
+    flat = shape True
+
+-- | The column the text after this one starts at. A broken form ends
+-- wherever its last line does, and the column before it no longer counts.
+after :: Int -> String -> Int
+after col text = case reverse (lines text) of
+  (final : _ : _) -> length final
+  _ -> col + length text
+
+fits :: Int -> String -> Bool
+fits col text = '\n' `notElem` text && col + length text <= width
+
+pad :: Int -> String
+pad n = replicate n ' '
+
+-- | Brackets around a type, which never breaks over lines.
+wrapType :: Bool -> String -> String
+wrapType True text = "(" <> text <> ")"
+wrapType False text = text
+
+-- | Brackets.
+--
+-- A body that broke over lines goes on lines of its own, rather than hanging
+-- off the bracket at whatever column that landed on. Its own indentation is
+-- all measured from the home column, so moving it in by two moves every line
+-- of it by two.
+wrap :: Bool -> Int -> String -> String
+wrap False _ text = text
+wrap True home text
+  | '\n' `notElem` text = "(" <> text <> ")"
+  | otherwise =
+      "(\n" <> pad (home + 2) <> shift text <> "\n" <> pad home <> ")"
+  where
+    shift = intercalate ("\n" <> pad 2) . lines

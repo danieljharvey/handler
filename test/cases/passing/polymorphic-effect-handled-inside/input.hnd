@@ -2,6 +2,4 @@
 -- handles it. The clause never resumes, so the answer type is free.
 effect abort { fail : unit -> a }
 
-handle (perform fail ()) with abort {
-  fail x k -> 1
-}
+handle perform fail () with abort { fail x k -> 1 }

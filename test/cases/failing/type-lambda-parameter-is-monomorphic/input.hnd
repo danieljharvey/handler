@@ -1,3 +1,5 @@
 -- A lambda parameter is not generalised, so f serves one type only.
 -- Bind it with let and the same body is accepted.
-(\f -> let a = f 1 in f ()) (\x -> x)
+--
+-- The body of a lambda is one expression, so a block needs brackets.
+(\f -> (let a = f 1; f ())) (\x -> x)

@@ -625,6 +625,8 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
 prim :: MachineProgram -> PrimOp -> [Operand] -> String
 prim program op operands = case (op, map (operand program) operands) of
   (PConcat, [left, right]) -> "(call $concat " <> left <> " " <> right <> ")"
+  -- @==@ reads its operands, because nothing here knows their type.
+  (PEq, [left, right]) -> "(call $equal " <> left <> " " <> right <> ")"
   (_, [left, right]) ->
     "(struct.new $Num ("
       <> primInstruction op
@@ -675,9 +677,10 @@ primInstruction = \case
   PAdd -> "i32.add"
   PSub -> "i32.sub"
   PMul -> "i32.mul"
-  PEq -> "i32.eq"
   PLess -> "i32.lt_s"
   PGreater -> "i32.gt_s"
+  -- Both of these are a call, not an instruction. See 'prim'.
+  PEq -> "unreachable"
   PConcat -> "unreachable"
 
 mark :: MachineProgram -> MHandler -> String

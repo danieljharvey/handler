@@ -89,7 +89,7 @@ parserTests =
                 (e (Lit (LInt 2)))
             ),
       testCase "Let" $
-        "let x = 1 in x"
+        "let x = 1; x"
           `parsesTo` e
             ( Let
                 (Identifier "x")
@@ -120,7 +120,7 @@ parserTests =
                   }
             ),
       testCase "A recursive binding names its parameter" $
-        "let rec f x = x in f"
+        "let rec f x = x; f"
           `parsesTo` e
             ( LetRec
                 (Identifier "f")
@@ -129,7 +129,7 @@ parserTests =
                 (e (Var (Identifier "f")))
             ),
       testCase "A second parameter becomes a nested lambda" $
-        "let rec f x y = y in f"
+        "let rec f x y = y; f"
           `parsesTo` e
             ( LetRec
                 (Identifier "f")
@@ -138,7 +138,7 @@ parserTests =
                 (e (Var (Identifier "f")))
             ),
       testCase "A handler takes a return clause" $
-        "handle 1 with reader { return r -> r; read x k -> k 42 }"
+        "handle 1 with reader { return r -> r, read x k -> k 42 }"
           `parsesWithDeclsTo` e
             ( Handle
                 (e (Lit (LInt 1)))
@@ -179,15 +179,15 @@ spanTests =
       testCase "Brackets are part of the span" $
         fmap exprAnn (parseExpr "(1)") @?= Right (Span 0 3),
       testCase "A let spans the whole binding" $
-        fmap exprAnn (parseExpr "let x = 1 in x") @?= Right (Span 0 14),
+        fmap exprAnn (parseExpr "let x = 1; x") @?= Right (Span 0 12),
       testCase "A resolve error spans the perform that raised it" $
         spanOfFailure (parseExpr "perform nope ()") @?= Just (Span 0 15),
       testCase "A clause error spans the clause body" $
         spanOfFailure
           ( parseExpr
               ( consoleDecl
-                  <> "handle 1 with console { print_int i k -> k (); \
-                     \read_int u k -> k 1; extra x k -> k 1 }"
+                  <> "handle 1 with console { print_int i k -> k (), \
+                     \read_int u k -> k 1, extra x k -> k 1 }"
               )
           )
           @?= Just (Span 148 152)

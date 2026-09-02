@@ -1,6 +1,6 @@
 input:3:11:
   |
-3 | let rec x = 1 in x
+3 | let rec x = 1; x
   |           ^
 unexpected '='
 expecting '_' or lowercase letter

@@ -1,0 +1,5 @@
+-- A match on a value, not on a variant. Each arm before the last is a test,
+-- and the last one takes what is left.
+let name n =
+  match n with { 0 -> "none", 1 -> "one", 2 -> "two", other -> "many" };
+name 1 ++ " " ++ name 7

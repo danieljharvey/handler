@@ -2,7 +2,4 @@
 type found = { at : int, size : int }
 type search = < Found : found, Missing : unit >
 
-match Found { at = 3, size = 7 } with {
-  Found f -> f.at * f.size;
-  Missing u -> 0
-}
+match Found { at = 3, size = 7 } with { Found f -> f.at * f.size, Missing -> 0 }
