@@ -1,0 +1,1 @@
+input:1:1: nothing can be a a. Every way of building one needs another first. A variant with a case that stops, or a field behind a function, gives it somewhere to end

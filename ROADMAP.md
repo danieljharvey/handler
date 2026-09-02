@@ -147,11 +147,33 @@ It also means a plain value still fits where a named type is wanted.
 syntax was needed. But `inches` and `feet` are different types, which is the
 whole reason for naming them.
 
-**Recursion has to be guarded.** The mention must sit inside a record field
-or a variant case, where a value of it is one step further in. `type a = a`
-says nothing and the parser rejects it. `type stream = { head : int, rest :
-stream }` is fine, though nothing can build one that ends, which is why a
-list needs a variant.
+**Recursion has to be guarded, and it has to end.** Two checks, and the
+second is the one that matters.
+
+`type a = a` says nothing, so the mention must sit inside a record field or a
+variant case. That is guardedness.
+
+`type stream = { head : int, rest : stream }` passes that and is still no
+use: every way of building one needs another one first, and the machine is
+strict, so it would never stop. The parser rejects it, and says where the
+building could end.
+
+A type is one a terminating program can produce when a record has every
+field, a variant has one case, or a scalar. An __arrow always counts__,
+because a closure is built without running its body:
+
+```
+type stream = { head : int, rest : unit -> stream }
+
+let rec spin u = spin u in
+{ head = 1, rest = spin }
+```
+
+That is a real value. `spin` never returns, and it is a value all the same.
+
+The check is a least fixed point, so it gets a pair that need each other
+right: `type a = < X : b >` with `type b = < Y : a >` is rejected, and adding
+one case that stops to either makes both fine.
 
 **A recursive type does not cross the boundary.** WIT forbids one outright:
 `type node-body depends on itself`. `crosses` walks the names it has seen and

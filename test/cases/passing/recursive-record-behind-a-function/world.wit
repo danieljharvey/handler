@@ -1,0 +1,1 @@
+: discard of host cannot be an import, because only a number, a string or unit crosses the boundary

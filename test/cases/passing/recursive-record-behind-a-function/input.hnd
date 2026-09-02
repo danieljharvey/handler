@@ -1,0 +1,11 @@
+-- A record may mention itself, so long as the mention is behind a function.
+-- A closure is built without running its body, so there is somewhere for the
+-- building to stop.
+--
+-- spin never returns, which is fine: it is still a value.
+type stream = { head : int, rest : unit -> stream }
+
+effect host { discard : stream -> unit }
+
+let rec spin u = spin u in
+perform discard { head = 1, rest = spin }

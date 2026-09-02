@@ -83,13 +83,13 @@ one caseName = do
             [ goldenCase "world" worldPath (Just . TE.encodeUtf8 . T.pack <$> world),
               testCase "runs" $ do
                 source <- readUtf8 inputPath
-                -- A program the boundary cannot answer for has no component.
-                -- The recorded world says why, so it does not go quiet.
-                case tableAndAnswer source of
-                  Nothing -> pure ()
-                  Just _ -> do
+                -- A program the boundary cannot carry has no component at
+                -- all. The recorded world says why, so it does not go quiet.
+                if buildable source
+                  then do
                     answer <- component source
                     answer @?= reference source
+                  else pure ()
             ]
       else Nothing
   where
@@ -113,11 +113,24 @@ worldOf source = case frontEnd source of
         (pDecls program)
         imports
 
--- | The declared types and what the program answers with, if it can.
-tableAndAnswer :: Text -> Maybe Ty
-tableAndAnswer source = case frontEnd source of
-  Right (program, ty, _) -> answerOf (typeTable (pTypes program)) ty
-  Left _ -> Nothing
+-- | Whether there is a component to build at all.
+--
+-- The answer has to cross, and so does every payload the world mentions.
+buildable :: Text -> Bool
+buildable source = case frontEnd source of
+  Left _ -> False
+  Right (program, ty, imports) ->
+    case answerOf (typeTable (pTypes program)) ty of
+      Nothing -> False
+      Just _ ->
+        case witWorld
+          (exprAnn (pBody program))
+          ty
+          (pTypes program)
+          (pDecls program)
+          imports of
+          Left _ -> False
+          Right _ -> True
 
 -- | The reference machine's answer, without the printed lines.
 reference :: Text -> Either String String

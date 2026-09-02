@@ -1,5 +1,0 @@
-package handler:program;
-
-world program {
-  export run: func() -> s32;
-}

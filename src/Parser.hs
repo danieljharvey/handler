@@ -72,6 +72,8 @@ data ResolveError
   | DuplicateArm Span Label
   | -- | A type alias that stands for itself, directly or through others.
     RecursiveType Span TyName
+  | -- | A type no terminating program can produce a value of.
+    UninhabitedType Span TyName
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -91,6 +93,7 @@ resolveSpan = \case
   ArmNotInVariant s _ -> s
   DuplicateArm s _ -> s
   RecursiveType s _ -> s
+  UninhabitedType s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -111,6 +114,12 @@ resolveMessage = \case
   ArmNotInVariant _ (Label c) -> "the variant has no case " <> c
   DuplicateArm _ (Label c) -> "the match has two arms for " <> c
   RecursiveType _ (TyName t) -> "the type " <> t <> " stands for itself"
+  UninhabitedType _ (TyName t) ->
+    "nothing can be a "
+      <> t
+      <> ". Every way of building one needs another first."
+      <> " A variant with a case that stops, or a field behind a function,"
+      <> " gives it somewhere to end"
 
 -- | Render an error against the input it came from, with a line and column.
 renderParseError :: Text -> ParseError -> String
@@ -654,7 +663,10 @@ declaredTypes types = do
     Just decl -> Left (DuplicateType (tdSpan decl) (tdName decl))
     Nothing -> Right ()
   mapM_ guarded types
-  Right (M.fromList [(tdName t, referenced (tdType t)) | t <- types])
+  let table = M.fromList [(tdName t, referenced (tdType t)) | t <- types]
+  case [t | t <- types, tdName t `S.notMember` inhabited table] of
+    (barren : _) -> Left (UninhabitedType (tdSpan barren) (tdName barren))
+    [] -> Right table
   where
     declared = S.fromList (map tdName types)
     -- A name mentioned in a type is a reference to it.
@@ -683,6 +695,27 @@ declaredTypes types = do
           TRecord _ -> Right ()
           TVariant _ -> Right ()
           _ -> Right ()
+
+-- | The types a terminating program can produce a value of.
+--
+-- A record needs every field, a variant needs one case, and a scalar is one
+-- already. An arrow is always one: a closure is built without running its
+-- body, so a function that never returns is still a value.
+--
+-- Start with nothing and keep adding, so a name only counts once something
+-- else has shown it can be built.
+inhabited :: TypeTable -> S.Set TyName
+inhabited table = settle mempty
+  where
+    settle known =
+      let next = S.fromList [known' | (known', ty) <- M.toList table, ok known ty]
+       in if next == known then known else settle next
+    ok known ty = case ty of
+      TNamed found -> found `S.member` known
+      TRecord fields -> all (ok known . snd) fields
+      TVariant cases -> any (ok known . snd) cases
+      TFun _ _ -> True
+      _ -> True
 
 -- | A match must have an arm for every case of its variant, and no others.
 --
