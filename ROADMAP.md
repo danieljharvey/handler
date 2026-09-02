@@ -45,6 +45,7 @@ imports.
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out. Every case file is in that layout. |
+| Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
 
 ## How the work is checked
 
@@ -313,6 +314,21 @@ A name the parser invented starts with `$`, which no source can spell. Most
 are gone with the sugar they came from. A binder nothing reads prints as no
 pattern at all, and anything left takes `p`, `p1`, `p2`, picked so they
 collide with nothing in the program.
+
+## The editor grammar
+
+`tree-sitter-handler/grammar.js` follows `src/Parser.hs` rule for rule, so a
+change to one belongs in the other. `just grammar` regenerates
+`src/parser.c`, which is checked in, and `just nvim` compiles that and copies
+the queries to `~/.config/nvim/queries/handler`.
+
+`just grammar-check` parses every case file with it. All 80 that pass read,
+and the four the compiler rejects for their syntax are rejected here too.
+That is what says the two agree.
+
+Two rules are looser on purpose, because an editor reads a file while it is
+still being written: a type declaration and an effect declaration may come in
+any order, and a program may be only declarations with no body yet.
 
 ## What is still missing
 

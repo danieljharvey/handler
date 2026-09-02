@@ -1,0 +1,312 @@
+/**
+ * The grammar of the handler language, for editors.
+ *
+ * It follows src/Parser.hs rule for rule, so a change there belongs here
+ * too. Two places are looser on purpose, because an editor reads a file
+ * while it is still being written:
+ *
+ *   - a type declaration and an effect declaration may come in any order,
+ *     where the compiler wants every type first;
+ *   - a program may be only declarations, with no body yet.
+ *
+ * `just grammar` regenerates src/parser.c from this. `just nvim` compiles
+ * that and installs it.
+ */
+
+/** One or more, separated by `sep`, with a trailing one allowed. */
+function sepEnd1(sep, rule) {
+  return seq(rule, repeat(seq(sep, rule)), optional(sep));
+}
+
+/** Any number, separated by `sep`, with a trailing one allowed. */
+function sepEnd(sep, rule) {
+  return optional(sepEnd1(sep, rule));
+}
+
+module.exports = grammar({
+  name: 'handler',
+
+  word: $ => $.name,
+
+  extras: $ => [/\s/, $.comment],
+
+  rules: {
+    source_file: $ => seq(
+      repeat(choice($.type_declaration, $.effect_declaration)),
+      optional($.block),
+    ),
+
+    comment: _ => token(choice(
+      seq('--', /.*/),
+      seq('{-', /([^-]|-+[^-}])*/, /-+}/),
+    )),
+
+    // -----------------------------------------------------------------
+    // declarations
+    // -----------------------------------------------------------------
+
+    type_declaration: $ => seq(
+      'type',
+      field('name', alias($.name, $.type_name)),
+      '=',
+      field('type', $._type),
+    ),
+
+    effect_declaration: $ => seq(
+      'effect',
+      field('name', alias($.name, $.effect_name)),
+      '{',
+      sepEnd1(';', $.operation_signature),
+      '}',
+    ),
+
+    operation_signature: $ => seq(
+      field('name', alias($.name, $.operation_name)),
+      ':',
+      field('parameter', $._atom_type),
+      '->',
+      field('result', $._type),
+    ),
+
+    // -----------------------------------------------------------------
+    // types
+    // -----------------------------------------------------------------
+
+    _type: $ => choice($.function_type, $._atom_type),
+
+    function_type: $ => prec.right(seq($._atom_type, '->', $._type)),
+
+    _atom_type: $ => choice(
+      seq('(', $._type, ')'),
+      $.record_type,
+      $.variant_type,
+      $.primitive_type,
+      alias($.name, $.type_name),
+    ),
+
+    primitive_type: _ => choice('int', 'bool', 'string', 'unit'),
+
+    record_type: $ => seq('{', sepEnd(',', $.field_type), '}'),
+
+    field_type: $ => seq(field('label', alias($.name, $.label)), ':', field('type', $._type)),
+
+    variant_type: $ => seq('<', sepEnd(',', $.case_type), '>'),
+
+    case_type: $ => seq(
+      field('case', $.constructor),
+      ':',
+      field('type', $._type),
+    ),
+
+    // -----------------------------------------------------------------
+    // blocks
+    // -----------------------------------------------------------------
+
+    block: $ => seq(repeat(seq($._statement, ';')), $._expression),
+
+    _statement: $ => choice($.binding, $.recursive_binding, $._expression),
+
+    binding: $ => seq(
+      'let',
+      field('name', $.name),
+      repeat(field('parameter', $.name)),
+      '=',
+      field('value', $._expression),
+    ),
+
+    recursive_binding: $ => seq(
+      'let',
+      'rec',
+      field('name', $.name),
+      repeat1(field('parameter', $.name)),
+      '=',
+      field('value', $._expression),
+    ),
+
+    // -----------------------------------------------------------------
+    // expressions
+    // -----------------------------------------------------------------
+
+    _expression: $ => choice(
+      $.lambda,
+      $.handle,
+      $.match,
+      $.if_expression,
+      $._comparison,
+    ),
+
+    lambda: $ => seq('\\', field('parameter', $.name), '->', $._expression),
+
+    if_expression: $ => seq(
+      'if',
+      field('condition', $._expression),
+      'then',
+      field('then', $._expression),
+      'else',
+      field('else', $._expression),
+    ),
+
+    // A comparison does not chain, so neither side may be one.
+    _comparison: $ => choice(
+      $._additive,
+      alias($._comparison_operation, $.binary_expression),
+    ),
+
+    _comparison_operation: $ => seq(
+      field('left', $._additive),
+      field('operator', choice('==', '<', '>')),
+      field('right', $._additive),
+    ),
+
+    _additive: $ => choice(
+      $._multiplicative,
+      alias($._additive_operation, $.binary_expression),
+    ),
+
+    _additive_operation: $ => prec.left(seq(
+      field('left', $._additive),
+      field('operator', choice('++', '+', '-')),
+      field('right', $._multiplicative),
+    )),
+
+    _multiplicative: $ => choice(
+      $._application,
+      alias($._multiplicative_operation, $.binary_expression),
+    ),
+
+    _multiplicative_operation: $ => prec.left(seq(
+      field('left', $._multiplicative),
+      field('operator', '*'),
+      field('right', $._application),
+    )),
+
+    _application: $ => choice($._atom, $.application),
+
+    application: $ => prec.left(seq(
+      field('function', $._application),
+      field('argument', $._atom),
+    )),
+
+    _atom: $ => choice($.field_access, $._head),
+
+    // The dot binds tighter than application, and takes no space in front.
+    // It also binds tighter than a constructor takes its payload, so
+    // @Ok r.x@ is @Ok (r.x)@, which is what atomParser does.
+    field_access: $ => prec(1, seq(
+      field('record', $._atom),
+      token.immediate('.'),
+      field('field', alias($.name, $.label)),
+    )),
+
+    _head: $ => choice(
+      $.unit,
+      $.parenthesized,
+      $.record,
+      $.variant,
+      $.perform,
+      $.integer,
+      $.string,
+      $.boolean,
+      $.name,
+    ),
+
+    unit: _ => seq('(', ')'),
+
+    parenthesized: $ => seq('(', $.block, ')'),
+
+    record: $ => seq('{', sepEnd(',', $.field_value), '}'),
+
+    field_value: $ => seq(
+      field('label', alias($.name, $.label)),
+      '=',
+      field('value', $._expression),
+    ),
+
+    variant: $ => seq(field('case', $.constructor), field('payload', $._atom)),
+
+    perform: $ => seq(
+      'perform',
+      field('operation', alias($.name, $.operation_name)),
+      field('argument', $._atom),
+    ),
+
+    // -----------------------------------------------------------------
+    // match
+    // -----------------------------------------------------------------
+
+    match: $ => seq(
+      'match',
+      field('subject', $._expression),
+      'with',
+      '{',
+      sepEnd1(',', $.arm),
+      '}',
+    ),
+
+    arm: $ => seq(field('pattern', $._arm_pattern), '->', field('body', $.block)),
+
+    _arm_pattern: $ => choice($.case_pattern, $._literal_pattern, $._pattern),
+
+    case_pattern: $ => seq(
+      field('case', $.constructor),
+      optional(field('payload', $._pattern)),
+    ),
+
+    _literal_pattern: $ => choice($.integer, $.string, $.boolean, $.unit),
+
+    _pattern: $ => choice($.name, $.record_pattern),
+
+    record_pattern: $ => seq('{', sepEnd1(',', $.field_pattern), '}'),
+
+    field_pattern: $ => seq(
+      field('label', alias($.name, $.label)),
+      optional(seq('=', field('pattern', $._pattern))),
+    ),
+
+    // -----------------------------------------------------------------
+    // handle
+    // -----------------------------------------------------------------
+
+    handle: $ => seq(
+      'handle',
+      field('body', $._expression),
+      'with',
+      field('effect', alias($.name, $.effect_name)),
+      '{',
+      sepEnd1(',', $._clause),
+      '}',
+    ),
+
+    _clause: $ => choice($.return_clause, $.operation_clause),
+
+    return_clause: $ => seq(
+      'return',
+      field('name', $.name),
+      '->',
+      field('body', $.block),
+    ),
+
+    operation_clause: $ => seq(
+      field('operation', alias($.name, $.operation_name)),
+      field('parameter', $.name),
+      field('continuation', $.name),
+      '->',
+      field('body', $.block),
+    ),
+
+    // -----------------------------------------------------------------
+    // words
+    // -----------------------------------------------------------------
+
+    // One token under five names. A label, a type, an effect and an
+    // operation are each spelled the way a name is, and the name each takes
+    // here is what a highlight query asks for.
+    name: _ => /[a-z_][a-zA-Z0-9_']*/,
+    constructor: _ => /[A-Z][a-zA-Z0-9_']*/,
+
+    integer: _ => /[0-9]+/,
+    boolean: _ => choice('true', 'false'),
+    string: $ => seq('"', repeat(choice($.escape, /[^"\\]/)), '"'),
+    escape: _ => /\\./,
+  },
+});

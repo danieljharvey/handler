@@ -1,0 +1,92 @@
+; Highlighting for the handler language.
+;
+; A later pattern wins over an earlier one, so the general case comes first
+; and the special one after it.
+
+(name) @variable
+(label) @property
+(constructor) @constructor
+(type_name) @type
+(primitive_type) @type.builtin
+(effect_name) @module
+(operation_name) @function.call
+
+(integer) @number
+(boolean) @boolean
+(string) @string
+(escape) @string.escape
+(comment) @comment
+
+[
+  "type"
+  "effect"
+  "let"
+  "rec"
+] @keyword
+
+[
+  "handle"
+  "perform"
+  "return"
+  "with"
+] @keyword.exception
+
+[
+  "match"
+  "if"
+  "then"
+  "else"
+] @keyword.conditional
+
+; The operator of a binary expression, and not the angles of a variant
+; type, which are the same two characters.
+(binary_expression operator: _ @operator)
+
+[
+  "="
+  "->"
+  "\\"
+] @punctuation.special
+
+[
+  ";"
+  ","
+  ":"
+  "."
+] @punctuation.delimiter
+
+[
+  "("
+  ")"
+  "{"
+  "}"
+] @punctuation.bracket
+
+(variant_type ["<" ">"] @punctuation.bracket)
+
+; A binding that names parameters is a function.
+(binding
+  name: (name) @function
+  parameter: (name))
+
+(recursive_binding
+  name: (name) @function)
+
+(binding parameter: (name) @variable.parameter)
+(recursive_binding parameter: (name) @variable.parameter)
+(lambda parameter: (name) @variable.parameter)
+
+; A handler clause binds its payload and the continuation.
+(operation_clause
+  operation: (operation_name) @function
+  parameter: (name) @variable.parameter
+  continuation: (name) @variable.parameter)
+
+(return_clause name: (name) @variable.parameter)
+
+(operation_signature name: (operation_name) @function)
+
+; A pattern binds, it does not read.
+(case_pattern payload: (name) @variable.parameter)
+(field_pattern label: (label) @property)
+(field_pattern pattern: (name) @variable.parameter)

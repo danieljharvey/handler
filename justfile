@@ -50,3 +50,26 @@ component file dir:
 # Read the diff before you accept it.
 accept:
 	cabal test --test-show-details=direct --test-option=--accept
+
+# Regenerate the editor parser from tree-sitter-handler/grammar.js.
+#
+# src/parser.c is checked in, so this is only needed when the grammar
+# changes. Everything it needs is in the dev shell.
+grammar:
+	cd tree-sitter-handler && tree-sitter generate
+
+# The grammar has to read every case file the compiler reads. A file the
+# compiler rejects for its syntax is rejected here too, and there are four.
+grammar-check:
+	cd tree-sitter-handler && tree-sitter parse --quiet --stat ../test/cases/passing/*/input.hnd
+
+# Compile the parser Neovim loads, and install it with its queries.
+#
+# Only a C compiler is needed, because src/parser.c is checked in. Neovim
+# picks the queries up from ~/.config/nvim/queries, which is on runtimepath.
+nvim:
+	mkdir -p ~/.local/share/nvim/site/parser ~/.config/nvim/queries/handler
+	cc -shared -fPIC -O2 -I tree-sitter-handler/src \
+		-o ~/.local/share/nvim/site/parser/handler.so \
+		tree-sitter-handler/src/parser.c
+	cp tree-sitter-handler/queries/*.scm ~/.config/nvim/queries/handler/

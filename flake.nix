@@ -31,6 +31,10 @@
             # on whatever is on PATH.
             pkgs.wasmtime
             pkgs.wasm-tools
+            # The editor grammar. tree-sitter generates src/parser.c from
+            # grammar.js, and a C compiler turns that into the parser Neovim
+            # loads. See tree-sitter-handler.
+            pkgs.tree-sitter
           ];
         };
 
