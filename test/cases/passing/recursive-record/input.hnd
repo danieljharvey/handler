@@ -1,0 +1,5 @@
+-- A record may mention itself too, so long as the mention is inside a field.
+-- Nothing can build one that ends, which is why a list needs a variant.
+type stream = { head : int, rest : stream }
+
+1

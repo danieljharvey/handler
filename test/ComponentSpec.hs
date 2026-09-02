@@ -20,8 +20,17 @@ module ComponentSpec (componentTests) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), frontEnd, render, run)
-import Compiler.Typecheck.Types (Type)
-import Compiler.Types (Effect, OpSig (..), Ty (..), exprAnn, pBody, pDecls, pTypes)
+import Compiler.Types
+  ( Effect,
+    OpSig (..),
+    Ty (..),
+    TypeTable,
+    exprAnn,
+    pBody,
+    pDecls,
+    pTypes,
+    typeTable,
+  )
 import Compiler.Wasm.Abi (flatWidth)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
@@ -76,7 +85,7 @@ one caseName = do
                 source <- readUtf8 inputPath
                 -- A program the boundary cannot answer for has no component.
                 -- The recorded world says why, so it does not go quiet.
-                case answerType source >>= answerOf of
+                case tableAndAnswer source of
                   Nothing -> pure ()
                   Just _ -> do
                     answer <- component source
@@ -104,9 +113,10 @@ worldOf source = case frontEnd source of
         (pDecls program)
         imports
 
-answerType :: Text -> Maybe Type
-answerType source = case frontEnd source of
-  Right (_, ty, _) -> Just ty
+-- | The declared types and what the program answers with, if it can.
+tableAndAnswer :: Text -> Maybe Ty
+tableAndAnswer source = case frontEnd source of
+  Right (program, ty, _) -> answerOf (typeTable (pTypes program)) ty
   Left _ -> Nothing
 
 -- | The reference machine's answer, without the printed lines.
@@ -133,7 +143,9 @@ component source = case frontEnd source of
          ) of
       (Left err, _) -> pure (Left (show err))
       (_, Left err) -> pure (Left (show err))
-      (Right core, Right world) -> case (lowerMachine core, answerOf resultType) of
+      (Right core, Right world) -> case ( lowerMachine core,
+                                          answerOf (typeTable (pTypes program)) resultType
+                                        ) of
         (Left err, _) -> pure (Left (show err))
         (_, Nothing) -> pure (Left "the answer cannot cross the boundary")
         (Right machine, Just answer) ->
@@ -146,14 +158,16 @@ component source = case frontEnd source of
             let needed = witImports (pDecls program) imports
             case witInterfaces (pTypes program) (pDecls program) imports of
               Left err -> pure (Left (show err))
-              Right interfaces -> build dir needed interfaces
+              Right interfaces ->
+                build dir (typeTable (pTypes program)) needed interfaces
 
 build ::
   FilePath ->
+  TypeTable ->
   [(Effect, [OpSig])] ->
   String ->
   IO (Either String String)
-build dir needed interfaces =
+build dir table needed interfaces =
   runSteps
     [ ("assemble", ["parse", dir </> "core.wat", "-o", dir </> "core.wasm"]),
       ( "embed",
@@ -173,7 +187,7 @@ build dir needed interfaces =
       ("validate", ["validate", "--features=all", dir </> "component.wasm"])
     ]
     `andThen` checkWorld dir
-    `andThen` link dir needed interfaces
+    `andThen` link dir table needed interfaces
     `andThen` invoke dir
 
 -- | The component must conform to the world the compiler wrote.
@@ -192,14 +206,15 @@ checkWorld dir =
 --
 -- Nothing needs a body. An operation that gives a value gives zero, and the
 -- only imported operations in the corpus give unit.
-link :: FilePath -> [(Effect, [OpSig])] -> String -> IO (Either String ())
-link _ [] _ = pure (Right ())
-link dir needed interfaces = do
+link ::
+  FilePath -> TypeTable -> [(Effect, [OpSig])] -> String -> IO (Either String ())
+link _ _ [] _ = pure (Right ())
+link dir table needed interfaces = do
   createDirectoryIfMissing True (dir </> "hostwit" </> "deps")
   -- The same interface text the compiler wrote, so the host cannot drift.
   writeFile (dir </> "hostwit" </> "deps" </> "program.wit") interfaces
   writeFile (dir </> "hostwit" </> "host.wit") (hostWorld needed)
-  writeFile (dir </> "host.wat") (hostModule needed)
+  writeFile (dir </> "host.wat") (hostModule table needed)
   runSteps
     [ ("assemble the host", ["parse", dir </> "host.wat", "-o", dir </> "host.wasm"]),
       ( "embed the host",
@@ -270,8 +285,8 @@ hostWorld needed =
 -- __receives__ a string has to find room for it. The side that sends one
 -- does not: our component writes the bytes into its own memory and hands
 -- over a pointer.
-hostModule :: [(Effect, [OpSig])] -> String
-hostModule needed =
+hostModule :: TypeTable -> [(Effect, [OpSig])] -> String
+hostModule table needed =
   unlines $
     [ "(module",
       "  (memory (export \"memory\") 1)",
@@ -285,8 +300,8 @@ hostModule needed =
              <> "#"
              <> functionName (opName sig)
              <> "\")"
-             <> concat (replicate (flatWidth (opParam sig)) " (param i32)")
-             <> answers (opResult sig)
+             <> concat (replicate (flatWidth table (opParam sig)) " (param i32)")
+             <> answers table (opResult sig)
              <> ")"
          | (effect, ops) <- needed,
            sig <- ops
@@ -299,8 +314,8 @@ hostModule needed =
 -- a string takes a pointer to write into, but an __export__ hands back a
 -- pointer to eight bytes it wrote itself. This is the export side, so the
 -- stub returns a pointer to an empty string.
-answers :: Ty -> String
-answers ty = case flatWidth ty of
+answers :: TypeTable -> Ty -> String
+answers table ty = case flatWidth table ty of
   0 -> ""
   1 -> " (result i32) (i32.const 0)"
   _ ->

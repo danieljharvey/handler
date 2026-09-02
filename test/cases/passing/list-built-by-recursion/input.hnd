@@ -1,0 +1,5 @@
+type list = < Nil : unit, Cons : { head : int, tail : list } >
+
+let rec upto n = if n == 0 then Nil () else Cons { head = n, tail = upto (n - 1) } in
+let rec total xs = match xs with { Nil u -> 0; Cons c -> c.head + total c.tail } in
+total (upto 10)

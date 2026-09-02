@@ -65,6 +65,7 @@ lowerMachine program =
         MachineProgram
           { mpBlocks = buildBlocks build,
             mpEntry = entry,
+            mpTypes = cpTypes program,
             mpDecls = cpDecls program
           }
   where

@@ -89,7 +89,7 @@ surfaceVars = \case
   TString -> mempty
   TRecord fields -> foldMap (surfaceVars . snd) fields
   TVariant cases -> foldMap (surfaceVars . snd) cases
-  TNamed _ ty -> surfaceVars ty
+  TNamed _ -> mempty
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -136,6 +136,7 @@ typeFree = \case
   TypeString -> mempty
   TypeRecord fields -> foldMap (typeFree . snd) fields
   TypeVariant cases -> foldMap (typeFree . snd) cases
+  TypeNamed _ -> mempty
   TypeUnit -> mempty
   TypeFun from _ to -> typeFree from <> typeFree to
 
@@ -147,6 +148,7 @@ rowFreeOfType = \case
   TypeString -> mempty
   TypeRecord fields -> foldMap (rowFreeOfType . snd) fields
   TypeVariant cases -> foldMap (rowFreeOfType . snd) cases
+  TypeNamed _ -> mempty
   TypeUnit -> mempty
   TypeFun from row to -> rowFreeOfType from <> rowFree row <> rowFreeOfType to
 
@@ -172,28 +174,6 @@ instantiateOp info = do
   let assign = M.fromList pairs
   (,) <$> fromSurface assign (oiParam info) <*> fromSurface assign (oiResult info)
 
--- | Turn a signature into an inference type.
---
--- A signature carries no effect annotation, so an arrow inside one gets a
--- fresh open row.
-fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
-fromSurface assign = \case
-  TInt -> pure TypeInt
-  TBool -> pure TypeBool
-  TString -> pure TypeString
-  TRecord fields ->
-    TypeRecord . sortFields
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
-  TVariant cases ->
-    TypeVariant . sortFields
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) cases
-  -- An alias is not a new type, so inference never sees the name.
-  TNamed _ ty -> fromSurface assign ty
-  TUnit -> pure TypeUnit
-  TVar name -> maybe freshType pure (M.lookup name assign)
-  TFun from to ->
-    TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
-
 -- | The other direction, for the types a boundary can name.
 --
 -- 'Nothing' for a variable or an arrow, because neither has a surface type
@@ -208,6 +188,7 @@ toSurface = \case
     TRecord <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) fields
   TypeVariant cases ->
     TVariant <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) cases
+  TypeNamed name -> Just (TNamed name)
   _ -> Nothing
 
 -------------------------------------------------------------------------------
@@ -217,7 +198,7 @@ toSurface = \case
 -- | Typecheck a program. The effects in the result are the ones it does not
 -- handle, which is what phase 6 turns into imports.
 typecheck :: Program Span -> Either TypeError (Type, [Effect])
-typecheck program = runInfer $ do
+typecheck program = runInfer (typeTable (pTypes program)) $ do
   let ops =
         Decls
           { declOps = operationEnv (pDecls program),
@@ -300,7 +281,7 @@ infer ops env (Expr ann body) = case body of
       other -> throwType (NotAVariant (exprAnn subject) other)
   Field record name -> do
     (recordType, row) <- infer ops env record
-    recordType' <- zonkType recordType
+    recordType' <- shapeOf ann recordType
     case recordType' of
       TypeRecord fields -> case lookup name fields of
         Just fieldType -> pure (fieldType, row)
@@ -371,6 +352,20 @@ infer ops env (Expr ann body) = case body of
       _ <- rewriteRow ann (oiEffect info) row
       pure (result, row)
   Handle handleBody handler -> inferHandle ops env handler handleBody
+
+-- | Look under any names until a shape appears.
+--
+-- A type that mentions itself is guarded, so its name stands for a record or
+-- a variant and one step is enough. An unguarded one never gets here: the
+-- parser rejects it.
+shapeOf :: Span -> Type -> Infer Type
+shapeOf ann ty = do
+  ty' <- zonkType ty
+  case ty' of
+    TypeNamed name -> do
+      found <- unfold name
+      maybe (throwType (UnknownType ann name)) (shapeOf ann) found
+    other -> pure other
 
 -- | The whole variant an arm's case belongs to.
 variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer Type
@@ -501,6 +496,7 @@ typeErrorSpan = \case
   NotARecord s _ _ -> s
   NotAVariant s _ -> s
   UnknownCase s _ -> s
+  UnknownType s _ -> s
   UnknownOperation s _ -> s
   PolymorphicBoundaryEffect s _ -> s
 
@@ -523,6 +519,7 @@ typeErrorMessage = \case
     "cannot read the field " <> name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
   UnknownCase _ (Label name) -> "no variant declares the case " <> name
+  UnknownType _ (TyName name) -> "no type named " <> name <> " is declared"
   UnknownOperation _ (Operation operation) ->
     "no effect declares the operation " <> operation
   PolymorphicBoundaryEffect _ (Effect label) ->
@@ -573,6 +570,7 @@ renderType names@(Names typeNames _) = \case
     "<"
       <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- cases]
       <> ">"
+  TypeNamed (TyName name) -> name
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -605,6 +603,7 @@ typeVarsInOrder = \case
   TypeString -> []
   TypeRecord fields -> concatMap (typeVarsInOrder . snd) fields
   TypeVariant cases -> concatMap (typeVarsInOrder . snd) cases
+  TypeNamed _ -> []
   TypeUnit -> []
   TypeFun from _ to -> typeVarsInOrder from <> typeVarsInOrder to
 
@@ -616,6 +615,7 @@ rowVarsOfTypeInOrder = \case
   TypeString -> []
   TypeRecord fields -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeVariant cases -> concatMap (rowVarsOfTypeInOrder . snd) cases
+  TypeNamed _ -> []
   TypeUnit -> []
   TypeFun from row to ->
     rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to

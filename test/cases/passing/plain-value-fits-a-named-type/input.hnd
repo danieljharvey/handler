@@ -1,0 +1,11 @@
+-- Two names are the same type only when they are the same name. A name and a
+-- shape are compared by looking under the name, so a plain literal still fits
+-- where a named type is wanted.
+type inches = int
+type point = { x : int, y : int }
+
+effect host { discard : point -> unit; read_int : unit -> inches }
+
+let here = perform read_int () in
+let a = perform discard { x = 1, y = 2 } in
+here + 1

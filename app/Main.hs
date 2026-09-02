@@ -27,6 +27,7 @@ import Compiler.Types
     pDecls,
     pTypes,
     renderPosition,
+    typeTable,
   )
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
@@ -43,10 +44,11 @@ main = do
   args <- getArgs
   case args of
     [path] ->
-      compile path $ \_ (_, answerType, _) machine ->
-        case answerOf answerType of
+      compile path $ \_ (_, answerType, program) machine ->
+        case answerOf (typeTable (pTypes program)) answerType of
           Just answer
-            | wasiAnswers answer -> putStr (emitModule Wasi answer machine)
+            | wasiAnswers (typeTable (pTypes program)) answer ->
+                putStr (emitModule Wasi answer machine)
           Just _ ->
             die "this module cannot say what the answer was. Build a component."
           Nothing -> die "the program answers with something wasm cannot carry"
@@ -88,7 +90,7 @@ componentPieces dir source (imports, answerType, program) machine = do
         imports
   answer <-
     maybe (die "the program answers with something wasm cannot carry") pure $
-      answerOf answerType
+      answerOf (typeTable (pTypes program)) answerType
   createDirectoryIfMissing True (dir </> "wit")
   writeFile (dir </> "wit" </> "program.wit") world
   writeFile (dir </> "core.wat") (emitModule (Component imports) answer machine)

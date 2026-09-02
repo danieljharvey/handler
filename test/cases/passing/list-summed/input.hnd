@@ -1,0 +1,14 @@
+-- A list, which is what recursive types were for.
+--
+-- The type mentions itself, which is allowed because the mention sits inside
+-- a variant case: a value of it is one step further in, so the type is still
+-- finite.
+type list = < Nil : unit, Cons : { head : int, tail : list } >
+
+let rec total xs =
+  match xs with {
+    Nil u -> 0;
+    Cons c -> c.head + total c.tail
+  }
+in
+total (Cons { head = 1, tail = Cons { head = 2, tail = Cons { head = 3, tail = Nil () } } })

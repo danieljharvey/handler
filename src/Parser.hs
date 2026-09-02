@@ -30,6 +30,7 @@ import Compiler.Types
     TyName (..),
     TyVar (..),
     TypeDecl (..),
+    TypeTable,
     mergeSpan,
     renderPosition,
   )
@@ -567,26 +568,32 @@ parensParser = do
 -- body.
 resolve :: Program Span -> Either ResolveError (Program Span)
 resolve (Program types decls body) = do
-  aliases <- expandAliases types
-  let named = expandedTypes aliases types
+  table <- declaredTypes types
+  let named = [t {tdType = M.findWithDefault (tdType t) (tdName t) table} | t <- types]
   cases <- uniqueCases named
   effects <- uniqueEffects
   operations <- uniqueOperations
-  let expanded = map (expandDecl aliases) decls
-  Program named expanded <$> go cases effects operations body
+  let referred = map (referDecl table) decls
+  Program named referred <$> go cases effects operations body
   where
-    expandedTypes aliases =
-      map (\t -> t {tdType = M.findWithDefault (tdType t) (tdName t) aliases})
-    expandDecl aliases decl =
+    -- A signature that mentions a declared type refers to it by name.
+    referDecl table decl =
       decl
         { edOps =
             [ sig
-                { opParam = substituteTy aliases (opParam sig),
-                  opResult = substituteTy aliases (opResult sig)
+                { opParam = refer table (opParam sig),
+                  opResult = refer table (opResult sig)
                 }
             | sig <- edOps decl
             ]
         }
+    refer table ty = case ty of
+      TVar (TyVar spelled)
+        | M.member (TyName spelled) table -> TNamed (TyName spelled)
+      TFun from to -> TFun (refer table from) (refer table to)
+      TRecord fields -> TRecord [(f, refer table t) | (f, t) <- fields]
+      TVariant cases -> TVariant [(c, refer table t) | (c, t) <- cases]
+      other -> other
     -- A constructor says which variant it belongs to on its own, the way an
     -- operation says which effect it belongs to. So a case name is used by
     -- one variant and no other.
@@ -635,53 +642,47 @@ resolve (Program types decls body) = do
           Handle <$> walk inner <*> traverse walk handler
         walkF _ other = traverse walk other
 
--- | Work out what each type alias stands for.
+-- | Check the declared types and turn every mention of one into a reference.
 --
--- An alias is not a new type: it stands for its body everywhere. One may name
--- another, in any order, so this follows names until it reaches a shape. A
--- name that reaches itself has no shape, and is reported instead.
-expandAliases :: [TypeDecl] -> Either ResolveError (M.Map TyName Ty)
-expandAliases types = do
+-- A type may mention itself, so long as the mention is __guarded__: it sits
+-- inside a record field or a variant case, where a value of it is a step
+-- further in. @type list = < Cons : { tail : list } >@ is fine.
+-- @type a = a@ is not, because it says nothing at all.
+declaredTypes :: [TypeDecl] -> Either ResolveError TypeTable
+declaredTypes types = do
   case firstDuplicate tdName types of
     Just decl -> Left (DuplicateType (tdSpan decl) (tdName decl))
     Nothing -> Right ()
-  M.fromList <$> traverse expandOne types
+  mapM_ guarded types
+  Right (M.fromList [(tdName t, referenced (tdType t)) | t <- types])
   where
-    raw = M.fromList [(tdName t, t) | t <- types]
-    expandOne decl = (,) (tdName decl) <$> walk mempty decl (tdType decl)
-    walk seen decl ty = case ty of
+    declared = S.fromList (map tdName types)
+    -- A name mentioned in a type is a reference to it.
+    referenced ty = case ty of
       TVar (TyVar spelled)
-        | Just found <- M.lookup (TyName spelled) raw ->
-            if TyName spelled `S.member` seen
-              then Left (RecursiveType (tdSpan decl) (tdName decl))
-              else
-                -- Keep the name an alias used inside another alias, so a
-                -- record of inches says inches.
-                TNamed (TyName spelled)
-                  <$> walk (S.insert (TyName spelled) seen) decl (tdType found)
-      TFun from to -> TFun <$> walk seen decl from <*> walk seen decl to
-      TRecord fields ->
-        TRecord
-          <$> traverse (\(name', field) -> (,) name' <$> walk seen decl field) fields
-      TVariant cases ->
-        TVariant
-          <$> traverse (\(name', carries) -> (,) name' <$> walk seen decl carries) cases
-      TNamed named inner -> TNamed named <$> walk seen decl inner
-      other -> Right other
-
--- | Put every alias's shape in place of its name.
-substituteTy :: M.Map TyName Ty -> Ty -> Ty
-substituteTy aliases = go
-  where
-    go ty = case ty of
-      TVar (TyVar spelled)
-        | Just found <- M.lookup (TyName spelled) aliases ->
-            TNamed (TyName spelled) found
-      TFun from to -> TFun (go from) (go to)
-      TRecord fields -> TRecord [(name', go field) | (name', field) <- fields]
-      TVariant cases -> TVariant [(name', go carries) | (name', carries) <- cases]
-      TNamed named inner -> TNamed named (go inner)
+        | TyName spelled `S.member` declared -> TNamed (TyName spelled)
+      TFun from to -> TFun (referenced from) (referenced to)
+      TRecord fields -> TRecord [(f, referenced t) | (f, t) <- fields]
+      TVariant cases -> TVariant [(c, referenced t) | (c, t) <- cases]
       other -> other
+    -- Follow names that are not behind a field or a case. Reaching the one
+    -- we started from means the type stands for itself.
+    guarded decl = walk mempty (tdName decl) (tdType decl)
+      where
+        walk seen wanted ty = case ty of
+          TVar (TyVar spelled)
+            | TyName spelled `S.member` declared ->
+                if TyName spelled == wanted || TyName spelled `S.member` seen
+                  then Left (RecursiveType (tdSpan decl) (tdName decl))
+                  else case [t | t <- types, tdName t == TyName spelled] of
+                    (found : _) ->
+                      walk (S.insert (TyName spelled) seen) wanted (tdType found)
+                    [] -> Right ()
+          TFun from to -> walk seen wanted from >> walk seen wanted to
+          -- A field or a case guards what is inside it.
+          TRecord _ -> Right ()
+          TVariant _ -> Right ()
+          _ -> Right ()
 
 -- | A match must have an arm for every case of its variant, and no others.
 --

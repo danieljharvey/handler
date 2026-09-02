@@ -22,51 +22,53 @@ module Compiler.Wasm.Abi
 where
 
 import Compiler.Types
+import Data.Map qualified as M
+import Data.Set qualified as S
 
 -- | How many @i32@ values a type flattens to.
-flatWidth :: Ty -> Int
-flatWidth = \case
-  TNamed _ ty -> flatWidth ty
+flatWidth :: TypeTable -> Ty -> Int
+flatWidth table = \case
+  TNamed name -> maybe 0 (flatWidth table) (M.lookup name table)
   TVariant _ -> 0
   TUnit -> 0
   TString -> 2
-  TRecord fields -> sum (map (flatWidth . snd) fields)
+  TRecord fields -> sum (map (flatWidth table . snd) fields)
   _ -> 1
 
 -- | How many bytes a type takes in linear memory.
-sizeOf :: Ty -> Int
-sizeOf ty = case ty of
-  TNamed _ inner -> sizeOf inner
+sizeOf :: TypeTable -> Ty -> Int
+sizeOf table ty = case ty of
+  TNamed name -> maybe 0 (sizeOf table) (M.lookup name table)
   TVariant _ -> 0
   TUnit -> 0
   TString -> 8
-  TRecord fields -> roundUp (alignOf ty) (end (fieldOffsets fields))
+  TRecord fields -> roundUp (alignOf table ty) (end (fieldOffsets table fields))
   _ -> 4
   where
     end [] = 0
-    end offsets = maximum [at + sizeOf fieldType | (_, fieldType, at) <- offsets]
+    end offsets = maximum [at + sizeOf table fieldType | (_, fieldType, at) <- offsets]
 
-alignOf :: Ty -> Int
-alignOf = \case
-  TNamed _ ty -> alignOf ty
+alignOf :: TypeTable -> Ty -> Int
+alignOf table = \case
+  TNamed name -> maybe 1 (alignOf table) (M.lookup name table)
   TVariant _ -> 1
   TUnit -> 1
   TString -> 4
   TRecord [] -> 1
-  TRecord fields -> maximum (map (alignOf . snd) fields)
+  TRecord fields -> maximum (map (alignOf table . snd) fields)
   _ -> 4
 
 -- | Where each field sits, in declaration order.
 --
 -- A field starts at the next offset its own type is happy with, which is what
 -- @{ at: point, tag: s32 }@ putting @tag@ at 8 confirmed.
-fieldOffsets :: [(Label, Ty)] -> [(Label, Ty, Int)]
-fieldOffsets = go 0
+fieldOffsets :: TypeTable -> [(Label, Ty)] -> [(Label, Ty, Int)]
+fieldOffsets table = go 0
   where
     go _ [] = []
     go at ((name, ty) : rest) =
-      let start = roundUp (alignOf ty) at
-       in (name, ty, start) : go (start + sizeOf ty) rest
+      let start = roundUp (alignOf table ty) at
+       in (name, ty, start) : go (start + sizeOf table ty) rest
 
 roundUp :: Int -> Int -> Int
 roundUp to n = ((n + to - 1) `div` to) * to
@@ -81,17 +83,24 @@ maxFlatParams = 16
 -- A function cannot: there is no way to hand a closure to a host. A record
 -- can, so long as everything in it can and it is not so wide that the ABI
 -- would spill it.
-crosses :: Ty -> Bool
-crosses ty = case ty of
-  TNamed _ inner -> crosses inner
-  TUnit -> True
-  TInt -> True
-  TBool -> True
-  TString -> True
-  TRecord fields ->
-    all (crosses . snd) fields && flatWidth ty <= maxFlatParams
-  -- A variant would need a discriminant and a payload wide enough for every
-  -- case, and the ABI joins those in a way nothing here does yet.
-  TVariant _ -> False
-  TVar _ -> False
-  TFun {} -> False
+-- A type that mentions itself is refused before anything here walks it, so
+-- 'sizeOf' and the rest never see a cycle.
+crosses :: TypeTable -> Ty -> Bool
+crosses table = go mempty
+  where
+    go seen ty = case ty of
+      TNamed name
+        | name `S.member` seen -> False
+        | otherwise ->
+            maybe False (go (S.insert name seen)) (M.lookup name table)
+      TUnit -> True
+      TInt -> True
+      TBool -> True
+      TString -> True
+      TRecord fields ->
+        all (go seen . snd) fields && flatWidth table ty <= maxFlatParams
+      -- A variant would need a discriminant and a payload wide enough for
+      -- every case, and the ABI joins those in a way nothing here does yet.
+      TVariant _ -> False
+      TVar _ -> False
+      TFun {} -> False

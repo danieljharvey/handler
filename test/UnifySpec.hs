@@ -29,7 +29,7 @@ rowShape (RowExtend label rest) =
 
 -- | Run an action and report the shape of the row it produces.
 shapeOf :: Infer Row -> Either TypeError ([Effect], Bool)
-shapeOf action = rowShape <$> runInfer action
+shapeOf action = rowShape <$> runInfer mempty action
 
 unifyTests :: TestTree
 unifyTests = testGroup "Unify" [typeTests, rowTests, rewriteTests]
@@ -39,12 +39,13 @@ typeTests =
   testGroup
     "Types"
     [ testCase "A base type unifies with itself" $
-        runInfer (unify noSpan TypeInt TypeInt) @?= Right (),
+        runInfer mempty (unify noSpan TypeInt TypeInt) @?= Right (),
       testCase "Two different base types do not unify" $
-        runInfer (unify noSpan TypeInt TypeUnit)
+        runInfer mempty (unify noSpan TypeInt TypeUnit)
           @?= Left (TypeMismatch noSpan TypeInt TypeUnit),
       testCase "A variable takes the type it meets" $
         runInfer
+          mempty
           ( do
               a <- freshType
               unify noSpan a TypeInt
@@ -52,9 +53,10 @@ typeTests =
           )
           @?= Right TypeInt,
       testCase "A variable unifies with itself" $
-        runInfer (freshType >>= \a -> unify noSpan a a) @?= Right (),
+        runInfer mempty (freshType >>= \a -> unify noSpan a a) @?= Right (),
       testCase "A solved variable keeps its first answer" $
         runInfer
+          mempty
           ( do
               a <- freshType
               unify noSpan a TypeInt
@@ -63,6 +65,7 @@ typeTests =
           @?= Left (TypeMismatch noSpan TypeInt TypeUnit),
       testCase "An arrow unifies part by part" $
         runInfer
+          mempty
           ( do
               a <- freshType
               row <- freshRow
@@ -72,6 +75,7 @@ typeTests =
           @?= Right TypeInt,
       testCase "The occurs check stops an infinite type" $
         runInfer
+          mempty
           ( do
               a <- freshType
               row <- freshRow
@@ -90,12 +94,12 @@ rowTests =
   testGroup
     "Rows"
     [ testCase "Two empty rows unify" $
-        runInfer (unifyRow noSpan RowEmpty RowEmpty) @?= Right (),
+        runInfer mempty (unifyRow noSpan RowEmpty RowEmpty) @?= Right (),
       testCase "Two closed rows with the same label unify" $
-        runInfer (unifyRow noSpan (RowExtend io RowEmpty) (RowExtend io RowEmpty))
+        runInfer mempty (unifyRow noSpan (RowExtend io RowEmpty) (RowExtend io RowEmpty))
           @?= Right (),
       testCase "A closed row cannot grow a label" $
-        runInfer (unifyRow noSpan (RowExtend io RowEmpty) (RowExtend writer RowEmpty))
+        runInfer mempty (unifyRow noSpan (RowExtend io RowEmpty) (RowExtend writer RowEmpty))
           @?= Left (MissingLabel noSpan io RowEmpty),
       testCase "Two open rows merge their labels" $
         shapeOf
@@ -134,6 +138,7 @@ rowTests =
           @?= Right ([reader, reader], True),
       testCase "The occurs check stops an infinite row" $
         runInfer
+          mempty
           ( do
               var <- freshRowVar
               unifyRow noSpan (RowVar var) (RowExtend io (RowVar var))
@@ -161,7 +166,7 @@ rewriteTests =
           )
           @?= Right ([io], True),
       testCase "An empty row has no label to give" $
-        runInfer (rewriteRow noSpan io RowEmpty)
+        runInfer mempty (rewriteRow noSpan io RowEmpty)
           @?= Left (MissingLabel noSpan io RowEmpty),
       testCase "Only one copy of a duplicate label is removed" $
         shapeOf

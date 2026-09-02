@@ -80,9 +80,9 @@ data Host
 -- | What the exported @run@ hands back, as a surface type.
 --
 -- 'Nothing' when nothing can: a function has no shape at a boundary.
-answerOf :: Type -> Maybe Answer
-answerOf answerType = case toSurface answerType of
-  Just ty | crosses ty -> Just ty
+answerOf :: TypeTable -> Type -> Maybe Answer
+answerOf table answerType = case toSurface answerType of
+  Just ty | crosses table ty -> Just ty
   _ -> Nothing
 
 -- | The type of the answer, which decides the export's shape.
@@ -94,14 +94,16 @@ type Answer = Ty
 -- module, not a component, so there is no world to say @-> rec-x-y@ in. A
 -- component carries a record answer properly, and "ComponentSpec" checks
 -- that it does.
-wasiAnswers :: Answer -> Bool
-wasiAnswers ty = case ty of
-  TNamed _ inner -> wasiAnswers inner
-  TUnit -> True
-  TInt -> True
-  TBool -> True
-  TString -> True
-  _ -> False
+wasiAnswers :: TypeTable -> Answer -> Bool
+wasiAnswers table = go
+  where
+    go ty = case ty of
+      TNamed name -> maybe False go (M.lookup name table)
+      TUnit -> True
+      TInt -> True
+      TBool -> True
+      TString -> True
+      _ -> False
 
 emitModule :: Host -> Answer -> MachineProgram -> String
 emitModule host answer program =
@@ -156,14 +158,14 @@ entry host answer program =
       (Wasi, _) -> ["    " <> unbox "(local.get $answer)"]
       (_, TUnit) -> []
       (_, TString) ->
-        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf TString) <> ")))",
+        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (mpTypes program) TString) <> ")))",
           "    " <> storeInto program TString "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
       -- A record is wider than one word, so it goes through memory: write it
       -- down and hand back where.
       (_, TRecord fields) ->
-        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (TRecord fields)) <> ")))",
+        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (mpTypes program) (TRecord fields)) <> ")))",
           "    " <> storeInto program (TRecord fields) "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
@@ -179,7 +181,7 @@ entry host answer program =
 -- a length. Nothing here touches memory: this is the parameter side.
 flatten :: MachineProgram -> Ty -> String -> String
 flatten program ty value = case ty of
-  TNamed _ inner -> flatten program inner value
+  TNamed name -> maybe "" (\inner -> flatten program inner value) (M.lookup name (mpTypes program))
   TUnit -> ""
   TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
   TRecord fields ->
@@ -192,7 +194,7 @@ flatten program ty value = case ty of
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: MachineProgram -> Ty -> String -> String -> String
 storeInto program ty value at = case ty of
-  TNamed _ inner -> storeInto program inner value at
+  TNamed name -> maybe "" (\inner -> storeInto program inner value at) (M.lookup name (mpTypes program))
   TUnit -> ""
   TString ->
     "(i32.store "
@@ -210,14 +212,14 @@ storeInto program ty value at = case ty of
           fieldType
           (fieldOf program name value)
           ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
-      | (name, fieldType, offset) <- fieldOffsets fields
+      | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> "(i32.store " <> at <> " " <> unbox value <> ")"
 
 -- | Read a value back out of linear memory at an address.
 loadFrom :: MachineProgram -> Ty -> String -> String
 loadFrom program ty at = case ty of
-  TNamed _ inner -> loadFrom program inner at
+  TNamed name -> maybe "(unreachable)" (\inner -> loadFrom program inner at) (M.lookup name (mpTypes program))
   TUnit -> "(struct.new $Num (i32.const 0))"
   TString ->
     "(call $fromMemory (i32.load "
@@ -234,7 +236,7 @@ loadFrom program ty at = case ty of
             fieldType
             ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
         )
-      | (name, fieldType, offset) <- fieldOffsets fields
+      | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> "(struct.new $Num (i32.load " <> at <> "))"
 
@@ -274,8 +276,8 @@ hostSection (Component imported) program =
     -- parameter becomes two. A result too wide for one value comes back
     -- through a pointer the caller supplies, so it is a parameter as well.
     signature sig =
-      concat (replicate (flatWidth (opParam sig)) " (param i32)")
-        <> case flatWidth (opResult sig) of
+      concat (replicate (flatWidth (mpTypes program) (opParam sig)) " (param i32)")
+        <> case flatWidth (mpTypes program) (opResult sig) of
           0 -> ""
           1 -> " (result i32)"
           _ -> " (param i32)"
@@ -331,7 +333,7 @@ hostDispatch host program =
     -- Three shapes of answer. One word comes straight back. Anything wider
     -- is written into the return area, so the call runs first and the value
     -- is read out of memory afterwards. Unit is nothing at all.
-    importCall number sig = case flatWidth (opResult sig) of
+    importCall number sig = case flatWidth (mpTypes program) (opResult sig) of
       0 ->
         "(struct.new $Num (block (result i32) "
           <> callImport number sig
@@ -350,7 +352,7 @@ hostDispatch host program =
         <> show number
         <> argument (opParam sig)
         <> concat
-          [" (i32.const " <> show returnArea <> ")" | flatWidth (opResult sig) > 1]
+          [" (i32.const " <> show returnArea <> ")" | flatWidth (mpTypes program) (opResult sig) > 1]
         <> ")"
     argument ty = flatten program ty "(local.get $arg)"
 

@@ -15,7 +15,7 @@ module Compiler.Typecheck.Unify
 where
 
 import Compiler.Typecheck.Types
-import Compiler.Types (Effect, Span)
+import Compiler.Types (Effect, Span, TyName)
 import Data.Map qualified as M
 
 -- | Make two types equal, recording what that took in the substitution.
@@ -28,6 +28,16 @@ unify ann left right = do
     go (TypeVar a) (TypeVar b) | a == b = pure ()
     go (TypeVar a) ty = bindType ann a ty
     go ty (TypeVar a) = bindType ann a ty
+    -- Two names are the same type only when they are the same name. That is
+    -- what stops a type that mentions itself from unfolding for ever, and it
+    -- makes two unrelated names fail at once rather than by walking.
+    go (TypeNamed a) (TypeNamed b)
+      | a == b = pure ()
+      | otherwise = throwType (TypeMismatch ann (TypeNamed a) (TypeNamed b))
+    -- A name against a shape: look under the name. The shape is finite, so
+    -- each step of this uses one up.
+    go (TypeNamed a) ty = withUnfolded ann a (\a' -> unify ann a' ty)
+    go ty (TypeNamed a) = withUnfolded ann a (unify ann ty)
     go TypeInt TypeInt = pure ()
     go TypeBool TypeBool = pure ()
     go TypeString TypeString = pure ()
@@ -47,6 +57,14 @@ unify ann left right = do
       toB' <- zonkType toB
       unify ann toA' toB'
     go a b = throwType (TypeMismatch ann a b)
+
+-- | Do something with what a name stands for.
+withUnfolded :: Span -> TyName -> (Type -> Infer ()) -> Infer ()
+withUnfolded ann name use = do
+  found <- unfold name
+  case found of
+    Just shape -> use shape
+    Nothing -> throwType (UnknownType ann name)
 
 bindType :: Span -> TypeVarId -> Type -> Infer ()
 bindType ann var ty
@@ -123,6 +141,7 @@ occursType var = go
     go TypeInt = False
     go TypeBool = False
     go TypeString = False
+    go (TypeNamed _) = False
     go (TypeRecord fields) = any (go . snd) fields
     go (TypeVariant cases) = any (go . snd) cases
     go TypeUnit = False

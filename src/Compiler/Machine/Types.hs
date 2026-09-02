@@ -23,7 +23,15 @@ module Compiler.Machine.Types
   )
 where
 
-import Compiler.Types (Effect (..), EffectDecl, Label (..), Lit, Operation (..), PrimOp)
+import Compiler.Types
+  ( Effect (..),
+    EffectDecl,
+    Label (..),
+    Lit,
+    Operation (..),
+    PrimOp,
+    TypeTable,
+  )
 import Data.List (intercalate)
 import Data.Map qualified as M
 
@@ -98,6 +106,9 @@ data Block = Block
 data MachineProgram = MachineProgram
   { mpBlocks :: M.Map BlockId Block,
     mpEntry :: BlockId,
+    -- | What each declared type stands for. The layout rules need it, and a
+    -- name is a reference now rather than a shape.
+    mpTypes :: TypeTable,
     -- | The declarations ride along, because phase 6 turns them into the WIT
     -- interfaces.
     mpDecls :: [EffectDecl]

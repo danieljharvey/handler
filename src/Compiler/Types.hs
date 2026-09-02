@@ -21,6 +21,8 @@ module Compiler.Types
     Ty (..),
     TyVar (..),
     TyName (..),
+    TypeTable,
+    typeTable,
     Effect (..),
     Operation (..),
     Identifier (..),
@@ -39,6 +41,7 @@ module Compiler.Types
 where
 
 import Data.List (sortOn)
+import Data.Map qualified as M
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -180,6 +183,12 @@ data TypeDecl = TypeDecl
 newtype TyName = TyName String
   deriving newtype (Eq, Ord, Show)
 
+-- | What every declared name stands for.
+type TypeTable = M.Map TyName Ty
+
+typeTable :: [TypeDecl] -> TypeTable
+typeTable types = M.fromList [(tdName t, tdType t) | t <- types]
+
 -- | Declarations, then one expression to run.
 data Program a = Program
   { pTypes :: [TypeDecl],
@@ -202,12 +211,12 @@ data Ty
     -- names every case it has. A case whose payload is @unit@ carries
     -- nothing.
     TVariant [(Label, Ty)]
-  | -- | A type alias, and what it stands for.
+  | -- | A declared type, by name.
     --
-    -- The name is carried rather than thrown away, so a world can say
-    -- @inches@ where the program said @inches@. Everything that cares what a
-    -- type __is__ looks straight through it: an alias is not a new type.
-    TNamed TyName Ty
+    -- A reference, not the shape itself, so a type may mention itself and
+    -- stay a finite tree. What the name stands for is in the program's
+    -- 'TypeTable'.
+    TNamed TyName
   | TUnit
   | TVar TyVar
   | TFun Ty Ty

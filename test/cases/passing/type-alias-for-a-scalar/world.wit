@@ -9,6 +9,7 @@ interface host {
 }
 
 world program {
+  type feet = s32;
   import host;
-  export run: func() -> s32;
+  export run: func() -> feet;
 }

@@ -16,11 +16,11 @@ module WasmSpec (runViaWasm, wasmTooOld) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), RunError (..), frontEnd)
-import Compiler.Typecheck.Types (Type (..))
-import Compiler.Types (Effect, Operation)
+import Compiler.Types (Effect, Operation, Program, Span, Ty (..), TypeTable, pTypes, typeTable)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, hostOperations, wasiAnswers)
 import Control.Exception (SomeException, try)
 import Data.List (isPrefixOf)
+import Data.Map qualified as M
 import Data.Text (Text)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -57,13 +57,16 @@ wasmTooOld = do
           [] -> Nothing
           spelled -> readMaybe (takeWhile (/= '.') (last spelled))
 
+table :: Program Span -> TypeTable
+table = typeTable . pTypes
+
 -- | 'Nothing' when wasm cannot answer for this program at all, because its
 -- answer is something the boundary cannot carry.
 runViaWasm :: Text -> IO (Maybe Outcome)
 runViaWasm source = case frontEnd source of
   Left outcome -> pure (Just outcome)
-  Right (program, answerType, _) -> case answerOf answerType of
-    Just answer | not (wasiAnswers answer) -> pure Nothing
+  Right (program, answerType, _) -> case answerOf (table program) answerType of
+    Just answer | not (wasiAnswers (table program) answer) -> pure Nothing
     Nothing -> pure Nothing
     Just answer -> case lowerProgram program of
       Left err -> pure (Just (Failed (LowerFailed err)))
@@ -72,37 +75,46 @@ runViaWasm source = case frontEnd source of
         Right machine ->
           Just
             <$> execute
-              answerType
+              (table program)
+              answer
               (hostOperations machine)
               (emitModule Wasi answer machine)
 
-execute :: Type -> [(Int, Effect, Operation)] -> String -> IO Outcome
-execute answerType operations wat = withSystemTempDirectory "handler" $ \dir -> do
-  let watPath = dir </> "program.wat"
-      wasmPath = dir </> "program.wasm"
-  writeFile watPath wat
-  (assembled, _, assembleError) <-
-    readProcessWithExitCode "wasm-tools" ["parse", watPath, "-o", wasmPath] ""
-  case assembled of
-    ExitFailure _ -> pure (Failed (Internal ("wasm-tools: " <> assembleError)))
-    ExitSuccess -> do
-      (code, out, runError) <-
-        readProcessWithExitCode "wasmtime" ["run", "--invoke", "run", wasmPath] ""
-      pure (interpret answerType operations code out runError)
+execute ::
+  TypeTable -> Ty -> [(Int, Effect, Operation)] -> String -> IO Outcome
+execute types answerType operations wat =
+  withSystemTempDirectory "handler" $ \dir -> do
+    let watPath = dir </> "program.wat"
+        wasmPath = dir </> "program.wasm"
+    writeFile watPath wat
+    (assembled, _, assembleError) <-
+      readProcessWithExitCode "wasm-tools" ["parse", watPath, "-o", wasmPath] ""
+    case assembled of
+      ExitFailure _ -> pure (Failed (Internal ("wasm-tools: " <> assembleError)))
+      ExitSuccess -> do
+        (code, out, runError) <-
+          readProcessWithExitCode "wasmtime" ["run", "--invoke", "run", wasmPath] ""
+        pure (interpret types answerType operations code out runError)
 
 -- | Read what the module wrote.
 --
 -- The last line is the answer, unless it is the marker that says an
 -- operation reached no handler.
 interpret ::
-  Type -> [(Int, Effect, Operation)] -> ExitCode -> String -> String -> Outcome
-interpret answerType operations code out runError = case reverse (lines out) of
+  TypeTable ->
+  Ty ->
+  [(Int, Effect, Operation)] ->
+  ExitCode ->
+  String ->
+  String ->
+  Outcome
+interpret types answerType operations code out runError = case reverse (lines out) of
   (final : earlier) -> case marker final of
     Just number -> unhandled number
     Nothing
       | code /= ExitSuccess -> failed
       | otherwise -> case readMaybe final of
-          Just answer -> case renderAnswer answerType (reverse earlier) answer of
+          Just answer -> case renderAnswer types answerType (reverse earlier) answer of
             Just (shown, spoken) -> Succeeded spoken shown
             Nothing -> Failed (Internal "the answer cannot cross the boundary")
           Nothing -> Failed (Internal ("could not read the answer: " <> final))
@@ -121,12 +133,14 @@ interpret answerType operations code out runError = case reverse (lines out) of
 -- | The WASI module answers with a number, so the entry point's type says
 -- what the number means. A string is not a number: the module printed it,
 -- and the line before the number is what it said.
-renderAnswer :: Type -> [String] -> Int -> Maybe (String, [String])
-renderAnswer answerType printed n = case answerType of
-  TypeInt -> Just (show n, printed)
-  TypeBool -> Just (if n /= 0 then "true" else "false", printed)
-  TypeUnit -> Just ("()", printed)
-  TypeString -> case reverse printed of
+renderAnswer :: TypeTable -> Ty -> [String] -> Int -> Maybe (String, [String])
+renderAnswer types answerType printed n = case answerType of
+  TInt -> Just (show n, printed)
+  TBool -> Just (if n /= 0 then "true" else "false", printed)
+  TUnit -> Just ("()", printed)
+  TString -> case reverse printed of
     (spoken : earlier) -> Just (show spoken, reverse earlier)
     [] -> Nothing
+  TNamed name ->
+    M.lookup name types >>= \inner -> renderAnswer types inner printed n
   _ -> Nothing

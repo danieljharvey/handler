@@ -33,13 +33,16 @@ module Compiler.Typecheck.Types
     freshTypeVar,
     freshRowVar,
     currentSubst,
+    declaredType,
+    fromSurface,
+    unfold,
     extendSubst,
     zonkType,
     zonkRow,
   )
 where
 
-import Compiler.Types (Effect, Identifier, Label, Operation, Span)
+import Compiler.Types
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
@@ -67,6 +70,10 @@ data Type
     TypeRecord [(Label, Type)]
   | -- | A closed variant. Cases in label order, for the same reason.
     TypeVariant [(Label, Type)]
+  | -- | A declared type, by name. Two names are the same type only when they
+    -- are the same name, which is what makes a type that mentions itself
+    -- terminate: the comparison stops at the name.
+    TypeNamed TyName
   | TypeUnit
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
@@ -131,6 +138,7 @@ applyType subst = go
     go TypeString = TypeString
     go (TypeRecord fields) = TypeRecord [(name, go ty) | (name, ty) <- fields]
     go (TypeVariant cases) = TypeVariant [(name, go ty) | (name, ty) <- cases]
+    go (TypeNamed name) = TypeNamed name
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
 
@@ -176,6 +184,7 @@ data TypeError
     NotAVariant Span Type
   | -- | The parser's resolve pass rejects this already.
     UnknownCase Span Label
+  | UnknownType Span TyName
   | -- | The parser's resolve pass rejects this already, so it should not
     -- arise. The case keeps the lookup total.
     UnknownOperation Span Operation
@@ -191,15 +200,22 @@ data TypeError
 data InferState = InferState
   { -- | One counter for both namespaces. The ids never meet.
     isNextVar :: Int,
-    isSubst :: Subst
+    isSubst :: Subst,
+    -- | What each declared name stands for. Read only: unification needs it
+    -- to see under a name.
+    isTypes :: TypeTable
   }
 
 newtype Infer a = Infer (ExceptT TypeError (State InferState) a)
   deriving newtype (Functor, Applicative, Monad)
 
-runInfer :: Infer a -> Either TypeError a
-runInfer (Infer action) =
-  evalState (runExceptT action) (InferState 0 mempty)
+runInfer :: TypeTable -> Infer a -> Either TypeError a
+runInfer table (Infer action) =
+  evalState (runExceptT action) (InferState 0 mempty table)
+
+-- | What a name stands for, as a surface type.
+declaredType :: TyName -> Infer (Maybe Ty)
+declaredType name = Infer (gets (M.lookup name . isTypes))
 
 throwType :: TypeError -> Infer a
 throwType = Infer . throwError
@@ -233,6 +249,32 @@ currentSubst = Infer (gets isSubst)
 extendSubst :: Subst -> Infer ()
 extendSubst new =
   Infer (modify' (\state -> state {isSubst = new <> isSubst state}))
+
+-- | Turn a signature into an inference type.
+--
+-- A signature carries no effect annotation, so an arrow inside one gets a
+-- fresh open row. A declared name stays a name: unfolding it here would not
+-- stop for a type that mentions itself.
+fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
+fromSurface assign = \case
+  TInt -> pure TypeInt
+  TBool -> pure TypeBool
+  TString -> pure TypeString
+  TRecord fields ->
+    TypeRecord . sortFields
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
+  TVariant cases ->
+    TypeVariant . sortFields
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) cases
+  TNamed name -> pure (TypeNamed name)
+  TUnit -> pure TypeUnit
+  TVar name -> maybe freshType pure (M.lookup name assign)
+  TFun from to ->
+    TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
+
+-- | What a name stands for, as an inference type.
+unfold :: TyName -> Infer (Maybe Type)
+unfold name = declaredType name >>= traverse (fromSurface mempty)
 
 -- | Apply everything solved so far.
 zonkType :: Type -> Infer Type

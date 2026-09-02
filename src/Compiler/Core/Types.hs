@@ -22,7 +22,7 @@ module Compiler.Core.Types
   )
 where
 
-import Compiler.Types (Effect, EffectDecl, Label, Lit, Operation, PrimOp)
+import Compiler.Types (Effect, EffectDecl, Label, Lit, Operation, PrimOp, TypeTable)
 
 -- | A name with a unique. Shadowing is gone by the time Core is built, so
 -- two names are equal exactly when their uniques match.
@@ -103,7 +103,8 @@ data CoreClause e = CoreClause
 -- | The declarations ride along, because phase 6 turns them into the WIT
 -- interfaces.
 data CoreProgram a = CoreProgram
-  { cpDecls :: [EffectDecl],
+  { cpTypes :: TypeTable,
+    cpDecls :: [EffectDecl],
     cpBody :: Core a
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)

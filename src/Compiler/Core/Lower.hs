@@ -65,7 +65,10 @@ bind scope identifier = do
 
 lowerProgram :: Program Span -> Either LowerError (CoreProgram Span)
 lowerProgram program =
-  runLower (CoreProgram (pDecls program) <$> lower mempty (pBody program))
+  runLower
+    ( CoreProgram (typeTable (pTypes program)) (pDecls program)
+        <$> lower mempty (pBody program)
+    )
 
 -------------------------------------------------------------------------------
 -- expressions

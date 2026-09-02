@@ -27,6 +27,8 @@ import Compiler.Typecheck.Types (Type)
 import Compiler.Types
 import Compiler.Wasm.Abi (crosses)
 import Data.List (intercalate)
+import Data.Map qualified as M
+import Data.Set qualified as S
 
 packageName :: String
 packageName = "handler:program"
@@ -67,8 +69,11 @@ renderWitError position = \case
 witAnswer :: [TypeDecl] -> Span -> Type -> Either WitError (Maybe String)
 witAnswer types ann answerType = case nameByShape types <$> toSurface answerType of
   Just TUnit -> Right Nothing
-  Just ty | crosses ty -> Right (Just (witType types ty))
+  Just ty | crosses (tableOf types) ty -> Right (Just (witType types ty))
   _ -> Left (AnswerCannotCross ann)
+
+tableOf :: [TypeDecl] -> TypeTable
+tableOf = typeTable
 
 -- | A type, as WIT writes it. A record is named, so it is named by where it
 -- comes in 'recordsIn'.
@@ -81,7 +86,7 @@ witType types = \case
   TUnit -> "unit"
   TRecord fields -> recordName types fields
   -- The whole point of an alias: the world says what the program said.
-  TNamed (TyName named) _ -> kebab named
+  TNamed (TyName named) -> kebab named
   TVariant _ -> "unit"
   TVar (TyVar name) -> name
   TFun {} -> "unit"
@@ -118,12 +123,15 @@ declarationsIn types = foldl add []
       -- A named record is declared under its name, and only under its name.
       -- Walking into it as though nobody had named it would declare it
       -- twice.
-      TNamed (TyName named) (TRecord fields) ->
-        let deeper = foldl add seen (map snd fields)
-         in keep deeper (DeclaredRecord (kebab named) fields)
-      TNamed (TyName named) inner ->
-        let deeper = add seen inner
-         in keep deeper (DeclaredAlias (kebab named) inner)
+      -- A name is a reference now, so what it stands for is looked up.
+      TNamed name@(TyName named) -> case M.lookup name (tableOf types) of
+        Just (TRecord fields) ->
+          let deeper = foldl add seen (map snd fields)
+           in keep deeper (DeclaredRecord (kebab named) fields)
+        Just inner ->
+          let deeper = add seen inner
+           in keep deeper (DeclaredAlias (kebab named) inner)
+        Nothing -> seen
       -- A record nobody named still has to be declared, under a name made
       -- from its labels.
       TRecord fields ->
@@ -156,21 +164,28 @@ renderDeclared types = \case
 nameByShape :: [TypeDecl] -> Ty -> Ty
 nameByShape types ty = case ty of
   TRecord fields ->
-    let inner =
-          TRecord [(field, nameByShape types field') | (field, field') <- fields]
-     in case [name | TypeDecl _ name shape <- types, sameShape shape ty] of
-          (found : _) -> TNamed found inner
-          [] -> inner
+    case [name | TypeDecl _ name shape <- types, sameShape table shape ty] of
+      (found : _) -> TNamed found
+      [] -> TRecord [(field, nameByShape types field') | (field, field') <- fields]
   other -> other
-
--- | Two types with the alias names taken off. A name is not part of a shape.
-sameShape :: Ty -> Ty -> Bool
-sameShape left right = erase left == erase right
   where
-    erase = \case
-      TNamed _ inner -> erase inner
-      TRecord fields -> TRecord [(field, erase ty') | (field, ty') <- fields]
-      TFun from to -> TFun (erase from) (erase to)
+    table = tableOf types
+
+-- | Two types with every name looked up. A name is not part of a shape.
+--
+-- A name already seen stands for itself, which is what stops a type that
+-- mentions itself from unfolding for ever.
+sameShape :: TypeTable -> Ty -> Ty -> Bool
+sameShape table left right = erase mempty left == erase mempty right
+  where
+    erase seen = \case
+      TNamed name
+        | name `S.member` seen -> TNamed name
+        | otherwise ->
+            maybe (TNamed name) (erase (S.insert name seen)) (M.lookup name table)
+      TRecord fields -> TRecord [(field, erase seen ty') | (field, ty') <- fields]
+      TVariant cases -> TVariant [(c, erase seen ty') | (c, ty') <- cases]
+      TFun from to -> TFun (erase seen from) (erase seen to)
       other -> other
 
 -- | The interfaces the world imports, with the operations of each.
@@ -240,7 +255,7 @@ renderFunction types effect sig = do
   where
     boundary ty
       | TUnit <- ty = Right Nothing
-      | crosses ty = Right (Just (witType types ty))
+      | crosses (tableOf types) ty = Right (Just (witType types ty))
       | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | WIT names are kebab-case, so an underscore becomes a hyphen.

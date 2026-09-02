@@ -39,6 +39,7 @@ imports.
 | Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. They cross the boundary. |
 | Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
 | Variants | `type r = < Ok : int, Err : string >`, `Ok 1`, `match e with { .. }`. |
+| Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 
 ## How the work is checked
@@ -119,15 +120,54 @@ discriminant plus a payload wide enough for every case, and joining those is
 work nothing here does yet. `crosses` says no, so the compiler refuses rather
 than emitting a world it cannot honour.
 
+## Types have names now, and names may mention themselves
+
+```
+type list = < Nil : unit, Cons : { head : int, tail : list } >
+
+let rec total xs =
+  match xs with { Nil u -> 0; Cons c -> c.head + total c.tail }
+in
+total (upto 10)
+```
+
+A declared type is a __reference__ rather than a shape, so a type that
+mentions itself is still a finite tree. What each name stands for travels
+with the program as its `TypeTable`.
+
+**The rule for comparing types.** Two names are the same type only when they
+are the same name. A name and a shape are compared by looking under the name.
+
+That is what people mean by nominal, and it is also what makes this
+terminate: two unrelated names fail at once instead of unfolding for ever,
+and a name against a shape uses up one step of a finite tree.
+
+It also means a plain value still fits where a named type is wanted.
+`{ x = 1, y = 2 }` is a `point` and `1` is an `inches`, so no construction
+syntax was needed. But `inches` and `feet` are different types, which is the
+whole reason for naming them.
+
+**Recursion has to be guarded.** The mention must sit inside a record field
+or a variant case, where a value of it is one step further in. `type a = a`
+says nothing and the parser rejects it. `type stream = { head : int, rest :
+stream }` is fine, though nothing can build one that ends, which is why a
+list needs a variant.
+
+**A recursive type does not cross the boundary.** WIT forbids one outright:
+`type node-body depends on itself`. `crosses` walks the names it has seen and
+answers no, so the layout rules never meet a cycle.
+
 ## What is still missing
 
-No list, and no recursive type to build one from. That is what a collecting
-writer needs, and a scheduler that holds more than one continuation.
+Generics. `list` holds ints and nothing else, so a list of strings is a
+second declaration. That is the next real gap, and it is what makes a
+collecting writer worth writing.
 
 Records and variants are both closed. `\r -> r.x` still does not typecheck,
-because a field name says nothing about which record it belongs to. Open rows
-would fix that, and the machinery is half here: the effect row is the record
-row with the field type removed.
+because a field name says nothing about which record it belongs to. A match
+does work on an unknown subject, because its arms name the variant. Open rows
+would fix the record half, and the machinery is half here: the effect row is
+the record row with the field type removed.
 
 ## What the boundary really costs
 
