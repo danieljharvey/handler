@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-ok-value { ok: bool, value: s32 }
+  export run: func() -> rec-ok-value;
+}

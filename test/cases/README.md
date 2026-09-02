@@ -93,6 +93,18 @@ written as a handler.
 | `passing/state-through-the-answer-type` | state: the return clause changes the answer type |
 | `passing/multi-shot-resume` | the list monad: two resumes from one clause |
 
+Those five are the shapes a language with no record type can reach. A record
+lets a handler answer with more than one thing, which is what most of them
+were really after:
+
+| Case | What the record adds |
+| --- | --- |
+| `passing/writer-returns-value-and-log` | the body's answer as well as what it said |
+| `passing/state-returns-value-and-state` | the answer and the last state |
+| `passing/either-finds-an-answer` | a tag beside the value, instead of a default |
+| `passing/operation-carries-two-things` | an operation takes one argument, so a record is how it takes two |
+| `passing/search-reports-count-and-best` | multi-shot resume folding two answers into one |
+
 ## What a case runs
 
 `Compiler.Run.run` parses the source, typechecks it, then evaluates it with a

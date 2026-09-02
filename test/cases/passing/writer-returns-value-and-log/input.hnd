@@ -1,0 +1,12 @@
+-- Writer, with the shape it actually has.
+--
+-- Without a record a handler could only fold what it was told, throwing the
+-- body's own answer away. A record carries both: what the program worked
+-- out, and what it said on the way.
+effect log { tell : int -> unit }
+
+handle (let a = perform tell 1 in let b = perform tell 2 in 99)
+with log {
+  return x -> { value = x, total = 0 };
+  tell v k -> (let rest = k () in { value = rest.value, total = v + rest.total })
+}

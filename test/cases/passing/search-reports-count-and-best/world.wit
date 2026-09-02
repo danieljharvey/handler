@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-best-count { best: s32, count: s32 }
+  export run: func() -> rec-best-count;
+}
