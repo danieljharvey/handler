@@ -48,13 +48,23 @@ module.exports = grammar({
     type_declaration: $ => seq(
       'type',
       field('name', alias($.name, $.type_name)),
+      optional($.type_parameters),
       '=',
       field('type', $._type),
+    ),
+
+    // @<a>@ after the name being declared. The same brackets a variant type
+    // uses, and no ambiguity: a variant never follows a name.
+    type_parameters: $ => seq(
+      '<',
+      sepEnd1(',', alias($.name, $.type_parameter)),
+      '>',
     ),
 
     effect_declaration: $ => seq(
       'effect',
       field('name', alias($.name, $.effect_name)),
+      optional($.type_parameters),
       '{',
       sepEnd1(';', $.operation_signature),
       '}',
@@ -81,7 +91,16 @@ module.exports = grammar({
       $.record_type,
       $.variant_type,
       $.primitive_type,
+      $.applied_type,
       alias($.name, $.type_name),
+    ),
+
+    // @list<int>@. A declared type with its arguments.
+    applied_type: $ => seq(
+      field('name', alias($.name, $.type_name)),
+      '<',
+      sepEnd1(',', field('argument', $._type)),
+      '>',
     ),
 
     primitive_type: _ => choice('int', 'bool', 'string', 'unit'),
@@ -204,6 +223,7 @@ module.exports = grammar({
       $.record,
       $.variant,
       $.perform,
+      $.string_prim,
       $.integer,
       $.string,
       $.boolean,
@@ -228,6 +248,14 @@ module.exports = grammar({
       'perform',
       field('operation', alias($.name, $.operation_name)),
       field('argument', $._atom),
+    ),
+
+    // @length s@, @take s n@ and @drop s n@. Each one is a keyword and its
+    // atoms, the way @perform@ is, so no program can bind these names.
+    string_prim: $ => choice(
+      seq('length', field('argument', $._atom)),
+      seq('take', field('argument', $._atom), field('count', $._atom)),
+      seq('drop', field('argument', $._atom), field('count', $._atom)),
     ),
 
     // -----------------------------------------------------------------
@@ -306,7 +334,14 @@ module.exports = grammar({
 
     integer: _ => /[0-9]+/,
     boolean: _ => choice('true', 'false'),
-    string: $ => seq('"', repeat(choice($.escape, /[^"\\]/)), '"'),
-    escape: _ => /\\./,
+    // Every part is immediate, so nothing inside a string is taken as an
+    // extra. Without that, whitespace is eaten and "--loud" ends at the two
+    // dashes, because the comment rule takes the rest of the line.
+    string: $ => seq(
+      '"',
+      repeat(choice($.escape, token.immediate(prec(1, /[^"\\]+/)))),
+      token.immediate('"'),
+    ),
+    escape: _ => token.immediate(prec(1, /\\./)),
   },
 });

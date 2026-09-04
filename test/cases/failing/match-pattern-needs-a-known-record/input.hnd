@@ -1,5 +1,0 @@
--- A record pattern reads a field, so it has the same limit r.x has: records
--- are closed, and nothing says which record b is.
-let area b =
-  (let p = b; let width = p.width; let height = p.height; width * height);
-area { width = 3, height = 4 }

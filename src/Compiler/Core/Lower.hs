@@ -100,10 +100,10 @@ lower scope (Expr ann body) = case body of
     (fnAtom, wrapFn) <- atomise scope fn
     (argAtom, wrapArg) <- atomise scope arg
     pure (wrapFn (wrapArg (Core ann (CApp fnAtom argAtom))))
-  Prim op left right -> do
-    (leftAtom, wrapLeft) <- atomise scope left
-    (rightAtom, wrapRight) <- atomise scope right
-    pure (wrapLeft (wrapRight (Core ann (CPrim op [leftAtom, rightAtom]))))
+  Prim op operands -> do
+    lowered <- traverse (atomise scope) operands
+    let wraps = foldr ((.) . snd) id lowered
+    pure (wraps (Core ann (CPrim op (map fst lowered))))
   -- The fields are lowered in the order they were written, so their effects
   -- still run left to right. Only the finished list is sorted.
   Record fields -> do

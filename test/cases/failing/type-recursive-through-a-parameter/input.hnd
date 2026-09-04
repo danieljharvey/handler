@@ -1,0 +1,6 @@
+-- box stands for whatever it is given, so t stands for t. Only putting the
+-- argument in shows it: the mention of t sits inside no field and no case.
+type box<a> = a
+type t = box<t>
+
+1

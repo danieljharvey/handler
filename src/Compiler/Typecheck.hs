@@ -19,7 +19,8 @@ import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
 import Control.Monad (unless)
-import Data.List (intercalate, nub)
+import Data.Foldable (traverse_)
+import Data.List (intercalate, nub, nubBy)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -35,6 +36,9 @@ type TypeEnv = M.Map Identifier Scheme
 -- | The signature of one operation, and the effect that declares it.
 data OpInfo = OpInfo
   { oiEffect :: Effect,
+    -- | The parameters of the effect this operation belongs to. They become
+    -- the arguments the row carries beside the label.
+    oiParams :: [TyVar],
     oiParam :: Ty,
     oiResult :: Ty
   }
@@ -45,42 +49,60 @@ type OpEnv = M.Map Operation OpInfo
 -- | One case of a variant: what it carries, and the whole variant it belongs
 -- to. Case names are unique across all variants, for the same reason
 -- operation names are.
-type CaseEnv = M.Map Label (Ty, [(Label, Ty)])
+-- | A case name, and what it takes to build the variant it belongs to: the
+-- declaration's type parameters, this case's payload, and every case.
+--
+-- The parameters are here because one assignment has to serve the payload
+-- and every case together. Reading them separately would give the @a@ of
+-- @Some : a@ a different variable from the @a@ of another case.
+type CaseEnv = M.Map Label ([TyVar], Ty, [(Label, Ty)])
 
 -- | Everything the declarations say. Passed around as one thing, because
 -- every rule that needs one of these may need the other.
 data Decls = Decls
   { declOps :: OpEnv,
-    declCases :: CaseEnv
+    declCases :: CaseEnv,
+    -- | The parameters of each effect, so a handler can make one assignment
+    -- for the whole group without naming an operation first.
+    declEffects :: M.Map Effect [TyVar]
   }
 
 caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
   M.fromList
-    [ (name, (payload, cases))
-    | TypeDecl _ _ (TVariant cases) <- types,
+    [ (name, (params, payload, cases))
+    | TypeDecl _ _ params (TVariant cases) <- types,
       (name, payload) <- cases
     ]
 
 operationEnv :: [EffectDecl] -> OpEnv
 operationEnv decls =
   M.fromList
-    [ (opName sig, OpInfo (edName decl) (opParam sig) (opResult sig))
+    [ (opName sig, OpInfo (edName decl) (edParams decl) (opParam sig) (opResult sig))
     | decl <- decls,
       sig <- edOps decl
     ]
 
--- | The effects whose signatures mention a type variable.
+effectEnv :: [EffectDecl] -> M.Map Effect [TyVar]
+effectEnv decls = M.fromList [(edName decl, edParams decl) | decl <- decls]
+
+-- | The effects whose signatures mention a type variable that is not one of
+-- the effect's own parameters.
 --
 -- Such an effect cannot be an import, because the host cannot make a value of
 -- unknown type. It must be handled inside the program.
+--
+-- A parameter does not count. @error<e>@ is answered by the row, so its
+-- argument is a real type by the time the world is written, and
+-- 'boundaryCheck' is what says the argument is settled.
 polymorphicEffects :: [EffectDecl] -> S.Set Effect
 polymorphicEffects decls =
   S.fromList
     [ edName decl
     | decl <- decls,
       sig <- edOps decl,
-      not (S.null (surfaceVars (opParam sig) <> surfaceVars (opResult sig)))
+      let free = surfaceVars (opParam sig) <> surfaceVars (opResult sig),
+      not (S.null (free `S.difference` S.fromList (edParams decl)))
     ]
 
 surfaceVars :: Ty -> S.Set TyVar
@@ -90,7 +112,7 @@ surfaceVars = \case
   TString -> mempty
   TRecord fields -> foldMap (surfaceVars . snd) fields
   TVariant cases -> foldMap (surfaceVars . snd) cases
-  TNamed _ -> mempty
+  TNamed _ args -> foldMap surfaceVars args
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -135,11 +157,22 @@ typeFree = \case
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
-  TypeRecord fields -> foldMap (typeFree . snd) fields
-  TypeVariant cases -> foldMap (typeFree . snd) cases
-  TypeNamed _ -> mempty
+  TypeRecord fields tailVar ->
+    foldMap (typeFree . snd) fields <> maybe mempty S.singleton tailVar
+  -- The tail is a variable, so it is free until something solves it.
+  TypeVariant cases tailVar ->
+    foldMap (typeFree . snd) cases <> maybe mempty S.singleton tailVar
+  TypeNamed _ args -> foldMap typeFree args
   TypeUnit -> mempty
-  TypeFun from _ to -> typeFree from <> typeFree to
+  -- A row carries the arguments of every label it has, so a type variable
+  -- can be free inside one.
+  TypeFun from row to -> typeFree from <> typeFreeOfRow row <> typeFree to
+
+typeFreeOfRow :: Row -> S.Set TypeVarId
+typeFreeOfRow = \case
+  RowEmpty -> mempty
+  RowVar _ -> mempty
+  RowExtend _ args rest -> foldMap typeFree args <> typeFreeOfRow rest
 
 rowFreeOfType :: Type -> S.Set RowVarId
 rowFreeOfType = \case
@@ -147,17 +180,25 @@ rowFreeOfType = \case
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
-  TypeRecord fields -> foldMap (rowFreeOfType . snd) fields
-  TypeVariant cases -> foldMap (rowFreeOfType . snd) cases
-  TypeNamed _ -> mempty
+  TypeRecord fields _ -> foldMap (rowFreeOfType . snd) fields
+  TypeVariant cases _ -> foldMap (rowFreeOfType . snd) cases
+  TypeNamed _ args -> foldMap rowFreeOfType args
   TypeUnit -> mempty
-  TypeFun from row to -> rowFreeOfType from <> rowFree row <> rowFreeOfType to
+  TypeFun from row to ->
+    rowFreeOfType from <> rowFreeOfRow row <> rowFreeOfType to
+
+-- | The row variables a row has, counting the ones inside its arguments.
+rowFreeOfRow :: Row -> S.Set RowVarId
+rowFreeOfRow row =
+  rowFree row <> case row of
+    RowExtend _ args rest -> foldMap rowFreeOfType args <> rowFreeOfRow rest
+    _ -> mempty
 
 rowFree :: Row -> S.Set RowVarId
 rowFree = \case
   RowEmpty -> mempty
   RowVar var -> S.singleton var
-  RowExtend _ rest -> rowFree rest
+  RowExtend _ _ rest -> rowFree rest
 
 -------------------------------------------------------------------------------
 -- signatures
@@ -168,11 +209,17 @@ rowFree = \case
 -- A signature may be polymorphic, as in @fail : unit -> a@. Both halves share
 -- one assignment, so the same name means the same variable, and a fresh
 -- assignment is made at every use.
-instantiateOp :: OpInfo -> Infer (Type, Type)
-instantiateOp info = do
-  let names = S.toList (surfaceVars (oiParam info) <> surfaceVars (oiResult info))
+--
+-- @given@ holds the effect's own parameters, already fixed by the caller and
+-- carried in the row. Every other variable is fresh here, which is the
+-- difference between @throw : e -> a@ answering with anything and taking
+-- whatever the row says.
+instantiateOp :: M.Map TyVar Type -> OpInfo -> Infer (Type, Type)
+instantiateOp given info = do
+  let free = surfaceVars (oiParam info) <> surfaceVars (oiResult info)
+      names = S.toList (free `S.difference` M.keysSet given)
   pairs <- traverse (\name -> (,) name <$> freshType) names
-  let assign = M.fromList pairs
+  let assign = given <> M.fromList pairs
   (,) <$> fromSurface assign (oiParam info) <*> fromSurface assign (oiResult info)
 
 -- | The other direction, for the types a boundary can name.
@@ -185,11 +232,14 @@ toSurface = \case
   TypeBool -> Just TBool
   TypeString -> Just TString
   TypeUnit -> Just TUnit
-  TypeRecord fields ->
+  -- An open record has no surface form, the same as an open variant.
+  TypeRecord fields Nothing ->
     TRecord <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) fields
-  TypeVariant cases ->
+  -- An open variant has no surface form, because no syntax writes one. So it
+  -- cannot be the answer of a program and it cannot cross a boundary.
+  TypeVariant cases Nothing ->
     TVariant <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) cases
-  TypeNamed name -> Just (TNamed name)
+  TypeNamed name args -> TNamed name <$> traverse toSurface args
   _ -> Nothing
 
 -------------------------------------------------------------------------------
@@ -197,25 +247,33 @@ toSurface = \case
 -------------------------------------------------------------------------------
 
 -- | Typecheck a program. The effects in the result are the ones it does not
--- handle, which is what phase 6 turns into imports.
-typecheck :: Program Span -> Either TypeError (Type, [Effect])
+-- handle, with the arguments they are used at, which is what phase 6 turns
+-- into imports.
+typecheck :: Program Span -> Either TypeError (Type, [(Effect, [Ty])])
 typecheck program = runInfer (typeTable (pTypes program)) $ do
   let ops =
         Decls
           { declOps = operationEnv (pDecls program),
-            declCases = caseEnv (pTypes program)
+            declCases = caseEnv (pTypes program),
+            declEffects = effectEnv (pDecls program)
           }
       polymorphic = polymorphicEffects (pDecls program)
       ann = exprAnn (pBody program)
   (ty, row) <- infer ops mempty (pBody program)
   closeRow row
-  imports <- nub . rowLabels <$> zonkRow row
-  mapM_ (boundaryCheck ann polymorphic) imports
+  labels <- nubBy sameLabel . rowLabels <$> zonkRow row
+  imports <- traverse (boundaryCheck ann polymorphic) labels
   (,) <$> zonkType ty <*> pure imports
   where
-    boundaryCheck ann polymorphic label
+    sameLabel (a, _) (b, _) = a == b
+    -- An import needs a settled type for every argument, as well as a
+    -- signature with no variable of its own. A variable left in either one
+    -- is a value the host cannot make.
+    boundaryCheck ann polymorphic (label, args)
       | S.member label polymorphic = throwType (PolymorphicBoundaryEffect ann label)
-      | otherwise = pure ()
+      | otherwise = case traverse toSurface args of
+          Just surfaces -> pure (label, surfaces)
+          Nothing -> throwType (PolymorphicBoundaryEffect ann label)
 
 -- | Close the one open tail left at the top level. Every effect the program
 -- performs is then a label in the row, and nothing else is.
@@ -224,11 +282,11 @@ closeRow row = do
   row' <- zonkRow row
   maybe (pure ()) (\var -> extendSubst (singleRow var RowEmpty)) (rowTail row')
 
-rowLabels :: Row -> [Effect]
+rowLabels :: Row -> [(Effect, [Type])]
 rowLabels = \case
   RowEmpty -> []
   RowVar _ -> []
-  RowExtend label rest -> label : rowLabels rest
+  RowExtend label args rest -> (label, args) : rowLabels rest
 
 -- | The type of an expression, and the effects one evaluation of it performs.
 infer :: Decls -> TypeEnv -> Expr Span -> Infer (Type, Row)
@@ -252,19 +310,30 @@ infer ops env (Expr ann body) = case body of
   Record fields -> do
     row <- freshRow
     typed <- traverse (inferField ops env row) fields
-    pure (TypeRecord (sortFields typed), row)
+    pure (TypeRecord (sortFields typed) Nothing, row)
   -- A closed record, so the record's type has to be known here. There is no
   -- row variable yet, which is why @\r -> r.x@ does not typecheck.
   -- Which variant a case belongs to is looked up, not inferred, because a
   -- closed variant cannot be worked out from one case.
+  -- A declared case names its variant, so this builds the whole closed
+  -- variant. A case nothing declares is the only one known, and the rest is
+  -- an open tail: two such sites then join into one variant, and a @match@
+  -- closes what they came to.
   Variant name payload -> case M.lookup name (declCases ops) of
-    Nothing -> throwType (UnknownCase ann name)
-    Just (carries, cases) -> do
+    Nothing -> do
       (payloadType, row) <- infer ops env payload
-      expected <- fromSurface mempty carries
+      tailVar <- freshTypeVar
+      pure (TypeVariant [(name, payloadType)] (Just tailVar), row)
+    Just (params, carries, cases) -> do
+      (payloadType, row) <- infer ops env payload
+      -- One fresh variable for each parameter, shared by this case's payload
+      -- and by every other case. That is what makes @Some 1@ say the @None@
+      -- of the same @option<int>@ carries a unit and not something else.
+      assign <- freshFor params
+      expected <- fromSurface assign carries
       unify (exprAnn payload) expected payloadType
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface mempty ty) cases
-      pure (TypeVariant (sortFields whole), row)
+      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
+      pure (TypeVariant (sortFields whole) Nothing, row)
   -- Every arm answers the same type and runs in the same row. The resolve
   -- pass already checked that the arms are exactly the variant's cases.
   -- The arms say which variant this is, the same way a constructor does. So
@@ -275,39 +344,57 @@ infer ops env (Expr ann body) = case body of
     expected <- variantOfArms ops (exprAnn subject) arms
     unify (exprAnn subject) expected subjectType
     case expected of
-      TypeVariant cases -> do
+      TypeVariant cases _ -> do
         answer <- freshType
         mapM_ (inferArm ops env cases row answer) arms
         pure (answer, row)
       other -> throwType (NotAVariant (exprAnn subject) other)
+  -- A field read is what opens a record. Reading @r.x@ off something whose
+  -- shape is not known says only that it is a record with an @x@, so
+  -- @\r -> r.x@ has the type @{ x : a | b } -> a@.
   Field record name -> do
     (recordType, row) <- infer ops env record
     recordType' <- shapeOf ann recordType
+    let grow = do
+          fieldType <- freshType
+          tailVar <- freshTypeVar
+          unify ann (TypeRecord [(name, fieldType)] (Just tailVar)) recordType'
+          pure (fieldType, row)
     case recordType' of
-      TypeRecord fields -> case lookup name fields of
-        Just fieldType -> pure (fieldType, row)
-        Nothing -> throwType (NoSuchField ann name recordType')
+      TypeRecord fields _ | Just fieldType <- lookup name fields -> pure (fieldType, row)
+      -- A closed record names every field it has, so this is the one case
+      -- that can say the field is not there.
+      TypeRecord _ Nothing -> throwType (NoSuchField ann name recordType')
+      -- Already a record and still open, so it grows the field.
+      TypeRecord {} -> grow
+      -- Nothing is known yet, so this is what makes it a record at all.
+      TypeVar {} -> grow
       other -> throwType (NotARecord ann name other)
-  -- Both operands share one type. The operator decides what comes back.
-  Prim op left right -> do
-    (leftType, leftRow) <- infer ops env left
-    (rightType, rightRow) <- infer ops env right
-    case primOperandType op of
-      -- The operator names the type it takes, so both operands match it.
-      Just surface -> do
-        operand <- fromSurface mempty surface
-        unify (exprAnn left) operand leftType
-        unify (exprAnn right) operand rightType
+  -- The operator decides what each operand takes and what comes back.
+  Prim op operands -> do
+    inferred <- traverse (infer ops env) operands
+    case primOperandTypes op of
+      -- The operator names the type of each operand, in order.
+      Just surfaces ->
+        sequence_
+          [ do
+              wanted <- fromSurface mempty surface
+              unify (exprAnn operand) wanted operandType
+          | (surface, operand, (operandType, _)) <- zip3 surfaces operands inferred
+          ]
       -- @==@ takes the type it is given, so the operands match each other.
       -- Which type that is has to be known here, the way a field read has to
       -- know its record.
-      Nothing -> do
-        unify (exprAnn right) leftType rightType
-        shape <- shapeOf ann leftType
-        unless (comparable shape) (throwType (NotComparable ann shape))
+      Nothing -> case (operands, inferred) of
+        ([_, right], [(leftType, _), (rightType, _)]) -> do
+          unify (exprAnn right) leftType rightType
+          ok <- comparable ann leftType
+          unless ok $ do
+            shape <- shapeOf ann leftType
+            throwType (NotComparable ann shape)
+        _ -> pure ()
     row <- freshRow
-    unifyRow ann leftRow row
-    unifyRow ann rightRow row
+    traverse_ (\(_, operandRow) -> unifyRow ann operandRow row) inferred
     result <- fromSurface mempty (primResultType op)
     pure (result, row)
   -- One branch runs, but either may, so both share a type and a row.
@@ -354,13 +441,17 @@ infer ops env (Expr ann body) = case body of
   Perform _ operation arg -> case M.lookup operation (declOps ops) of
     Nothing -> throwType (UnknownOperation ann operation)
     Just info -> do
-      (param, result) <- instantiateOp info
+      -- One fresh variable for each parameter of the effect. They go into the
+      -- row beside the label, so two performs of one effect in one row have
+      -- to agree on them and the handler sees what they settled on.
+      (assign, args) <- freshArgs (oiParams info)
+      (param, result) <- instantiateOp assign info
       (argType, argRow) <- infer ops env arg
       unify (exprAnn arg) param argType
       row <- freshRow
       unifyRow ann argRow row
       -- The row must carry the effect's label. An open tail grows to take it.
-      _ <- rewriteRow ann (oiEffect info) row
+      _ <- rewriteRow ann (oiEffect info) args row
       pure (result, row)
   Handle handleBody handler -> inferHandle ops env handler handleBody
 
@@ -373,34 +464,70 @@ shapeOf :: Span -> Type -> Infer Type
 shapeOf ann ty = do
   ty' <- zonkType ty
   case ty' of
-    TypeNamed name -> do
-      found <- unfold name
+    TypeNamed name args -> do
+      found <- unfold name args
       maybe (throwType (UnknownType ann name)) (shapeOf ann) found
     other -> pure other
 
--- | What @==@ compares. Every one of these is one word at runtime, or a
--- string, which the machines already know how to compare.
+-- | What @==@ compares.
 --
--- A record and a variant are left out because comparing one is a walk, and
--- nothing after the typechecker knows a value's shape. A function is left
--- out because no machine can answer.
-comparable :: Type -> Bool
-comparable = \case
-  TypeInt -> True
-  TypeBool -> True
-  TypeString -> True
-  TypeUnit -> True
-  _ -> False
+-- A scalar is one word at runtime, or a string. A record and a variant are
+-- walked: every field and every case has to be comparable too, and the
+-- machines each turn their own value into a 'Compared' so that what the walk
+-- means is written once.
+--
+-- Three things are refused, and all three for the same reason. A function
+-- has no answer any machine can give. A type still unknown does not say what
+-- to walk. A record or a variant still __open__ does not say what it holds,
+-- so the walk would not know what it had missed.
+--
+-- A type that mentions itself is fine, and meeting a name twice stops the
+-- search rather than failing it. The value being walked is finite, so the
+-- walk ends even though the type does not.
+comparable :: Span -> Type -> Infer Bool
+comparable ann = go mempty
+  where
+    go seen ty = do
+      ty' <- zonkType ty
+      case ty' of
+        TypeInt -> pure True
+        TypeBool -> pure True
+        TypeString -> pure True
+        TypeUnit -> pure True
+        TypeRecord fields Nothing -> and <$> traverse (go seen . snd) fields
+        TypeVariant cases Nothing -> and <$> traverse (go seen . snd) cases
+        TypeNamed name args
+          | name `S.member` seen -> pure True
+          | otherwise -> do
+              found <- unfold name args
+              maybe (throwType (UnknownType ann name)) (go (S.insert name seen)) found
+        _ -> pure False
 
 -- | The whole variant an arm's case belongs to.
 variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer Type
 variantOfArms ops ann arms = case arms of
   [] -> throwType (NotAVariant ann TypeUnit)
   (first : _) -> case M.lookup (armCase first) (declCases ops) of
-    Nothing -> throwType (UnknownCase ann (armCase first))
-    Just (_, cases) -> do
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface mempty ty) cases
-      pure (TypeVariant (sortFields whole))
+    -- No declaration says what the whole variant is, so the arms do. It is
+    -- closed, because a match has to cover every case it can be given.
+    Nothing -> do
+      built <- traverse (\arm -> (,) (armCase arm) <$> freshType) arms
+      pure (TypeVariant (sortFields built) Nothing)
+    Just (params, _, cases) -> do
+      assign <- freshFor params
+      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
+      pure (TypeVariant (sortFields whole) Nothing)
+
+-- | One fresh type variable for each parameter of a declaration.
+freshFor :: [TyVar] -> Infer (M.Map TyVar Type)
+freshFor params = fst <$> freshArgs params
+
+-- | The same, and the variables in order beside it. A row wants the order,
+-- and 'fromSurface' wants the map.
+freshArgs :: [TyVar] -> Infer (M.Map TyVar Type, [Type])
+freshArgs params = do
+  pairs <- traverse (\param -> (,) param <$> freshType) params
+  pure (M.fromList pairs, map snd pairs)
 
 -- | One arm of a match. It binds the case's payload and answers the type
 -- every arm answers.
@@ -472,7 +599,12 @@ inferHandle :: Decls -> TypeEnv -> Handler (Expr Span) -> Expr Span -> Infer (Ty
 inferHandle ops env handler handleBody = do
   residual <- freshRow
   (bodyType, bodyRow) <- infer ops env handleBody
-  unifyRow (exprAnn handleBody) bodyRow (RowExtend (hEffect handler) residual)
+  -- One assignment for the effect's parameters, shared by the label this
+  -- discharges and by every clause. That is what ties @perform throw x@
+  -- inside the body to @throw x k@ in the clause.
+  (assign, args) <-
+    freshArgs (M.findWithDefault [] (hEffect handler) (declEffects ops))
+  unifyRow (exprAnn handleBody) bodyRow (RowExtend (hEffect handler) args residual)
   answer <- freshType
   case hReturn handler of
     -- No return clause means the implicit @return x -> x@.
@@ -481,15 +613,22 @@ inferHandle ops env handler handleBody = do
       (returnType, returnRow) <- infer ops (M.insert identifier (mono bodyType) env) returnBody
       unify (exprAnn returnBody) answer returnType
       unifyRow (exprAnn returnBody) returnRow residual
-  mapM_ (inferClause ops env residual answer) (hClauses handler)
+  mapM_ (inferClause ops env assign residual answer) (hClauses handler)
   pure (answer, residual)
 
-inferClause :: Decls -> TypeEnv -> Row -> Type -> Clause (Expr Span) -> Infer ()
-inferClause ops env residual answer clause =
+inferClause ::
+  Decls ->
+  TypeEnv ->
+  M.Map TyVar Type ->
+  Row ->
+  Type ->
+  Clause (Expr Span) ->
+  Infer ()
+inferClause ops env assign residual answer clause =
   case M.lookup (cOperation clause) (declOps ops) of
     Nothing -> throwType (UnknownOperation ann (cOperation clause))
     Just info -> do
-      (param, result) <- instantiateOp info
+      (param, result) <- instantiateOp assign info
       let bound =
             M.insert (cParam clause) (mono param)
               . M.insert (cContinuation clause) (mono (TypeFun result residual answer))
@@ -547,7 +686,10 @@ typeErrorMessage = \case
   NotComparable _ (TypeVar _) ->
     "== has to know what it compares, and the type is not known here"
   NotComparable _ other ->
-    "== cannot compare " <> renderOne other <> ", it compares two scalars"
+    "== cannot compare "
+      <> renderOne other
+      <> ". It walks a record and a variant, but a function has no answer"
+      <> " and an open one does not say what it holds"
   UnknownCase _ (Label name) -> "no variant declares the case " <> name
   UnknownType _ (TyName name) -> "no type named " <> name <> " is declared"
   UnknownOperation _ (Operation operation) ->
@@ -592,15 +734,19 @@ renderType names@(Names typeNames _) = \case
   TypeInt -> "int"
   TypeBool -> "bool"
   TypeString -> "string"
-  TypeRecord fields ->
+  TypeRecord fields tailVar ->
     "{"
       <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- fields]
+      <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> "}"
-  TypeVariant cases ->
+  TypeVariant cases tailVar ->
     "<"
       <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- cases]
+      <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> ">"
-  TypeNamed (TyName name) -> name
+  TypeNamed (TyName name) [] -> name
+  TypeNamed (TyName name) args ->
+    name <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -621,9 +767,17 @@ renderRow :: Names -> Row -> String
 renderRow names@(Names _ rowNames) row = case row of
   RowEmpty -> ""
   RowVar var -> M.findWithDefault "?" var rowNames
-  RowExtend (Effect label) rest -> case renderRow names rest of
-    "" -> label
-    shown -> label <> ", " <> shown
+  RowExtend (Effect label) args rest ->
+    let applied
+          | null args = label
+          | otherwise =
+              label
+                <> "<"
+                <> intercalate ", " (map (renderType names) args)
+                <> ">"
+     in case renderRow names rest of
+          "" -> applied
+          shown -> applied <> ", " <> shown
 
 typeVarsInOrder :: Type -> [TypeVarId]
 typeVarsInOrder = \case
@@ -631,11 +785,21 @@ typeVarsInOrder = \case
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
-  TypeRecord fields -> concatMap (typeVarsInOrder . snd) fields
-  TypeVariant cases -> concatMap (typeVarsInOrder . snd) cases
-  TypeNamed _ -> []
+  TypeRecord fields tailVar ->
+    concatMap (typeVarsInOrder . snd) fields <> maybe [] pure tailVar
+  TypeVariant cases tailVar ->
+    concatMap (typeVarsInOrder . snd) cases <> maybe [] pure tailVar
+  TypeNamed _ args -> concatMap typeVarsInOrder args
   TypeUnit -> []
-  TypeFun from _ to -> typeVarsInOrder from <> typeVarsInOrder to
+  TypeFun from row to ->
+    typeVarsInOrder from <> typeVarsOfRowInOrder row <> typeVarsInOrder to
+
+typeVarsOfRowInOrder :: Row -> [TypeVarId]
+typeVarsOfRowInOrder = \case
+  RowEmpty -> []
+  RowVar _ -> []
+  RowExtend _ args rest ->
+    concatMap typeVarsInOrder args <> typeVarsOfRowInOrder rest
 
 rowVarsOfTypeInOrder :: Type -> [RowVarId]
 rowVarsOfTypeInOrder = \case
@@ -643,9 +807,9 @@ rowVarsOfTypeInOrder = \case
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
-  TypeRecord fields -> concatMap (rowVarsOfTypeInOrder . snd) fields
-  TypeVariant cases -> concatMap (rowVarsOfTypeInOrder . snd) cases
-  TypeNamed _ -> []
+  TypeRecord fields _ -> concatMap (rowVarsOfTypeInOrder . snd) fields
+  TypeVariant cases _ -> concatMap (rowVarsOfTypeInOrder . snd) cases
+  TypeNamed _ args -> concatMap rowVarsOfTypeInOrder args
   TypeUnit -> []
   TypeFun from row to ->
     rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to
@@ -654,4 +818,4 @@ rowVarsInOrder :: Row -> [RowVarId]
 rowVarsInOrder = \case
   RowEmpty -> []
   RowVar var -> [var]
-  RowExtend _ rest -> rowVarsInOrder rest
+  RowExtend _ _ rest -> rowVarsInOrder rest

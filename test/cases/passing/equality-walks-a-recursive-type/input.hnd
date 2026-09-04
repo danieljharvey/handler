@@ -1,0 +1,11 @@
+-- A type that mentions itself is compared by walking the value. The walk
+-- ends because the value is finite, even though the type is not, so meeting
+-- a name twice stops the typechecker looking rather than making it refuse.
+type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+
+let show b = if b then "true" else "false";
+
+let rec upto n =
+  if n == 0 then Nil () else Cons { head = n, tail = upto (n - 1) };
+
+show (upto 5 == upto 5) ++ " " ++ show (upto 5 == upto 4)

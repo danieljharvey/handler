@@ -1,0 +1,5 @@
+print: three
+print: nothing
+print: three
+print: above nine
+"below zero"

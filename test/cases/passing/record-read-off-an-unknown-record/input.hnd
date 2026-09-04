@@ -1,0 +1,11 @@
+-- Reading a field is what opens a record. r.x says only that r is a record
+-- with an x, so the rest is an open tail and \r -> r.x typechecks.
+--
+-- A record pattern in an arm is a run of field reads, so it opens one too,
+-- and the extra field the caller passes is what the tail stands for.
+let get r = r.x;
+
+let area b =
+  (let p = b; let width = p.width; let height = p.height; width * height);
+
+get { x = 3, y = 4 } + area { width = 3, height = 4, label = "big" }

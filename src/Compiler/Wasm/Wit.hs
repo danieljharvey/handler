@@ -27,7 +27,6 @@ import Compiler.Typecheck.Types (Type)
 import Compiler.Types
 import Compiler.Wasm.Abi (crosses)
 import Data.List (intercalate)
-import Data.Map qualified as M
 import Data.Set qualified as S
 
 packageName :: String
@@ -86,7 +85,11 @@ witType types = \case
   TUnit -> "unit"
   TRecord fields -> recordName types fields
   -- The whole point of an alias: the world says what the program said.
-  TNamed (TyName named) -> kebab named
+  TNamed (TyName named) [] -> kebab named
+  -- WIT has no user-declared generics, so a name with arguments has no WIT
+  -- name of its own. It is an alias, so what it stands for goes in instead.
+  TNamed name args ->
+    maybe "unit" (witType types) (expand (typeTable types) name args)
   TVariant _ -> "unit"
   TVar (TyVar name) -> name
   TFun {} -> "unit"
@@ -98,7 +101,10 @@ witType types = \case
 -- for one program and means nothing outside it.
 recordName :: [TypeDecl] -> [(Label, Ty)] -> String
 recordName types fields =
-  case [name | TypeDecl _ (TyName name) (TRecord same) <- types, same == fields] of
+  case [ name
+       | TypeDecl _ (TyName name) [] (TRecord same) <- types,
+         same == fields
+       ] of
     (name : _) -> kebab name
     [] -> intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
 
@@ -124,7 +130,12 @@ declarationsIn types = foldl add []
       -- Walking into it as though nobody had named it would declare it
       -- twice.
       -- A name is a reference now, so what it stands for is looked up.
-      TNamed name@(TyName named) -> case M.lookup name (tableOf types) of
+      -- A name with arguments has no WIT name, so what it stands for is
+      -- declared in its place.
+      TNamed name args
+        | not (null args) ->
+            maybe seen (add seen) (expand (tableOf types) name args)
+      TNamed name@(TyName named) args -> case expand (tableOf types) name args of
         Just (TRecord fields) ->
           let deeper = foldl add seen (map snd fields)
            in keep deeper (DeclaredRecord (kebab named) fields)
@@ -164,8 +175,13 @@ renderDeclared types = \case
 nameByShape :: [TypeDecl] -> Ty -> Ty
 nameByShape types ty = case ty of
   TRecord fields ->
-    case [name | TypeDecl _ name shape <- types, sameShape table shape ty] of
-      (found : _) -> TNamed found
+    -- Only an alias with no parameters can name a shape. A parameterised
+    -- one stands for a different shape for every argument.
+    case [ name
+         | TypeDecl _ name [] shape <- types,
+           sameShape table shape ty
+         ] of
+      (found : _) -> TNamed found []
       [] -> TRecord [(field, nameByShape types field') | (field, field') <- fields]
   other -> other
   where
@@ -179,10 +195,13 @@ sameShape :: TypeTable -> Ty -> Ty -> Bool
 sameShape table left right = erase mempty left == erase mempty right
   where
     erase seen = \case
-      TNamed name
-        | name `S.member` seen -> TNamed name
+      TNamed name args
+        | name `S.member` seen -> TNamed name (map (erase seen) args)
         | otherwise ->
-            maybe (TNamed name) (erase (S.insert name seen)) (M.lookup name table)
+            maybe
+              (TNamed name args)
+              (erase (S.insert name seen))
+              (expand table name args)
       TRecord fields -> TRecord [(field, erase seen ty') | (field, ty') <- fields]
       TVariant cases -> TVariant [(c, erase seen ty') | (c, ty') <- cases]
       TFun from to -> TFun (erase seen from) (erase seen to)
@@ -192,16 +211,16 @@ sameShape table left right = erase mempty left == erase mempty right
 --
 -- A host has to implement exactly these, so a test that builds one needs the
 -- same list the world was written from.
-witImports :: [EffectDecl] -> [Effect] -> [(Effect, [OpSig])]
+witImports :: [EffectDecl] -> [Import] -> [(Effect, [OpSig])]
 witImports decls imports =
-  [(edName decl, edOps decl) | decl <- decls, edName decl `elem` imports]
+  [(edName decl, edOps decl) | decl <- importedDecls decls imports]
 
 -- | The world for one program.
 --
 -- @imports@ is the entry point's effect row, so an effect the program handles
 -- itself never appears.
 witWorld ::
-  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Effect] -> Either WitError String
+  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
 witWorld ann answerType types decls imports = do
   interfaces <- witInterfaces types decls imports
   answer <- witAnswer types ann answerType
@@ -217,18 +236,18 @@ witWorld ann answerType types decls imports = do
             <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
         )
   where
-    imported = [decl | decl <- decls, edName decl `elem` imports]
+    imported = importedDecls decls imports
 
 -- | The package and its interfaces, with no world.
 --
 -- A host that implements the interfaces needs exactly this, so there is one
 -- of it and the two cannot drift apart.
-witInterfaces :: [TypeDecl] -> [EffectDecl] -> [Effect] -> Either WitError String
+witInterfaces :: [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
 witInterfaces types decls imports = do
   interfaces <- traverse (renderInterface types) imported
   pure (unlines (["package " <> packageName <> ";", ""] <> concat interfaces))
   where
-    imported = [decl | decl <- decls, edName decl `elem` imports]
+    imported = importedDecls decls imports
 
 renderInterface :: [TypeDecl] -> EffectDecl -> Either WitError [String]
 renderInterface types decl = do

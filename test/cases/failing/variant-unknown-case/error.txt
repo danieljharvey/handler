@@ -1,1 +1,0 @@
-input:1:31: no variant declares the case Nope

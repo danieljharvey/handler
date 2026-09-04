@@ -49,6 +49,7 @@ import Compiler.Typecheck.Types (Type, TypeError)
 import Compiler.Types
   ( Effect (..),
     Identifier (..),
+    Import,
     Label (..),
     Operation (..),
     Program (..),
@@ -120,7 +121,7 @@ checked continue source =
 --
 -- A back end needs the type when it can carry only an @i32@ across its
 -- boundary, and the effects when it has to declare them as imports.
-frontEnd :: Text -> Either Outcome (Program Span, Type, [Effect])
+frontEnd :: Text -> Either Outcome (Program Span, Type, [Import])
 frontEnd source = case parseProgram source of
   Left err -> Left (Failed (ParseFailed err))
   Right program -> case typecheck program of

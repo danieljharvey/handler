@@ -24,7 +24,7 @@ reader = Effect "reader"
 rowShape :: Row -> ([Effect], Bool)
 rowShape RowEmpty = ([], False)
 rowShape (RowVar _) = ([], True)
-rowShape (RowExtend label rest) =
+rowShape (RowExtend label _ rest) =
   let (labels, open) = rowShape rest in (label : labels, open)
 
 -- | Run an action and report the shape of the row it produces.
@@ -96,16 +96,16 @@ rowTests =
     [ testCase "Two empty rows unify" $
         runInfer mempty (unifyRow noSpan RowEmpty RowEmpty) @?= Right (),
       testCase "Two closed rows with the same label unify" $
-        runInfer mempty (unifyRow noSpan (RowExtend io RowEmpty) (RowExtend io RowEmpty))
+        runInfer mempty (unifyRow noSpan (RowExtend io [] RowEmpty) (RowExtend io [] RowEmpty))
           @?= Right (),
       testCase "A closed row cannot grow a label" $
-        runInfer mempty (unifyRow noSpan (RowExtend io RowEmpty) (RowExtend writer RowEmpty))
+        runInfer mempty (unifyRow noSpan (RowExtend io [] RowEmpty) (RowExtend writer [] RowEmpty))
           @?= Left (MissingLabel noSpan io RowEmpty),
       testCase "Two open rows merge their labels" $
         shapeOf
           ( do
-              left <- RowExtend io <$> freshRow
-              right <- RowExtend writer <$> freshRow
+              left <- RowExtend io [] <$> freshRow
+              right <- RowExtend writer [] <$> freshRow
               unifyRow noSpan left right
               zonkRow left
           )
@@ -113,8 +113,8 @@ rowTests =
       testCase "Merging is visible from either side" $
         shapeOf
           ( do
-              left <- RowExtend io <$> freshRow
-              right <- RowExtend writer <$> freshRow
+              left <- RowExtend io [] <$> freshRow
+              right <- RowExtend writer [] <$> freshRow
               unifyRow noSpan left right
               zonkRow right
           )
@@ -123,15 +123,15 @@ rowTests =
         shapeOf
           ( do
               open <- freshRow
-              unifyRow noSpan open (RowExtend io (RowExtend writer RowEmpty))
+              unifyRow noSpan open (RowExtend io [] (RowExtend writer [] RowEmpty))
               zonkRow open
           )
           @?= Right ([io, writer], False),
       testCase "A duplicate label is kept, not collapsed" $
         shapeOf
           ( do
-              left <- RowExtend reader <$> (RowExtend reader <$> freshRow)
-              right <- RowExtend reader <$> freshRow
+              left <- RowExtend reader [] <$> (RowExtend reader [] <$> freshRow)
+              right <- RowExtend reader [] <$> freshRow
               unifyRow noSpan left right
               zonkRow right
           )
@@ -141,10 +141,10 @@ rowTests =
           mempty
           ( do
               var <- freshRowVar
-              unifyRow noSpan (RowVar var) (RowExtend io (RowVar var))
+              unifyRow noSpan (RowVar var) (RowExtend io [] (RowVar var))
           )
           @?= Left
-            (RowOccursCheck noSpan (RowVarId 0) (RowExtend io (RowVar (RowVarId 0))))
+            (RowOccursCheck noSpan (RowVarId 0) (RowExtend io [] (RowVar (RowVarId 0))))
     ]
 
 rewriteTests :: TestTree
@@ -152,24 +152,24 @@ rewriteTests =
   testGroup
     "Rewrite"
     [ testCase "A label at the head leaves the rest behind" $
-        shapeOf (rewriteRow noSpan io (RowExtend io (RowExtend writer RowEmpty)))
+        shapeOf (rewriteRow noSpan io [] (RowExtend io [] (RowExtend writer [] RowEmpty)))
           @?= Right ([writer], False),
       testCase "A label further in keeps the labels before it" $
-        shapeOf (rewriteRow noSpan writer (RowExtend io (RowExtend writer RowEmpty)))
+        shapeOf (rewriteRow noSpan writer [] (RowExtend io [] (RowExtend writer [] RowEmpty)))
           @?= Right ([io], False),
       testCase "An open tail grows to take the label" $
         shapeOf
           ( do
               open <- freshRow
-              _ <- rewriteRow noSpan io open
+              _ <- rewriteRow noSpan io [] open
               zonkRow open
           )
           @?= Right ([io], True),
       testCase "An empty row has no label to give" $
-        runInfer mempty (rewriteRow noSpan io RowEmpty)
+        runInfer mempty (rewriteRow noSpan io [] RowEmpty)
           @?= Left (MissingLabel noSpan io RowEmpty),
       testCase "Only one copy of a duplicate label is removed" $
         shapeOf
-          (rewriteRow noSpan reader (RowExtend reader (RowExtend reader RowEmpty)))
+          (rewriteRow noSpan reader [] (RowExtend reader [] (RowExtend reader [] RowEmpty)))
           @?= Right ([reader], False)
     ]

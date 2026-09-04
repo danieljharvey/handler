@@ -1,0 +1,32 @@
+-- What a parameterised effect and an open variant give together: a program
+-- collects its own error cases, and no declaration names their sum.
+--
+-- Each throw site puts one case in, they join in the row, and the arms of
+-- the handler's match are what close it. Leaving one out is a type error,
+-- because the arms are a closed variant and the subject still has the case.
+effect error<e> { throw : e -> a }
+effect writer { print_string : string -> unit }
+
+let checked n =
+  if n < 0 then
+    perform throw (BelowZero n)
+  else if n > 9 then
+    perform throw (AboveNine "too big")
+  else
+    n;
+
+let report n =
+  handle
+    perform print_string ("ok " ++ (if checked n > 4 then "high" else "low"))
+  with error {
+    return v -> v,
+    throw why k ->
+      match why with {
+        BelowZero -> perform print_string "below zero",
+        AboveNine said -> perform print_string ("above nine: " ++ said)
+      }
+  };
+
+report 7;
+report (0 - 2);
+report 20

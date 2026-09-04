@@ -1,0 +1,10 @@
+package handler:program;
+
+interface writer {
+  print-string: func(v: string);
+}
+
+world program {
+  import writer;
+  export run: func() -> string;
+}

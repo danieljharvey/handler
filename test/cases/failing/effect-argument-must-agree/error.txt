@@ -1,0 +1,1 @@
+input:6:8: cannot match int with string

@@ -1,0 +1,6 @@
+-- A bare name nothing declares is a type variable, which is how a signature
+-- says "any type". A name with arguments can only be a declared type, so
+-- this one has nowhere to come from.
+type wrong = { held : bag<int> }
+
+{ held = 1 }

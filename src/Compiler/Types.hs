@@ -23,6 +23,11 @@ module Compiler.Types
     TyName (..),
     TypeTable,
     typeTable,
+    expand,
+    substituteTy,
+    Import,
+    importedOps,
+    importedDecls,
     Effect (..),
     Operation (..),
     Identifier (..),
@@ -30,8 +35,9 @@ module Compiler.Types
     sortFields,
     Lit (..),
     PrimOp (..),
-    primOperandType,
+    primOperandTypes,
     primResultType,
+    Compared (..),
     applyPrim,
     printedForm,
     isHostPrint,
@@ -103,8 +109,9 @@ data ExprF e
     -- recursive value, because the machine cannot build one without a
     -- mutable environment.
     LetRec Identifier Identifier e e
-  | -- | A binary operator. Both operands are ints.
-    Prim PrimOp e e
+  | -- | An operator and its operands. 'primOperandTypes' says how many
+    -- there are and what each one takes.
+    Prim PrimOp [e]
   | -- | The condition is a bool, and the two branches share one type.
     If e e e
   | -- | The effect label is resolved from the declarations, so the machine
@@ -155,6 +162,13 @@ data Clause e = Clause
 data EffectDecl = EffectDecl
   { edSpan :: Span,
     edName :: Effect,
+    -- | The parameters, in the order they were written. These become the
+    -- arguments the effect row carries beside the label, so two @perform@ of
+    -- one effect in one row have to agree on them.
+    --
+    -- A variable in a signature that is not one of these is fresh at every
+    -- use instead, which is what @fail : unit -> a@ needs.
+    edParams :: [TyVar],
     edOps :: [OpSig]
   }
   deriving (Eq, Ord, Show)
@@ -167,7 +181,8 @@ data OpSig = OpSig
   }
   deriving (Eq, Ord, Show)
 
--- | @type point = { x : int, y : int }@
+-- | @type point = { x : int, y : int }@, or @type list<a> = ..@ with
+-- parameters.
 --
 -- An alias, not a new type. It stands for what it names everywhere, and the
 -- typechecker never sees it. Its one job is to give a shape a name, which is
@@ -175,6 +190,10 @@ data OpSig = OpSig
 data TypeDecl = TypeDecl
   { tdSpan :: Span,
     tdName :: TyName,
+    -- | The parameters, in the order they were written. A parameter is in
+    -- scope in the body and nowhere else, so it hides a declared type of
+    -- the same name.
+    tdParams :: [TyVar],
     tdType :: Ty
   }
   deriving (Eq, Ord, Show)
@@ -183,11 +202,70 @@ data TypeDecl = TypeDecl
 newtype TyName = TyName String
   deriving newtype (Eq, Ord, Show)
 
--- | What every declared name stands for.
-type TypeTable = M.Map TyName Ty
+-- | What every declared name stands for: its parameters and its body.
+type TypeTable = M.Map TyName ([TyVar], Ty)
 
 typeTable :: [TypeDecl] -> TypeTable
-typeTable types = M.fromList [(tdName t, tdType t) | t <- types]
+typeTable types = M.fromList [(tdName t, (tdParams t, tdType t)) | t <- types]
+
+-- | What a name stands for, with each argument put in for its parameter.
+--
+-- 'Nothing' is a name nothing declares. A parameter with no argument is
+-- left as it was, which only happens when the arity check has already
+-- failed and the program is going to be rejected anyway.
+expand :: TypeTable -> TyName -> [Ty] -> Maybe Ty
+expand table name args = do
+  (params, body) <- M.lookup name table
+  pure (substituteTy (M.fromList (zip params args)) body)
+
+-- | An effect the program does not handle, with the arguments it is used
+-- at. @error<string>@ is a label and one argument.
+--
+-- This is the entry point's effect row, which is exactly the import list.
+type Import = (Effect, [Ty])
+
+-- | The operations of an imported effect, with the effect's arguments put in
+-- for its parameters.
+--
+-- The world and the host module both read this, so neither one has to know
+-- that an effect takes parameters at all.
+importedOps :: [EffectDecl] -> Import -> [OpSig]
+importedOps decls (label, args) =
+  [ sig
+      { opParam = substituteTy (assign decl) (opParam sig),
+        opResult = substituteTy (assign decl) (opResult sig)
+      }
+  | decl <- decls,
+    edName decl == label,
+    sig <- edOps decl
+  ]
+  where
+    assign decl = M.fromList (zip (edParams decl) args)
+
+-- | The declarations of the imported effects, with each one's arguments
+-- already put in.
+--
+-- Everything below the typechecker reads these, so no part of the world or
+-- the host module has to know that an effect takes parameters.
+importedDecls :: [EffectDecl] -> [Import] -> [EffectDecl]
+importedDecls decls imports =
+  [ decl {edParams = [], edOps = importedOps decls one}
+  | one@(label, _) <- imports,
+    decl <- decls,
+    edName decl == label
+  ]
+
+-- | Put a type in for every mention of a parameter.
+substituteTy :: M.Map TyVar Ty -> Ty -> Ty
+substituteTy assign = go
+  where
+    go = \case
+      TVar name -> M.findWithDefault (TVar name) name assign
+      TRecord fields -> TRecord [(label, go ty) | (label, ty) <- fields]
+      TVariant cases -> TVariant [(label, go ty) | (label, ty) <- cases]
+      TNamed name args -> TNamed name (map go args)
+      TFun from to -> TFun (go from) (go to)
+      other -> other
 
 -- | Declarations, then one expression to run.
 data Program a = Program
@@ -211,12 +289,13 @@ data Ty
     -- names every case it has. A case whose payload is @unit@ carries
     -- nothing.
     TVariant [(Label, Ty)]
-  | -- | A declared type, by name.
+  | -- | A declared type, by name, with its type arguments. @list<int>@ is
+    -- a name and one argument; @point@ is a name and none.
     --
     -- A reference, not the shape itself, so a type may mention itself and
     -- stay a finite tree. What the name stands for is in the program's
-    -- 'TypeTable'.
-    TNamed TyName
+    -- 'TypeTable', and 'expand' is what puts the arguments in.
+    TNamed TyName [Ty]
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
@@ -239,17 +318,31 @@ data PrimOp
   | PGreater
   | -- | @++@. The one operator that does not take two ints.
     PConcat
+  | -- | @length s@. How many characters a string holds, not how many bytes.
+    PLength
+  | -- | @take s n@. The first @n@ characters, or all of them when @n@ is
+    -- bigger than the string.
+    PTake
+  | -- | @drop s n@. Everything after the first @n@ characters, or nothing
+    -- when @n@ is bigger than the string.
+    PDrop
   deriving (Eq, Ord, Show)
 
--- | What an operator takes, when one type is the answer.
+-- | What an operator takes, one type for each operand. The length of the
+-- list is the operator's arity.
 --
 -- @==@ has no answer here. It compares two values of any one scalar type,
 -- and the typechecker decides which where the comparison is written.
-primOperandType :: PrimOp -> Maybe Ty
-primOperandType = \case
-  PConcat -> Just TString
+primOperandTypes :: PrimOp -> Maybe [Ty]
+primOperandTypes = \case
+  PConcat -> Just [TString, TString]
   PEq -> Nothing
-  _ -> Just TInt
+  -- A string is taken apart by a character count, so the two operands are
+  -- not the same type. That is why this answers a list and not one type.
+  PLength -> Just [TString]
+  PTake -> Just [TString, TInt]
+  PDrop -> Just [TString, TInt]
+  _ -> Just [TInt, TInt]
 
 -- | What an operator gives back. The arithmetic ones give an int, the
 -- comparisons a bool.
@@ -262,6 +355,9 @@ primResultType = \case
   PLess -> TBool
   PGreater -> TBool
   PConcat -> TString
+  PLength -> TInt
+  PTake -> TString
+  PDrop -> TString
 
 -- | The effect label. Handlers match on this.
 newtype Effect = Effect String
@@ -336,20 +432,48 @@ printedForm :: Lit -> String
 printedForm (LString text) = text
 printedForm other = show other
 
--- | Run an operator on two values.
+-- | The shape an operator's operand takes, whichever machine produced it.
+--
+-- Three machines run the operators and they have to agree, so what @==@
+-- means is written once. Each one turns its own value into this, and
+-- 'applyPrim' is the only place that says what an operator does.
+--
+-- A record's fields are in label order everywhere they are built, so the
+-- derived 'Eq' is the right comparison and no sorting happens here.
+data Compared
+  = ComparedLit Lit
+  | ComparedRecord [(Label, Compared)]
+  | ComparedVariant Label Compared
+  deriving (Eq, Ord, Show)
+
+-- | Run an operator on its operands.
 --
 -- One definition, because three machines run these and they have to agree.
--- 'Nothing' means an operand of the wrong shape, which the typechecker rules
--- out, so only a machine has to stay total.
-applyPrim :: PrimOp -> Lit -> Lit -> Maybe Lit
-applyPrim PConcat (LString a) (LString b) = Just (LString (a <> b))
--- Any two scalars of one type, so this comes before the int case.
-applyPrim PEq a b = Just (LBool (a == b))
-applyPrim op (LInt a) (LInt b) = Just $ case op of
-  PAdd -> LInt (a + b)
-  PSub -> LInt (a - b)
-  PMul -> LInt (a * b)
-  PLess -> LBool (a < b)
-  PGreater -> LBool (a > b)
-  PConcat -> LInt (a + b)
-applyPrim _ _ _ = Nothing
+-- 'Nothing' means an operand of the wrong shape or the wrong count, which
+-- the typechecker rules out, so only a machine has to stay total.
+--
+-- @take@ and @drop@ clamp rather than fail. A count past the end of the
+-- string is the whole string, and a count below zero is none of it, so
+-- neither one needs an answer for a character that is not there.
+applyPrim :: PrimOp -> [Compared] -> Maybe Lit
+-- Any two values of one type, walked to the bottom. A record and a variant
+-- are compared the way a scalar is, because the typechecker has already said
+-- the two sides are one type and that every part of it can be compared.
+applyPrim PEq [a, b] = Just (LBool (a == b))
+applyPrim op operands = case operands of
+  [ComparedLit (LString a), ComparedLit (LString b)]
+    | PConcat <- op -> Just (LString (a <> b))
+  [ComparedLit (LString a)]
+    | PLength <- op -> Just (LInt (length a))
+  [ComparedLit (LString a), ComparedLit (LInt n)] -> case op of
+    PTake -> Just (LString (take n a))
+    PDrop -> Just (LString (drop n a))
+    _ -> Nothing
+  [ComparedLit (LInt a), ComparedLit (LInt b)] -> case op of
+    PAdd -> Just (LInt (a + b))
+    PSub -> Just (LInt (a - b))
+    PMul -> Just (LInt (a * b))
+    PLess -> Just (LBool (a < b))
+    PGreater -> Just (LBool (a > b))
+    _ -> Nothing
+  _ -> Nothing

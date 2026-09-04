@@ -7,6 +7,8 @@
 (label) @property
 (constructor) @constructor
 (type_name) @type
+; A type parameter is a name that stands for a type, not a type of its own.
+(type_parameter) @type.parameter
 (primitive_type) @type.builtin
 (effect_name) @module
 (operation_name) @function.call
@@ -37,6 +39,14 @@
   "then"
   "else"
 ] @keyword.conditional
+
+; length, take and drop are keywords, so no program can bind them. They read
+; as the built-in functions they stand for.
+[
+  "length"
+  "take"
+  "drop"
+] @function.builtin
 
 ; The operator of a binary expression, and not the angles of a variant
 ; type, which are the same two characters.

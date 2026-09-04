@@ -65,15 +65,35 @@ data Type
   | TypeInt
   | TypeBool
   | TypeString
-  | -- | A closed record. The fields are kept in label order, so two records
-    -- with the same fields are the same type however they were written.
-    TypeRecord [(Label, Type)]
-  | -- | A closed variant. Cases in label order, for the same reason.
-    TypeVariant [(Label, Type)]
-  | -- | A declared type, by name. Two names are the same type only when they
-    -- are the same name, which is what makes a type that mentions itself
-    -- terminate: the comparison stops at the name.
-    TypeNamed TyName
+  | -- | A record. The fields are kept in label order, so two records with
+    -- the same fields are the same type however they were written.
+    --
+    -- 'Nothing' is closed, which is what a written record and a declared
+    -- record type give. 'Just' is an open tail that can still grow fields,
+    -- which is what reading a field off something unknown gives. That is what
+    -- lets @\r -> r.x@ have the type @{ x : a | b } -> a@.
+    --
+    -- The tail works exactly as 'TypeVariant''s does, and
+    -- 'Compiler.Typecheck.Unify.unifyRowed' is the one rule for both.
+    TypeRecord [(Label, Type)] (Maybe TypeVarId)
+  | -- | A variant. Cases in label order, for the same reason a record's
+    -- fields are.
+    --
+    -- 'Nothing' is closed, which is what a declared variant gives: the
+    -- constructor names it, so every case is known. 'Just' is an open tail
+    -- that can still grow cases, which is what a constructor nothing
+    -- declares gives. Two open ones join, and a @match@ closes the result.
+    --
+    -- The tail is an ordinary type variable, so nothing new has to be
+    -- substituted, generalised or occurs-checked. It is sound because a tail
+    -- appears in this one position and nowhere else, so no rule can ever bind
+    -- it to anything but a variant.
+    TypeVariant [(Label, Type)] (Maybe TypeVarId)
+  | -- | A declared type, by name, with its type arguments. Two names are
+    -- the same type only when they are the same name and their arguments
+    -- agree, which is what makes a type that mentions itself terminate: the
+    -- comparison stops at the name.
+    TypeNamed TyName [Type]
   | TypeUnit
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
@@ -83,12 +103,14 @@ data Type
 -- | A scoped-label row. Duplicates are meaningful: @<read, read | r>@ is not
 -- @<read | r>@. That is what lets an inner handler forward to an outer one.
 --
--- Labels carry no payload, so this is the record row from the row-polymorphic
--- calculus with the field type removed.
+-- A label carries the effect's type arguments, so @<error<string> | r>@ is a
+-- row and @error<string>@ and @error<int>@ are the same label at different
+-- arguments. Matching is by label, and the arguments are unified where the
+-- label is found. See 'Compiler.Typecheck.Unify.rewriteRow'.
 data Row
   = RowEmpty
   | RowVar RowVarId
-  | RowExtend Effect Row
+  | RowExtend Effect [Type] Row
   deriving (Eq, Ord, Show)
 
 -- | Generalise over both namespaces. Only literals, variables and lambdas are
@@ -136,9 +158,30 @@ applyType subst = go
     go TypeInt = TypeInt
     go TypeBool = TypeBool
     go TypeString = TypeString
-    go (TypeRecord fields) = TypeRecord [(name, go ty) | (name, ty) <- fields]
-    go (TypeVariant cases) = TypeVariant [(name, go ty) | (name, ty) <- cases]
-    go (TypeNamed name) = TypeNamed name
+    go (TypeRecord fields tailVar) =
+      let applied = [(name, go ty) | (name, ty) <- fields]
+       in case tailVar >>= \var -> M.lookup var (substTypes subst) of
+            Just (TypeRecord more deeper) ->
+              applyType subst (TypeRecord (sortFields (applied <> more)) deeper)
+            -- A tail renamed rather than solved, which is what instantiating
+            -- a scheme does. Without this a generalised tail would be shared
+            -- by every use instead of fresh at each one.
+            Just (TypeVar renamed) -> TypeRecord applied (Just renamed)
+            _ -> TypeRecord applied tailVar
+    -- A solved tail brings its own cases, so they join these and the whole
+    -- thing is applied again. That is what collapses a chain of tails.
+    go (TypeVariant cases tailVar) =
+      let applied = [(name, go ty) | (name, ty) <- cases]
+       in case tailVar >>= \var -> M.lookup var (substTypes subst) of
+            Just (TypeVariant more deeper) ->
+              applyType subst (TypeVariant (sortFields (applied <> more)) deeper)
+            -- A tail renamed rather than solved, which is what instantiating
+            -- a scheme does. Without this a generalised tail would be shared
+            -- by every use instead of fresh at each one.
+            Just (TypeVar renamed) -> TypeVariant applied (Just renamed)
+            -- Nothing else can be in a tail, so leave it as it is.
+            _ -> TypeVariant applied tailVar
+    go (TypeNamed name args) = TypeNamed name (map go args)
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
 
@@ -147,7 +190,8 @@ applyRow subst = go
   where
     go RowEmpty = RowEmpty
     go (RowVar var) = maybe (RowVar var) (applyRow subst) (M.lookup var (substRows subst))
-    go (RowExtend label rest) = RowExtend label (go rest)
+    go (RowExtend label args rest) =
+      RowExtend label (map (applyType subst) args) (go rest)
 
 -- | A quantified variable is not free, so the substitution must not reach it.
 applyScheme :: Subst -> Scheme -> Scheme
@@ -218,7 +262,7 @@ runInfer table (Infer action) =
   evalState (runExceptT action) (InferState 0 mempty table)
 
 -- | What a name stands for, as a surface type.
-declaredType :: TyName -> Infer (Maybe Ty)
+declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))
 declaredType name = Infer (gets (M.lookup name . isTypes))
 
 throwType :: TypeError -> Infer a
@@ -265,20 +309,32 @@ fromSurface assign = \case
   TBool -> pure TypeBool
   TString -> pure TypeString
   TRecord fields ->
-    TypeRecord . sortFields
+    -- A written record type names every field it has, so it is closed.
+    (\built -> TypeRecord (sortFields built) Nothing)
       <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
+  -- A written variant type names every case it has, so it is closed.
   TVariant cases ->
-    TypeVariant . sortFields
+    (\built -> TypeVariant (sortFields built) Nothing)
       <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) cases
-  TNamed name -> pure (TypeNamed name)
+  TNamed name args -> TypeNamed name <$> traverse (fromSurface assign) args
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->
     TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
 
--- | What a name stands for, as an inference type.
-unfold :: TyName -> Infer (Maybe Type)
-unfold name = declaredType name >>= traverse (fromSurface mempty)
+-- | What a name stands for, as an inference type, with its arguments put in
+-- for its parameters.
+--
+-- The arguments are already inference types, so they go straight into the
+-- assignment 'fromSurface' reads. A parameter with no argument gets a fresh
+-- variable, the same as any other free name in a signature.
+unfold :: TyName -> [Type] -> Infer (Maybe Type)
+unfold name args = do
+  found <- declaredType name
+  case found of
+    Nothing -> pure Nothing
+    Just (params, body) ->
+      Just <$> fromSurface (M.fromList (zip params args)) body
 
 -- | Apply everything solved so far.
 zonkType :: Type -> Infer Type

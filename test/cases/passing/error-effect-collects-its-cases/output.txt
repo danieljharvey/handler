@@ -1,0 +1,4 @@
+print: ok high
+print: below zero
+print: above nine: too big
+()

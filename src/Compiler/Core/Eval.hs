@@ -175,16 +175,19 @@ applyValue fnValue argValue k = case fnValue of
   other -> CoreStuck ("cannot apply " <> show other <> ", it is not a function")
 
 primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
-primStep env op [left, right] k =
-  withAtom env left $ \leftValue ->
-    withAtom env right $ \rightValue -> case (leftValue, rightValue) of
-      (CVLit leftLit, CVLit rightLit)
-        | Just answer <- applyPrim op leftLit rightLit ->
-            CoreMore (CoreApply (CVLit answer) k)
-      (CVLit _, other) -> CoreStuck (wrongOperand other)
-      (other, _) -> CoreStuck (wrongOperand other)
-primStep _ op atoms _ =
-  CoreStuck (show op <> " wants two operands, not " <> show (length atoms))
+primStep env op atoms k =
+  withAtoms env atoms $ \values -> case traverse compared values of
+    Left other -> CoreStuck (wrongOperand other)
+    Right operands -> case applyPrim op operands of
+      Just answer -> CoreMore (CoreApply (CVLit answer) k)
+      Nothing ->
+        CoreStuck (show op <> " cannot take " <> show (length operands) <> " operands")
+  where
+    compared (CVLit lit) = Right (ComparedLit lit)
+    compared (CVRecord fields) =
+      ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
+    compared (CVVariant label payload) = ComparedVariant label <$> compared payload
+    compared other = Left other
 
 wrongOperand :: CoreValue a -> String
 wrongOperand value = "cannot use " <> show value <> " as an operand"

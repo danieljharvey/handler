@@ -117,19 +117,26 @@ machineStepsPrintWriter program state =
 -------------------------------------------------------------------------------
 
 -- | A host writes the text of a string, not the way it is written in source.
+compared :: MValue -> Either MValue Compared
+compared (MLit lit) = Right (ComparedLit lit)
+compared (MRecord fields) =
+  ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
+compared (MVariant label payload) = ComparedVariant label <$> compared payload
+compared other = Left other
+
 printed :: MValue -> String
 printed (MLit lit) = printedForm lit
 printed other = show other
 
 machineStep :: MachineProgram -> MState -> MStep
 machineStep program (MExec body act k) = case body of
-  BPrim op operands rest -> withAll act operands $ \values -> case values of
-    [MLit left, MLit right]
-      | Just answer <- applyPrim op left right ->
-          MMore (MExec rest (pushLocal (MLit answer) act) k)
-    [MLit _, other] -> MStuck ("cannot use " <> show other <> " as an operand")
-    (other : _) -> MStuck ("cannot use " <> show other <> " as an operand")
-    [] -> MStuck (show op <> " wants two operands, not none")
+  BPrim op operands rest -> withAll act operands $ \values ->
+    case traverse compared values of
+      Left other -> MStuck ("cannot use " <> show other <> " as an operand")
+      Right ready -> case applyPrim op ready of
+        Just answer -> MMore (MExec rest (pushLocal (MLit answer) act) k)
+        Nothing ->
+          MStuck (show op <> " cannot take " <> show (length ready) <> " operands")
   BClosure blockId captures rest -> withAll act captures $ \values ->
     MMore (MExec rest (pushLocal (MClosure blockId (Seq.fromList values)) act) k)
   BRecord fields rest -> withAll act (map snd fields) $ \values ->

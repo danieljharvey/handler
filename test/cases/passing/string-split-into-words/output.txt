@@ -1,0 +1,4 @@
+print: [greet]
+print: [--loud]
+print: [world]
+()

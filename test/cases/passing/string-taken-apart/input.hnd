@@ -1,0 +1,21 @@
+-- length, take and drop are the three ways to look inside a string. Each
+-- one counts characters and not bytes, so "café" is four long and take
+-- never cuts a character in half.
+--
+-- take and drop clamp rather than fail. A count past the end is the whole
+-- string and a count below zero is none of it, so neither one needs an
+-- answer for a character that is not there.
+effect writer { print_string : string -> unit }
+
+let show_bool b = if b then "true" else "false";
+let word = "hello, world";
+perform print_string (take word 5);
+perform print_string (drop word 7);
+perform print_string (take (drop word 5) 2);
+perform print_string (take word 100);
+perform print_string (drop word 100);
+perform print_string (take word (0 - 1));
+perform print_string (drop word (0 - 1));
+perform print_string (take "café" 3);
+perform print_string (show_bool (length "café" == 4));
+length word

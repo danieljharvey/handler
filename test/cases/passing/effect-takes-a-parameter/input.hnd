@@ -1,0 +1,22 @@
+-- An effect takes parameters the way a type does, and they become the
+-- arguments the row carries beside the label. So the row says error<string>
+-- rather than error, and two performs of one effect in one row have to agree
+-- on what it carries.
+--
+-- The handler shares one assignment with every clause, which is what ties
+-- perform throw inside the body to throw why k in the clause.
+effect error { throw : e -> a }
+effect writer { print_string : string -> unit }
+
+let checked n = if n < 0 then perform throw "below zero" else n;
+
+let report n =
+  handle
+    perform print_string ("answer " ++ (if checked n > 0 then "more" else "none"))
+  with error {
+    return v -> v,
+    throw why k -> perform print_string ("failed: " ++ why)
+  };
+
+report 5;
+report (0 - 1)

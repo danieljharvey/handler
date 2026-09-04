@@ -1,0 +1,1 @@
+input:4:1: no type named bag is declared

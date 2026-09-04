@@ -29,7 +29,7 @@ imports.
 | Types | Inferred. Hindley-Milner with scoped-label effect rows. |
 | Handlers | A clause list plus an optional return clause. |
 | Arithmetic | `+ - *` and `< >`, plus `if` and a `bool` type. No division. |
-| Equality | `==` on any one scalar type: int, bool, string or unit. |
+| Equality | `==` walks a record and a variant too. Not a function, and not an open one. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 | Recursion | `let rec f x = e; b`. One binding, always a function. |
 | Blocks | `let f x = e; rest`. Top level bindings. Arms and clauses take `,`. |
@@ -37,10 +37,11 @@ imports.
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
 | Component | Every case builds a component, and its world is the entry point's effect row. |
-| Strings | A GC array of bytes. `++` and literals. They cross a component boundary. |
-| Records | Closed. `{ x = 1 }`, `r.x`, `{ x : int }`. They cross the boundary. |
+| Strings | A GC array of bytes. `++`, `length`, `take`, `drop` and literals. They cross a component boundary. |
+| Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
 | Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
-| Variants | `type r = < Ok : int, Err : string >`, `Ok 1`, `match e with { .. }`. |
+| Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
+| Variants | A declared one is closed and nominal. A case nothing declares gets an open row. |
 | Patterns | An arm binds a record by its fields, or tests a literal. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
@@ -68,28 +69,49 @@ its type. Fields are kept in label order, so `{ y = 2, x = 1 }` is the same
 record written differently. They run left to right as written, so their
 effects keep the order the source has.
 
-**Closed** means a record type names every field it has. There is no row
-variable, so `\r -> r.x` does not typecheck: the record has to be known where
-the field is read. See
-`test/cases/failing/type-field-needs-a-known-record`.
+**A written record is closed, and reading a field opens one.** `{ x = 1 }`
+names every field it has, so its type does. `r.x` says only that `r` is a
+record with an `x`, so it gives `{ x : a | b }` and `\r -> r.x` typechecks.
+See `test/cases/passing/record-read-off-an-unknown-record`.
 
-That is the one thing left undone, and the machinery for it is already here.
-`Compiler.Typecheck.Types` says the effect row is "the record row with the
-field type removed". Putting the type back gives open records, and
-`Compiler.Typecheck.Unify` carries over. It needs `Row` to take a payload and
-`Subst` to keep a second map, the way it already keeps types and rows apart.
+The tail is generalised with everything else, so one function serves two
+record types that share only the field it reads:
+
+```
+let name r = r.name;
+name { name = "a", size = 1 } ++ name { name = "b", other = true }
+```
+
+**A record whose shape is known still says exactly what is wrong.** Reading a
+field that a closed record does not have is `there is no field z in
+{x : int}`, and reading one off an int is `cannot read the field x of int`.
+Only a record that is open, or one nothing is known about yet, grows the
+field. That is the same split a variant has: a declaration is nominal, and
+what has no declaration is a row.
+
+**A record and a variant unify by one rule.**
+`Compiler.Typecheck.Unify.unifyRowed` serves both, because both keep unique
+labels and differ only in what a label means. A label both sides have unifies
+what it holds, a label one side has must be absorbed by the other's open
+tail, and two open ones share a fresh tail so later growth reaches both.
+
+**An open record has no surface form**, so it can neither be a program's
+answer nor cross a boundary. A closed one still crosses as it did.
 
 **A field is found by looking, not by an offset.** Nothing after the
 typechecker knows a record's shape, so a record carries its labels as small
-integers beside its values, and `$field` scans them. Type-directed
-compilation would turn that scan into one index. The label lists are short,
-so this is honest rather than clever.
+integers beside its values, and `$field` scans them. The label lists are
+short, so this is honest rather than clever.
 
-**A record does not cross the boundary.** `witWorld` rejects one as a payload
-too big, the same as any type that is not a number, unit or a string. The
-experiment that chose strings over records says why this is the easier half:
-a record parameter flattens to scalars and needs no memory, and only a record
-result needs a return area.
+Open records are why that scan now earns its keep rather than merely being
+simple. `\r -> r.x` runs on a record of any shape that has an `x`, and an
+offset would have to come from the caller. The scan already answers.
+
+**A field is generalised, so the tail is too.** Instantiating a scheme
+renames a tail rather than solving it, which is why `applyType` has a case for
+a tail bound to a plain variable. Without it every use of a
+record-polymorphic function would share one tail and the second use would
+fail.
 
 ## Variants, and how a closed one knows itself
 
@@ -116,6 +138,10 @@ belongs to.
 
 Every case of the variant must have an arm, and no others. That is the same
 check a handler's clauses get.
+
+All of that is about a case some declaration names. A case nothing declares
+gets an open row instead, and that is a section of its own: see "A variant
+nothing declares is open".
 
 A capital letter starts a constructor and a lower one starts a name. That is
 what tells `Ok 1` from an application of a function called `Ok`.
@@ -257,21 +283,234 @@ into two lambdas, so `Match` in the tree is always a match on a variant and
 no other phase changed. That is also why the arms of one match are all of
 one kind: the first arm settles which.
 
+## Taking a string apart
+
+`++` builds a string. `length`, `take` and `drop` are the three ways to look
+inside one.
+
+```
+let rec endOfWord s i =
+  if i == length s then i
+  else if take (drop s i) 1 == " " then i else endOfWord s (i + 1);
+```
+
+**They count characters, not bytes.** A string is a `$Bytes` array, so
+counting bytes would be `array.len` and one instruction. It is a scan
+instead, because `take` on a byte count can cut a character in half, and
+half a character is not a string a component may hand across the boundary.
+`$charLength` and `$charOffset` in `Compiler.Wasm.Runtime` are those scans:
+a byte whose top two bits are `10` continues a character, and every other
+byte starts one. Haskell's `take` and `drop` on a `String` count code points
+too, so the four machines agree.
+
+**They clamp rather than fail.** A count past the end of the string is the
+whole string, and a count below zero is none of it. So `take "abc" 10` is
+`"abc"`, `drop "abc" 10` is `""`, and the character at `i` is
+`take (drop s i) 1`, which is `""` past the end.
+
+That is what makes an Option type unnecessary here. A clamped range is a
+real string, and `==` tests for `""`. Compare division, which still has no
+answer for a zero divisor: there is no string to hand back, so that one is a
+decision and this one is not.
+
+**They are keywords, not names.** `perform` is the model: the parser reads
+one, so no machine needs a value for it and no program can bind it. Each
+takes atoms, so `take s n ++ rest` reads the way an application does. That
+is also why `Prim` carries a list of operands rather than two: `length`
+takes one, and `take` takes a string and an int, which are not the same
+type.
+
+The one thing that is left is parsing a number out of a string. `to_int`
+cannot be made total by clamping, so it needs the same answer division
+needs, and that decision has not been taken.
+
+## Types take parameters
+
+```
+type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+type option<a> = < Some : a, None : unit >
+type result<a, e> = < Ok : a, Err : e >
+```
+
+One declaration serves every element type. Before this, a list of strings was
+a second declaration with a second pair of case names, because case names are
+unique across all variants.
+
+Nothing is built in. `option` and `result` are ordinary declarations, and a
+program that wants a third writes it.
+
+**A parameter is in scope in the body and nowhere else.** So the `a` of
+`option` and the `a` of `result` are unrelated, and a parameter hides a
+declared type of the same name. `TypeDecl` carries `tdParams`, and `expand`
+is what puts an argument in for a parameter.
+
+**One assignment serves every case of a variant.** `Some 1` has to make the
+`None` of the same `option<int>` carry a unit and not something else, so
+`caseEnv` hands the typechecker the parameters and `freshFor` makes one fresh
+variable for each. Reading each case on its own would give the two `a` of
+`< Left : a, Right : a >` different variables.
+
+**Two names unify when they are the same name and their arguments agree.**
+`list<int>` against `list<string>` fails on the argument, and `list<int>`
+against a shape looks under the name with the argument already in. That is
+the same nominal rule as before, one step down.
+
+**Guardedness has to put the argument in.** `type box<a> = a` with
+`type t = box<t>` is `t = t`, and only the substitution shows it. So the
+check walks the expanded body rather than the written one. See
+`test/cases/failing/type-recursive-through-a-parameter`.
+
+**Inhabitation does not look at the arguments.** A parameter counts as a type
+a value exists for, because every type that can be written in its place is
+one: a declared name is checked here, and a shape is inhabited or it is
+refused where it is written. So `list<a>` is inhabited through `Nil` and
+`type stream<a> = { head : a, rest : stream<a> }` is still refused.
+
+**A name with arguments has no WIT name.** WIT has no user-declared generics,
+so `pair<int>` erases to `{ left : int, right : int }` and takes the name its
+labels give it, `rec-left-right`. It still crosses: erasing is what an alias
+means, and the record it stands for is what the boundary sees.
+
+An operation cannot take a parameter yet. `effect error<e>` needs a row label
+to carry a payload, which is the same change open records need.
+
+## An effect takes parameters, and a row label carries them
+
+```
+effect error<e> { throw : e -> a }
+```
+
+`perform throw "boom"` puts `error<string>` in the row, not a bare `error`.
+The row is `<error<string> | r>`, and the world it becomes says
+`throw: func(v: string)`.
+
+**Matching is by label, and the arguments are unified where the label is
+found.** So `error<string>` against `error<int>` fails on the argument and not
+on the label, the same way a record field of one name at two types does. See
+`test/cases/failing/effect-argument-must-agree`.
+
+**One assignment ties the performs to the clauses.** A handler makes one
+fresh variable for each parameter of its effect, and shares it with the label
+it discharges and with every clause. That is what makes `throw why k` in the
+clause see the `string` that `perform throw` put in the row.
+
+**A parameter is not what makes an effect polymorphic.** `throw : e -> a` has
+two variables and they are not the same kind. `e` is a parameter, so the row
+answers it and the world can name it. `a` is the operation's own, fresh at
+every use, and that is what still forces `error` to be handled inside the
+program when an operation answers with anything.
+
+Two things are refused at the boundary, and both say the host cannot make the
+value: a signature with a variable of its own, and an argument nothing
+settled. `effect store<a> { ping : unit -> bool }` is the second one, because
+nothing in it ever says what `a` is.
+
+**Two throw sites of one type still have to agree.** `perform throw 1` and
+`perform throw "x"` make `error<int>` meet `error<string>`, and they
+conflict. What collects them is the next section: give each site a case of
+its own, and the payload grows instead of clashing.
+
+## A variant nothing declares is open
+
+This is what a program collecting its own error cases needs, and it is what
+the last section could not give on its own.
+
+```
+effect error<e> { throw : e -> a }
+
+let checked n =
+  if n < 0 then
+    perform throw (BelowZero n)
+  else if n > 9 then
+    perform throw (AboveNine "too big")
+  else
+    n;
+```
+
+Nothing declares `BelowZero` or `AboveNine`. Each one is a variant with one
+case and an open tail, so the two join in the row, and the arms of the
+handler's `match` are what close it:
+
+```
+throw why k ->
+  match why with {
+    BelowZero got -> ..,
+    AboveNine said -> ..
+  }
+```
+
+No declaration names the sum. That is the whole point: the set of errors a
+program can raise is worked out from where it raises them.
+
+**A declared case is unchanged.** `Ok 1` still builds the whole closed
+variant its declaration names, a `match` on it still says which arm is
+missing by name, and `test/cases/failing/variant-missing-arm` still records
+that. The two kinds live side by side, and the first arm of a `match` decides
+which one it is.
+
+**The tail is an ordinary type variable.** So nothing new is substituted,
+generalised or occurs-checked. That is sound because a tail appears in one
+position and nowhere else, so no rule can bind it to anything but a variant.
+`applyType` merges a solved tail's cases into the ones in front of it, which
+is what collapses a chain.
+
+**Unification is the record rule, not the scoped-label rule.** A case both
+sides have unifies its payload. A case one side has must be absorbed by the
+other's open tail, and a closed variant has no tail to absorb it with. Two
+open ones each grow to take what the other has and share one fresh tail, so
+later growth reaches both.
+
+**The arms of a match are closed, and that settles two things.** A missing
+arm is a type error, because the subject still has the case the arms do not.
+An arm for a case nothing ever builds is allowed: it is dead code rather than
+a contradiction, and the subject's type simply grows a case. That is the trade
+a closed arm row makes, and it is the right way round.
+
+**A typo now fails where the types meet.** `Con` where `Cons` was meant is no
+longer rejected where it is written, because nothing can tell it from a case
+the program meant to invent. It builds a variant of its own, and that variant
+does not agree with the declared one. See
+`test/cases/failing/variant-typo-meets-a-declared-type`.
+
+**An open variant has no surface form.** No syntax writes one, so `toSurface`
+answers nothing and it can neither be a program's answer nor cross a
+boundary.
+
 ## What `==` compares
 
-`==` takes two values of any one scalar type: an int, a bool, a string or a
-unit. `<` and `>` still take two ints, because ordering a string is a
-decision and not an operator.
+`==` takes two values of any one type it can walk to the bottom: a scalar, a
+record of them, or a variant of them. `<` and `>` still take two ints, because
+ordering a string is a decision and not an operator.
 
 Which type it is has to be known where the comparison is written, the way a
-field read has to know its record. `\x -> \y -> x == y` is rejected, and so
-is a record or a function on either side. See
+field read has to know its record. `\x -> \y -> x == y` is rejected. See
 `test/cases/failing/type-equality-needs-a-known-type`.
 
+**Three things are refused, and all three for the same reason.** A function
+has no answer any machine can give. A type still unknown does not say what to
+walk. A record or a variant still __open__ does not say what it holds, so the
+walk would not know what it had missed. A record holding a function is
+refused too, because the walk reaches it. See
+`test/cases/failing/type-equality-on-a-function`.
+
+**A type that mentions itself is fine.** Meeting a name twice stops the
+typechecker looking rather than making it refuse, because the value being
+walked is finite even though the type is not. Two lists compare. See
+`test/cases/passing/equality-walks-a-recursive-type`.
+
 **Nothing after the typechecker knows the type**, so the machines decide by
-looking at the value. `applyPrim` compares two `Lit` values, and in WasmGC
-`$equal` tests for a `$Str` and calls `$bytesEqual`, or unboxes two `$Num`
-and uses `i32.eq`. That is the same honest scan `$field` does for a label.
+looking at the value. Each one turns its own value into a `Compared`, and
+`applyPrim` is the only place that says what equality means. That is what
+keeps the three of them agreeing, the way the differential harness needs.
+
+In WasmGC `$same` is that walk in one function. It tests for a `$Str` and
+calls `$bytesEqual`, walks a `$Record` field by field, compares a `$Variant`
+by its tag and then its payload, and otherwise unboxes two `$Num`.
+
+**A record's fields are compared by position, not by label.** The typechecker
+has already said both sides are one type, and fields are kept in label order
+wherever they are built, so the two label arrays are the same. That is one
+place the honest scan `$field` does is not needed.
 
 ## The printer, and what a tree cannot give back
 
@@ -332,15 +571,9 @@ any order, and a program may be only declarations with no body yet.
 
 ## What is still missing
 
-Generics. `list` holds ints and nothing else, so a list of strings is a
-second declaration. That is the next real gap, and it is what makes a
-collecting writer worth writing.
-
-Records and variants are both closed. `\r -> r.x` still does not typecheck,
-because a field name says nothing about which record it belongs to. A match
-does work on an unknown subject, because its arms name the variant. Open rows
-would fix the record half, and the machinery is half here: the effect row is
-the record row with the field type removed.
+Nothing that was on this list is left. Generics, effect parameters, open
+variants, open records and equality are all done. What follows is what
+writing `test/cases/passing/interpreter-for-a-small-language` turned up.
 
 Equality on a record or a variant. `==` compares two scalars, and a walk
 over a shape nothing downstream knows is the same problem `$field` has. The
@@ -352,6 +585,7 @@ turned up, worst first:
 | Gap | What it costs today |
 | --- | --- |
 | No `/`, `<=`, `>=`, `!=`, `&&`, `\|\|`, `not` | `show` divides by ten by counting down, and a test reads `> 0`. |
+| No `to_int` | A string cannot be read back as a number. It needs the answer division needs. |
 | No mutual recursion | `let rec` binds one function, so `even`/`odd` needs one of them inlined. |
 | No type signature | `let f : int -> int = ..` does not parse, so intent is nowhere. |
 | No `{ r with x = 3 }` | A record is rebuilt field by field. |

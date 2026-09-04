@@ -22,13 +22,12 @@ module Compiler.Wasm.Abi
 where
 
 import Compiler.Types
-import Data.Map qualified as M
 import Data.Set qualified as S
 
 -- | How many @i32@ values a type flattens to.
 flatWidth :: TypeTable -> Ty -> Int
 flatWidth table = \case
-  TNamed name -> maybe 0 (flatWidth table) (M.lookup name table)
+  TNamed name args -> maybe 0 (flatWidth table) (expand table name args)
   TVariant _ -> 0
   TUnit -> 0
   TString -> 2
@@ -38,7 +37,7 @@ flatWidth table = \case
 -- | How many bytes a type takes in linear memory.
 sizeOf :: TypeTable -> Ty -> Int
 sizeOf table ty = case ty of
-  TNamed name -> maybe 0 (sizeOf table) (M.lookup name table)
+  TNamed name args -> maybe 0 (sizeOf table) (expand table name args)
   TVariant _ -> 0
   TUnit -> 0
   TString -> 8
@@ -50,7 +49,7 @@ sizeOf table ty = case ty of
 
 alignOf :: TypeTable -> Ty -> Int
 alignOf table = \case
-  TNamed name -> maybe 1 (alignOf table) (M.lookup name table)
+  TNamed name args -> maybe 1 (alignOf table) (expand table name args)
   TVariant _ -> 1
   TUnit -> 1
   TString -> 4
@@ -89,10 +88,10 @@ crosses :: TypeTable -> Ty -> Bool
 crosses table = go mempty
   where
     go seen ty = case ty of
-      TNamed name
+      TNamed name args
         | name `S.member` seen -> False
         | otherwise ->
-            maybe False (go (S.insert name seen)) (M.lookup name table)
+            maybe False (go (S.insert name seen)) (expand table name args)
       TUnit -> True
       TInt -> True
       TBool -> True

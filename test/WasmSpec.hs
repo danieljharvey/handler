@@ -16,7 +16,7 @@ module WasmSpec (runViaWasm, wasmTooOld) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), RunError (..), frontEnd)
-import Compiler.Types (Effect, Operation, Program, Span, Ty (..), TypeTable, pTypes, typeTable)
+import Compiler.Types (Effect, Operation, Program, Span, Ty (..), TypeTable, expand, pTypes, typeTable)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, hostOperations, wasiAnswers)
 import Control.Exception (SomeException, try)
 import Data.List (isPrefixOf)
@@ -141,6 +141,6 @@ renderAnswer types answerType printed n = case answerType of
   TString -> case reverse printed of
     (spoken : earlier) -> Just (show spoken, reverse earlier)
     [] -> Nothing
-  TNamed name ->
-    M.lookup name types >>= \inner -> renderAnswer types inner printed n
+  TNamed name args ->
+    expand types name args >>= \inner -> renderAnswer types inner printed n
   _ -> Nothing

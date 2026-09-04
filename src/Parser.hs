@@ -31,6 +31,7 @@ import Compiler.Types
     TyVar (..),
     TypeDecl (..),
     TypeTable,
+    expand,
     mergeSpan,
     renderPosition,
   )
@@ -75,6 +76,11 @@ data ResolveError
     RecursiveType Span TyName
   | -- | A type no terminating program can produce a value of.
     UninhabitedType Span TyName
+  | -- | @list<int>@ where nothing declares @list@.
+    UnknownTypeName Span TyName
+  | -- | @list<int, string>@ where @list@ takes one parameter. The numbers
+    -- are how many it takes and how many were written.
+    TypeArity Span TyName Int Int
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -95,6 +101,8 @@ resolveSpan = \case
   DuplicateArm s _ -> s
   RecursiveType s _ -> s
   UninhabitedType s _ -> s
+  UnknownTypeName s _ -> s
+  TypeArity s _ _ _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -121,6 +129,16 @@ resolveMessage = \case
       <> ". Every way of building one needs another first."
       <> " A variant with a case that stops, or a field behind a function,"
       <> " gives it somewhere to end"
+  UnknownTypeName _ (TyName t) -> "no type named " <> t <> " is declared"
+  TypeArity _ (TyName t) wanted given ->
+    t
+      <> " takes "
+      <> howMany wanted "type argument"
+      <> ", not "
+      <> show given
+  where
+    howMany 1 thing = "1 " <> thing
+    howMany n thing = show n <> " " <> thing <> "s"
 
 -- | Render an error against the input it came from, with a line and column.
 renderParseError :: Text -> ParseError -> String
@@ -175,7 +193,10 @@ keywords =
     "then",
     "else",
     "true",
-    "false"
+    "false",
+    "length",
+    "take",
+    "drop"
   ]
 
 identifierChar :: Parser Char
@@ -255,14 +276,25 @@ atomTypeParser =
     [ between (symbol "(") (symbol ")") typeParser,
       TRecord <$> braces (fieldTypeParser `sepEndBy` symbol ","),
       TVariant <$> angles (caseTypeParser `sepEndBy` symbol ","),
-      toType <$> name
+      appliedType
     ]
   where
-    toType "int" = TInt
-    toType "bool" = TBool
-    toType "string" = TString
-    toType "unit" = TUnit
-    toType other = TVar (TyVar $ T.unpack other)
+    -- @list<int>@. Angles after a name are its arguments, and angles at the
+    -- start of a type are a variant, so the two never read the same way.
+    -- Resolve turns the name into a 'TNamed' once it knows what is declared.
+    appliedType = do
+      spelled <- name
+      args <- option [] (angles (typeParser `sepEndBy1` symbol ","))
+      pure (toType spelled args)
+    toType "int" [] = TInt
+    toType "bool" [] = TBool
+    toType "string" [] = TString
+    toType "unit" [] = TUnit
+    -- A bare name may still be a parameter, so it stays a variable until
+    -- resolve knows what is declared. A name with arguments can only be a
+    -- declared type: there are no higher-kinded parameters.
+    toType other [] = TVar (TyVar (T.unpack other))
+    toType other args = TNamed (TyName (T.unpack other)) args
 
 angles :: Parser a -> Parser a
 angles = between (symbol "<") (symbol ">")
@@ -287,26 +319,39 @@ programParser :: Parser (Program Span)
 programParser =
   Program <$> many typeDeclParser <*> many effectDeclParser <*> blockParser
 
--- | @type point = { x : int, y : int }@
+-- | @type point = { x : int, y : int }@, or @type list<a> = ..@.
+--
+-- A parameter is a lower case name, the same lexical class the body reads it
+-- as. Angles are the same brackets a variant type uses, and there is no
+-- ambiguity: these come after the name being declared.
 typeDeclParser :: Parser TypeDecl
 typeDeclParser = do
   start <- getOffset
   keyword "type"
   tdName <- TyName . T.unpack <$> name
+  tdParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   _ <- symbol "="
   tdType <- typeParser
   end <- getOffset
-  pure TypeDecl {tdSpan = Span start end, tdName, tdType}
+  pure TypeDecl {tdSpan = Span start end, tdName, tdParams, tdType}
 
--- | @effect console { print_int : int -> unit; read : unit -> int }@
+typeParamParser :: Parser TyVar
+typeParamParser = TyVar . T.unpack <$> name
+
+-- | @effect console { print_int : int -> unit; read : unit -> int }@, or
+-- @effect error<e> { throw : e -> a }@ with parameters.
+--
+-- A parameter becomes an argument the effect row carries, the same way a
+-- type's parameter becomes an argument of its name.
 effectDeclParser :: Parser EffectDecl
 effectDeclParser = do
   start <- getOffset
   keyword "effect"
   edName <- effect
+  edParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   edOps <- braces (opSigParser `sepEndBy1` symbol ";")
   end <- getOffset
-  pure EffectDecl {edSpan = Span start end, edName, edOps}
+  pure EffectDecl {edSpan = Span start end, edName, edParams, edOps}
 
 opSigParser :: Parser OpSig
 opSigParser = do
@@ -466,7 +511,7 @@ buildMatch ann subject arms = case arms of
 
     test held (literal, body) rest =
       let mark = exprAnn literal
-          same = Expr mark (Prim PEq (Expr mark (Var held)) literal)
+          same = Expr mark (Prim PEq [Expr mark (Var held), literal])
        in Expr mark (If same body rest)
 
 -- | A literal an arm may test. These are the values @==@ compares.
@@ -701,6 +746,24 @@ performParser = spanned $ do
   keyword "perform"
   Perform (Effect "") <$> operation <*> atomParser
 
+-- | @length s@, @take s n@ and @drop s n@.
+--
+-- A string is built with @++@ and taken apart with these three. Each one is
+-- a keyword rather than a name, the way @perform@ is, so no machine needs a
+-- value for it and no program can bind it.
+--
+-- Each takes atoms, so @take s n ++ rest@ reads the way an application does.
+stringPrimParser :: Parser (Expr Span)
+stringPrimParser =
+  choice
+    [ spanned (keyword "length" *> (one PLength <$> atomParser)),
+      spanned (keyword "take" *> (two PTake <$> atomParser <*> atomParser)),
+      spanned (keyword "drop" *> (two PDrop <$> atomParser <*> atomParser))
+    ]
+  where
+    one op operand = Prim op [operand]
+    two op left right = Prim op [left, right]
+
 -- | Comparison binds loosest, and does not chain. @a < b < c@ is not an
 -- expression, because @a < b@ is a bool and @<@ takes two ints.
 comparisonParser :: Parser (Expr Span)
@@ -725,7 +788,7 @@ leftAssociative operand operator = do
 
 binary :: Expr Span -> PrimOp -> Expr Span -> Expr Span
 binary left op right =
-  Expr (mergeSpan (exprAnn left) (exprAnn right)) (Prim op left right)
+  Expr (mergeSpan (exprAnn left) (exprAnn right)) (Prim op [left, right])
 
 comparisonOp :: Parser PrimOp
 comparisonOp =
@@ -781,6 +844,7 @@ headParser =
       recordParser,
       spanned (Variant <$> constructor <*> atomParser),
       performParser,
+      stringPrimParser,
       spanned (Lit . LInt <$> integer),
       spanned (Lit . LString <$> stringLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
@@ -822,11 +886,21 @@ parensParser = do
 resolve :: Program Span -> Either ResolveError (Program Span)
 resolve (Program types decls body) = do
   table <- declaredTypes types
-  let named = [t {tdType = M.findWithDefault (tdType t) (tdName t) table} | t <- types]
+  let named =
+        [ t {tdType = maybe (tdType t) snd (M.lookup (tdName t) table)}
+        | t <- types
+        ]
   cases <- uniqueCases named
   effects <- uniqueEffects
   operations <- uniqueOperations
   let referred = map (referDecl table) decls
+  mapM_
+    (uncurry (checkArities table))
+    [ (opSpan sig, ty)
+    | d <- referred,
+      sig <- edOps d,
+      ty <- [opParam sig, opResult sig]
+    ]
   Program named referred <$> go cases effects operations body
   where
     -- A signature that mentions a declared type refers to it by name.
@@ -834,19 +908,28 @@ resolve (Program types decls body) = do
       decl
         { edOps =
             [ sig
-                { opParam = refer table (opParam sig),
-                  opResult = refer table (opResult sig)
+                { opParam = refer table (bound decl) (opParam sig),
+                  opResult = refer table (bound decl) (opResult sig)
                 }
             | sig <- edOps decl
             ]
         }
-    refer table ty = case ty of
+    bound decl = S.fromList (edParams decl)
+
+    -- Every name a signature mentions that is declared is a reference to that
+    -- declaration, unless a parameter of the effect hides it. A name nothing
+    -- declares stays a variable, which is how @unbound : string -> a@ says
+    -- "any type".
+    refer table held ty = case ty of
       TVar (TyVar spelled)
-        | M.member (TyName spelled) table -> TNamed (TyName spelled)
-      TFun from to -> TFun (refer table from) (refer table to)
-      TRecord fields -> TRecord [(f, refer table t) | (f, t) <- fields]
-      TVariant cases -> TVariant [(c, refer table t) | (c, t) <- cases]
+        | TyVar spelled `S.member` held -> ty
+        | M.member (TyName spelled) table -> TNamed (TyName spelled) []
+      TNamed found args -> TNamed found (map (refer table held) args)
+      TFun from to -> TFun (refer table held from) (refer table held to)
+      TRecord fields -> TRecord [(f, refer table held t) | (f, t) <- fields]
+      TVariant cases -> TVariant [(c, refer table held t) | (c, t) <- cases]
       other -> other
+
     -- A constructor says which variant it belongs to on its own, the way an
     -- operation says which effect it belongs to. So a case name is used by
     -- one variant and no other.
@@ -856,11 +939,14 @@ resolve (Program types decls body) = do
         Nothing -> Right (M.fromList (allCases named))
     allCases named =
       [ (name', map fst variantCases)
-      | TypeDecl _ _ (TVariant variantCases) <- named,
+      | TypeDecl _ _ _ (TVariant variantCases) <- named,
         (name', _) <- variantCases
       ]
     spanOf named wanted =
-      case [at | TypeDecl at _ (TVariant variantCases) <- named, wanted `elem` map fst variantCases] of
+      case [ at
+           | TypeDecl at _ _ (TVariant variantCases) <- named,
+             wanted `elem` map fst variantCases
+           ] of
         (at : _) -> at
         [] -> Span 0 0
 
@@ -880,9 +966,10 @@ resolve (Program types decls body) = do
       where
         walk (Expr ann body') = Expr ann <$> walkF ann body'
 
-        walkF ann (Variant made payload) = case M.lookup made cases of
-          Nothing -> Left (UnknownCase ann made)
-          Just _ -> Variant made <$> walk payload
+        -- A case nothing declares is not an error now: the typechecker gives
+        -- it an open variant, and two such sites join. A typo still fails,
+        -- but where the types meet rather than here.
+        walkF _ (Variant made payload) = Variant made <$> walk payload
         walkF ann (Match subject arms) = do
           checkArms ann cases arms
           Match <$> walk subject <*> traverse (traverse walk) arms
@@ -906,39 +993,80 @@ declaredTypes types = do
   case firstDuplicate tdName types of
     Just decl -> Left (DuplicateType (tdSpan decl) (tdName decl))
     Nothing -> Right ()
-  mapM_ guarded types
-  let table = M.fromList [(tdName t, referenced (tdType t)) | t <- types]
+  let table =
+        M.fromList
+          [ (tdName t, (tdParams t, referenced (S.fromList (tdParams t)) (tdType t)))
+          | t <- types
+          ]
+  -- Arities first, so a name nothing declares says so rather than coming
+  -- out as a type nothing can be.
+  mapM_ (\t -> checkArities table (tdSpan t) (bodyOf table t)) types
+  mapM_ (guarded table) types
   case [t | t <- types, tdName t `S.notMember` inhabited table] of
     (barren : _) -> Left (UninhabitedType (tdSpan barren) (tdName barren))
     [] -> Right table
   where
     declared = S.fromList (map tdName types)
-    -- A name mentioned in a type is a reference to it.
-    referenced ty = case ty of
+    -- A name mentioned in a type is a reference to it, unless a parameter of
+    -- the declaration hides it. A bare name becomes a reference with no
+    -- arguments whatever its arity, so 'checkArities' is what says a
+    -- parameterised type was written without them.
+    referenced held ty = case ty of
       TVar (TyVar spelled)
-        | TyName spelled `S.member` declared -> TNamed (TyName spelled)
-      TFun from to -> TFun (referenced from) (referenced to)
-      TRecord fields -> TRecord [(f, referenced t) | (f, t) <- fields]
-      TVariant cases -> TVariant [(c, referenced t) | (c, t) <- cases]
+        | TyVar spelled `S.member` held -> ty
+        | TyName spelled `S.member` declared -> TNamed (TyName spelled) []
+      TNamed found args -> TNamed found (map (referenced held) args)
+      TFun from to -> TFun (referenced held from) (referenced held to)
+      TRecord fields -> TRecord [(f, referenced held t) | (f, t) <- fields]
+      TVariant cases -> TVariant [(c, referenced held t) | (c, t) <- cases]
       other -> other
-    -- Follow names that are not behind a field or a case. Reaching the one
-    -- we started from means the type stands for itself.
-    guarded decl = walk mempty (tdName decl) (tdType decl)
+    -- Follow names that are not behind a field or a case, putting each one's
+    -- arguments in as it goes. Reaching the one we started from means the
+    -- type stands for itself.
+    --
+    -- Putting the arguments in is what makes this right for a parameter.
+    -- @type box<a> = a@ with @type t = box<t>@ is @t = t@, and only the
+    -- substitution shows it.
+    guarded table decl = walk mempty (tdName decl) (bodyOf table decl)
       where
         walk seen wanted ty = case ty of
-          TVar (TyVar spelled)
-            | TyName spelled `S.member` declared ->
-                if TyName spelled == wanted || TyName spelled `S.member` seen
-                  then Left (RecursiveType (tdSpan decl) (tdName decl))
-                  else case [t | t <- types, tdName t == TyName spelled] of
-                    (found : _) ->
-                      walk (S.insert (TyName spelled) seen) wanted (tdType found)
-                    [] -> Right ()
+          TNamed found args
+            | found == wanted || found `S.member` seen ->
+                Left (RecursiveType (tdSpan decl) (tdName decl))
+            | otherwise -> case expand table found args of
+                Just body -> walk (S.insert found seen) wanted body
+                Nothing -> Right ()
           TFun from to -> walk seen wanted from >> walk seen wanted to
           -- A field or a case guards what is inside it.
           TRecord _ -> Right ()
           TVariant _ -> Right ()
           _ -> Right ()
+
+-- | A declaration's body with every mention of a declared type turned into
+-- a reference. That is the form every check below reads.
+bodyOf :: TypeTable -> TypeDecl -> Ty
+bodyOf table decl = maybe (tdType decl) snd (M.lookup (tdName decl) table)
+
+-- | Every name a type mentions has to be declared, and with the number of
+-- arguments it was written with.
+--
+-- A bare name that nothing declares stays a variable, which is how
+-- @unbound : string -> a@ says "any type". A name with arguments can only be
+-- a declared type, so this is where a wrong one is caught.
+checkArities :: TypeTable -> Span -> Ty -> Either ResolveError ()
+checkArities table at = go
+  where
+    go ty = case ty of
+      TNamed found args -> case M.lookup found table of
+        Nothing -> Left (UnknownTypeName at found)
+        Just (params, _)
+          | length params /= length args ->
+              Left (TypeArity at found (length params) (length args))
+          | otherwise -> mapM_ go args
+      TFun from to -> go from >> go to
+      TRecord fields -> mapM_ (go . snd) fields
+      TVariant cases -> mapM_ (go . snd) cases
+      _ -> Right ()
 
 -- | The types a terminating program can produce a value of.
 --
@@ -952,10 +1080,15 @@ inhabited :: TypeTable -> S.Set TyName
 inhabited table = settle mempty
   where
     settle known =
-      let next = S.fromList [known' | (known', ty) <- M.toList table, ok known ty]
+      let next = S.fromList [found | (found, (_, ty)) <- M.toList table, ok known ty]
        in if next == known then known else settle next
+    -- A parameter counts as a type a value exists for, and the arguments of
+    -- a name are not looked at. Every type that can be written in a
+    -- parameter's place is one a value exists for: a declared name is
+    -- checked here, and a shape is inhabited or it is refused where it is
+    -- written.
     ok known ty = case ty of
-      TNamed found -> found `S.member` known
+      TNamed found _ -> found `S.member` known
       TRecord fields -> all (ok known . snd) fields
       TVariant cases -> any (ok known . snd) cases
       TFun _ _ -> True
@@ -970,7 +1103,11 @@ checkArms ::
 checkArms ann cases arms = case arms of
   [] -> Right ()
   (first : _) -> case M.lookup (armCase first) cases of
-    Nothing -> Left (UnknownCase (armSpan first) (armCase first))
+    -- No declaration says what the whole variant is, so there is no set of
+    -- cases to check against. Only two arms for one case is still wrong.
+    Nothing -> case firstDuplicate armCase arms of
+      Just arm -> Left (DuplicateArm (armSpan arm) (armCase arm))
+      Nothing -> Right ()
     Just declared -> do
       case firstDuplicate armCase arms of
         Just arm -> Left (DuplicateArm (armSpan arm) (armCase arm))

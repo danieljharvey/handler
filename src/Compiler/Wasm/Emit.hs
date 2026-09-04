@@ -74,7 +74,7 @@ operationNumbers decls =
 -- because the effect row says so.
 data Host
   = Wasi
-  | Component [Effect]
+  | Component [Import]
   deriving (Eq)
 
 -- | What the exported @run@ hands back, as a surface type.
@@ -98,7 +98,7 @@ wasiAnswers :: TypeTable -> Answer -> Bool
 wasiAnswers table = go
   where
     go ty = case ty of
-      TNamed name -> maybe False go (M.lookup name table)
+      TNamed name args -> maybe False go (expand table name args)
       TUnit -> True
       TInt -> True
       TBool -> True
@@ -181,7 +181,8 @@ entry host answer program =
 -- a length. Nothing here touches memory: this is the parameter side.
 flatten :: MachineProgram -> Ty -> String -> String
 flatten program ty value = case ty of
-  TNamed name -> maybe "" (\inner -> flatten program inner value) (M.lookup name (mpTypes program))
+  TNamed name args ->
+    maybe "" (\inner -> flatten program inner value) (expand (mpTypes program) name args)
   TUnit -> ""
   TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
   TRecord fields ->
@@ -194,7 +195,11 @@ flatten program ty value = case ty of
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: MachineProgram -> Ty -> String -> String -> String
 storeInto program ty value at = case ty of
-  TNamed name -> maybe "" (\inner -> storeInto program inner value at) (M.lookup name (mpTypes program))
+  TNamed name args ->
+    maybe
+      ""
+      (\inner -> storeInto program inner value at)
+      (expand (mpTypes program) name args)
   TUnit -> ""
   TString ->
     "(i32.store "
@@ -219,7 +224,11 @@ storeInto program ty value at = case ty of
 -- | Read a value back out of linear memory at an address.
 loadFrom :: MachineProgram -> Ty -> String -> String
 loadFrom program ty at = case ty of
-  TNamed name -> maybe "(unreachable)" (\inner -> loadFrom program inner at) (M.lookup name (mpTypes program))
+  TNamed name args ->
+    maybe
+      "(unreachable)"
+      (\inner -> loadFrom program inner at)
+      (expand (mpTypes program) name args)
   TUnit -> "(struct.new $Num (i32.const 0))"
   TString ->
     "(call $fromMemory (i32.load "
@@ -357,21 +366,22 @@ hostDispatch host program =
     argument ty = flatten program ty "(local.get $arg)"
 
 importedOperations ::
-  [Effect] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]
+  [Import] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]
 importedOperations imported program =
   [ (number, effect, operation, sig)
   | (number, effect, operation) <- hostOperations program,
-    effect `elem` imported,
+    effect `elem` map fst imported,
     Just sig <- [signatureOf imported program effect operation]
   ]
 
-signatureOf :: [Effect] -> MachineProgram -> Effect -> Operation -> Maybe OpSig
+-- | The signature the host has to honour, with the effect's arguments
+-- already put in. 'importedOps' is what does that.
+signatureOf :: [Import] -> MachineProgram -> Effect -> Operation -> Maybe OpSig
 signatureOf imported program effect operation =
   case [ sig
-       | decl <- mpDecls program,
-         edName decl == effect,
-         edName decl `elem` imported,
-         sig <- edOps decl,
+       | one@(label, _) <- imported,
+         label == effect,
+         sig <- importedOps (mpDecls program) one,
          opName sig == operation
        ] of
     (sig : _) -> Just sig
@@ -620,13 +630,20 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
       BMark _ rest -> ofBody rest
       _ -> []
 
--- | @++@ works on GC arrays, so it is a call. The rest are one instruction
+-- | Anything that touches a GC array is a call. The rest are one instruction
 -- on two unboxed numbers.
 prim :: MachineProgram -> PrimOp -> [Operand] -> String
 prim program op operands = case (op, map (operand program) operands) of
   (PConcat, [left, right]) -> "(call $concat " <> left <> " " <> right <> ")"
   -- @==@ reads its operands, because nothing here knows their type.
   (PEq, [left, right]) -> "(call $equal " <> left <> " " <> right <> ")"
+  -- A character count is not a byte count, so this is a scan and not
+  -- @array.len@. See '$charLength'.
+  (PLength, [string]) -> "(struct.new $Num (call $charLength " <> string <> "))"
+  (PTake, [string, n]) ->
+    "(call $takeChars " <> string <> " " <> unbox n <> ")"
+  (PDrop, [string, n]) ->
+    "(call $dropChars " <> string <> " " <> unbox n <> ")"
   (_, [left, right]) ->
     "(struct.new $Num ("
       <> primInstruction op
@@ -679,9 +696,12 @@ primInstruction = \case
   PMul -> "i32.mul"
   PLess -> "i32.lt_s"
   PGreater -> "i32.gt_s"
-  -- Both of these are a call, not an instruction. See 'prim'.
+  -- Every one of these is a call, not an instruction. See 'prim'.
   PEq -> "unreachable"
   PConcat -> "unreachable"
+  PLength -> "unreachable"
+  PTake -> "unreachable"
+  PDrop -> "unreachable"
 
 mark :: MachineProgram -> MHandler -> String
 mark program handler =

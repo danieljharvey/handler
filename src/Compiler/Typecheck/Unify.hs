@@ -15,7 +15,8 @@ module Compiler.Typecheck.Unify
 where
 
 import Compiler.Typecheck.Types
-import Compiler.Types (Effect, Span, TyName)
+import Compiler.Types (Effect, Label, Span, TyName, sortFields)
+import Control.Monad (zipWithM_)
 import Data.Map qualified as M
 
 -- | Make two types equal, recording what that took in the substitution.
@@ -31,24 +32,20 @@ unify ann left right = do
     -- Two names are the same type only when they are the same name. That is
     -- what stops a type that mentions itself from unfolding for ever, and it
     -- makes two unrelated names fail at once rather than by walking.
-    go (TypeNamed a) (TypeNamed b)
-      | a == b = pure ()
-      | otherwise = throwType (TypeMismatch ann (TypeNamed a) (TypeNamed b))
-    -- A name against a shape: look under the name. The shape is finite, so
-    -- each step of this uses one up.
-    go (TypeNamed a) ty = withUnfolded ann a (\a' -> unify ann a' ty)
-    go ty (TypeNamed a) = withUnfolded ann a (unify ann ty)
+    go (TypeNamed a as) (TypeNamed b bs)
+      | a == b, length as == length bs = zipWithM_ (unify ann) as bs
+      | otherwise = throwType (TypeMismatch ann (TypeNamed a as) (TypeNamed b bs))
+    -- A name against a shape: look under the name, with its arguments put
+    -- in. The shape is finite, so each step of this uses one up.
+    go (TypeNamed a as) ty = withUnfolded ann a as (\a' -> unify ann a' ty)
+    go ty (TypeNamed a as) = withUnfolded ann a as (unify ann ty)
     go TypeInt TypeInt = pure ()
     go TypeBool TypeBool = pure ()
     go TypeString TypeString = pure ()
-    -- Closed variants, so the cases have to match exactly.
-    go (TypeVariant left') (TypeVariant right')
-      | map fst left' == map fst right' =
-          mapM_ (uncurry (unify ann)) (zip (map snd left') (map snd right'))
-    -- Closed records, so the labels have to match exactly.
-    go (TypeRecord left') (TypeRecord right')
-      | map fst left' == map fst right' =
-          mapM_ (uncurry (unify ann)) (zip (map snd left') (map snd right'))
+    go (TypeVariant leftCases leftTail) (TypeVariant rightCases rightTail) =
+      unifyRowed ann TypeVariant (leftCases, leftTail) (rightCases, rightTail)
+    go (TypeRecord leftFields leftTail) (TypeRecord rightFields rightTail) =
+      unifyRowed ann TypeRecord (leftFields, leftTail) (rightFields, rightTail)
     go TypeUnit TypeUnit = pure ()
     go (TypeFun fromA rowA toA) (TypeFun fromB rowB toB) = do
       unify ann fromA fromB
@@ -59,9 +56,9 @@ unify ann left right = do
     go a b = throwType (TypeMismatch ann a b)
 
 -- | Do something with what a name stands for.
-withUnfolded :: Span -> TyName -> (Type -> Infer ()) -> Infer ()
-withUnfolded ann name use = do
-  found <- unfold name
+withUnfolded :: Span -> TyName -> [Type] -> (Type -> Infer ()) -> Infer ()
+withUnfolded ann name args use = do
+  found <- unfold name args
   case found of
     Just shape -> use shape
     Nothing -> throwType (UnknownType ann name)
@@ -87,20 +84,82 @@ unifyRow ann left right = do
     go (RowVar a) (RowVar b) | a == b = pure ()
     go (RowVar a) row = bindRow ann a row
     go row (RowVar a) = bindRow ann a row
-    go (RowExtend label rest) row = do
-      residual <- rewriteRow ann label row
+    go (RowExtend label args rest) row = do
+      residual <- rewriteRow ann label args row
       -- The side condition. If the left tail is already solved, carrying on
       -- would bind it a second time and the walk would not stop.
       subst <- currentSubst
       case rowTail rest of
         Just tailVar
           | M.member tailVar (substRows subst) ->
-              throwType (RecursiveRow ann (RowExtend label rest) row)
+              throwType (RecursiveRow ann (RowExtend label args rest) row)
         _ -> pure ()
       rest' <- zonkRow rest
       residual' <- zonkRow residual
       unifyRow ann rest' residual'
     go a b = throwType (RowMismatch ann a b)
+
+-- | Make two records equal, or two variants. One rule serves both, because
+-- both keep unique labels and differ only in what a label means.
+--
+-- A label both have unifies what it holds. A label only one has must be
+-- absorbed by the other's open tail, and a closed one has no tail to absorb
+-- it with. Two open ones each grow to take what the other has and share one
+-- fresh tail, so that later growth reaches both.
+--
+-- This is not the scoped-label rule the effect row uses. A row keeps
+-- duplicate labels on purpose; a record and a variant cannot have two.
+unifyRowed ::
+  Span ->
+  ([(Label, Type)] -> Maybe TypeVarId -> Type) ->
+  ([(Label, Type)], Maybe TypeVarId) ->
+  ([(Label, Type)], Maybe TypeVarId) ->
+  Infer ()
+unifyRowed ann build (leftLabels, leftTail) (rightLabels, rightTail) = do
+  sequence_
+    [ unify ann leftType rightType
+    | (label, leftType) <- leftLabels,
+      Just rightType <- [lookup label rightLabels]
+    ]
+  case (leftTail, rightTail) of
+    (Nothing, Nothing)
+      | null onlyLeft, null onlyRight -> pure ()
+      | otherwise -> mismatch
+    -- The left is closed, so the right may not have a label it lacks, and
+    -- the right's tail takes what the left has over.
+    (Nothing, Just var)
+      | null onlyRight -> bindRowed ann build var onlyLeft Nothing
+      | otherwise -> mismatch
+    (Just var, Nothing)
+      | null onlyLeft -> bindRowed ann build var onlyRight Nothing
+      | otherwise -> mismatch
+    (Just leftVar, Just rightVar)
+      -- One tail cannot grow two different ways at once.
+      | leftVar == rightVar ->
+          if null onlyLeft && null onlyRight then pure () else mismatch
+      | otherwise -> do
+          shared <- freshTypeVar
+          bindRowed ann build leftVar onlyRight (Just shared)
+          bindRowed ann build rightVar onlyLeft (Just shared)
+  where
+    onlyLeft = [one | one@(label, _) <- leftLabels, label `notElem` map fst rightLabels]
+    onlyRight = [one | one@(label, _) <- rightLabels, label `notElem` map fst leftLabels]
+    mismatch =
+      throwType
+        (TypeMismatch ann (build leftLabels leftTail) (build rightLabels rightTail))
+
+-- | Solve a tail to the labels it was missing, plus a new tail.
+bindRowed ::
+  Span ->
+  ([(Label, Type)] -> Maybe TypeVarId -> Type) ->
+  TypeVarId ->
+  [(Label, Type)] ->
+  Maybe TypeVarId ->
+  Infer ()
+bindRowed ann build var labels tailVar
+  | any (occursType var . snd) labels =
+      throwType (OccursCheck ann var (build labels tailVar))
+  | otherwise = extendSubst (singleType var (build (sortFields labels) tailVar))
 
 bindRow :: Span -> RowVarId -> Row -> Infer ()
 bindRow ann var row
@@ -112,27 +171,33 @@ bindRow ann var row
 -- is left under it.
 --
 -- A closed row cannot grow, so a missing label is an error. An open tail can
--- grow: bind it to @<label | fresh>@ and hand back the fresh tail. That one
--- rewrite is what lets two computations with different effects sequence.
-rewriteRow :: Span -> Effect -> Row -> Infer Row
-rewriteRow ann label row = do
+-- grow: bind it to @<label args | fresh>@ and hand back the fresh tail. That
+-- one rewrite is what lets two computations with different effects sequence.
+--
+-- Matching is by label, and the arguments are unified where the label is
+-- found. So @error<string>@ against @error<int>@ fails on the argument and
+-- not on the label, the same way a record field of the same name does.
+rewriteRow :: Span -> Effect -> [Type] -> Row -> Infer Row
+rewriteRow ann label args row = do
   row' <- zonkRow row
   go row'
   where
     go RowEmpty = throwType (MissingLabel ann label RowEmpty)
-    go (RowExtend found rest)
-      | found == label = pure rest
-      | otherwise = RowExtend found <$> go rest
+    go (RowExtend found foundArgs rest)
+      | found == label = do
+          zipWithM_ (unify ann) args foundArgs
+          pure rest
+      | otherwise = RowExtend found foundArgs <$> go rest
     go (RowVar var) = do
       fresh <- freshRowVar
-      extendSubst (singleRow var (RowExtend label (RowVar fresh)))
+      extendSubst (singleRow var (RowExtend label args (RowVar fresh)))
       pure (RowVar fresh)
 
 -- | The variable a row ends in, if it is open.
 rowTail :: Row -> Maybe RowVarId
 rowTail RowEmpty = Nothing
 rowTail (RowVar var) = Just var
-rowTail (RowExtend _ rest) = rowTail rest
+rowTail (RowExtend _ _ rest) = rowTail rest
 
 occursType :: TypeVarId -> Type -> Bool
 occursType var = go
@@ -141,15 +206,23 @@ occursType var = go
     go TypeInt = False
     go TypeBool = False
     go TypeString = False
-    go (TypeNamed _) = False
-    go (TypeRecord fields) = any (go . snd) fields
-    go (TypeVariant cases) = any (go . snd) cases
+    -- An argument may hold the variable, so @a := list<a>@ is caught here
+    -- the way it is inside a record.
+    go (TypeNamed _ args) = any go args
+    go (TypeRecord fields tailVar) = any (go . snd) fields || tailVar == Just var
+    -- A tail is a variable too, so an infinite variant is caught here.
+    go (TypeVariant cases tailVar) = any (go . snd) cases || tailVar == Just var
     go TypeUnit = False
-    go (TypeFun from _ to) = go from || go to
+    -- A row carries the arguments of every label it has, so a variable can
+    -- hide in one. @a := unit -{error<a>}-> unit@ is caught here.
+    go (TypeFun from row to) = go from || goRow row || go to
+    goRow RowEmpty = False
+    goRow (RowVar _) = False
+    goRow (RowExtend _ args rest) = any go args || goRow rest
 
 occursRow :: RowVarId -> Row -> Bool
 occursRow var = go
   where
     go RowEmpty = False
     go (RowVar other) = other == var
-    go (RowExtend _ rest) = go rest
+    go (RowExtend _ _ rest) = go rest

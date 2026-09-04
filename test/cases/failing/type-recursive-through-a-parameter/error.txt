@@ -1,0 +1,1 @@
+input:4:1: the type t stands for itself

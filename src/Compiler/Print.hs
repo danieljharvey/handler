@@ -121,17 +121,26 @@ leadLines col said =
 typeDecl :: TypeDecl -> String
 typeDecl decl = group 0 shape
   where
-    TyName name = tdName decl
+    TyName spelled = tdName decl
+    name = spelled <> typeParams (tdParams decl)
     start = "type " <> name <> " = "
     shape inner
       | inner = start <> printType (length start) 0 (tdType decl)
       | otherwise = "type " <> name <> " =\n  " <> printType 2 0 (tdType decl)
 
 -- | @effect console { print : int -> unit; read : unit -> int }@
+-- | @<a, b>@, or nothing when a declaration takes none. A type and an effect
+-- write their parameters the same way.
+typeParams :: [TyVar] -> String
+typeParams params
+  | null params = ""
+  | otherwise = "<" <> intercalate ", " [name | TyVar name <- params] <> ">"
+
 effectSignature :: EffectDecl -> String
 effectSignature decl = group 0 shape
   where
-    Effect name = edName decl
+    Effect spelled = edName decl
+    name = spelled <> typeParams (edParams decl)
     shape flat
       | flat = "effect " <> name <> " { " <> intercalate "; " signatures <> " }"
       | otherwise =
@@ -162,7 +171,9 @@ printType col level ty = case ty of
   TString -> "string"
   TUnit -> "unit"
   TVar (TyVar name) -> name
-  TNamed (TyName name) -> name
+  TNamed (TyName name) [] -> name
+  TNamed (TyName name) args ->
+    name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
   TRecord [] -> "{}"
   TVariant [] -> "<>"
   TRecord fields -> group col (listShape col "{" "}" fields)
@@ -315,8 +326,19 @@ expr env flat home col level e = case exprBody e of
               )
               arguments
      in wrap (level > 4) home (breakable flat col shape)
-  Prim op _ _ ->
-    let here = precedenceOf op
+  -- @length s@, @take s n@ and @drop s n@ are written as a keyword and its
+  -- atoms, so they print the way an application does. Every operand is an
+  -- atom, so the flat form is the only one it needs.
+  Prim op arguments
+    | Nothing <- precedenceOf op ->
+        wrap
+          (level > 4)
+          home
+          ( keywordText op
+              <> concatMap (\one -> " " <> expr env True home col 5 one) arguments
+          )
+  Prim op _ ->
+    let here = fromMaybe 4 (precedenceOf op)
         (first, rest) = operands here e
         -- A comparison does not chain, so neither side may be one.
         leftLevel = if here == 1 then 2 else here
@@ -389,9 +411,9 @@ spine e = case exprBody e of
 operands :: Int -> Expr Span -> (Expr Span, [(PrimOp, Expr Span)])
 operands here e = case exprBody e of
   -- A comparison does not chain, so it is one step and never a run.
-  Prim op left right
-    | precedenceOf op == here, here == 1 -> (left, [(op, right)])
-    | precedenceOf op == here ->
+  Prim op [left, right]
+    | precedenceOf op == Just here, here == 1 -> (left, [(op, right)])
+    | precedenceOf op == Just here ->
         let (first, rest) = operands here left in (first, rest <> [(op, right)])
   _ -> (e, [])
 
@@ -646,7 +668,7 @@ asValueMatch env e = case exprBody e of
         | otherwise -> Just ("_", remaining)
 
     comparedWith name condition = case exprBody condition of
-      Prim PEq left right
+      Prim PEq [left, right]
         | Var (Identifier held) <- exprBody left,
           held == name,
           Lit literal <- exprBody right ->
@@ -661,15 +683,28 @@ asValueMatch env e = case exprBody e of
 -- words and operators
 -------------------------------------------------------------------------------
 
-precedenceOf :: PrimOp -> Int
+-- | Where an operator binds. 'Nothing' is one that is written as a keyword
+-- and its atoms, which binds like an application instead.
+precedenceOf :: PrimOp -> Maybe Int
 precedenceOf = \case
-  PEq -> 1
-  PLess -> 1
-  PGreater -> 1
-  PAdd -> 2
-  PSub -> 2
-  PConcat -> 2
-  PMul -> 3
+  PEq -> Just 1
+  PLess -> Just 1
+  PGreater -> Just 1
+  PAdd -> Just 2
+  PSub -> Just 2
+  PConcat -> Just 2
+  PMul -> Just 3
+  PLength -> Nothing
+  PTake -> Nothing
+  PDrop -> Nothing
+
+-- | The keyword a prefix operator is written with.
+keywordText :: PrimOp -> String
+keywordText = \case
+  PLength -> "length"
+  PTake -> "take"
+  PDrop -> "drop"
+  other -> operatorText other
 
 operatorText :: PrimOp -> String
 operatorText = \case
@@ -680,6 +715,9 @@ operatorText = \case
   PSub -> "-"
   PConcat -> "++"
   PMul -> "*"
+  PLength -> "length"
+  PTake -> "take"
+  PDrop -> "drop"
 
 literalText :: Lit -> String
 literalText = \case

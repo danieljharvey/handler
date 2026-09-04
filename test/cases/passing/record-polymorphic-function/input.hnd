@@ -1,0 +1,6 @@
+-- One function used at two record types. The tail is generalised with
+-- everything else, so each use gets a fresh one and the two do not have to
+-- agree on the fields they do not share.
+let name r = r.name;
+
+name { name = "a", size = 1 } ++ name { name = "b", other = true }

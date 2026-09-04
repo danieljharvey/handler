@@ -1,0 +1,29 @@
+-- The two types a parameter was most wanted for. Neither one is built in:
+-- both are ordinary declarations, and a program that wants a third writes it.
+--
+-- A parameter is in scope in the body and nowhere else, so the a of option
+-- and the a of result are unrelated.
+type option<a> = < Some : a, None : unit >
+type result<a, e> = < Ok : a, Err : e >
+
+effect writer { print_string : string -> unit }
+
+-- option says whether there is an answer. It carries no reason, which is the
+-- whole difference between the two.
+let rec named n =
+  if n == 0 then None () else if n == 3 then Some "three" else named (n - 1);
+
+let spell o = match o with { Some text -> text, None -> "nothing" };
+
+-- result says why there is none. Here the reason is a string, but e is a
+-- parameter, so it could be anything.
+let checked n =
+  if n < 0 then Err "below zero" else if n > 9 then Err "above nine" else Ok n;
+
+let report r = match r with { Ok value -> spell (named value), Err why -> why };
+
+perform print_string (spell (named 5));
+perform print_string (spell (named 2));
+perform print_string (report (checked 3));
+perform print_string (report (checked 20));
+report (checked (0 - 1))

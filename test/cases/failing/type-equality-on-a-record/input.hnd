@@ -1,4 +1,0 @@
--- A record does not compare. Comparing one is a walk over its fields, and
--- nothing after the typechecker knows a value's shape.
-let r = { x = 1, y = 2 };
-r == r

@@ -21,7 +21,7 @@ import Compiler.Run (render, run)
 import Compiler.Typecheck (renderTypeError, typecheck)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
-  ( Effect,
+  ( Import,
     Program,
     Span,
     exprAnn,
@@ -73,7 +73,7 @@ main = do
 -- travels with the program.
 compile ::
   FilePath ->
-  (Text -> ([Effect], Type, Program Span) -> MachineProgram -> IO ()) ->
+  (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()) ->
   IO ()
 compile path use = do
   source <- TIO.readFile path
@@ -87,7 +87,7 @@ compile path use = do
 
 -- | Write the core module and the world beside each other.
 componentPieces ::
-  FilePath -> Text -> ([Effect], Type, Program Span) -> MachineProgram -> IO ()
+  FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()
 componentPieces dir source (imports, answerType, program) machine = do
   world <-
     either (die . renderWitError (renderPosition source)) pure $

@@ -51,10 +51,9 @@ data Frame a
   | FLet Identifier (Env a) (Expr a)
   | FPerform Effect Operation
   | FMark (Handler (Expr a)) (Env a)
-  | -- | The left operand is evaluating. Hold the operator and the right one.
-    FPrimRight PrimOp (Env a) (Expr a)
-  | -- | The right operand is evaluating. Hold the left one, already a value.
-    FPrimLeft PrimOp (Value a)
+  | -- | One operand is evaluating. Hold the operands already done, in
+    -- reverse, and the ones still to run. The same shape 'FRecord' has.
+    FPrim PrimOp [Value a] (Env a) [Expr a]
   | FIf (Env a) (Expr a) (Expr a)
   | -- | Fields already done, the label being worked on, and what is left.
     FRecord [(Label, Value a)] Label (Env a) [(Label, Expr a)]
@@ -158,17 +157,26 @@ step (Apply val (FLet identifier env body : k)) =
 -- Making the closure performs nothing, so there is no frame and no step.
 step (Eval (Expr _ (LetRec name param lambdaBody letBody)) env k) =
   More (Eval letBody (envWithBinding name (VRecClosure env name param lambdaBody) env) k)
--- Left to right, the same order an application uses.
-step (Eval (Expr _ (Prim op left right)) env k) =
-  More (Eval left env (FPrimRight op env right : k))
-step (Apply leftVal (FPrimRight op env right : k)) =
-  More (Eval right env (FPrimLeft op leftVal : k))
-step (Apply rightVal (FPrimLeft op leftVal : k)) =
-  case (leftVal, rightVal) of
-    (VLit left, VLit right)
-      | Just answer <- applyPrim op left right -> More (Apply (VLit answer) k)
-    (VLit _, other) -> Stuck (ExpectedIntValue other)
-    (other, _) -> Stuck (ExpectedIntValue other)
+-- Left to right, the same order an application uses. Every operator has at
+-- least one operand, so the first one always starts.
+step (Eval (Expr _ (Prim op operands)) env k) = case operands of
+  (first : rest) -> More (Eval first env (FPrim op [] env rest : k))
+  [] -> Stuck (ExpectedIntValue (VLit LUnit))
+step (Apply value (FPrim op done env rest : k)) = case rest of
+  (next : more) -> More (Eval next env (FPrim op (value : done) env more : k))
+  [] -> case traverse compared (reverse (value : done)) of
+    Left other -> Stuck (ExpectedIntValue other)
+    Right operands
+      | Just answer <- applyPrim op operands -> More (Apply (VLit answer) k)
+      | otherwise -> Stuck (ExpectedIntValue value)
+  where
+    -- A closure and a continuation have no compared form, which is what the
+    -- typechecker already said about them.
+    compared (VLit lit) = Right (ComparedLit lit)
+    compared (VRecord fields) =
+      ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
+    compared (VVariant label payload) = ComparedVariant label <$> compared payload
+    compared other = Left other
 -- A record runs its fields left to right, as written.
 step (Eval (Expr _ (Record fields)) env k) = case fields of
   [] -> More (Apply (VRecord []) k)

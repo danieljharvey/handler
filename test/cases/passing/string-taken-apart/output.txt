@@ -1,0 +1,10 @@
+print: hello
+print: world
+print: , 
+print: hello, world
+print: 
+print: 
+print: hello, world
+print: caf
+print: true
+12
