@@ -1,6 +1,8 @@
-input:2:1:
-  |
-2 | <empty line>
-  | ^
-unexpected end of input
-expecting "rec", '_', or lowercase letter
+[error]: unexpected end of input
+     ╭──▶ input@1:3-1:4
+     │
+   1 │ let
+     •   ┬
+     •
+     │ Note: expecting "rec", '_', or lowercase letter
+─────╯

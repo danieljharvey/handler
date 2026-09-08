@@ -15,6 +15,7 @@ module Compiler.Typecheck
   )
 where
 
+import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
@@ -645,7 +646,7 @@ inferClause ops env assign residual answer clause =
 
 renderTypeError :: Text -> TypeError -> String
 renderTypeError source err =
-  renderPosition source (typeErrorSpan err) <> ": " <> typeErrorMessage err
+  reportAt Plain source (typeErrorSpan err) (typeErrorMessage err)
 
 typeErrorSpan :: TypeError -> Span
 typeErrorSpan = \case

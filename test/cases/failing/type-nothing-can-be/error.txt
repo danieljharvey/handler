@@ -1,1 +1,6 @@
-input:4:1: nothing can be a stream. Every way of building one needs another first. A variant with a case that stops, or a field behind a function, gives it somewhere to end
+[error]: nothing can be a stream. Every way of building one needs another first. A variant with a case that stops, or a field behind a function, gives it somewhere to end
+     ╭──▶ input@4:1-4:44
+     │
+   4 │ type stream = { head : int, rest : stream }
+     • ┬──────────────────────────────────────────
+─────╯

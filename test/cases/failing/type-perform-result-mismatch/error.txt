@@ -1,1 +1,6 @@
-input:4:22: cannot match int with unit
+[error]: cannot match int with unit
+     ╭──▶ input@4:22-4:39
+     │
+   4 │ handle perform print (perform read ()) with reader { read x k -> k () }
+     •                      ┬────────────────
+─────╯

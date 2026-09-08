@@ -1,1 +1,6 @@
-input:6:8: cannot match int with string
+[error]: cannot match int with string
+     ╭──▶ input@6:8-6:61
+     │
+   6 │ handle (let first = perform throw 1; perform throw "second") with error {
+     •        ┬────────────────────────────────────────────────────
+─────╯

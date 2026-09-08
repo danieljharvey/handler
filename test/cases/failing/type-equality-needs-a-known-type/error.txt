@@ -1,1 +1,6 @@
-input:3:13: == has to know what it compares, and the type is not known here
+[error]: == has to know what it compares, and the type is not known here
+     ╭──▶ input@3:13-3:19
+     │
+   3 │ \x -> \y -> x == y
+     •             ┬─────
+─────╯

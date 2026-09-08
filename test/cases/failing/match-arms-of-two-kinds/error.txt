@@ -1,5 +1,6 @@
-input:5:28:
-  |
-5 | match A 1 with { A n -> n, 0 -> 1 }
-  |                            ^
-a match takes arms of one kind: every arm names a case, or every arm is a value
+[error]: a match takes arms of one kind: every arm names a case, or every arm is a value
+     ╭──▶ input@5:28-5:29
+     │
+   5 │ match A 1 with { A n -> n, 0 -> 1 }
+     •                            ┬
+─────╯

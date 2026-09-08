@@ -1,1 +1,6 @@
-input:2:8: cannot match string with int
+[error]: cannot match string with int
+     ╭──▶ input@2:8-2:9
+     │
+   2 │ length 1
+     •        ┬
+─────╯

@@ -1,0 +1,3 @@
+print: no type found for var
+print: Int
+()

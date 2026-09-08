@@ -1,1 +1,6 @@
-input:2:29: cannot match {x : int} with {x : int, y : int}
+[error]: cannot match {x : int} with {x : int, y : int}
+     ╭──▶ input@2:29-2:45
+     │
+   2 │ if true then { x = 1 } else { x = 1, y = 2 }
+     •                             ┬───────────────
+─────╯

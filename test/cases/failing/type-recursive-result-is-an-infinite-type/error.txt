@@ -1,1 +1,6 @@
-input:2:15: cannot build an infinite type
+[error]: cannot build an infinite type
+     ╭──▶ input@2:15-2:16
+     │
+   2 │ let rec f x = f;
+     •               ┬
+─────╯

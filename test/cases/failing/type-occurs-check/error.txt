@@ -1,1 +1,6 @@
-input:1:11: cannot build an infinite type
+[error]: cannot build an infinite type
+     ╭──▶ input@1:11-1:12
+     │
+   1 │ let f x = x x;
+     •           ┬
+─────╯

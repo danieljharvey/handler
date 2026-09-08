@@ -1,1 +1,6 @@
-input:2:12: the operation dup is declared twice
+[error]: the operation dup is declared twice
+     ╭──▶ input@2:12-2:29
+     │
+   2 │ effect b { dup : unit -> int }
+     •            ┬────────────────
+─────╯

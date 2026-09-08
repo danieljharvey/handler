@@ -1,1 +1,6 @@
-input:3:39: cannot match int with string
+[error]: cannot match int with string
+     ╭──▶ input@3:39-3:40
+     │
+   3 │ match Ok 1 with { Ok n -> n, Err e -> e }
+     •                                       ┬
+─────╯

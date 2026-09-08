@@ -1,6 +1,8 @@
-input:3:11:
-  |
-3 | let rec x = 1; x
-  |           ^
-unexpected '='
-expecting '_' or lowercase letter
+[error]: unexpected '='
+     ╭──▶ input@3:11-3:12
+     │
+   3 │ let rec x = 1; x
+     •           ┬
+     •
+     │ Note: expecting '_' or lowercase letter
+─────╯

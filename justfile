@@ -33,6 +33,14 @@ test:
 warnings:
 	cabal exec -- ghc -Wall -fno-code -XGHC2024 -isrc $(find src -name '*.hs')
 
+# Run one file on the reference machine, then run it again on every change.
+#
+# The binary is built first and then run directly. `cabal run` would hold the
+# project lock for as long as the watch, which stops `just test` beside it.
+watch-file file:
+	cabal build -v0 exe:compiler
+	$(cabal list-bin -v0 exe:compiler) --watch {{file}}
+
 # Compile one file to a WasmGC module and print it.
 wat file:
 	cabal run -v0 compiler -- {{file}}

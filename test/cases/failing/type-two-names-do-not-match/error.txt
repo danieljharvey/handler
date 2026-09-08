@@ -1,1 +1,6 @@
-input:8:17: cannot match inches with feet
+[error]: cannot match inches with feet
+     ╭──▶ input@8:17-8:38
+     │
+   8 │ perform discard (perform read_int ())
+     •                 ┬────────────────────
+─────╯

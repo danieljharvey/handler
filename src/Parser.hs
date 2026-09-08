@@ -10,6 +10,7 @@ module Parser
   )
 where
 
+import Compiler.Report (Colour (Plain), report, reportAt)
 import Compiler.Types
   ( Arm (..),
     Clause (..),
@@ -33,8 +34,9 @@ import Compiler.Types
     TypeTable,
     expand,
     mergeSpan,
-    renderPosition,
   )
+import Data.Either (lefts, rights)
+import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
@@ -42,14 +44,16 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Void (Void)
 import Text.Megaparsec hiding (Label, ParseError, label)
+import Text.Megaparsec qualified as M
 import Text.Megaparsec.Char
 import Text.Megaparsec.Char.Lexer qualified as L
 
 type Parser = Parsec Void Text
 
 data ParseError
-  = -- | The input is not a program. Megaparsec already renders these.
-    Syntax String
+  = -- | The input is not a program. The span is what the parser stopped on,
+    -- the first string is the message, and the rest go under it.
+    Syntax Span String [String]
   | -- | The input parses but a name does not line up.
     Resolve ResolveError
   deriving (Eq, Ord, Show)
@@ -140,11 +144,32 @@ resolveMessage = \case
     howMany 1 thing = "1 " <> thing
     howMany n thing = show n <> " " <> thing <> "s"
 
--- | Render an error against the input it came from, with a line and column.
+-- | Render an error against the input it came from. See "Compiler.Report".
 renderParseError :: Text -> ParseError -> String
-renderParseError _ (Syntax message) = message
-renderParseError source (Resolve err) =
-  renderPosition source (resolveSpan err) <> ": " <> resolveMessage err
+renderParseError source = \case
+  Syntax at message notes -> report Plain source message [(at, "")] notes
+  Resolve err -> reportAt Plain source (resolveSpan err) (resolveMessage err)
+
+-- | Megaparsec\'s answer, as a span and the lines that go with it.
+--
+-- Only the first error is kept. Megaparsec reports the furthest it got, and
+-- the ones after it are the same failure read a different way.
+--
+-- The span covers the token it stopped on, so a message underlines the word
+-- and not one character of it. At the end of the input there is no token,
+-- and \'Compiler.Report\' widens an empty span to one column.
+syntaxError :: M.ParseErrorBundle Text Void -> ParseError
+syntaxError bundle = Syntax (Span at (at + width)) message notes
+  where
+    first = NE.head (M.bundleErrors bundle)
+    at = M.errorOffset first
+    width = case first of
+      M.TrivialError _ (Just (M.Tokens found)) _ -> NE.length found
+      _ -> 0
+    said = lines (M.parseErrorTextPretty first)
+    (message, notes) = case said of
+      (top : rest) -> (top, filter (not . null) rest)
+      [] -> ("the input is not a program", [])
 
 -- | Parse a whole program: the declarations, then one block.
 --
@@ -154,7 +179,7 @@ renderParseError source (Resolve err) =
 parseProgram :: Text -> Either ParseError (Program Span)
 parseProgram input =
   case runParser (spaceConsumer *> programParser <* eof) "input" input of
-    Left err -> Left (Syntax (errorBundlePretty err))
+    Left err -> Left (syntaxError err)
     Right program -> either (Left . Resolve) Right (resolve program)
 
 -- | Parse a block with no declarations. A @perform@ cannot resolve without
@@ -314,10 +339,15 @@ fieldLabel = Label . T.unpack <$> name
 -- declarations
 -------------------------------------------------------------------------------
 
--- | Type aliases, then effect declarations, then one block.
+-- | The declarations in any order, then one block.
+--
+-- A type and an effect are told apart by the keyword each starts with, so
+-- neither has to come first. The two lists keep the order the source gave
+-- them, and 'Compiler.Print' puts them back where they were.
 programParser :: Parser (Program Span)
-programParser =
-  Program <$> many typeDeclParser <*> many effectDeclParser <*> blockParser
+programParser = do
+  declared <- many (Left <$> typeDeclParser <|> Right <$> effectDeclParser)
+  Program (lefts declared) (rights declared) <$> blockParser
 
 -- | @type point = { x : int, y : int }@, or @type list<a> = ..@.
 --

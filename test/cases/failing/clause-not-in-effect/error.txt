@@ -1,1 +1,6 @@
-input:6:16: the effect console has no operation extra
+[error]: the effect console has no operation extra
+     ╭──▶ input@6:16-6:19
+     │
+   6 │   extra x k -> k 1
+     •                ┬──
+─────╯

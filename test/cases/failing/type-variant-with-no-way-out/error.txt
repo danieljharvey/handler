@@ -1,1 +1,6 @@
-input:3:1: nothing can be a never. Every way of building one needs another first. A variant with a case that stops, or a field behind a function, gives it somewhere to end
+[error]: nothing can be a never. Every way of building one needs another first. A variant with a case that stops, or a field behind a function, gives it somewhere to end
+     ╭──▶ input@3:1-3:30
+     │
+   3 │ type never = < Only : never >
+     • ┬────────────────────────────
+─────╯

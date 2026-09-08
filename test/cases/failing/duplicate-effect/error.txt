@@ -1,1 +1,6 @@
-input:2:1: the effect a is declared twice
+[error]: the effect a is declared twice
+     ╭──▶ input@2:1-2:31
+     │
+   2 │ effect a { two : unit -> int }
+     • ┬─────────────────────────────
+─────╯

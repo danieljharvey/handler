@@ -1,1 +1,6 @@
-input:3:1: no effect named nope is declared
+[error]: no effect named nope is declared
+     ╭──▶ input@3:1-3:45
+     │
+   3 │ handle 1 with nope { print_int i k -> k () }
+     • ┬───────────────────────────────────────────
+─────╯

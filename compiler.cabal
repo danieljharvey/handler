@@ -78,6 +78,7 @@ library
                     , Compiler.Typecheck.Unify
                     , Compiler.Run
                     , Compiler.Print
+                    , Compiler.Report
                     , Parser
 
     -- Modules included in this library but not exported.
@@ -89,8 +90,11 @@ library
     -- Other library packages from which modules are imported.
     build-depends:    base ^>=4.20.2.0
                     , containers
+                    , diagnose >= 2.2
                     , megaparsec
                     , mtl
+                    , prettyprinter
+                    , prettyprinter-ansi-terminal
                     , text
 
     -- Directories containing source files.

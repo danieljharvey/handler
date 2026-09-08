@@ -1,6 +1,8 @@
-input:3:60:
-  |
-3 | handle 1 with console { print_int i k -> k () read_int u k -> k 1 }
-  |                                                            ^
-unexpected '-'
-expecting "==", "drop", "false", "length", "perform", "take", "true", '"', '(', '*', ',', '.', ';', '<', '>', '_', '{', '}', integer, lowercase letter, or uppercase letter
+[error]: unexpected '-'
+     ╭──▶ input@3:60-3:61
+     │
+   3 │ handle 1 with console { print_int i k -> k () read_int u k -> k 1 }
+     •                                                            ┬
+     •
+     │ Note: expecting "==", "drop", "false", "length", "perform", "take", "true", '"', '(', '*', ',', '.', ';', '<', '>', '_', '{', '}', integer, lowercase letter, or uppercase letter
+─────╯

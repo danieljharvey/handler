@@ -43,7 +43,7 @@ import Compiler.Types
   )
 import Data.Char (isSpace)
 import Data.Foldable (toList)
-import Data.List (intercalate, sort)
+import Data.List (intercalate, sort, sortOn)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
@@ -72,8 +72,7 @@ data Env = Env
 -- | A whole program, as source, with its comments back in place.
 printProgram :: Text -> Program Span -> String
 printProgram source program =
-  concatMap declaration (pTypes program)
-    <> concatMap effectDecl (pDecls program)
+  concatMap declaration declared
     <> lead env (spanStart (exprAnn body))
     <> block env False 0 body
     <> "\n"
@@ -82,10 +81,15 @@ printProgram source program =
     body = pBody program
     (before, trailing) = attach source (comments source) (stops program)
     env = Env before (nameTable body)
-    declaration decl =
-      lead env (spanStart (tdSpan decl)) <> typeDecl decl <> "\n"
-    effectDecl decl =
-      lead env (spanStart (edSpan decl)) <> effectSignature decl <> "\n"
+    -- The parser takes a type and an effect in any order, and keeps each in
+    -- its own list. Sorting by offset gives the order the source had.
+    declared =
+      sortOn
+        fst
+        ( [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
+            <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program]
+        )
+    declaration (at, text) = lead env at <> text <> "\n"
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String

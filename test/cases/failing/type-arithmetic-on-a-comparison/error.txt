@@ -1,1 +1,6 @@
-input:1:5: cannot match int with bool
+[error]: cannot match int with bool
+     ╭──▶ input@1:5-1:13
+     │
+   1 │ 1 + (2 == 2)
+     •     ┬───────
+─────╯

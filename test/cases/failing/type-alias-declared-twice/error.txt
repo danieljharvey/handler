@@ -1,1 +1,6 @@
-input:2:1: the type point is declared twice
+[error]: the type point is declared twice
+     ╭──▶ input@2:1-2:25
+     │
+   2 │ type point = { y : int }
+     • ┬───────────────────────
+─────╯

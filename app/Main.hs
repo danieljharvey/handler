@@ -2,6 +2,7 @@
 --
 -- > compiler <file.hnd>                 print the self-contained WASI module
 -- > compiler --run <file.hnd>           run it on the reference machine
+-- > compiler --watch <file.hnd>         run it again every time it changes
 -- > compiler --format <file.hnd>        print the program as source again
 -- > compiler --component <dir> <file>   write the pieces a component needs
 --
@@ -33,6 +34,8 @@ import Compiler.Types
   )
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
+import Control.Concurrent (threadDelay)
+import Control.Exception (SomeException, try)
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
 import Parser (parseProgram, renderParseError)
@@ -40,6 +43,7 @@ import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die)
 import System.FilePath ((</>))
+import System.IO (hFlush, hIsTerminalDevice, stdout)
 
 main :: IO ()
 main = do
@@ -57,6 +61,7 @@ main = do
     ["--run", path] -> do
       source <- TIO.readFile path
       putStr (render source (run source))
+    ["--watch", path] -> watch path
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
       source <- TIO.readFile path
@@ -65,7 +70,63 @@ main = do
         Right program -> putStr (printProgram source program)
     ["--component", dir, path] -> compile path (componentPieces dir)
     _ ->
-      die "usage: compiler [--run | --format | --component <dir>] <file.hnd>"
+      die
+        "usage: compiler [--run | --watch | --format | --component <dir>] <file.hnd>"
+
+-- | Run the file now, then run it again every time the text changes.
+--
+-- The file is read every 200ms and compared with the text that ran last.
+-- That needs nothing outside base, and one small file costs nothing.
+--
+-- The text is compared, not the modification time, for two reasons. An
+-- editor writes a file in more than one step, so a read can land on a
+-- half-written file, and the writes that follow can carry the same time. A
+-- save that changes nothing also runs nothing.
+watch :: FilePath -> IO ()
+watch path = do
+  clear <- clearer
+  let step previous = do
+        threadDelay 200_000
+        current <- readSource path
+        if current == previous
+          then step previous
+          else do
+            clear
+            report current
+            step current
+      report source = do
+        putStrLn ("-- " <> path)
+        case source of
+          Nothing -> putStrLn "there is no file to read there"
+          Just text -> do
+            -- A bad edit must not end the loop, and neither must a
+            -- compiler that gives up on one. Report it and wait.
+            printed <- try' (putStr (render text (run text)))
+            either (putStrLn . show) pure printed
+        hFlush stdout
+  first <- readSource path
+  report first
+  step first
+
+-- | The text of the file, or 'Nothing' while there is nothing to read.
+--
+-- A missing file is one reason to read nothing. A file being written is
+-- another, and 'watch' must survive both.
+readSource :: FilePath -> IO (Maybe Text)
+readSource path = either (const Nothing) Just <$> try' (TIO.readFile path)
+
+-- | 'try' at the one type both callers here need.
+try' :: IO a -> IO (Either SomeException a)
+try' = try
+
+-- | Clear the screen before each run, but only on a terminal.
+--
+-- Redirected output keeps every run, because there is nobody watching the
+-- one on the screen.
+clearer :: IO (IO ())
+clearer = do
+  terminal <- hIsTerminalDevice stdout
+  pure (if terminal then putStr "\ESC[2J\ESC[H" else pure ())
 
 -- | Read, parse, typecheck and lower, then hand the pieces on.
 --

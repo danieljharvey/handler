@@ -1,1 +1,6 @@
-input:5:24: cannot match int with unit
+[error]: cannot match int with unit
+     ╭──▶ input@5:24-5:26
+     │
+   5 │ (\f -> (let a = f 1; f ())) (\x -> x)
+     •                        ┬─
+─────╯

@@ -1,1 +1,6 @@
-input:1:1: no effect declares the operation nope
+[error]: no effect declares the operation nope
+     ╭──▶ input@1:1-1:16
+     │
+   1 │ perform nope ()
+     • ┬──────────────
+─────╯

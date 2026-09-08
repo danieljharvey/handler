@@ -1,1 +1,6 @@
-input:1:1: cannot match int with int -{e}-> a
+[error]: cannot match int with int -{e}-> a
+     ╭──▶ input@1:1-1:2
+     │
+   1 │ 1 2
+     • ┬
+─────╯

@@ -1,1 +1,6 @@
-input:15:15: cannot build an infinite effect row
+[error]: cannot build an infinite effect row
+     ╭──▶ input@15:15-15:59
+     │
+  15 │   read x k -> handle k 1 with reader { read y k2 -> k2 2 }
+     •               ┬───────────────────────────────────────────
+─────╯

@@ -1,5 +1,6 @@
-input:2:16:
-  |
-2 | match 2 with { other -> "many", 0 -> "none" }
-  |                ^
-this arm takes every value, so nothing after it can run
+[error]: this arm takes every value, so nothing after it can run
+     ╭──▶ input@2:16-2:17
+     │
+   2 │ match 2 with { other -> "many", 0 -> "none" }
+     •                ┬
+─────╯
