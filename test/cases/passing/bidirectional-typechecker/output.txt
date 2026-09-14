@@ -1,0 +1,6 @@
+print: no type for a
+print: Int
+print: wanted Int, got Bool
+print: Int
+print: wanted Bool, got Int
+()
