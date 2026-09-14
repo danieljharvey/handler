@@ -583,13 +583,62 @@ matchShape env home col subject arms inner =
             <> "with"
 
 -- | The arms of a match on a variant, with the pattern each one binds.
+--
+-- One case may have been written as several arms, the last of which takes
+-- every value the case holds and the rest of which test one. They are one
+-- 'Arm' by the time this sees them, so this takes the group apart again.
 caseArms :: Env -> [Arm (Expr Span)] -> [(String, Expr Span)]
 caseArms env arms =
-  [ let Label name = armCase arm
-        (pattern, body) = armPattern env (armBind arm) (armBody arm)
-     in (name <> pattern, body)
-  | arm <- arms
+  [ (name <> pattern, body)
+  | arm <- arms,
+    let Label name = armCase arm,
+    (pattern, body) <- ofCase (armBind arm) (armBody arm)
   ]
+  where
+    ofCase held body = case asTestedArm env held body of
+      Just (pattern, taken, rest) -> (" " <> pattern, taken) : ofCase held rest
+      Nothing -> [armPattern env held body]
+
+-- | One arm of a case that tests, as its pattern, its body, and the arms
+-- after it.
+--
+-- A testing arm binds every field of its pattern and then tests the names it
+-- was given a literal for, so the bindings say which fields there were and in
+-- what order, and the condition says which of them were written as a
+-- literal. A payload that is a literal on its own binds nothing and tests the
+-- name the case already has.
+asTestedArm :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span, Expr Span)
+asTestedArm env held body = do
+  If condition taken rest <- Just (exprBody remainder)
+  said <- literalsOf condition
+  -- Nothing but the tests may read the payload itself, or the pattern would
+  -- drop a name this arm still needs. The arms after it read it again, which
+  -- is why only this arm's body is asked.
+  if occurs name taken then Nothing else Just ()
+  let inner = env {envNames = M.union said (envNames env)}
+  case fst (fieldsOf inner held body) of
+    -- A payload that is a literal on its own binds nothing, so the test
+    -- reads the name the case already has.
+    [] | Just literal <- M.lookup name said -> Just (literal, taken, rest)
+    [] -> Nothing
+    fields -> Just (fieldsText fields, taken, rest)
+  where
+    Identifier name = held
+    remainder = snd (fieldsOf env held body)
+
+-- | The name each test compares to a literal, and the literal it wrote.
+--
+-- Every test is a name against a literal, and they are joined the way @&&@
+-- joins them. Anything else is not a pattern that tests.
+literalsOf :: Expr Span -> Maybe (M.Map String String)
+literalsOf e = case exprBody e of
+  Prim PEq [left, right]
+    | Var (Identifier name) <- exprBody left,
+      Lit literal <- exprBody right ->
+        Just (M.singleton name (literalText literal))
+  If first rest (Expr _ (Lit (LBool False))) ->
+    M.union <$> literalsOf first <*> literalsOf rest
+  _ -> Nothing
 
 valueMatch :: Env -> Bool -> Int -> Expr Span -> [(String, Expr Span)] -> String
 valueMatch env flat home subject arms =
@@ -664,25 +713,51 @@ braced inner home start parts
 -- no pattern at all. The shape is what says so, not the name, so a match
 -- written the long way comes out the short way.
 armPattern :: Env -> Identifier -> Expr Span -> (String, Expr Span)
-armPattern env held body = case fieldPattern env held body of
-  Just (pattern, rest) -> (" " <> pattern, rest)
-  Nothing
-    | not (occurs name body) -> ("", body)
-    | otherwise -> (" " <> spell env held, body)
+armPattern env held body = case renamed of
+  Just (spelled, rest) -> (" " <> spelled, rest)
+  Nothing -> case fieldPattern env held body of
+    Just (pattern, rest) -> (" " <> pattern, rest)
+    Nothing
+      | not (occurs name body) -> ("", body)
+      | otherwise -> (" " <> spell env held, body)
   where
     Identifier name = held
+    -- A case written as several arms gives them one name to share, so an arm
+    -- that named the payload itself binds its own name to that one.
+    renamed = case exprBody body of
+      Let bound Nothing value rest
+        | Var found <- exprBody value,
+          found == held,
+          not (occurs name rest) ->
+            Just (spell env bound, rest)
+      _ -> Nothing
 
 -- | @{ head, tail }@, from the field reads it turns into.
 --
 -- Nothing after the fields may read the record itself, or the pattern would
 -- drop a name the body still needs.
 fieldPattern :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span)
-fieldPattern env (Identifier name) body
+fieldPattern env held body
   | null fields = Nothing
   | occurs name rest = Nothing
-  | otherwise = Just ("{ " <> intercalate ", " fields <> " }", rest)
+  | otherwise = Just (fieldsText fields, rest)
   where
-    (fields, rest) = run body
+    Identifier name = held
+    (fields, rest) = fieldsOf env held body
+
+-- | @{ head, tail }@, from a list of fields.
+fieldsText :: [String] -> String
+fieldsText fields = "{ " <> intercalate ", " fields <> " }"
+
+-- | The fields a chain of bindings reads off one record, and what is left
+-- after the last of them.
+--
+-- Nothing here says whether the pattern is allowed: 'fieldPattern' asks
+-- whether anything after it still reads the record, and an arm that tests
+-- asks the same of its own body alone.
+fieldsOf :: Env -> Identifier -> Expr Span -> ([String], Expr Span)
+fieldsOf env (Identifier name) = run
+  where
     run e = case exprBody e of
       Let bound Nothing value inner
         | Just label <- fieldOf name value ->

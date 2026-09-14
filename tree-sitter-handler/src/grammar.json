@@ -1751,10 +1751,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_literal_pattern"
-        },
-        {
-          "type": "SYMBOL",
           "name": "_pattern"
         }
       ]
@@ -1819,6 +1815,10 @@
         {
           "type": "SYMBOL",
           "name": "record_pattern"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_literal_pattern"
         }
       ]
     },

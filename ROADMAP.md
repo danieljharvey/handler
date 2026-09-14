@@ -43,7 +43,7 @@ imports.
 | Type aliases | `type point = { x: int }`. A name for a shape, and the WIT name. |
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
 | Variants | A declared one is closed and nominal. A case nothing declares gets an open row. A case that carries nothing writes its name alone. |
-| Patterns | An arm binds a record by its fields, or tests a literal. |
+| Patterns | An arm binds a record by its fields, and a literal in one is a test. |
 | Signatures | `let f x: int -> int = ..`. Goes in before the body is read, and says nothing about effects. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
@@ -284,6 +284,34 @@ nests. A case that carries a unit needs no pattern at all.
 still has to be known where its field is read, which is why
 `\b -> match b with { { width } -> width }` is rejected. See
 `test/cases/failing/match-pattern-needs-a-known-record`.
+
+**A literal in a pattern is a test**, so an arm may fail and several arms may
+name one case:
+
+```
+match s with {
+  Box { width: 0, height } -> 0,
+  Box { width, height } -> width * height,
+  Dot 0 -> 0 - 1,
+  Dot n -> n
+}
+```
+
+The last arm for a case tests nothing, which is what says the case has no
+value the match misses. An arm before it has to test something, or nothing
+after it could run. Those two rules are what keep the check that every case
+has an arm exactly as it was: a case still has one arm by the time anything
+else looks, because the group becomes one.
+
+**Every field is bound before the tests run**, so a test reads a name and not
+a field. That is what keeps the fields of a pattern in the order they were
+written: the bindings are the record of that order, and the printer reads
+them back. The arms after a test sit in the same bindings and bind their own
+names again.
+
+A literal is the only thing that tests. A case name inside a pattern is not
+one, so `Add { left: Lit 0 }` is still not an arm: that needs a match inside
+a match, and nothing here does that yet.
 
 A match on a value tests literals instead of naming cases:
 
@@ -731,7 +759,7 @@ What follows is what writing
 | --- | --- |
 | No `to_int` | A string cannot be read back as a number. It needs an answer for a string that is not one, and that is a decision: zero would read the same as `"0"`. |
 | No `{ r with x: 3 }` | A record is rebuilt field by field. |
-| A pattern does not test | `Add { left: 0 }` is not an arm, because a case arm cannot fail. |
+| A pattern holds no case | `Add { left: Lit 0 }` is not an arm. A literal tests, but a case name in a pattern would need a match inside a match. |
 
 ## What the boundary really costs
 

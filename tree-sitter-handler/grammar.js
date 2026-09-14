@@ -320,7 +320,7 @@ module.exports = grammar({
 
     arm: $ => seq(field('pattern', $._arm_pattern), '->', field('body', $.block)),
 
-    _arm_pattern: $ => choice($.case_pattern, $._literal_pattern, $._pattern),
+    _arm_pattern: $ => choice($.case_pattern, $._pattern),
 
     case_pattern: $ => seq(
       field('case', $.constructor),
@@ -329,7 +329,10 @@ module.exports = grammar({
 
     _literal_pattern: $ => choice($.integer, $.string, $.boolean, $.unit),
 
-    _pattern: $ => choice($.name, $.record_pattern),
+    // A literal in a pattern is a test, which is what lets several arms name
+    // one case. The last arm for a case tests nothing, so it takes every
+    // value the case holds.
+    _pattern: $ => choice($.name, $.record_pattern, $._literal_pattern),
 
     record_pattern: $ => seq('{', sepEnd1(',', $.field_pattern), '}'),
 

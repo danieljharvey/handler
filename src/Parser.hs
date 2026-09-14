@@ -38,6 +38,7 @@ import Compiler.Types
   )
 import Control.Monad.State (State, evalState, get, put)
 import Data.Either (lefts, rights)
+import Data.Foldable (traverse_)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
@@ -477,8 +478,10 @@ matchParser = do
 -- offset it starts at, so a complaint points at the arm and not at the
 -- brace.
 data RawArm
-  = -- | @Ok x -> body@
-    CaseArm Int (Arm (Expr Span))
+  = -- | @Ok x -> body@, or @Ok { left: 0 } -> body@. The pattern is kept
+    -- whole, because several arms may name one case and the group is what
+    -- becomes a single 'Arm'.
+    CaseArm Int Label (Maybe Pattern) (Expr Span)
   | -- | @0 -> body@. The literal is an expression, because it becomes the
     -- right hand side of an @==@.
     LiteralArm Int (Expr Span) (Expr Span)
@@ -487,7 +490,7 @@ data RawArm
 
 rawArmOffset :: RawArm -> Int
 rawArmOffset = \case
-  CaseArm offset _ -> offset
+  CaseArm offset _ _ _ -> offset
   LiteralArm offset _ _ -> offset
   DefaultArm offset _ _ -> offset
 
@@ -495,7 +498,7 @@ rawArmParser :: Parser RawArm
 rawArmParser = do
   offset <- getOffset
   choice
-    [ CaseArm offset <$> caseArmParser,
+    [ caseArmParser offset,
       do
         literal <- literalPatternParser
         _ <- symbol "->"
@@ -506,36 +509,101 @@ rawArmParser = do
         DefaultArm offset pattern <$> blockParser
     ]
 
--- | @Ok x -> body@, @Ok { left, right } -> body@, or @Nil -> body@.
+-- | @Ok x -> body@, @Ok { left, right } -> body@, @Ok { left: 0 } -> body@,
+-- or @Nil -> body@.
 --
 -- The payload pattern is optional, because a case that carries a unit has
 -- nothing worth naming.
-caseArmParser :: Parser (Arm (Expr Span))
-caseArmParser = do
+caseArmParser :: Int -> Parser RawArm
+caseArmParser offset = do
   armCase <- constructor
   payload <- optional patternParser
   _ <- symbol "->"
-  body <- blockParser
-  pure $ case payload of
-    Just (PName _ held) -> Arm {armCase, armBind = held, armBody = body}
-    Just pattern ->
-      let ann = patternSpan pattern
-          held = generated ann
-       in Arm
-            { armCase,
-              armBind = held,
-              armBody = bindPattern (Expr ann (Var held)) pattern body
-            }
-    Nothing -> Arm {armCase, armBind = generated (exprAnn body), armBody = body}
+  CaseArm offset armCase payload <$> blockParser
 
 -- | Turn the arms into a tree, or say why they are not a match.
 buildMatch :: Span -> Expr Span -> [RawArm] -> Parser (Expr Span)
 buildMatch ann subject arms = case arms of
-  (CaseArm _ _ : _) -> Expr ann . Match subject <$> traverse onlyCase arms
+  (CaseArm {} : _) -> Expr ann . Match subject <$> caseArmsOf arms
   _ -> valueMatch (init arms) (last arms)
   where
-    onlyCase (CaseArm _ arm) = pure arm
+    -- Several arms may name one case, and the group becomes one 'Arm' whose
+    -- body tries each pattern in turn. So a case still has exactly one arm by
+    -- the time anything else looks, which is what the check that every case
+    -- has an arm and the machine both read.
+    caseArmsOf raw = do
+      grouped <- traverse onlyCase raw
+      traverse oneCase (groupByCase grouped)
+
+    onlyCase (CaseArm offset held payload body) = pure (offset, held, payload, body)
     onlyCase other = mixed (rawArmOffset other)
+
+    -- The cases in the order they were first written, each with its arms in
+    -- the order they were written.
+    groupByCase entries =
+      [ (held, [entry | entry@(_, c, _, _) <- entries, c == held])
+      | held <- foldr keep [] [c | (_, c, _, _) <- entries]
+      ]
+      where
+        keep c seen = if c `elem` seen then seen else c : seen
+
+    -- One case. The arms before the last have to test something, or nothing
+    -- after them could run, and the last has to test nothing, or the case
+    -- would have values no arm matches.
+    oneCase (armCase, entries) = do
+      let (earlier, final) = (init entries, last entries)
+      traverse_ mustTest earlier
+      mustNotTest final
+      let held = bindFor entries
+      pure
+        Arm
+          { armCase,
+            armBind = held,
+            armBody = foldr (step held) (taken held final) earlier
+          }
+
+    -- An arm that tests runs its body only when every test holds, and hands
+    -- what is left to the arms after it.
+    --
+    -- The pattern binds around the @if@ and not inside it, because a test
+    -- reads what the pattern bound. The arms after it sit in the same
+    -- bindings, and each one binds its own names again.
+    step held entry@(_, _, payload, body) rest = case payload of
+      Just p
+        | Just condition <- patternTests (Expr (patternSpan p) (Var held)) p ->
+            bindPattern
+              (Expr (patternSpan p) (Var held))
+              p
+              (Expr (patternSpan p) (If condition body rest))
+      _ -> taken held entry
+
+    -- One arm's body, with everything its pattern names bound around it. An
+    -- arm that binds the name the case already uses needs nothing.
+    taken held (_, _, payload, body) = case payload of
+      Just (PName _ h) | h == held -> body
+      Just p -> bindPattern (Expr (patternSpan p) (Var held)) p body
+      Nothing -> body
+
+    -- One arm that binds a plain name keeps it, so a match written the way it
+    -- always was lowers the way it always did. Anything else needs a name of
+    -- its own for the arms of the case to share.
+    bindFor [(_, _, Just (PName _ held), _)] = held
+    bindFor ((offset, _, _, _) : _) = generated (Span offset offset)
+    bindFor [] = generated ann
+
+    mustTest (offset, _, payload, _)
+      | maybe False refutable payload = pure ()
+      | otherwise =
+          failAt
+            offset
+            "this arm takes every value of its case, so nothing after it can run"
+
+    mustNotTest (offset, _, payload, _)
+      | maybe False refutable payload =
+          failAt
+            offset
+            "the last arm for a case has to take every value of it, so it cannot test one"
+      | otherwise = pure ()
 
     mixed offset =
       failAt
@@ -548,7 +616,7 @@ buildMatch ann subject arms = case arms of
     valueMatch earlier final = do
       tests <- traverse onlyLiteral earlier
       case final of
-        CaseArm offset _ -> mixed offset
+        CaseArm offset _ _ _ -> mixed offset
         LiteralArm offset literal body
           -- true and false are every bool, so those two arms need no third.
           | [(first, firstBody)] <- tests,
@@ -574,7 +642,7 @@ buildMatch ann subject arms = case arms of
           pure (Expr ann (Let held Nothing subject (foldr (test held) rest tests)))
 
     onlyLiteral (LiteralArm _ literal body) = pure (literal, body)
-    onlyLiteral (CaseArm offset _) = mixed offset
+    onlyLiteral (CaseArm offset _ _ _) = mixed offset
     onlyLiteral (DefaultArm offset _ _) =
       failAt offset "this arm takes every value, so nothing after it can run"
 
@@ -615,26 +683,69 @@ failAt offset message = do
 -- is a test, and 'buildMatch' holds it.
 data Pattern
   = PName Span Identifier
-  | -- | @{ head, tail }@, or @{ head = h }@ to name it something else.
+  | -- | @{ head, tail }@, or @{ head: h }@ to name it something else.
     PFields Span [(Label, Pattern)]
+  | -- | @0@, @"x"@, @true@ or @()@. This one may fail, which is what makes
+    -- an arm a test rather than a binding.
+    PLit Span (Expr Span)
 
 patternSpan :: Pattern -> Span
 patternSpan = \case
   PName ann _ -> ann
   PFields ann _ -> ann
+  PLit ann _ -> ann
+
+-- | Whether a pattern can fail. One that cannot takes every value its case
+-- holds, so nothing after it in that case could ever run.
+refutable :: Pattern -> Bool
+refutable = \case
+  PName _ _ -> False
+  PLit _ _ -> True
+  PFields _ fields -> any (refutable . snd) fields
+
+-- | The name a pattern is reached by. One that names itself keeps its name,
+-- and everything else gets one, so a test and the binding it reads agree.
+binderOf :: Pattern -> Identifier
+binderOf = \case
+  PName _ held -> held
+  other -> generated (patternSpan other)
+
+-- | What has to hold for a pattern to match, or 'Nothing' when it always
+-- does.
+--
+-- Every part of a pattern is bound before the tests run, so a test reads a
+-- name and not a field. That is what keeps the fields of a pattern in the
+-- order they were written: the bindings are the record of that order, and
+-- 'Compiler.Print' reads them back.
+patternTests :: Expr Span -> Pattern -> Maybe (Expr Span)
+patternTests subject = conjoin . walk subject
+  where
+    walk at = \case
+      PName _ _ -> []
+      PLit ann literal -> [Expr ann (Prim PEq [at, literal])]
+      PFields _ fields ->
+        concat [walk (reach inner) inner | (_, inner) <- fields]
+    reach inner = Expr (patternSpan inner) (Var (binderOf inner))
+    -- @a && b@, which is an @if@ the way the parser writes one.
+    conjoin [] = Nothing
+    conjoin [only] = Just only
+    conjoin (first : rest) =
+      Just (shortCircuit first (False, fromMaybe first (conjoin rest)))
 
 patternParser :: Parser Pattern
 patternParser = do
   start <- getOffset
   shape <-
     choice
-      [ Left <$> identifier,
-        Right <$> braces (fieldPatternParser `sepEndBy1` symbol ",")
+      [ Right <$> literalPatternParser,
+        Left . Left <$> identifier,
+        Left . Right <$> braces (fieldPatternParser `sepEndBy1` symbol ",")
       ]
   end <- getOffset
   pure $ case shape of
-    Left held -> PName (Span start end) held
-    Right fields -> PFields (Span start end) fields
+    Left (Left held) -> PName (Span start end) held
+    Left (Right fields) -> PFields (Span start end) fields
+    Right literal -> PLit (Span start end) literal
 
 -- | @x@ binds the field to its own name. @x = p@ binds it to a pattern.
 fieldPatternParser :: Parser (Label, Pattern)
@@ -645,29 +756,28 @@ fieldPatternParser = do
   pattern <- optional (fieldSeparator *> patternParser)
   pure (field, fromMaybe (PName (Span start end) (Identifier spelled)) pattern)
 
--- | Bind everything a pattern names, around the body.
+-- | Bind everything a pattern reads, around the body.
 --
 -- The subject is a variable, so reading it once per field costs nothing.
+--
+-- Every field is bound, even one the pattern only tests, because the test
+-- reads the name. So the bindings say which fields the pattern had and in
+-- what order, whether they were named or tested.
 bindPattern :: Expr Span -> Pattern -> Expr Span -> Expr Span
 bindPattern subject pattern body = case pattern of
   PName ann held -> Expr ann (Let held Nothing subject body)
+  -- The subject is already a name, and that is what the test reads.
+  PLit _ _ -> body
   PFields ann fields -> foldr one body fields
     where
       one (label, inner) rest =
         let mark = patternSpan inner
             field = Expr mark (Field subject label)
-         in case inner of
-              PName _ held -> Expr ann (Let held Nothing field rest)
-              PFields {} ->
-                let held = generated mark
-                 in Expr
-                      ann
-                      ( Let
-                          held
-                          Nothing
-                          field
-                          (bindPattern (Expr mark (Var held)) inner rest)
-                      )
+            held = binderOf inner
+            inside = case inner of
+              PFields {} -> bindPattern (Expr mark (Var held)) inner rest
+              _ -> rest
+         in Expr ann (Let held Nothing field inside)
 
 -- | A name for something the source did not name.
 --
