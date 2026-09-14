@@ -26,7 +26,7 @@ let rec split s =
   else
     (
       let at = endOfWord s 0;
-      Cons { head = take s at, tail = split (drop s at) }
+      Cons { head : take s at, tail : split (drop s at) }
     );
 
 let rec each xs =

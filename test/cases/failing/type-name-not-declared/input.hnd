@@ -3,4 +3,4 @@
 -- this one has nowhere to come from.
 type wrong = { held : bag<int> }
 
-{ held = 1 }
+{ held : 1 }

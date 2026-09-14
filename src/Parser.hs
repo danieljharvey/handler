@@ -349,6 +349,14 @@ fieldTypeParser = (,) <$> fieldLabel <* symbol ":" <*> typeParser
 fieldLabel :: Parser Label
 fieldLabel = Label . T.unpack <$> name
 
+-- | What goes between a field label and what it holds.
+--
+-- @:@ everywhere: in a record type, in a record value, and in a field
+-- pattern. So @:@ says a label holds this, and @=@ binds a name and does
+-- nothing else.
+fieldSeparator :: Parser ()
+fieldSeparator = () <$ symbol ":"
+
 -------------------------------------------------------------------------------
 -- declarations
 -------------------------------------------------------------------------------
@@ -633,7 +641,7 @@ fieldPatternParser = do
   start <- getOffset
   field@(Label spelled) <- fieldLabel
   end <- getOffset
-  pattern <- optional (symbol "=" *> patternParser)
+  pattern <- optional (fieldSeparator *> patternParser)
   pure (field, fromMaybe (PName (Span start end) (Identifier spelled)) pattern)
 
 -- | Bind everything a pattern names, around the body.
@@ -950,7 +958,7 @@ variantParser = do
 recordParser :: Parser (Expr Span)
 recordParser = spanned (Record <$> braces (fieldParser `sepEndBy` symbol ","))
   where
-    fieldParser = (,) <$> fieldLabel <* symbol "=" <*> exprParser
+    fieldParser = (,) <$> fieldLabel <* fieldSeparator <*> exprParser
 
 -- | @()@ is the unit literal. @(block)@ groups a block, and the span widens
 -- to take in the brackets.

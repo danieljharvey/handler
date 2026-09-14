@@ -24,23 +24,23 @@ let unify tyL tyR =
     TyInt ->
       match tyR with {
         TyInt -> tyR,
-        TyBool -> perform throw (TypeMismatch { l = tyL, r = tyR })
+        TyBool -> perform throw (TypeMismatch { l : tyL, r : tyR })
       },
     TyBool ->
       match tyR with {
         TyBool -> tyR,
-        TyInt -> perform throw (TypeMismatch { l = tyL, r = tyR })
+        TyInt -> perform throw (TypeMismatch { l : tyL, r : tyR })
       }
   };
 
-let store_var var ty = perform bind_var { var = var, ty = ty };
+let store_var var ty = perform bind_var { var : var, ty : ty };
 
 -- force to string to give equality a type
 let same_var a b = a ++ "" == b ++ "";
 
 let rec find_var needle_var st =
   match st with {
-    Cons { head = { var, ty }, tail } ->
+    Cons { head : { var, ty }, tail } ->
       if same_var needle_var var then Some ty else find_var needle_var tail,
     Nil -> None
   };
@@ -95,19 +95,19 @@ let check n =
       )
     with vars {
       return x -> \s -> x,
-      bind_var b k -> \s -> k () (Cons { head = b, tail = s }),
+      bind_var b k -> \s -> k () (Cons { head : b, tail : s }),
       lookup_var name k -> \s -> k (find_var name s) s
     }
   )
     Nil;
 
-let missing_var_expr = Add { l = Var "a", r = IntLit 100 };
+let missing_var_expr = Add { l : Var "a", r : IntLit 100 };
 
 let test_expr =
   Let {
-    var = "a",
-    body_expr = IntLit 1,
-    rest_expr = Add { l = Var "a", r = IntLit 100 }
+    var : "a",
+    body_expr : IntLit 1,
+    rest_expr : Add { l : Var "a", r : IntLit 100 }
   };
 
 check missing_var_expr;

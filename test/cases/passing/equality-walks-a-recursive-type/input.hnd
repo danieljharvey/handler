@@ -5,6 +5,6 @@ type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
 
 let show b = if b then "true" else "false";
 
-let rec upto n = if n == 0 then Nil else Cons { head = n, tail = upto (n - 1) };
+let rec upto n = if n == 0 then Nil else Cons { head : n, tail : upto (n - 1) };
 
 show (upto 5 == upto 5) ++ " " ++ show (upto 5 == upto 4)

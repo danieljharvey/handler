@@ -1,12 +1,12 @@
 -- A field pattern binds the field to its own name, or to whatever the arm
--- says after the =. A pattern nests, so a record inside a record needs no
+-- says after the :. A pattern nests, so a record inside a record needs no
 -- name for the record in between.
 --
 -- The subject is a let binding, because a pattern reads a field and a
 -- record has to be known where a field is read.
 effect writer { print : int -> unit }
 
-let crate = { label = "crate", inner = { width = 3, height = 4 } };
+let crate = { label : "crate", inner : { width : 3, height : 4 } };
 (
   let p = crate;
   let what = p.label;

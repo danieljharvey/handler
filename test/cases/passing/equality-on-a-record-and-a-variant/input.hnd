@@ -10,19 +10,19 @@ type outcome = < Ok : point, Err : string >
 
 let show b = if b then "true" else "false";
 
-let here = { a = { x = 1, y = 2 }, b = { x = 3, y = 4 } };
-let there = { a = { x = 1, y = 2 }, b = { x = 3, y = 5 } };
+let here = { a : { x : 1, y : 2 }, b : { x : 3, y : 4 } };
+let there = { a : { x : 1, y : 2 }, b : { x : 3, y : 5 } };
 
-show ({ x = 1, y = 2 } == { x = 1, y = 2 })
+show ({ x : 1, y : 2 } == { x : 1, y : 2 })
   ++ " "
   ++ show (here == there)
   ++ " "
   ++ show (here == here)
   ++ " "
-  ++ show (Ok { x = 1, y = 2 } == Ok { x = 1, y = 2 })
+  ++ show (Ok { x : 1, y : 2 } == Ok { x : 1, y : 2 })
   ++ " "
-  ++ show (Ok { x = 1, y = 2 } == Err "no")
+  ++ show (Ok { x : 1, y : 2 } == Err "no")
   ++ " "
-  ++ show ({ tag = "same", size = 1 } == { tag = "same", size = 1 })
+  ++ show ({ tag : "same", size : 1 } == { tag : "same", size : 1 })
   ++ " "
-  ++ show ({ tag = "same", size = 1 } == { tag = "other", size = 1 })
+  ++ show ({ tag : "same", size : 1 } == { tag : "other", size : 1 })

@@ -1,5 +1,5 @@
 -- The walk reaches a function and stops. No machine can answer whether two
 -- closures are the same, so the record that holds one cannot be compared.
-let held = { f = \x -> x, tag = 1 };
+let held = { f : \x -> x, tag : 1 };
 
 held == held

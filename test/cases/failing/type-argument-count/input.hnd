@@ -3,4 +3,4 @@
 type pair<a, b> = { left : a, right : b }
 type wrong = { held : pair<int> }
 
-{ held = { left = 1, right = 2 } }
+{ held : { left : 1, right : 2 } }

@@ -4,4 +4,4 @@ type list = < Nil, Cons : { head : int, tail : list } >
 
 let rec total xs =
   match xs with { Nil -> 0, Cons { head, tail } -> head + total tail };
-total (Cons { head = 1, tail = Cons { head = 2, tail = Nil } })
+total (Cons { head : 1, tail : Cons { head : 2, tail : Nil } })

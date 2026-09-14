@@ -2,4 +2,4 @@
 -- in order, so this import takes two words and touches no memory.
 effect host { discard : { x : int, y : int } -> unit }
 
-perform discard { x = 11, y = 22 }
+perform discard { x : 11, y : 22 }

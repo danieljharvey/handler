@@ -45,7 +45,7 @@ let show n = if n < 0 then "-" ++ digits (0 - n) else digits n;
 let rec look s key =
   match s with {
     Top -> perform unbound key,
-    Push { key = k, held, under } -> if k == key then held else look under key
+    Push { key : k, held, under } -> if k == key then held else look under key
   };
 
 -- The body is a block, so it needs brackets: a bound expression is one
@@ -60,7 +60,7 @@ let rec eval env e =
       Sub { left, right } -> eval env left - eval env right,
       Mul { left, right } -> eval env left * eval env right,
       Bind { name, bound, body } ->
-        eval (Push { key = name, held = eval env bound, under = env }) body,
+        eval (Push { key : name, held : eval env bound, under : env }) body,
       When { test, yes, no } ->
         if eval env test > 0 then eval env yes else eval env no
     }
@@ -72,10 +72,10 @@ let report label e =
       handle
         (
           handle eval Top e with tick {
-            return v -> { value = v, steps = 0 },
+            return v -> { value : v, steps : 0 },
             step u k ->
               let rest = k ();
-              { value = rest.value, steps = 1 + rest.steps }
+              { value : rest.value, steps : 1 + rest.steps }
           }
         )
       with broken {
@@ -99,12 +99,12 @@ let report label e =
 -- let x = 6 in let y = x + 1 in x * y
 report "x=6; y=x+1; x*y" (
   Bind {
-    name = "x",
-    bound = Lit 6,
-    body = Bind {
-      name = "y",
-      bound = Add { left = Var "x", right = Lit 1 },
-      body = Mul { left = Var "x", right = Var "y" }
+    name : "x",
+    bound : Lit 6,
+    body : Bind {
+      name : "y",
+      bound : Add { left : Var "x", right : Lit 1 },
+      body : Mul { left : Var "x", right : Var "y" }
     }
   }
 );
@@ -112,14 +112,14 @@ report "x=6; y=x+1; x*y" (
 -- if x - 5 then x * 10 else 0, with x bound to 7
 report "x=7; if x-5 then x*10 else 0" (
   Bind {
-    name = "x",
-    bound = Lit 7,
-    body = When {
-      test = Sub { left = Var "x", right = Lit 5 },
-      yes = Mul { left = Var "x", right = Lit 10 },
-      no = Lit 0
+    name : "x",
+    bound : Lit 7,
+    body : When {
+      test : Sub { left : Var "x", right : Lit 5 },
+      yes : Mul { left : Var "x", right : Lit 10 },
+      no : Lit 0
     }
   }
 );
 
-report "y + 1, with y unbound" (Add { left = Var "y", right = Lit 1 })
+report "y + 1, with y unbound" (Add { left : Var "y", right : Lit 1 })

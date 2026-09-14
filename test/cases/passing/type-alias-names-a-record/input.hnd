@@ -3,5 +3,5 @@
 -- which is what WIT wants and what a reader wants.
 type point = { x : int, y : int }
 
-let here = { x = 11, y = 22 };
+let here = { x : 11, y : 22 };
 here.x + here.y

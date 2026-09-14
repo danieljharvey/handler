@@ -500,7 +500,7 @@ recordShape env flat home col fields inner
         <> "}"
   where
     field one (Label name, held) =
-      let opening = name <> " = "
+      let opening = name <> " : "
           at = if one then col + 2 + length opening else home + 2
        in opening <> expr env (one || flat) at (at + length opening) 0 held
 
@@ -658,13 +658,13 @@ fieldPattern env (Identifier name) body
             case fieldPattern env bound inner of
               -- The field is a record the arm takes apart again.
               Just (nested, left) ->
-                let (more, final) = run left in ((label <> " = " <> nested) : more, final)
+                let (more, final) = run left in ((label <> " : " <> nested) : more, final)
               Nothing ->
                 let (more, final) = run inner
                     spelled = spell env bound
                     entry
                       | spelled == label = label
-                      | otherwise = label <> " = " <> spelled
+                      | otherwise = label <> " : " <> spelled
                  in (entry : more, final)
       _ -> ([], e)
 

@@ -247,9 +247,11 @@ module.exports = grammar({
 
     record: $ => seq('{', sepEnd(',', $.field_value), '}'),
 
+    // A label takes a ':' wherever it appears: in a type, in a value, and in
+    // a pattern. '=' binds a name and does nothing else.
     field_value: $ => seq(
       field('label', alias($.name, $.label)),
-      '=',
+      ':',
       field('value', $._expression),
     ),
 
@@ -306,7 +308,7 @@ module.exports = grammar({
 
     field_pattern: $ => seq(
       field('label', alias($.name, $.label)),
-      optional(seq('=', field('pattern', $._pattern))),
+      optional(seq(':', field('pattern', $._pattern))),
     ),
 
     // -----------------------------------------------------------------

@@ -5,4 +5,4 @@ type pair = < Add : { left : int, right : int }, Neg : int >
 
 let value e =
   match e with { Add { left, right } -> left + right, Neg n -> 0 - n };
-value (Add { left = 40, right = 2 })
+value (Add { left : 40, right : 2 })

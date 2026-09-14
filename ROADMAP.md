@@ -33,6 +33,7 @@ imports.
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 | Recursion | `let rec f x = e and g y = e2; b`. A group, every binding a function. |
 | Blocks | `let f x = e; rest`. Top level bindings. `;` separates statements and nothing else. |
+| Separators | `:` says a label holds this. `,` separates a list. `;` separates a statement. `=` binds a name. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
@@ -65,12 +66,12 @@ spans, and unification.
 
 ## Records, and what closed means
 
-`{ x = 1, y = 2 }` builds one, `r.x` reads one, and `{ x : int, y : int }` is
-its type. Fields are kept in label order, so `{ y = 2, x = 1 }` is the same
+`{ x : 1, y : 2 }` builds one, `r.x` reads one, and `{ x : int, y : int }` is
+its type. Fields are kept in label order, so `{ y : 2, x : 1 }` is the same
 record written differently. They run left to right as written, so their
 effects keep the order the source has.
 
-**A written record is closed, and reading a field opens one.** `{ x = 1 }`
+**A written record is closed, and reading a field opens one.** `{ x : 1 }`
 names every field it has, so its type does. `r.x` says only that `r` is a
 record with an `x`, so it gives `{ x : a | b }` and `\r -> r.x` typechecks.
 See `test/cases/passing/record-read-off-an-unknown-record`.
@@ -80,7 +81,7 @@ record types that share only the field it reads:
 
 ```
 let name r = r.name;
-name { name = "a", size = 1 } ++ name { name = "b", other = true }
+name { name : "a", size : 1 } ++ name { name : "b", other : true }
 ```
 
 **A record whose shape is known still says exactly what is wrong.** Reading a
@@ -174,7 +175,7 @@ terminate: two unrelated names fail at once instead of unfolding for ever,
 and a name against a shape uses up one step of a finite tree.
 
 It also means a plain value still fits where a named type is wanted.
-`{ x = 1, y = 2 }` is a `point` and `1` is an `inches`, so no construction
+`{ x : 1, y : 2 }` is a `point` and `1` is an `inches`, so no construction
 syntax was needed. But `inches` and `feet` are different types, which is the
 whole reason for naming them.
 
@@ -197,7 +198,7 @@ because a closure is built without running its body:
 type stream = { head : int, rest : unit -> stream }
 
 let rec spin u = spin u;
-{ head = 1, rest = spin }
+{ head : 1, rest : spin }
 ```
 
 That is a real value. `spin` never returns, and it is a value all the same.
@@ -246,6 +247,16 @@ let rec eval env e = (
 clause used to take a `;`, which now separates the statements inside one arm.
 A record, a variant and an effect declaration take a `,` as well. So `;` says
 "another statement" and nothing else, wherever it appears.
+
+**A label takes a `:`, and `=` binds a name.** `{ x : 1 }` builds a record,
+`{ x : int }` is its type, and `{ x : held }` is the pattern that takes one
+apart. A record value used to take a `=`, which made one brace read two ways
+for no reason: a field says what it holds, and that is what `:` says
+everywhere else in the language. `=` is left with one job.
+
+The two never stand in the same place, so nothing is ambiguous to read.
+`{ x : 1 }` is only ever an expression and `{ x : int }` only ever a type,
+and the position says which.
 
 ## What an arm may say
 
@@ -575,7 +586,7 @@ any order, and a program may be only declarations with no body yet.
 type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
 
 let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
-total (Cons { head = 1, tail = Nil })
+total (Cons { head : 1, tail : Nil })
 ```
 
 `Nil` is `Nil : unit`, and `: unit` is what a case with no payload means. An
@@ -667,8 +678,8 @@ turned up, worst first:
 | --- | --- |
 | No `/`, `<=`, `>=`, `!=`, `&&`, `\|\|`, `not` | `show` divides by ten by counting down, and a test reads `> 0`. |
 | No `to_int` | A string cannot be read back as a number. It needs the answer division needs. |
-| No `{ r with x = 3 }` | A record is rebuilt field by field. |
-| A pattern does not test | `Add { left = 0 }` is not an arm, because a case arm cannot fail. |
+| No `{ r with x : 3 }` | A record is rebuilt field by field. |
+| A pattern does not test | `Add { left : 0 }` is not an arm, because a case arm cannot fail. |
 
 ## What the boundary really costs
 

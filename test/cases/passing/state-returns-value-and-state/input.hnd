@@ -7,7 +7,7 @@ effect state { get : unit -> int, put : int -> unit }
 
 (
   handle (let a = perform get (); let b = perform put (a + 1); a) with state {
-    return x -> \s -> { value = x, state = s },
+    return x -> \s -> { value : x, state : s },
     get u k -> \s -> k s s,
     put v k -> \s -> k () v
   }

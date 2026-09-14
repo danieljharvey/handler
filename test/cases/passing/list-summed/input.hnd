@@ -10,7 +10,7 @@ type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
 let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
 total (
   Cons {
-    head = 1,
-    tail = Cons { head = 2, tail = Cons { head = 3, tail = Nil } }
+    head : 1,
+    tail : Cons { head : 2, tail : Cons { head : 3, tail : Nil } }
   }
 )
