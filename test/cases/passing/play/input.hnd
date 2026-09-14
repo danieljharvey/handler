@@ -35,13 +35,12 @@ let unify tyL tyR =
 
 let store_var var ty = perform bind_var { var: var, ty: ty };
 
--- force to string to give equality a type
-let same_var a b = a ++ "" == b ++ "";
-
-let rec find_var needle_var st =
+-- The signature says what st holds, so == knows what it compares and the
+-- field pattern knows the record it reads.
+let rec find_var needle_var st: string -> list<binding> -> option<ty> =
   match st with {
     Cons { head: { var, ty }, tail } ->
-      if same_var needle_var var then Some ty else find_var needle_var tail,
+      if needle_var == var then Some ty else find_var needle_var tail,
     Nil -> None
   };
 

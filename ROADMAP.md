@@ -44,7 +44,7 @@ imports.
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
 | Variants | A declared one is closed and nominal. A case nothing declares gets an open row. A case that carries nothing writes its name alone. |
 | Patterns | An arm binds a record by its fields, or tests a literal. |
-| Signatures | `let f x: int -> int = ..`. Checked against the body, and it says nothing about effects. |
+| Signatures | `let f x: int -> int = ..`. Goes in before the body is read, and says nothing about effects. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out. Every case file is in that layout. |
@@ -629,6 +629,24 @@ makes one form printable as the other, which is what `--format` does.
 **It says the shape, and nothing about effects.** A written arrow carries no
 row, the same way an operation's signature does not, so a signature says what
 a value is rather than what reaching it performs.
+
+**A signature goes in before the body is read.** A lambda it covers takes its
+parameter's type from the signature rather than a fresh variable, so the body
+is read with the parameters known.
+
+That is what `==` needs. It has to know what it compares where it is written,
+and inference reads a body before anything outside it, so a use is too late.
+Before this, `test/cases/passing/play` had a `same_var` that did
+`a ++ "" == b ++ ""`, forcing both sides to a string for no other reason. A
+signature on `find_var` says what the list holds, and the comparison is
+`needle_var == var` again. Reading a field off a parameter works the same
+way, because the record is known where the field is read. See
+`test/cases/passing/a-signature-settles-what-equality-compares`.
+
+The signature is followed only as far as the lambdas go. A name is looked
+through first, so `type fn = int -> int` does not hide the arrow it points
+at. Anything else is read the ordinary way, and the check below still says
+whether the two agree.
 
 **Unifying is not enough on its own.** `let f: a -> a = \x -> x + 1` would
 pass with `a` solved to `int`, and the signature would then say more than the
