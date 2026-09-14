@@ -637,6 +637,14 @@ prim program op operands = case (op, map (operand program) operands) of
   (PConcat, [left, right]) -> "(call $concat " <> left <> " " <> right <> ")"
   -- @==@ reads its operands, because nothing here knows their type.
   (PEq, [left, right]) -> "(call $equal " <> left <> " " <> right <> ")"
+  (PNotEq, [left, right]) ->
+    "(struct.new $Num (i32.eqz (call $same " <> left <> " " <> right <> ")))"
+  -- i32.div_s traps on a zero divisor, and the language answers zero, so the
+  -- divisor is tested first.
+  (PDiv, [left, right]) ->
+    "(struct.new $Num (call $divide " <> unbox left <> " " <> unbox right <> "))"
+  -- not takes one operand, so it does not reach the pair below.
+  (PNot, [only]) -> "(struct.new $Num (i32.eqz " <> unbox only <> "))"
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
   (PLength, [string]) -> "(struct.new $Num (call $charLength " <> string <> "))"
@@ -702,8 +710,13 @@ primInstruction = \case
   PMul -> "i32.mul"
   PLess -> "i32.lt_s"
   PGreater -> "i32.gt_s"
+  PLessEq -> "i32.le_s"
+  PGreaterEq -> "i32.ge_s"
+  PNot -> "i32.eqz"
   -- Every one of these is a call, not an instruction. See 'prim'.
+  PDiv -> "unreachable"
   PEq -> "unreachable"
+  PNotEq -> "unreachable"
   PConcat -> "unreachable"
   PLength -> "unreachable"
   PTake -> "unreachable"

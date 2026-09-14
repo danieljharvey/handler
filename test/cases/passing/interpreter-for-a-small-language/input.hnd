@@ -20,7 +20,8 @@ effect broken { unbound: string -> a }
 effect tick { step: unit -> unit }
 effect writer { print_string: string -> unit }
 
--- A number as a string. There is no division, so tenths counts down by ten.
+-- A number as a string. / truncates, so n / 10 is every digit but the last
+-- and n - 10 * (n / 10) is the last one.
 let digit d =
   match d with {
     0 -> "0",
@@ -35,10 +36,8 @@ let digit d =
     other -> "9"
   };
 
-let rec tenths n = if n < 10 then 0 else 1 + tenths (n - 10);
-
 let rec digits n =
-  if n < 10 then digit n else digits (tenths n) ++ digit (n - 10 * tenths n);
+  if n < 10 then digit n else digits (n / 10) ++ digit (n - 10 * (n / 10));
 
 let show n = if n < 0 then "-" ++ digits (0 - n) else digits n;
 
@@ -62,7 +61,7 @@ let rec eval env e =
       Bind { name, bound, body } ->
         eval (Push { key: name, held: eval env bound, under: env }) body,
       When { test, yes, no } ->
-        if eval env test > 0 then eval env yes else eval env no
+        if eval env test != 0 then eval env yes else eval env no
     }
   );
 

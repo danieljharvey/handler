@@ -28,7 +28,7 @@ imports.
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | Inferred. Hindley-Milner with scoped-label effect rows. |
 | Handlers | A clause list plus an optional return clause. |
-| Arithmetic | `+ - *` and `< >`, plus `if` and a `bool` type. No division. |
+| Arithmetic | `+ - * /` and `== != < > <= >=`, plus `&& \|\| not`, `if` and a `bool` type. |
 | Equality | `==` walks a record and a variant too. Not a function, and not an open one. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
 | Recursion | `let rec f x = e and g y = e2; b`. A group, every binding a function. |
@@ -686,23 +686,50 @@ That is what `OCode` is in `Compiler.Machine.Types`: a closure over that
 block, holding this block's environment. The block names have to be taken
 before any body is built, because each body names the others.
 
+## The rest of the operators
+
+```
+17 / 5 == 3
+3 <= 3 && 4 >= 4 && not (5 <= 4)
+1 != 2 || 1 == 2
+```
+
+**Dividing by zero is zero.** That is the decision `/` was waiting on, and
+the language had already made it elsewhere: `take` and `drop` clamp rather
+than fail, so a count past the end is the whole string. Answering an edge
+keeps every operation total, which is what lets all four machines give the
+same answer with no runtime error for any of them to report. WasmGC's
+`i32.div_s` traps on a zero divisor, so `$divide` tests it first.
+
+`/` truncates toward zero, which is what `i32.div_s` does, so the
+interpreters use `quot` and not `div`.
+
+**`&&` and `\|\|` are not operators.** Each one has to stop at the first
+operand when that settles the answer, and an operand of this language may
+perform. So the parser turns `a && b` into `if a then b else false` and
+`a \|\| b` into `if a then true else b`, and nothing after the parser knows
+there was an operator. See
+`test/cases/passing/an-operand-that-does-not-run`, where four operands are
+written and two run.
+
+The printer reads them back, the way it reads a match out of an `if` chain
+over `==`. A program that writes either `if` by hand prints as the operator,
+because the two say the same thing.
+
+`not` is a keyword and one atom, the way `length` is, so no machine needs a
+value for it and no program can bind it.
+
 ## What is still missing
 
 Nothing that was on this list is left. Generics, effect parameters, open
-variants, open records and equality are all done. What follows is what
-writing `test/cases/passing/interpreter-for-a-small-language` turned up.
+variants, open records, equality and the operators are all done.
 
-Equality on a record or a variant. `==` compares two scalars, and a walk
-over a shape nothing downstream knows is the same problem `$field` has. The
-message says so where the comparison is written.
-
-The rest is what writing `test/cases/passing/interpreter-for-a-small-language`
-turned up, worst first:
+What follows is what writing
+`test/cases/passing/interpreter-for-a-small-language` turned up, worst first:
 
 | Gap | What it costs today |
 | --- | --- |
-| No `/`, `<=`, `>=`, `!=`, `&&`, `\|\|`, `not` | `show` divides by ten by counting down, and a test reads `> 0`. |
-| No `to_int` | A string cannot be read back as a number. It needs the answer division needs. |
+| No `to_int` | A string cannot be read back as a number. It needs an answer for a string that is not one, and that is a decision: zero would read the same as `"0"`. |
 | No `{ r with x: 3 }` | A record is rebuilt field by field. |
 | A pattern does not test | `Add { left: 0 }` is not an arm, because a case arm cannot fail. |
 
@@ -835,16 +862,14 @@ escaped to the host. Shallow handlers do buy one idiom, serving each operation
 with a different handler, but that idiom needs a handler around a resumption,
 which the phase 2 rule gives no type.
 
-**Arithmetic. Done.** `+ - *` give an int, `== < >` give a bool, and
-`if c then a else b` branches on one. `bool` is a base type beside `int` and
-`unit`.
+**Arithmetic. Done.** `+ - * /` give an int, `== != < > <= >=` give a bool,
+and `if c then a else b` branches on one. `bool` is a base type beside `int`
+and `unit`.
 
-Division is missing. It needs an answer for a zero divisor, and that is a
-decision, not an operator. Take it with the effect system: `div` can be an
-operation of an effect that the caller handles.
+Division came later, with the answer for a zero divisor that it was waiting
+on: zero. See "The rest of the operators".
 
-There is no unary minus, and no `&&` or `||`. Write `0 - x`, and nest an
-`if`.
+There is still no unary minus. Write `0 - x`.
 
 **Immutability.** Multi-shot resume is sound only because `Kont` is a
 persistent list. Never add mutable closure state. Write this down as a rule
@@ -1250,5 +1275,10 @@ Phases 5 and 6 are transcription. The shapes to declare in WasmGC are the
 ones `Compiler.Machine.Eval` already has: a value, a closure, a frame, and a
 nullable linked list of frames.
 
-Not covered: optimisation, runtime error reporting, source positions in
-diagnostics, and any effect payload larger than an integer.
+Not covered: optimisation, and runtime error reporting. There is nothing to
+report yet, because every operation is total: `take` and `drop` clamp and
+dividing by zero is zero. The first operation that can fail is the one that
+needs this.
+
+Source positions in diagnostics and an effect payload larger than an integer
+were on this list and are done.

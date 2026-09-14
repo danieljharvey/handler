@@ -162,8 +162,34 @@ module.exports = grammar({
       $.handle,
       $.match,
       $.if_expression,
-      $._comparison,
+      $._or,
     ),
+
+    // || binds loosest of the operators, then &&, then a comparison. The
+    // compiler turns each of these two into an if, because an operand may
+    // perform and the second one must not run when the first settles the
+    // answer. An editor only has to know where they bind.
+    _or: $ => choice(
+      $._and,
+      alias($._or_operation, $.binary_expression),
+    ),
+
+    _or_operation: $ => prec.left(seq(
+      field('left', $._or),
+      field('operator', '||'),
+      field('right', $._and),
+    )),
+
+    _and: $ => choice(
+      $._comparison,
+      alias($._and_operation, $.binary_expression),
+    ),
+
+    _and_operation: $ => prec.left(seq(
+      field('left', $._and),
+      field('operator', '&&'),
+      field('right', $._comparison),
+    )),
 
     lambda: $ => seq('\\', field('parameter', $.name), '->', $._expression),
 
@@ -184,7 +210,7 @@ module.exports = grammar({
 
     _comparison_operation: $ => seq(
       field('left', $._additive),
-      field('operator', choice('==', '<', '>')),
+      field('operator', choice('==', '!=', '<=', '>=', '<', '>')),
       field('right', $._additive),
     ),
 
@@ -206,7 +232,7 @@ module.exports = grammar({
 
     _multiplicative_operation: $ => prec.left(seq(
       field('left', $._multiplicative),
-      field('operator', '*'),
+      field('operator', choice('*', '/')),
       field('right', $._application),
     )),
 
@@ -273,6 +299,7 @@ module.exports = grammar({
     // @length s@, @take s n@ and @drop s n@. Each one is a keyword and its
     // atoms, the way @perform@ is, so no program can bind these names.
     string_prim: $ => choice(
+      seq('not', field('argument', $._atom)),
       seq('length', field('argument', $._atom)),
       seq('take', field('argument', $._atom), field('count', $._atom)),
       seq('drop', field('argument', $._atom), field('count', $._atom)),

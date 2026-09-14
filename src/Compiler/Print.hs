@@ -328,64 +328,64 @@ expr :: Env -> Bool -> Int -> Int -> Int -> Expr Span -> String
 expr env flat home col level e = case exprBody e of
   Var held -> spell env held
   Lit literal -> literalText literal
-  Field record (Label name) -> expr env flat home col 5 record <> "." <> name
+  Field record (Label name) -> expr env flat home col 7 record <> "." <> name
   -- A case that carries a unit writes its name alone, the way it is
   -- declared and the way an arm reads it.
   Variant (Label name) (Expr _ (Lit LUnit)) -> name
   Variant (Label name) payload ->
     let opening = name <> " "
      in wrap
-          (level > 4)
+          (level > 6)
           home
-          (opening <> expr env flat home (indented col level opening) 5 payload)
+          (opening <> expr env flat home (indented col level opening) 7 payload)
   Perform _ (Operation operation) argument ->
     let opening = "perform " <> operation <> " "
      in wrap
-          (level > 4)
+          (level > 6)
           home
-          (opening <> expr env flat home (indented col level opening) 5 argument)
+          (opening <> expr env flat home (indented col level opening) 7 argument)
   App {} ->
     let (fn, arguments) = spine e
         shape inner
           | inner =
-              let rendered = expr env True home col 4 fn
+              let rendered = expr env True home col 6 fn
                in rendered
-                    <> concatMap (\one -> " " <> expr env True home col 5 one) arguments
+                    <> concatMap (\one -> " " <> expr env True home col 7 one) arguments
           | otherwise =
               if fits col (takeWhile (/= '\n') hugged) then hugged else eachOwnLine
         -- The last argument is where a record or a match usually is, so it
         -- keeps the line it started on and breaks inside itself.
         hugged =
-          front <> " " <> expr env False home (after col front + 1) 5 (last arguments)
+          front <> " " <> expr env False home (after col front + 1) 7 (last arguments)
         front =
-          expr env True home col 4 fn
-            <> concatMap (\one -> " " <> expr env True home col 5 one) (init arguments)
+          expr env True home col 6 fn
+            <> concatMap (\one -> " " <> expr env True home col 7 one) (init arguments)
         eachOwnLine =
-          expr env False home col 4 fn
+          expr env False home col 6 fn
             <> concatMap
               ( \one ->
                   "\n"
                     <> pad (home + 2)
-                    <> expr env False (home + 2) (home + 2) 5 one
+                    <> expr env False (home + 2) (home + 2) 7 one
               )
               arguments
-     in wrap (level > 4) home (breakable flat col shape)
+     in wrap (level > 6) home (breakable flat col shape)
   -- @length s@, @take s n@ and @drop s n@ are written as a keyword and its
   -- atoms, so they print the way an application does. Every operand is an
   -- atom, so the flat form is the only one it needs.
   Prim op arguments
     | Nothing <- precedenceOf op ->
         wrap
-          (level > 4)
+          (level > 6)
           home
           ( keywordText op
-              <> concatMap (\one -> " " <> expr env True home col 5 one) arguments
+              <> concatMap (\one -> " " <> expr env True home col 7 one) arguments
           )
   Prim op _ ->
-    let here = fromMaybe 4 (precedenceOf op)
+    let here = fromMaybe 6 (precedenceOf op)
         (first, rest) = operands here e
         -- A comparison does not chain, so neither side may be one.
-        leftLevel = if here == 1 then 2 else here
+        leftLevel = if here == comparisonLevel then here + 1 else here
         shape inner
           | inner =
               let rendered = expr env True home col leftLevel first
@@ -425,6 +425,23 @@ expr env flat home col level e = case exprBody e of
     | otherwise -> bracketed env flat home col e
   LetRec {} -> bracketed env flat home col e
   Record fields -> breakable flat col (recordShape env flat home col fields)
+  -- @a && b@ and @a || b@ are an @if@ by the time this sees them, the way a
+  -- match on a value is an @if@ chain.
+  If {}
+    | Just (text, here, left, right) <- asShortCircuit e ->
+        let opening = " " <> text <> " "
+            shape inner =
+              let rendered = expr env inner home col here left
+               in rendered
+                    <> opening
+                    <> expr
+                      env
+                      inner
+                      home
+                      (after col rendered + length opening)
+                      (here + 1)
+                      right
+         in wrap (level > here) home (breakable flat col shape)
   If condition this that ->
     wrap
       (level > 0)
@@ -441,6 +458,20 @@ expr env flat home col level e = case exprBody e of
       home
       (breakable flat col (handleShape env home col body handler))
 
+-- | The @&&@ or @||@ an @if@ came from, as its text, its level and its two
+-- operands.
+--
+-- @if a then b else false@ is @a && b@, and @if a then true else b@ is
+-- @a || b@. A program that writes either @if@ by hand prints as the operator,
+-- the same way one that writes an @if@ chain over @==@ prints as a match.
+asShortCircuit :: Expr Span -> Maybe (String, Int, Expr Span, Expr Span)
+asShortCircuit e = case exprBody e of
+  If left this that -> case (exprBody this, exprBody that) of
+    (Lit (LBool True), _) -> Just ("||", orLevel, left, that)
+    (_, Lit (LBool False)) -> Just ("&&", andLevel, left, this)
+    _ -> Nothing
+  _ -> Nothing
+
 -- | An application, as the function and every argument it is given.
 spine :: Expr Span -> (Expr Span, [Expr Span])
 spine e = case exprBody e of
@@ -456,7 +487,7 @@ operands :: Int -> Expr Span -> (Expr Span, [(PrimOp, Expr Span)])
 operands here e = case exprBody e of
   -- A comparison does not chain, so it is one step and never a run.
   Prim op [left, right]
-    | precedenceOf op == Just here, here == 1 -> (left, [(op, right)])
+    | precedenceOf op == Just here, here == comparisonLevel -> (left, [(op, right)])
     | precedenceOf op == Just here ->
         let (first, rest) = operands here left in (first, rest <> [(op, right)])
   _ -> (e, [])
@@ -464,7 +495,7 @@ operands here e = case exprBody e of
 -- | Where a child starts, given what is written before it and whether a
 -- bracket goes in front.
 indented :: Int -> Int -> String -> Int
-indented col level opening = col + length opening + (if level > 4 then 1 else 0)
+indented col level opening = col + length opening + (if level > 6 then 1 else 0)
 
 -- | Take the flat form when the caller asked for one, and otherwise when it
 -- fits.
@@ -729,15 +760,34 @@ asValueMatch env e = case exprBody e of
 
 -- | Where an operator binds. 'Nothing' is one that is written as a keyword
 -- and its atoms, which binds like an application instead.
+-- | @||@ binds loosest of the operators, then @&&@, then a comparison.
+--
+-- These two are not operators by the time this sees them: each one is an
+-- @if@, because it has to stop at the first operand when that settles the
+-- answer. 'asShortCircuit' reads one back.
+orLevel :: Int
+orLevel = 1
+
+andLevel :: Int
+andLevel = 2
+
+comparisonLevel :: Int
+comparisonLevel = 3
+
 precedenceOf :: PrimOp -> Maybe Int
 precedenceOf = \case
-  PEq -> Just 1
-  PLess -> Just 1
-  PGreater -> Just 1
-  PAdd -> Just 2
-  PSub -> Just 2
-  PConcat -> Just 2
-  PMul -> Just 3
+  PEq -> Just 3
+  PNotEq -> Just 3
+  PLess -> Just 3
+  PGreater -> Just 3
+  PLessEq -> Just 3
+  PGreaterEq -> Just 3
+  PAdd -> Just 4
+  PSub -> Just 4
+  PConcat -> Just 4
+  PMul -> Just 5
+  PDiv -> Just 5
+  PNot -> Nothing
   PLength -> Nothing
   PTake -> Nothing
   PDrop -> Nothing
@@ -745,6 +795,7 @@ precedenceOf = \case
 -- | The keyword a prefix operator is written with.
 keywordText :: PrimOp -> String
 keywordText = \case
+  PNot -> "not"
   PLength -> "length"
   PTake -> "take"
   PDrop -> "drop"
@@ -753,12 +804,17 @@ keywordText = \case
 operatorText :: PrimOp -> String
 operatorText = \case
   PEq -> "=="
+  PNotEq -> "!="
   PLess -> "<"
   PGreater -> ">"
+  PLessEq -> "<="
+  PGreaterEq -> ">="
   PAdd -> "+"
   PSub -> "-"
   PConcat -> "++"
   PMul -> "*"
+  PDiv -> "/"
+  PNot -> "not"
   PLength -> "length"
   PTake -> "take"
   PDrop -> "drop"

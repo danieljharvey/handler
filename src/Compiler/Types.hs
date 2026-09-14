@@ -326,18 +326,32 @@ data Ty
 -- | The built-in binary operators.
 --
 -- Every one takes two ints, except @++@ which takes two strings and @==@
--- which takes two of any one scalar type. Division is missing on purpose: it
--- needs an answer for a zero divisor, and that is a decision, not an
--- operator.
+-- which takes two of any one scalar type.
+--
+-- @&&@ and @\|\|@ are not here. They have to stop at the first operand when
+-- that settles the answer, and an operand of this language may perform, so
+-- the parser turns each one into an @if@ instead.
 data PrimOp
   = PAdd
   | PSub
   | PMul
+  | -- | @/@. Truncating division, the way WasmGC's @i32.div_s@ divides.
+    --
+    -- Dividing by zero is zero. @take@ and @drop@ already clamp rather than
+    -- fail, so the language answers an edge rather than stopping, and every
+    -- machine gives the same answer with no runtime error to report.
+    PDiv
   | -- | @==@. It compares an int, a bool, a string or a unit. Not a record,
     -- a variant or a function.
     PEq
+  | -- | @!=@. What @==@ compares, answered the other way round.
+    PNotEq
   | PLess
   | PGreater
+  | PLessEq
+  | PGreaterEq
+  | -- | @not b@. Written as a keyword and one atom, the way @length@ is.
+    PNot
   | -- | @++@. The one operator that does not take two ints.
     PConcat
   | -- | @length s@. How many characters a string holds, not how many bytes.
@@ -359,6 +373,8 @@ primOperandTypes :: PrimOp -> Maybe [Ty]
 primOperandTypes = \case
   PConcat -> Just [TString, TString]
   PEq -> Nothing
+  PNotEq -> Nothing
+  PNot -> Just [TBool]
   -- A string is taken apart by a character count, so the two operands are
   -- not the same type. That is why this answers a list and not one type.
   PLength -> Just [TString]
@@ -373,9 +389,14 @@ primResultType = \case
   PAdd -> TInt
   PSub -> TInt
   PMul -> TInt
+  PDiv -> TInt
   PEq -> TBool
+  PNotEq -> TBool
   PLess -> TBool
   PGreater -> TBool
+  PLessEq -> TBool
+  PGreaterEq -> TBool
+  PNot -> TBool
   PConcat -> TString
   PLength -> TInt
   PTake -> TString
@@ -476,13 +497,17 @@ data Compared
 --
 -- @take@ and @drop@ clamp rather than fail. A count past the end of the
 -- string is the whole string, and a count below zero is none of it, so
--- neither one needs an answer for a character that is not there.
+-- neither one needs an answer for a character that is not there. Dividing by
+-- zero answers zero for the same reason.
 applyPrim :: PrimOp -> [Compared] -> Maybe Lit
 -- Any two values of one type, walked to the bottom. A record and a variant
 -- are compared the way a scalar is, because the typechecker has already said
 -- the two sides are one type and that every part of it can be compared.
 applyPrim PEq [a, b] = Just (LBool (a == b))
+applyPrim PNotEq [a, b] = Just (LBool (a /= b))
 applyPrim op operands = case operands of
+  [ComparedLit (LBool a)]
+    | PNot <- op -> Just (LBool (not a))
   [ComparedLit (LString a), ComparedLit (LString b)]
     | PConcat <- op -> Just (LString (a <> b))
   [ComparedLit (LString a)]
@@ -495,7 +520,11 @@ applyPrim op operands = case operands of
     PAdd -> Just (LInt (a + b))
     PSub -> Just (LInt (a - b))
     PMul -> Just (LInt (a * b))
+    -- quot and not div, because i32.div_s truncates toward zero.
+    PDiv -> Just (LInt (if b == 0 then 0 else a `quot` b))
     PLess -> Just (LBool (a < b))
     PGreater -> Just (LBool (a > b))
+    PLessEq -> Just (LBool (a <= b))
+    PGreaterEq -> Just (LBool (a >= b))
     _ -> Nothing
   _ -> Nothing

@@ -225,6 +225,7 @@ keywords =
     "else",
     "true",
     "false",
+    "not",
     "length",
     "take",
     "drop"
@@ -453,7 +454,7 @@ exprParser =
       handleParser,
       matchParser,
       ifParser,
-      comparisonParser
+      orParser
     ]
 
 -- | @match e with { Ok x -> this, Err s -> that }@, or a match on a value:
@@ -844,7 +845,8 @@ performParser = spanned $ do
 stringPrimParser :: Parser (Expr Span)
 stringPrimParser =
   choice
-    [ spanned (keyword "length" *> (one PLength <$> atomParser)),
+    [ spanned (keyword "not" *> (one PNot <$> atomParser)),
+      spanned (keyword "length" *> (one PLength <$> atomParser)),
       spanned (keyword "take" *> (two PTake <$> atomParser <*> atomParser)),
       spanned (keyword "drop" *> (two PDrop <$> atomParser <*> atomParser))
     ]
@@ -852,8 +854,36 @@ stringPrimParser =
     one op operand = Prim op [operand]
     two op left right = Prim op [left, right]
 
--- | Comparison binds loosest, and does not chain. @a < b < c@ is not an
--- expression, because @a < b@ is a bool and @<@ takes two ints.
+-- | @a || b@, which is @if a then true else b@.
+--
+-- @&&@ and @||@ stop at the first operand when that settles the answer, and
+-- an operand here may perform, so neither one can be an operator that takes
+-- two values. Each becomes an @if@ instead, and the printer reads it back.
+orParser :: Parser (Expr Span)
+orParser = do
+  first <- andParser
+  rest <- many (operatorSymbol "||" *> andParser)
+  pure (foldl shortCircuit first [(True, right) | right <- rest])
+
+-- | @a && b@, which is @if a then b else false@.
+andParser :: Parser (Expr Span)
+andParser = do
+  first <- comparisonParser
+  rest <- many (operatorSymbol "&&" *> comparisonParser)
+  pure (foldl shortCircuit first [(False, right) | right <- rest])
+
+-- | The @if@ one of these turns into. @taken@ says which branch the operand
+-- on the right goes in: @||@ answers true without it, and @&&@ answers false.
+shortCircuit :: Expr Span -> (Bool, Expr Span) -> Expr Span
+shortCircuit left (taken, right) =
+  Expr ann (If left this that)
+  where
+    ann = mergeSpan (exprAnn left) (exprAnn right)
+    settled = Expr (exprAnn left) (Lit (LBool taken))
+    (this, that) = if taken then (settled, right) else (right, settled)
+
+-- | Comparison does not chain. @a < b < c@ is not an expression, because
+-- @a < b@ is a bool and @<@ takes two ints.
 comparisonParser :: Parser (Expr Span)
 comparisonParser = do
   left <- additiveParser
@@ -878,10 +908,14 @@ binary :: Expr Span -> PrimOp -> Expr Span -> Expr Span
 binary left op right =
   Expr (mergeSpan (exprAnn left) (exprAnn right)) (Prim op [left, right])
 
+-- | @<=@ and @>=@ come first, or @<@ takes the first half of one.
 comparisonOp :: Parser PrimOp
 comparisonOp =
   choice
     [ PEq <$ operatorSymbol "==",
+      PNotEq <$ operatorSymbol "!=",
+      PLessEq <$ operatorSymbol "<=",
+      PGreaterEq <$ operatorSymbol ">=",
       PLess <$ operatorSymbol "<",
       PGreater <$ operatorSymbol ">"
     ]
@@ -896,13 +930,14 @@ additiveOp =
     ]
 
 multiplicativeOp :: Parser PrimOp
-multiplicativeOp = PMul <$ operatorSymbol "*"
+multiplicativeOp =
+  choice [PMul <$ operatorSymbol "*", PDiv <$ operatorSymbol "/"]
 
 -- | Match an operator, and not a longer one that starts with it. Without
 -- this, @-@ takes the first half of an arrow.
 operatorSymbol :: Text -> Parser ()
 operatorSymbol op =
-  lexeme (try (string op *> notFollowedBy (oneOf ("=<>-+*" :: String))))
+  lexeme (try (string op *> notFollowedBy (oneOf ("=<>-+*/&|" :: String))))
 
 -- | One or more atoms. Application goes to the left. Each App node spans
 -- from the start of the function to the end of the argument.

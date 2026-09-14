@@ -44,6 +44,7 @@
 ; length, take and drop are keywords, so no program can bind them. They read
 ; as the built-in functions they stand for.
 [
+  "not"
   "length"
   "take"
   "drop"

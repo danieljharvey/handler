@@ -1,0 +1,12 @@
+-- / is truncating division, the way WasmGC's i32.div_s divides. Dividing by
+-- zero is zero: take and drop already clamp rather than fail, so the
+-- language answers an edge rather than stopping, and every machine gives the
+-- same answer with no runtime error to report.
+--
+-- && and || stop at the first operand when that settles the answer, so
+-- neither one is an operator that takes two values. Each is an if, and the
+-- printer reads it back.
+let halves = 17 / 5 + 17 / 0;
+let ordered = 3 <= 3 && 4 >= 4 && not (5 <= 4);
+let either = 1 != 2 || 1 == 2;
+if ordered && either then halves else 0
