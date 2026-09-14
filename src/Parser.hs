@@ -26,6 +26,7 @@ import Compiler.Types
     Operation (..),
     PrimOp (..),
     Program (..),
+    RecBinding (..),
     Span (..),
     Ty (..),
     TyName (..),
@@ -35,6 +36,7 @@ import Compiler.Types
     expand,
     mergeSpan,
   )
+import Control.Monad.State (State, evalState, get, put)
 import Data.Either (lefts, rights)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
@@ -43,12 +45,15 @@ import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Void (Void)
-import Text.Megaparsec hiding (Label, ParseError, label)
+import Text.Megaparsec hiding (Label, ParseError, State, label)
 import Text.Megaparsec qualified as M
 import Text.Megaparsec.Char
 import Text.Megaparsec.Char.Lexer qualified as L
 
-type Parser = Parsec Void Text
+-- | The parser reads the declarations before the body, so it can carry what
+-- they said. The state holds the cases that carry a unit, because those are
+-- the constructors that take no argument.
+type Parser = ParsecT Void Text (State (S.Set Label))
 
 data ParseError
   = -- | The input is not a program. The span is what the parser stopped on,
@@ -178,7 +183,7 @@ syntaxError bundle = Syntax (Span at (at + width)) message notes
 -- pass when the typechecker arrives.
 parseProgram :: Text -> Either ParseError (Program Span)
 parseProgram input =
-  case runParser (spaceConsumer *> programParser <* eof) "input" input of
+  case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) mempty of
     Left err -> Left (syntaxError err)
     Right program -> either (Left . Resolve) Right (resolve program)
 
@@ -212,6 +217,7 @@ keywords =
     "effect",
     "return",
     "rec",
+    "and",
     "type",
     "match",
     "if",
@@ -324,9 +330,17 @@ atomTypeParser =
 angles :: Parser a -> Parser a
 angles = between (symbol "<") (symbol ">")
 
--- | @Ok : int@, one case of a variant type.
+-- | @Ok : int@, one case of a variant type, or @Nil@ for one that carries
+-- nothing.
+--
+-- A case with no payload carries a unit, and @: unit@ is what it means. The
+-- arm that reads it already needs no pattern, so this is the same shorthand
+-- at the other end.
 caseTypeParser :: Parser (Label, Ty)
-caseTypeParser = (,) <$> constructor <* symbol ":" <*> typeParser
+caseTypeParser = do
+  held <- constructor
+  ty <- option TUnit (symbol ":" *> typeParser)
+  pure (held, ty)
 
 -- | @x : int@, one field of a record type.
 fieldTypeParser :: Parser (Label, Ty)
@@ -347,7 +361,23 @@ fieldLabel = Label . T.unpack <$> name
 programParser :: Parser (Program Span)
 programParser = do
   declared <- many (Left <$> typeDeclParser <|> Right <$> effectDeclParser)
-  Program (lefts declared) (rights declared) <$> blockParser
+  let types = lefts declared
+  put (nullaryCases types)
+  Program types (rights declared) <$> blockParser
+
+-- | The cases a declaration gives a unit payload.
+--
+-- A constructor in that set takes no argument, so @unify TyInt ty@ applies
+-- @unify@ to two things rather than making a @TyInt@ that carries @ty@. Every
+-- other constructor takes the atom after it, which is what a case nothing
+-- declares needs.
+nullaryCases :: [TypeDecl] -> S.Set Label
+nullaryCases types =
+  S.fromList
+    [ held
+    | TypeDecl _ _ _ (TVariant cases) <- types,
+      (held, TUnit) <- cases
+    ]
 
 -- | @type point = { x : int, y : int }@, or @type list<a> = ..@.
 --
@@ -368,18 +398,21 @@ typeDeclParser = do
 typeParamParser :: Parser TyVar
 typeParamParser = TyVar . T.unpack <$> name
 
--- | @effect console { print_int : int -> unit; read : unit -> int }@, or
+-- | @effect console { print_int : int -> unit, read : unit -> int }@, or
 -- @effect error<e> { throw : e -> a }@ with parameters.
 --
 -- A parameter becomes an argument the effect row carries, the same way a
 -- type's parameter becomes an argument of its name.
+--
+-- The separator is a comma, the one every other list in the language uses.
+-- A semicolon separates the statements of a block and nothing else.
 effectDeclParser :: Parser EffectDecl
 effectDeclParser = do
   start <- getOffset
   keyword "effect"
   edName <- effect
   edParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
-  edOps <- braces (opSigParser `sepEndBy1` symbol ";")
+  edOps <- braces (opSigParser `sepEndBy1` symbol ",")
   end <- getOffset
   pure EffectDecl {edSpan = Span start end, edName, edParams, edOps}
 
@@ -517,6 +550,7 @@ buildMatch ann subject arms = case arms of
                     ann
                     ( Let
                         held
+                        Nothing
                         subject
                         (test held (first, firstBody) body)
                     )
@@ -528,7 +562,7 @@ buildMatch ann subject arms = case arms of
         DefaultArm _ pattern body -> do
           let held = generated (exprAnn subject)
               rest = bindPattern (Expr (exprAnn subject) (Var held)) pattern body
-          pure (Expr ann (Let held subject (foldr (test held) rest tests)))
+          pure (Expr ann (Let held Nothing subject (foldr (test held) rest tests)))
 
     onlyLiteral (LiteralArm _ literal body) = pure (literal, body)
     onlyLiteral (CaseArm offset _) = mixed offset
@@ -607,20 +641,21 @@ fieldPatternParser = do
 -- The subject is a variable, so reading it once per field costs nothing.
 bindPattern :: Expr Span -> Pattern -> Expr Span -> Expr Span
 bindPattern subject pattern body = case pattern of
-  PName ann held -> Expr ann (Let held subject body)
+  PName ann held -> Expr ann (Let held Nothing subject body)
   PFields ann fields -> foldr one body fields
     where
       one (label, inner) rest =
         let mark = patternSpan inner
             field = Expr mark (Field subject label)
          in case inner of
-              PName _ held -> Expr ann (Let held field rest)
+              PName _ held -> Expr ann (Let held Nothing field rest)
               PFields {} ->
                 let held = generated mark
                  in Expr
                       ann
                       ( Let
                           held
+                          Nothing
                           field
                           (bindPattern (Expr mark (Var held)) inner rest)
                       )
@@ -685,16 +720,22 @@ blockParser = do
       first <- exprParser
       option first $ do
         _ <- symbol ";"
-        wrap start (Let (Identifier "_") first) <$> blockParser
+        wrap start (Let (Identifier "_") Nothing first) <$> blockParser
 
     -- A binding covers itself and everything after it.
     wrap start build body =
       Expr (Span start (spanEnd (exprAnn body))) (build body)
 
--- | @let x = e@, @let f x y = e@, or @let rec f x y = e@.
+-- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
+-- what it binds: @let f x : int -> int = e@.
 --
 -- A recursive binding names its parameters, so it can only be a function.
 -- That is the whole restriction: there is no syntax for a recursive value.
+--
+-- The signature is the type of the name being bound, whichever way the
+-- binding was written. @let f x : int -> int = x + 1@ and
+-- @let f : int -> int = \\x -> x + 1@ are the same binding, so the parameters
+-- a binding names do not change what its signature says.
 letBindingParser :: Parser (Expr Span -> ExprF (Expr Span))
 letBindingParser = do
   keyword "let"
@@ -703,20 +744,29 @@ letBindingParser = do
     Nothing -> do
       var <- identifier
       params <- many identifier
+      signature <- optional (symbol ":" *> typeParser)
       _ <- symbol "="
       bound <- exprParser
-      pure (Let var (foldr nested bound params))
+      pure (Let var signature (foldr nested bound params))
     Just () -> do
-      self <- identifier
-      param <- identifier
-      more <- many identifier
-      _ <- symbol "="
-      body <- exprParser
-      pure (LetRec self param (foldr nested body more))
+      first <- recBindingParser
+      group <- many (keyword "and" *> recBindingParser)
+      pure (LetRec (first : group))
   where
     -- @let f x y = e@ is @let f = \x -> \y -> e@. A made-up lambda takes the
     -- span of the body it wraps.
     nested param body = Expr (exprAnn body) (Lambda param body)
+
+    -- @f x y : t = e@, one binding of a @let rec@ group. The first parameter
+    -- is the one the closure takes, and the rest are lambdas inside it.
+    recBindingParser = do
+      rbName <- identifier
+      rbParam <- identifier
+      more <- many identifier
+      rbSignature <- optional (symbol ":" *> typeParser)
+      _ <- symbol "="
+      body <- exprParser
+      pure RecBinding {rbName, rbSignature, rbParam, rbBody = foldr nested body more}
 
 -- | @handle expr with console { return x -> x, print_int i k -> k () }@
 --
@@ -872,7 +922,7 @@ headParser =
   choice
     [ parensParser,
       recordParser,
-      spanned (Variant <$> constructor <*> atomParser),
+      spanned (variantParser),
       performParser,
       stringPrimParser,
       spanned (Lit . LInt <$> integer),
@@ -881,6 +931,20 @@ headParser =
       spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)
     ]
+
+-- | @Ok 1@, or @Nil@ for a case that carries nothing.
+--
+-- A case a declaration gives a unit payload takes no argument at all, so the
+-- atom after it belongs to whatever application it is part of. A case
+-- nothing declares has no declared payload to read, so it takes the atom
+-- after it if there is one.
+variantParser :: Parser (ExprF (Expr Span))
+variantParser = do
+  at <- getOffset
+  made <- constructor
+  nullary <- S.member made <$> get
+  payload <- if nullary then pure Nothing else optional atomParser
+  pure (Variant made (fromMaybe (Expr (Span at at) (Lit LUnit)) payload))
 
 -- | @{ x = 1, y = 2 }@
 recordParser :: Parser (Expr Span)
@@ -931,7 +995,7 @@ resolve (Program types decls body) = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
-  Program named referred <$> go cases effects operations body
+  Program named referred <$> go table cases effects operations body
   where
     -- A signature that mentions a declared type refers to it by name.
     referDecl table decl =
@@ -992,14 +1056,39 @@ resolve (Program types decls body) = do
         Nothing ->
           Right (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
 
-    go cases effects operations = walk
+    go table cases effects operations = walk
       where
         walk (Expr ann body') = Expr ann <$> walkF ann body'
+
+        -- A binding covers everything after it, so a complaint about its
+        -- signature would underline the rest of the program. This is the
+        -- part before the value, which is where the signature is written.
+        upTo ann value = Span (spanStart ann) (spanStart (exprAnn value))
+
+        -- A signature names the types it mentions, the same way an
+        -- operation's does, and every name it uses has to be declared with
+        -- the arguments it was written with.
+        signature ann ty = do
+          let referred = refer table mempty ty
+          checkArities table ann referred
+          pure referred
 
         -- A case nothing declares is not an error now: the typechecker gives
         -- it an open variant, and two such sites join. A typo still fails,
         -- but where the types meet rather than here.
         walkF _ (Variant made payload) = Variant made <$> walk payload
+        walkF ann (Let held said value letBody) =
+          Let held
+            <$> traverse (signature (upTo ann value)) said
+            <*> walk value
+            <*> walk letBody
+        walkF ann (LetRec group letBody) =
+          LetRec <$> traverse recBinding group <*> walk letBody
+          where
+            recBinding b = do
+              said <- traverse (signature (upTo ann (rbBody b))) (rbSignature b)
+              walked <- walk (rbBody b)
+              pure b {rbSignature = said, rbBody = walked}
         walkF ann (Match subject arms) = do
           checkArms ann cases arms
           Match <$> walk subject <*> traverse (traverse walk) arms

@@ -31,8 +31,8 @@ imports.
 | Arithmetic | `+ - *` and `< >`, plus `if` and a `bool` type. No division. |
 | Equality | `==` walks a record and a variant too. Not a function, and not an open one. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
-| Recursion | `let rec f x = e; b`. One binding, always a function. |
-| Blocks | `let f x = e; rest`. Top level bindings. Arms and clauses take `,`. |
+| Recursion | `let rec f x = e and g y = e2; b`. A group, every binding a function. |
+| Blocks | `let f x = e; rest`. Top level bindings. `;` separates statements and nothing else. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
@@ -41,8 +41,9 @@ imports.
 | Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
 | Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
-| Variants | A declared one is closed and nominal. A case nothing declares gets an open row. |
+| Variants | A declared one is closed and nominal. A case nothing declares gets an open row. A case that carries nothing writes its name alone. |
 | Patterns | An arm binds a record by its fields, or tests a literal. |
+| Signatures | `let f x : int -> int = ..`. Checked against the body, and it says nothing about effects. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out. Every case file is in that layout. |
@@ -116,11 +117,11 @@ fail.
 ## Variants, and how a closed one knows itself
 
 ```
-type outcome = < Found : int, Missing : unit >
+type outcome = < Found : int, Missing >
 
 match search 20 with {
   Found n -> n,
-  Missing u -> 0 - 1
+  Missing -> 0 - 1
 }
 ```
 
@@ -154,10 +155,10 @@ than emitting a world it cannot honour.
 ## Types have names now, and names may mention themselves
 
 ```
-type list = < Nil : unit, Cons : { head : int, tail : list } >
+type list = < Nil, Cons : { head : int, tail : list } >
 
 let rec total xs =
-  match xs with { Nil u -> 0, Cons c -> c.head + total c.tail };
+  match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
 total (upto 10)
 ```
 
@@ -241,11 +242,10 @@ let rec eval env e = (
 );
 ```
 
-**A match arm and a handler clause are separated by `,`.** They used to take
-a `;`, which now separates the statements inside one arm. A record and a
-variant already used `,`, so braces and angles read the same way
-throughout. An effect declaration still separates its signatures with `;`,
-because nothing in it is an expression.
+**Everything but a statement is separated by `,`.** A match arm and a handler
+clause used to take a `;`, which now separates the statements inside one arm.
+A record, a variant and an effect declaration take a `,` as well. So `;` says
+"another statement" and nothing else, wherever it appears.
 
 ## What an arm may say
 
@@ -327,8 +327,8 @@ needs, and that decision has not been taken.
 ## Types take parameters
 
 ```
-type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
-type option<a> = < Some : a, None : unit >
+type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
+type option<a> = < Some : a, None >
 type result<a, e> = < Ok : a, Err : e >
 ```
 
@@ -569,6 +569,87 @@ Two rules are looser on purpose, because an editor reads a file while it is
 still being written: a type declaration and an effect declaration may come in
 any order, and a program may be only declarations with no body yet.
 
+## A case that carries nothing
+
+```
+type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
+
+let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+total (Cons { head = 1, tail = Nil })
+```
+
+`Nil` is `Nil : unit`, and `: unit` is what a case with no payload means. An
+arm for one already needed no pattern, so this is the same shorthand at the
+other two ends: where the case is declared, and where one is built.
+
+**A case a declaration gives a unit takes no argument.** That is the rule
+that makes `unify TyInt ty` two arguments to `unify` rather than one `TyInt`
+that carries `ty`. Without it the shorthand would silently change what an
+application means, and `test/cases/passing/play` caught exactly that.
+
+So the parser reads the declarations before the body and keeps the cases that
+carry a unit. A constructor in that set takes no atom. Every other one takes
+the atom after it if there is one, which is what a case nothing declares
+needs: there is no declaration to say what it holds.
+
+The editor grammar has no declarations to read, so it takes the atom after a
+constructor whenever there is one. The two still agree on what parses, which
+is what `just grammar-check` asks.
+
+## What a binding may say
+
+```
+let double : int -> int = \x -> x * 2;
+let rec sum n : int -> int = if n == 0 then 0 else n + sum (n - 1);
+```
+
+**The signature is the type of the name being bound.** Naming the parameters
+does not change what it says, so `let f x : int -> int = x + 1` and
+`let f : int -> int = \x -> x + 1` are the same binding. That is the rule that
+makes one form printable as the other, which is what `--format` does.
+
+**It says the shape, and nothing about effects.** A written arrow carries no
+row, the same way an operation's signature does not, so a signature says what
+a value is rather than what reaching it performs.
+
+**Unifying is not enough on its own.** `let f : a -> a = \x -> x + 1` would
+pass with `a` solved to `int`, and the signature would then say more than the
+body gives. So every variable the signature wrote has to still be an unsolved
+variable afterwards, and a different one from the others, and one the scope
+around it has not already fixed. See
+`test/cases/failing/signature-says-more-than-the-body` and
+`test/cases/failing/signature-ties-two-variables`.
+
+That check reads what is solved where the binding is. A binding whose value
+is not generalised can still have a variable settled by a later use, and
+nothing says so there.
+
+## Recursion that goes both ways
+
+```
+let rec even n = if n == 0 then true else odd (n - 1)
+and odd n = if n == 0 then false else even (n - 1);
+```
+
+`and` joins a group. Every name of the group is in scope in every body, and
+every binding of it takes a parameter, so each one is a function and nothing
+has to tie a knot through a mutable environment.
+
+**Recursion is monomorphic inside the group and general outside it.** One
+arrow is made for each binding before any body is read, and each binding is
+generalised only once every body has been read.
+
+**No closure holds another.** Every block of a group takes the same captured
+values, so a member reaches another by naming its code and handing it the
+environment it already has. A member reaches itself through `OSelf`, which is
+the same closure without building one. So a group of functions that call each
+other has no cycle in it, and the machine needs no back-patch and no mutable
+cell.
+
+That is what `OCode` is in `Compiler.Machine.Types`: a closure over that
+block, holding this block's environment. The block names have to be taken
+before any body is built, because each body names the others.
+
 ## What is still missing
 
 Nothing that was on this list is left. Generics, effect parameters, open
@@ -586,8 +667,6 @@ turned up, worst first:
 | --- | --- |
 | No `/`, `<=`, `>=`, `!=`, `&&`, `\|\|`, `not` | `show` divides by ten by counting down, and a test reads `> 0`. |
 | No `to_int` | A string cannot be read back as a number. It needs the answer division needs. |
-| No mutual recursion | `let rec` binds one function, so `even`/`odd` needs one of them inlined. |
-| No type signature | `let f : int -> int = ..` does not parse, so intent is nowhere. |
 | No `{ r with x = 3 }` | A record is rebuilt field by field. |
 | A pattern does not test | `Add { left = 0 }` is not an arm, because a case arm cannot fail. |
 
@@ -735,13 +814,13 @@ There is no unary minus, and no `&&` or `||`. Write `0 - x`, and nest an
 persistent list. Never add mutable closure state. Write this down as a rule
 now.
 
-**Recursion. Done.** `let rec f x = e; b`, with one or more parameters. A
-recursive binding is always a function, so nothing has to tie a knot through
-a mutable environment. `VRecClosure` carries its own name and binds it when
-applied.
+**Recursion. Done.** `let rec f x = e; b`, with one or more parameters, and
+`and` joins a group. A recursive binding is always a function, so nothing has
+to tie a knot through a mutable environment. `VRecClosure` carries its whole
+group and binds every name of it when applied.
 
-Recursion is monomorphic inside the function and generalised outside it. One
-binding at a time: there is no mutual recursion yet.
+Recursion is monomorphic inside the group and generalised outside it. See
+"Recursion that goes both ways".
 
 `Kont` is a heap list, not the machine stack, so depth costs memory and
 nothing else. A tail call pops its frames before the body runs, so a tail
@@ -760,14 +839,14 @@ and supplies one clause per operation, plus a return clause.
 
 ```
 effect console {
-  print_int    : int -> unit
+  print_int : int -> unit,
   print_string : string -> unit
 }
 
 handle (perform print_int 1)
 with console {
-  return x -> x;
-  print_int i k -> k ();
+  return x -> x,
+  print_int i k -> k (),
   print_string s k -> k ()
 }
 ```

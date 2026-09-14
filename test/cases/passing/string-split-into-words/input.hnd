@@ -3,7 +3,7 @@
 --
 -- The list is the same one every other case uses, at string. It stays inside
 -- the program, because a recursive type does not cross the boundary.
-type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
 
 effect writer { print_string : string -> unit }
 
@@ -20,7 +20,7 @@ let rec endOfWord s i =
 
 let rec split s =
   if length s == 0 then
-    Nil ()
+    Nil
   else if take s 1 == " " then
     split (drop s 1)
   else

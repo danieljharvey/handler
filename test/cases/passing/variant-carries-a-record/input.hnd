@@ -1,5 +1,5 @@
 -- A case carries one value, and that value can be a record.
 type found = { at : int, size : int }
-type search = < Found : found, Missing : unit >
+type search = < Found : found, Missing >
 
 match Found { at = 3, size = 7 } with { Found f -> f.at * f.size, Missing -> 0 }

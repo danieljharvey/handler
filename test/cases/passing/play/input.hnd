@@ -7,17 +7,17 @@ type expr =
   , Let : { var : string, body_expr : expr, rest_expr : expr }
   >
 
-type ty = < TyInt : unit, TyBool : unit >
+type ty = < TyInt, TyBool >
 
-type option<a> = < Some : a, None : unit >
+type option<a> = < Some : a, None >
 
-type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
 
 type binding = { var : string, ty : ty }
 
 effect error<e> { throw : e -> a }
 effect writer { print_string : string -> unit }
-effect vars { bind_var : binding -> unit; lookup_var : string -> option<ty> }
+effect vars { bind_var : binding -> unit, lookup_var : string -> option<ty> }
 
 let unify tyL tyR =
   match tyL with {
@@ -42,7 +42,7 @@ let rec find_var needle_var st =
   match st with {
     Cons { head = { var, ty }, tail } ->
       if same_var needle_var var then Some ty else find_var needle_var tail,
-    Nil -> None ()
+    Nil -> None
   };
 
 let unifyMaybe tyL maybeTyR =
@@ -53,21 +53,21 @@ let rec typecheck expr maybeTy =
     Var var ->
       match perform lookup_var var with {
         Some t -> unifyMaybe t maybeTy,
-        None -> perform throw (ShitNoType ())
+        None -> perform throw ShitNoType
       },
-    IntLit -> unifyMaybe (TyInt ()) maybeTy,
-    BoolLit -> unifyMaybe (TyBool ()) maybeTy,
+    IntLit -> unifyMaybe TyInt maybeTy,
+    BoolLit -> unifyMaybe TyBool maybeTy,
     Add { l, r } ->
-      let tyL = typecheck l (Some (TyInt ()));
-      let tyR = typecheck r (Some (TyInt ()));
-      unifyMaybe (TyInt ()) maybeTy,
+      let tyL = typecheck l (Some TyInt);
+      let tyR = typecheck r (Some TyInt);
+      unifyMaybe TyInt maybeTy,
     If { p, then_expr, else_expr } ->
-      let tyP = typecheck p (Some (TyBool ()));
-      let tyL = typecheck then_expr (None ());
+      let tyP = typecheck p (Some TyBool);
+      let tyL = typecheck then_expr None;
       let tyR = typecheck else_expr (Some tyL);
       tyR,
     Let { var, body_expr, rest_expr } ->
-      let ty_body = typecheck body_expr (None ());
+      let ty_body = typecheck body_expr None;
       let bound = store_var var ty_body;
       typecheck rest_expr maybeTy
   };
@@ -78,7 +78,7 @@ let check n =
   (
     handle
       (
-        handle perform print_string (show_type (typecheck n (None ()))) with error {
+        handle perform print_string (show_type (typecheck n None)) with error {
           return v -> v,
           throw why k ->
             match why with {
@@ -99,7 +99,7 @@ let check n =
       lookup_var name k -> \s -> k (find_var name s) s
     }
   )
-    (Nil ());
+    Nil;
 
 let missing_var_expr = Add { l = Var "a", r = IntLit 100 };
 

@@ -4,7 +4,7 @@
 type inches = int
 type point = { x : int, y : int }
 
-effect host { discard : point -> unit; read_int : unit -> inches }
+effect host { discard : point -> unit, read_int : unit -> inches }
 
 let here = perform read_int ();
 let a = perform discard { x = 1, y = 2 };

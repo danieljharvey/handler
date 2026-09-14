@@ -1,0 +1,5 @@
+-- The signature says a is any type, but adding one makes it an int. Unifying
+-- alone would accept this, with a solved to int, so the signature would say
+-- more than the body gives.
+let bad x : a -> a = x + 1;
+bad 1

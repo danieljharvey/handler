@@ -66,7 +66,7 @@ module.exports = grammar({
       field('name', alias($.name, $.effect_name)),
       optional($.type_parameters),
       '{',
-      sepEnd1(';', $.operation_signature),
+      sepEnd1(',', $.operation_signature),
       '}',
     ),
 
@@ -111,10 +111,11 @@ module.exports = grammar({
 
     variant_type: $ => seq('<', sepEnd(',', $.case_type), '>'),
 
+    // A case that carries a unit writes its name alone, so the payload is
+    // optional here the way it is in a match arm.
     case_type: $ => seq(
       field('case', $.constructor),
-      ':',
-      field('type', $._type),
+      optional(seq(':', field('type', $._type))),
     ),
 
     // -----------------------------------------------------------------
@@ -125,19 +126,29 @@ module.exports = grammar({
 
     _statement: $ => choice($.binding, $.recursive_binding, $._expression),
 
+    // A binding may say what it binds. The signature is the type of the
+    // name, so the parameters it writes do not change what it says.
     binding: $ => seq(
       'let',
       field('name', $.name),
       repeat(field('parameter', $.name)),
+      optional(seq(':', field('signature', $._type))),
       '=',
       field('value', $._expression),
     ),
 
+    // @and@ joins a group whose names are all in scope in every body.
     recursive_binding: $ => seq(
       'let',
       'rec',
+      $._rec_clause,
+      repeat(seq('and', $._rec_clause)),
+    ),
+
+    _rec_clause: $ => seq(
       field('name', $.name),
       repeat1(field('parameter', $.name)),
+      optional(seq(':', field('signature', $._type))),
       '=',
       field('value', $._expression),
     ),
@@ -242,7 +253,14 @@ module.exports = grammar({
       field('value', $._expression),
     ),
 
-    variant: $ => seq(field('case', $.constructor), field('payload', $._atom)),
+    // The payload is optional, because a case that carries a unit takes no
+    // argument. An editor has no declarations to read, so it takes the atom
+    // after a constructor whenever there is one. The compiler leaves that
+    // atom alone for a case it knows carries a unit.
+    variant: $ => prec.right(seq(
+      field('case', $.constructor),
+      optional(field('payload', $._atom)),
+    )),
 
     perform: $ => seq(
       'perform',

@@ -35,6 +35,7 @@ import Compiler.Types
     Operation (..),
     PrimOp (..),
     Program (..),
+    RecBinding (..),
     Span (..),
     Ty (..),
     TyName (..),
@@ -132,7 +133,7 @@ typeDecl decl = group 0 shape
       | inner = start <> printType (length start) 0 (tdType decl)
       | otherwise = "type " <> name <> " =\n  " <> printType 2 0 (tdType decl)
 
--- | @effect console { print : int -> unit; read : unit -> int }@
+-- | @effect console { print : int -> unit, read : unit -> int }@
 -- | @<a, b>@, or nothing when a declaration takes none. A type and an effect
 -- write their parameters the same way.
 typeParams :: [TyVar] -> String
@@ -146,12 +147,12 @@ effectSignature decl = group 0 shape
     Effect spelled = edName decl
     name = spelled <> typeParams (edParams decl)
     shape flat
-      | flat = "effect " <> name <> " { " <> intercalate "; " signatures <> " }"
+      | flat = "effect " <> name <> " { " <> intercalate ", " signatures <> " }"
       | otherwise =
           "effect "
             <> name
             <> " {\n  "
-            <> intercalate ";\n  " signatures
+            <> intercalate ",\n  " signatures
             <> "\n}"
     signatures = map signature (edOps decl)
     signature sig =
@@ -180,25 +181,44 @@ printType col level ty = case ty of
     name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
   TRecord [] -> "{}"
   TVariant [] -> "<>"
-  TRecord fields -> group col (listShape col "{" "}" fields)
-  TVariant cases -> group col (listShape col "<" ">" cases)
+  TRecord fields -> group col (listShape fieldText col "{" "}" fields)
+  TVariant cases -> group col (listShape caseText col "<" ">" cases)
   TFun from to ->
     wrapType (level > 0) (printType col 1 from <> " -> " <> printType col 0 to)
 
 -- | @{ x : int, y : int }@ on one line, or one field to a line with the
 -- comma in front, which is where the eye looks for it.
-listShape :: Int -> String -> String -> [(Label, Ty)] -> Bool -> String
-listShape col open close fields inner
-  | inner = open <> " " <> intercalate ", " (map (field col) fields) <> " " <> close
+--
+-- The first argument writes one entry. A record field and a variant case
+-- differ only there, because a case that carries a unit writes its name
+-- alone.
+listShape ::
+  (Int -> (Label, Ty) -> String) ->
+  Int ->
+  String ->
+  String ->
+  [(Label, Ty)] ->
+  Bool ->
+  String
+listShape one col open close fields inner
+  | inner = open <> " " <> intercalate ", " (map (one col) fields) <> " " <> close
   | otherwise =
       open
         <> " "
-        <> intercalate ("\n" <> pad col <> ", ") (map (field (col + 2)) fields)
+        <> intercalate ("\n" <> pad col <> ", ") (map (one (col + 2)) fields)
         <> "\n"
         <> pad col
         <> close
-  where
-    field at (Label name, held) = name <> " : " <> printType at 0 held
+
+-- | @x : int@. A field always says what it holds, even when that is a unit.
+fieldText :: Int -> (Label, Ty) -> String
+fieldText at (Label name, held) = name <> " : " <> printType at 0 held
+
+-- | @Ok : int@, or @Nil@ for a case that carries a unit. That is the form
+-- the parser reads back, and the arm for it needs no pattern either.
+caseText :: Int -> (Label, Ty) -> String
+caseText _ (Label name, TUnit) = name
+caseText at pair = fieldText at pair
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -213,11 +233,11 @@ listShape col open close fields inner
 block :: Env -> Bool -> Int -> Expr Span -> String
 block env flat home e = case exprBody e of
   _ | Just (subject, arms) <- asValueMatch env e -> valueMatch env flat home subject arms
-  Let (Identifier "_") bound rest
+  Let (Identifier "_") Nothing bound rest
     | not (occurs "_" rest) -> statement (expr env flat home home 0 bound) rest
-  Let held bound rest -> statement (binding env flat home held bound) rest
-  LetRec self param bound rest ->
-    statement (recursiveBinding env flat home self param bound) rest
+  Let held said bound rest -> statement (binding env flat home held said bound) rest
+  LetRec bindings rest ->
+    statement (recursiveBinding env flat home bindings) rest
   _ -> expr env flat home home 0 e
   where
     statement line rest
@@ -234,36 +254,53 @@ offsetOf :: Expr Span -> Int
 offsetOf = spanStart . exprAnn
 
 -- | @let f x y = e@. The lambdas the parser made are parameters again.
-binding :: Env -> Bool -> Int -> Identifier -> Expr Span -> String
-binding env flat home held bound =
-  header env (unwords (spell env held : map (spell env) params)) flat home core
+binding :: Env -> Bool -> Int -> Identifier -> Maybe Ty -> Expr Span -> String
+binding env flat home held said bound =
+  header env "let" (unwords (spell env held : map (spell env) params)) said flat home core
   where
     (params, core) = lambdas bound
 
--- | @let rec f x y = e@. A recursive binding always has one parameter.
-recursiveBinding :: Env -> Bool -> Int -> Identifier -> Identifier -> Expr Span -> String
-recursiveBinding env flat home self param bound =
-  header
-    env
-    (unwords ("rec" : spell env self : spell env param : map (spell env) params))
-    flat
-    home
-    core
+-- | @let rec f x y = e@, or a group joined by @and@. A recursive binding
+-- always has one parameter.
+--
+-- @and@ starts a line of its own when the group does not fit, because a
+-- reader looks for the name of each binding at the left.
+recursiveBinding :: Env -> Bool -> Int -> [RecBinding (Expr Span)] -> String
+recursiveBinding env flat home bindings = case bindings of
+  [] -> ""
+  (first : rest) ->
+    one "let rec" first
+      <> concatMap (\b -> joiner <> one "and" b) rest
   where
-    (params, core) = lambdas bound
+    joiner
+      | flat = " "
+      | otherwise = "\n" <> pad home
+    one opening b =
+      let (params, core) = lambdas (rbBody b)
+          names =
+            unwords
+              (spell env (rbName b) : spell env (rbParam b) : map (spell env) params)
+       in header env opening names (rbSignature b) flat home core
 
--- | @let \<names> = \<body>@, with the body on the next line when it is long.
-header :: Env -> String -> Bool -> Int -> Expr Span -> String
-header env names flat home core
+-- | @\<lead> \<names> = \<body>@, with the body on the next line when it is
+-- long. @opening@ is @let@, @let rec@, or the @and@ that joins a group.
+--
+-- A signature goes after the names, because it says what the name being
+-- bound has and not what the body answers with.
+header :: Env -> String -> String -> Maybe Ty -> Bool -> Int -> Expr Span -> String
+header env opening names said flat home core
   | flat = start <> expr env True home (home + length start) 0 core
   | otherwise = group home shape
   where
-    start = "let " <> names <> " = "
+    written = maybe "" (\ty -> " : " <> printType (home + 2) 0 ty) said
+    start = opening <> " " <> names <> written <> " = "
     shape inner
       | inner = start <> expr env True home (home + length start) 0 core
       | otherwise =
-          "let "
+          opening
+            <> " "
             <> names
+            <> written
             <> " =\n"
             <> pad (home + 2)
             <> expr env False (home + 2) (home + 2) 0 core
@@ -292,6 +329,9 @@ expr env flat home col level e = case exprBody e of
   Var held -> spell env held
   Lit literal -> literalText literal
   Field record (Label name) -> expr env flat home col 5 record <> "." <> name
+  -- A case that carries a unit writes its name alone, the way it is
+  -- declared and the way an arm reads it.
+  Variant (Label name) (Expr _ (Lit LUnit)) -> name
   Variant (Label name) payload ->
     let opening = name <> " "
      in wrap
@@ -613,7 +653,7 @@ fieldPattern env (Identifier name) body
   where
     (fields, rest) = run body
     run e = case exprBody e of
-      Let bound value inner
+      Let bound Nothing value inner
         | Just label <- fieldOf name value ->
             case fieldPattern env bound inner of
               -- The field is a record the arm takes apart again.
@@ -642,7 +682,7 @@ fieldOf name value = case exprBody value of
 -- one.
 asValueMatch :: Env -> Expr Span -> Maybe (Expr Span, [(String, Expr Span)])
 asValueMatch env e = case exprBody e of
-  Let (Identifier name) subject rest
+  Let (Identifier name) Nothing subject rest
     | not (null tests),
       not (any (occurs name . snd) tests),
       Just final <- lastArm name tests remaining ->
@@ -660,7 +700,7 @@ asValueMatch env e = case exprBody e of
 
     lastArm name tests remaining = case exprBody remaining of
       -- @other -> body@, which is how the parser binds what is left.
-      Let bound value body
+      Let bound Nothing value body
         | Var (Identifier held) <- exprBody value,
           held == name,
           not (occurs name body) ->
@@ -813,8 +853,8 @@ blockStops :: Expr Span -> [Int]
 blockStops e = spanStart (exprAnn e) : rest
   where
     rest = case exprBody e of
-      Let _ bound body -> exprStops bound <> blockStops body
-      LetRec _ _ bound body -> exprStops bound <> blockStops body
+      Let _ _ bound body -> exprStops bound <> blockStops body
+      LetRec bindings body -> concatMap (exprStops . rbBody) bindings <> blockStops body
       _ -> innerStops e
 
 exprStops :: Expr Span -> [Int]
@@ -862,8 +902,18 @@ namesOf e = here <> foldMap namesOf (toList (exprBody e))
     here = case exprBody e of
       Var (Identifier name) -> S.singleton name
       Lambda (Identifier param) _ -> S.singleton param
-      Let (Identifier held) _ _ -> S.singleton held
-      LetRec (Identifier self) (Identifier param) _ _ -> S.fromList [self, param]
+      Let (Identifier held) _ _ _ -> S.singleton held
+      LetRec bindings _ ->
+        S.fromList
+          ( concat
+              [ [self, param]
+              | RecBinding
+                  { rbName = Identifier self,
+                    rbParam = Identifier param
+                  } <-
+                  bindings
+              ]
+          )
       Match _ arms -> S.fromList [name | Arm {armBind = Identifier name} <- arms]
       Handle _ handler ->
         S.fromList

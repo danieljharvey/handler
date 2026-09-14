@@ -3,7 +3,7 @@
 -- The tagged record it replaces let you read value when ok was false. A
 -- variant carries one case or the other and nothing else, so the match has
 -- to say what to do in both.
-type outcome = < Found : int, Missing : unit >
+type outcome = < Found : int, Missing >
 
 effect abort { fail : unit -> a }
 
@@ -16,6 +16,6 @@ let search limit =
         n
       else
         find (n + 1);
-    handle find 1 with abort { return x -> Found x, fail u k -> Missing () }
+    handle find 1 with abort { return x -> Found x, fail u k -> Missing }
   );
 match search 20 with { Found n -> n, Missing -> 0 - 1 }

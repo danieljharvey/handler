@@ -8,7 +8,7 @@
 module Compiler.Core.Free
   ( freeVars,
     freeVarsOfLambda,
-    freeVarsOfRecursive,
+    freeVarsOfGroup,
   )
 where
 
@@ -21,10 +21,15 @@ freeVars (Core _ body) = case body of
   CLam param lambdaBody -> S.delete param (freeVars lambdaBody)
   CLet name bound letBody ->
     freeVars bound <> S.delete name (freeVars letBody)
-  -- The name is in scope in both halves. The parameter is in scope in the
-  -- lambda body alone.
-  CLetRec name param lambdaBody letBody ->
-    S.delete name (S.delete param (freeVars lambdaBody) <> freeVars letBody)
+  -- Every name of the group is in scope in every body and in the rest. Each
+  -- parameter is in scope in its own body alone.
+  CLetRec group letBody ->
+    foldr
+      S.delete
+      (foldMap ofBinding group <> freeVars letBody)
+      [name | (name, _, _) <- group]
+    where
+      ofBinding (_, param, lambdaBody) = S.delete param (freeVars lambdaBody)
   CApp fn arg -> ofAtom fn <> ofAtom arg
   CPrim _ atoms -> foldMap ofAtom atoms
   CRecord fields -> foldMap (ofAtom . snd) fields
@@ -42,14 +47,16 @@ freeVars (Core _ body) = case body of
 freeVarsOfLambda :: Name -> Core a -> S.Set Name
 freeVarsOfLambda param lambdaBody = S.delete param (freeVars lambdaBody)
 
--- | The same for a recursive function.
+-- | What a whole recursive group needs from outside itself.
 --
--- Its own name is not captured. A closure knows its own code, so phase 4
--- rebinds the name when the closure is entered, the way 'CVRecClosure' does
--- today.
-freeVarsOfRecursive :: Name -> Name -> Core a -> S.Set Name
-freeVarsOfRecursive self param lambdaBody =
-  S.delete self (freeVarsOfLambda param lambdaBody)
+-- No name of the group is captured. Each closure knows the code block of
+-- every other, and they share one environment, so phase 4 builds a sibling
+-- from the code it names and the environment it already has.
+freeVarsOfGroup :: [(Name, Name, Core a)] -> S.Set Name
+freeVarsOfGroup group =
+  foldr S.delete (foldMap ofBinding group) [name | (name, _, _) <- group]
+  where
+    ofBinding (_, param, lambdaBody) = freeVarsOfLambda param lambdaBody
 
 ofAtom :: Atom -> S.Set Name
 ofAtom (ALit _) = mempty

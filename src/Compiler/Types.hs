@@ -14,6 +14,7 @@ module Compiler.Types
     Handler (..),
     Clause (..),
     Arm (..),
+    RecBinding (..),
     EffectDecl (..),
     OpSig (..),
     TypeDecl (..),
@@ -102,13 +103,21 @@ data ExprF e
   | -- | @match e with { Ok x -> ...; Err s -> ... }@. Every case of the
     -- variant has an arm, and no others.
     Match e [Arm e]
-  | Let Identifier e e
-  | -- | @let rec name param = lambda body in let body@.
+  | -- | @let x : int = 1; body@. The type is what the source wrote, and
+    -- 'Nothing' is a binding that wrote none. It says what the bound name
+    -- has, whichever way the binding was written, so @let f x : int -> int@
+    -- and @let f : int -> int = \\x -> ..@ say the same thing.
+    --
+    -- A signature carries no effect row, the way an operation's does not, so
+    -- it says what a value is and not what reaching it performs.
+    Let Identifier (Maybe Ty) e e
+  | -- | @let rec f x = e and g y = e2; body@. Every name of the group is in
+    -- scope in every body, which is what @and@ buys.
     --
     -- A recursive binding is always a function. There is no syntax for a
     -- recursive value, because the machine cannot build one without a
     -- mutable environment.
-    LetRec Identifier Identifier e e
+    LetRec [RecBinding e] e
   | -- | An operator and its operands. 'primOperandTypes' says how many
     -- there are and what each one takes.
     Prim PrimOp [e]
@@ -134,6 +143,19 @@ data Handler e = Handler
   { hEffect :: Effect,
     hReturn :: Maybe (Identifier, e),
     hClauses :: [Clause e]
+  }
+  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | One binding of a @let rec@ group.
+--
+-- Every binding of a group takes a parameter, so each one is a function and
+-- nothing has to tie a knot through a mutable environment. A group of one is
+-- an ordinary recursive binding.
+data RecBinding e = RecBinding
+  { rbName :: Identifier,
+    rbSignature :: Maybe Ty,
+    rbParam :: Identifier,
+    rbBody :: e
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 

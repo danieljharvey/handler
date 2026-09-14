@@ -1,3 +1,3 @@
-effect console { print_int : int -> unit; read_int : unit -> int }
+effect console { print_int : int -> unit, read_int : unit -> int }
 
 handle 1 with nope { print_int i k -> k () }

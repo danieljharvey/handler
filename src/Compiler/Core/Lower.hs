@@ -63,6 +63,12 @@ bind scope identifier = do
   name <- freshFor identifier
   pure (name, M.insert identifier name scope)
 
+-- | Rename several binders at once, into one scope every body then sees.
+bindAll :: Scope -> [Identifier] -> Lower ([Name], Scope)
+bindAll scope identifiers = do
+  names <- traverse freshFor identifiers
+  pure (names, M.union (M.fromList (zip identifiers names)) scope)
+
 lowerProgram :: Program Span -> Either LowerError (CoreProgram Span)
 lowerProgram program =
   runLower
@@ -85,17 +91,21 @@ lower scope (Expr ann body) = case body of
     Core ann . CLam name <$> lower inner lambdaBody
   -- The bound expression is lowered in the outer scope, so a let does not
   -- see its own name.
-  Let identifier bound letBody -> do
+  Let identifier _ bound letBody -> do
     bound' <- lower scope bound
     (name, inner) <- bind scope identifier
     Core ann . CLet name bound' <$> lower inner letBody
-  -- The parameter is bound after the function name, so a parameter of the
-  -- same name shadows it. That is what the machine does.
-  LetRec identifier param lambdaBody letBody -> do
-    (name, outer) <- bind scope identifier
-    (param', inner) <- bind outer param
-    lambdaBody' <- lower inner lambdaBody
-    Core ann . CLetRec name param' lambdaBody' <$> lower outer letBody
+  -- Every name of the group is bound before any body is lowered, so each
+  -- body sees all of them. The parameter is bound after the names, so a
+  -- parameter of the same name shadows one. That is what the machine does.
+  LetRec group letBody -> do
+    (names, outer) <- bindAll scope (map rbName group)
+    lowered <- traverse (recBinding outer) (zip names group)
+    Core ann . CLetRec lowered <$> lower outer letBody
+    where
+      recBinding outer (name, b) = do
+        (param, inner) <- bind outer (rbParam b)
+        (,,) name param <$> lower inner (rbBody b)
   App fn arg -> do
     (fnAtom, wrapFn) <- atomise scope fn
     (argAtom, wrapArg) <- atomise scope arg

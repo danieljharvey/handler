@@ -1,7 +1,7 @@
 -- A case that carries a unit has nothing worth naming, so the pattern may
 -- be left out. Nil u -> 0 said u three times for no reason.
-type list = < Nil : unit, Cons : { head : int, tail : list } >
+type list = < Nil, Cons : { head : int, tail : list } >
 
 let rec total xs =
   match xs with { Nil -> 0, Cons { head, tail } -> head + total tail };
-total (Cons { head = 1, tail = Cons { head = 2, tail = Nil () } })
+total (Cons { head = 1, tail = Cons { head = 2, tail = Nil } })

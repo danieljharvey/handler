@@ -57,9 +57,13 @@ data CoreF e
     CLam Name e
   | -- | The only sequencing form. Every intermediate result gets a name.
     CLet Name e e
-  | -- | A function that can call itself. Closure conversion in phase 4 turns
-    -- this into an ordinary closure whose code block knows its own id.
-    CLetRec Name Name e e
+  | -- | A group of functions that can call each other, each as a name, its
+    -- parameter and its body. A group of one can call itself.
+    --
+    -- Closure conversion in phase 4 turns these into ordinary closures over
+    -- one shared environment, each of which knows the code block of every
+    -- other. No closure holds another, so there is no cycle to tie.
+    CLetRec [(Name, Name, e)] e
   | CApp Atom Atom
   | CPrim PrimOp [Atom]
   | -- | The fields are in label order by the time they get here, so nothing

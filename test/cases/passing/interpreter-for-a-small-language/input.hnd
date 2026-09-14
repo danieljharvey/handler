@@ -12,7 +12,7 @@ type expr =
   , When : { test : expr, yes : expr, no : expr }
   >
 
-type scope = < Top : unit, Push : { key : string, held : int, under : scope } >
+type scope = < Top, Push : { key : string, held : int, under : scope } >
 
 type answer = < Ok : { value : int, steps : int }, Missing : string >
 
@@ -71,7 +71,7 @@ let report label e =
     let a =
       handle
         (
-          handle eval (Top ()) e with tick {
+          handle eval Top e with tick {
             return v -> { value = v, steps = 0 },
             step u k ->
               let rest = k ();

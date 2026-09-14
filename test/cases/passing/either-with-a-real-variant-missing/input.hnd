@@ -1,5 +1,5 @@
 -- The same search, given a limit it cannot reach.
-type outcome = < Found : int, Missing : unit >
+type outcome = < Found : int, Missing >
 
 effect abort { fail : unit -> a }
 
@@ -12,6 +12,6 @@ let search limit =
         n
       else
         find (n + 1);
-    handle find 1 with abort { return x -> Found x, fail u k -> Missing () }
+    handle find 1 with abort { return x -> Found x, fail u k -> Missing }
   );
 match search 3 with { Found n -> n, Missing -> 0 - 1 }

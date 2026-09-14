@@ -25,9 +25,12 @@ data Value a
   = VLit Lit
   | VClosure (Env a) Identifier (Expr a)
   | -- | A function that can call itself. It carries its own name, so applying
-    -- it binds that name to this same value. Nothing is mutated, which is
-    -- what keeps a multi-shot resume sound.
-    VRecClosure (Env a) Identifier Identifier (Expr a)
+    -- it binds every name of its group, this one included, to a value like
+    -- this one. Nothing is mutated, which is what keeps a multi-shot resume
+    -- sound and what lets a group be mutual with no cycle in the data.
+    --
+    -- The int says which binding of the group this value is.
+    VRecClosure (Env a) [RecBinding (Expr a)] Int
   | VRecord [(Label, Value a)]
   | VVariant Label (Value a)
   | VCont (Kont a)
@@ -145,18 +148,24 @@ step (Apply fnVal (FArg env arg : k)) =
   More (Eval arg env (FFun fnVal : k))
 step (Apply argVal (FFun (VClosure cenv identifier body) : k)) =
   More (Eval body (envWithBinding identifier argVal cenv) k)
--- The name is bound first, so a parameter of the same name shadows it.
-step (Apply argVal (FFun self@(VRecClosure cenv name param body) : k)) =
-  More (Eval body (envWithBinding param argVal (envWithBinding name self cenv)) k)
+-- The group is bound first, so a parameter of the same name shadows it.
+step (Apply argVal (FFun (VRecClosure cenv group index) : k))
+  | Just b <- lookupAt index group =
+      More
+        ( Eval
+            (rbBody b)
+            (envWithBinding (rbParam b) argVal (bindGroup cenv group))
+            k
+        )
 step (Apply _ (FFun other : _)) =
   Stuck (ExpectedFunctionValue other)
-step (Eval (Expr _ (Let identifier bound body)) env k) =
+step (Eval (Expr _ (Let identifier _ bound body)) env k) =
   More (Eval bound env (FLet identifier env body : k))
 step (Apply val (FLet identifier env body : k)) =
   More (Eval body (envWithBinding identifier val env) k)
--- Making the closure performs nothing, so there is no frame and no step.
-step (Eval (Expr _ (LetRec name param lambdaBody letBody)) env k) =
-  More (Eval letBody (envWithBinding name (VRecClosure env name param lambdaBody) env) k)
+-- Making the closures performs nothing, so there is no frame and no step.
+step (Eval (Expr _ (LetRec group letBody)) env k) =
+  More (Eval letBody (bindGroup env group) k)
 -- Left to right, the same order an application uses. Every operator has at
 -- least one operand, so the first one always starts.
 step (Eval (Expr _ (Prim op operands)) env k) = case operands of
@@ -212,6 +221,22 @@ step (Apply val (FIf env this that : k)) =
 envWithBinding :: Identifier -> Value a -> Env a -> Env a
 envWithBinding identifier val (Env env) =
   Env $ M.insert identifier val env
+
+-- | Bind every name of a recursive group, each to a closure over the same
+-- environment. No value holds another, so there is no cycle to tie.
+bindGroup :: Env a -> [RecBinding (Expr a)] -> Env a
+bindGroup env group =
+  foldr
+    (\(index, b) -> envWithBinding (rbName b) (VRecClosure env group index))
+    env
+    (zip [0 ..] group)
+
+-- | The binding at a position of a group. The position came from the group
+-- it names, so this always finds one.
+lookupAt :: Int -> [b] -> Maybe b
+lookupAt index xs = case drop index xs of
+  (found : _) -> Just found
+  [] -> Nothing
 
 -- | Find the innermost handler for the effect that has a clause for the
 -- operation, then split the continuation at it.

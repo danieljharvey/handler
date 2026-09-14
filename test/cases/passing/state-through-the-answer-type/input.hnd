@@ -5,7 +5,7 @@
 -- handle expression takes the first state.
 --
 -- get gives 10, put makes it 11, the second get gives 11, so 11 + 10 is 21.
-effect state { get : unit -> int; put : int -> unit }
+effect state { get : unit -> int, put : int -> unit }
 
 (
   handle

@@ -211,6 +211,9 @@ resolve act = \case
   OParam -> Right (acParam act)
   OCont -> note "cont read outside a handler clause" (acCont act)
   OSelf -> note "self read outside a closure" (acSelf act)
+  -- A member of a recursive group, over the environment every member of the
+  -- group shares. That is the one this block is running with.
+  OCode blockId -> Right (MClosure blockId (acEnv act))
   OEnv index -> at "env" index (acEnv act)
   OLocal index -> at "local" index (acLocals act)
   where

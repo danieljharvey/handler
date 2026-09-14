@@ -24,7 +24,7 @@ module Compiler.Machine.Lower
   )
 where
 
-import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
+import Compiler.Core.Free (freeVars, freeVarsOfGroup, freeVarsOfLambda)
 import Compiler.Core.Types
 import Compiler.Machine.Types
 import Compiler.Types (Label, Operation)
@@ -73,16 +73,26 @@ lowerMachine program =
 
 -- | Store a finished block and hand back its name.
 emit :: String -> Int -> Body -> Lower BlockId
-emit name envSize body = Lower $ do
-  next <- gets buildNext
-  let blockId = BlockId next
-      block = Block {bName = name, bEnvSize = envSize, bBody = body}
-  modify' $ \build ->
-    build
-      { buildNext = next + 1,
-        buildBlocks = M.insert blockId block (buildBlocks build)
-      }
+emit name envSize body = do
+  blockId <- reserve
+  emitAt blockId name envSize body
   pure blockId
+
+-- | Take the next block name without building anything for it yet.
+--
+-- A recursive group needs this: every block of it names the others, so the
+-- names have to exist before any of the bodies is built.
+reserve :: Lower BlockId
+reserve = Lower $ do
+  next <- gets buildNext
+  modify' $ \build -> build {buildNext = next + 1}
+  pure (BlockId next)
+
+-- | Store a finished block under a name already taken.
+emitAt :: BlockId -> String -> Int -> Body -> Lower ()
+emitAt blockId name envSize body = Lower $ do
+  let block = Block {bName = name, bEnvSize = envSize, bBody = body}
+  modify' $ \build -> build {buildBlocks = M.insert blockId block (buildBlocks build)}
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -111,20 +121,50 @@ buildBlock ctx name captured extra body = do
   blockId <- emit name (length captured) lowered
   pure (blockId, captures)
 
--- | The block of a function. A recursive one reaches itself through 'OSelf',
--- so it never captures itself.
-makeClosure :: Ctx -> Maybe Name -> Name -> Core a -> Lower (BlockId, [Operand])
-makeClosure ctx self param lambdaBody =
-  buildBlock ctx (hintOf self param) (S.toList free) extra lambdaBody
+-- | The block of a lambda.
+makeClosure :: Ctx -> Name -> Core a -> Lower (BlockId, [Operand])
+makeClosure ctx param lambdaBody =
+  buildBlock
+    ctx
+    ("lam_" <> nameHint param)
+    (S.toList (freeVarsOfLambda param lambdaBody))
+    (M.singleton param OParam)
+    lambdaBody
+
+-- | The blocks of a recursive group, and the one environment they share.
+--
+-- Every block takes the same captured values, so a member reaches another by
+-- naming its code and handing it the environment it already holds. A member
+-- reaches itself through 'OSelf', which is the same closure without building
+-- one. So nothing captures a name of the group, and a group of functions
+-- that call each other has no cycle in it.
+--
+-- The names are taken before any body is built, because each body names the
+-- others.
+makeGroup :: Ctx -> [(Name, Name, Core a)] -> Lower ([BlockId], [Operand])
+makeGroup ctx group = do
+  blockIds <- traverse (const reserve) group
+  captures <- traverse (nameOperand ctx) captured
+  let siblings = M.fromList (zip names (map OCode blockIds))
+  mapM_ (one siblings) (zip blockIds group)
+  pure (blockIds, captures)
   where
-    free = case self of
-      Nothing -> freeVarsOfLambda param lambdaBody
-      Just name -> freeVarsOfRecursive name param lambdaBody
-    extra =
-      M.insert param OParam $
-        maybe mempty (\name -> M.singleton name OSelf) self
-    hintOf Nothing name = "lam_" <> nameHint name
-    hintOf (Just name) _ = "rec_" <> nameHint name
+    names = [name | (name, _, _) <- group]
+    captured = S.toList (freeVarsOfGroup group)
+    one siblings (blockId, (name, param, lambdaBody)) = do
+      let inner =
+            Ctx
+              { ctxNames =
+                  M.unions
+                    [ M.singleton param OParam,
+                      M.singleton name OSelf,
+                      siblings,
+                      M.fromList (zip captured (map OEnv [0 ..]))
+                    ],
+                ctxNextLocal = 0
+              }
+      lowered <- lowerBody inner lambdaBody
+      emitAt blockId ("rec_" <> nameHint name) (length captured) lowered
 
 -- | The block that runs after a call comes back. Its parameter is the value
 -- the call produced, and its environment is what the rest of the code still
@@ -176,11 +216,16 @@ lowerBody ctx (Core _ core) = case core of
     operands <- traverse (atomOperand ctx) atoms
     pure (BPrim op operands (BReturn (OLocal (ctxNextLocal ctx))))
   CLam param lambdaBody -> do
-    (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
+    (blockId, captures) <- makeClosure ctx param lambdaBody
     pure (BClosure blockId captures (BReturn (OLocal (ctxNextLocal ctx))))
-  CLetRec self param lambdaBody letBody -> do
-    (blockId, captures) <- makeClosure ctx (Just self) param lambdaBody
-    BClosure blockId captures <$> lowerBody (bindLocal self ctx) letBody
+  -- One closure per member, each over the same captured values. They are
+  -- built one after another, and none of them reads another, so the order
+  -- does not matter.
+  CLetRec group letBody -> do
+    (blockIds, captures) <- makeGroup ctx group
+    let bound = foldl (flip bindLocal) ctx [name | (name, _, _) <- group]
+    rest <- lowerBody bound letBody
+    pure (foldr (\blockId -> BClosure blockId captures) rest blockIds)
   CApp fn arg -> BTail <$> atomOperand ctx fn <*> atomOperand ctx arg
   CPerform effect operation arg ->
     BPerform effect operation <$> atomOperand ctx arg
@@ -234,7 +279,7 @@ lowerLet ctx name bound rest = case coreBody bound of
     operand <- atomOperand ctx payload
     BVariant field operand <$> lowerBody (bindLocal name ctx) rest
   CLam param lambdaBody -> do
-    (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
+    (blockId, captures) <- makeClosure ctx param lambdaBody
     BClosure blockId captures <$> lowerBody (bindLocal name ctx) rest
   -- The rest becomes a block of its own, and the call runs in tail position
   -- with that block waiting for it.

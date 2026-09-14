@@ -1,0 +1,8 @@
+[error]: unexpected '='
+     ╭──▶ input@3:25-3:26
+     │
+   3 │ let rec f x = g x and g = 1;
+     •                         ┬
+     •
+     │ Note: expecting '_' or lowercase letter
+─────╯

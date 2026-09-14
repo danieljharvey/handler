@@ -1,0 +1,4 @@
+-- Every binding of a group is a function, so each one names a parameter.
+-- A group with a value in it has nowhere to put the knot.
+let rec f x = g x and g = 1;
+f 1

@@ -1,0 +1,9 @@
+-- and joins a group of recursive bindings. Every name of the group is in
+-- scope in every body, so even and odd reach each other.
+--
+-- No closure holds another. Every member of a group takes the same captured
+-- values, and reaches the others by naming their code, so there is no cycle
+-- to tie.
+let rec even n = if n == 0 then true else odd (n - 1)
+and odd n = if n == 0 then false else even (n - 1);
+if even 10 then if odd 7 then 1 else 0 else 0

@@ -672,6 +672,12 @@ operand _ other = case other of
   OLit lit -> "(struct.new $Num (i32.const " <> show (scalar lit) <> "))"
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
+  -- A member of a recursive group. Every member takes the same environment,
+  -- so this is the one this block already holds.
+  OCode blockId ->
+    "(struct.new $Closure (ref.func "
+      <> blockName blockId
+      <> ") (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> show index <> "))"
   OLocal index -> "(ref.as_non_null (local.get $l" <> show index <> "))"

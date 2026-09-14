@@ -24,6 +24,7 @@
   "effect"
   "let"
   "rec"
+  "and"
 ] @keyword
 
 [
