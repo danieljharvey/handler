@@ -1,5 +1,5 @@
 -- ++ allocates a new byte array and copies both halves into it.
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 let greet who = "hello, " ++ who ++ "!";
 perform print_string (greet "strings")

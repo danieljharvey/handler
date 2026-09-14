@@ -40,11 +40,11 @@ imports.
 | Component | Every case builds a component, and its world is the entry point's effect row. |
 | Strings | A GC array of bytes. `++`, `length`, `take`, `drop` and literals. They cross a component boundary. |
 | Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
-| Type aliases | `type point = { x : int }`. A name for a shape, and the WIT name. |
+| Type aliases | `type point = { x: int }`. A name for a shape, and the WIT name. |
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
 | Variants | A declared one is closed and nominal. A case nothing declares gets an open row. A case that carries nothing writes its name alone. |
 | Patterns | An arm binds a record by its fields, or tests a literal. |
-| Signatures | `let f x : int -> int = ..`. Checked against the body, and it says nothing about effects. |
+| Signatures | `let f x: int -> int = ..`. Checked against the body, and it says nothing about effects. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out. Every case file is in that layout. |
@@ -66,14 +66,14 @@ spans, and unification.
 
 ## Records, and what closed means
 
-`{ x : 1, y : 2 }` builds one, `r.x` reads one, and `{ x : int, y : int }` is
-its type. Fields are kept in label order, so `{ y : 2, x : 1 }` is the same
+`{ x: 1, y: 2 }` builds one, `r.x` reads one, and `{ x: int, y: int }` is
+its type. Fields are kept in label order, so `{ y: 2, x: 1 }` is the same
 record written differently. They run left to right as written, so their
 effects keep the order the source has.
 
-**A written record is closed, and reading a field opens one.** `{ x : 1 }`
+**A written record is closed, and reading a field opens one.** `{ x: 1 }`
 names every field it has, so its type does. `r.x` says only that `r` is a
-record with an `x`, so it gives `{ x : a | b }` and `\r -> r.x` typechecks.
+record with an `x`, so it gives `{ x: a | b }` and `\r -> r.x` typechecks.
 See `test/cases/passing/record-read-off-an-unknown-record`.
 
 The tail is generalised with everything else, so one function serves two
@@ -81,12 +81,12 @@ record types that share only the field it reads:
 
 ```
 let name r = r.name;
-name { name : "a", size : 1 } ++ name { name : "b", other : true }
+name { name: "a", size: 1 } ++ name { name: "b", other: true }
 ```
 
 **A record whose shape is known still says exactly what is wrong.** Reading a
 field that a closed record does not have is `there is no field z in
-{x : int}`, and reading one off an int is `cannot read the field x of int`.
+{x: int}`, and reading one off an int is `cannot read the field x of int`.
 Only a record that is open, or one nothing is known about yet, grows the
 field. That is the same split a variant has: a declaration is nominal, and
 what has no declaration is a row.
@@ -118,7 +118,7 @@ fail.
 ## Variants, and how a closed one knows itself
 
 ```
-type outcome = < Found : int, Missing >
+type outcome = < Found: int, Missing >
 
 match search 20 with {
   Found n -> n,
@@ -127,7 +127,7 @@ match search 20 with {
 ```
 
 A closed variant cannot be worked out from one case: `Ok 1` could belong to
-`< Ok : int >` or to `< Ok : int, Err : string >`. So a constructor says which
+`< Ok: int >` or to `< Ok: int, Err: string >`. So a constructor says which
 variant it belongs to by its __name__, the way `perform read` says which
 effect it belongs to. Case names are unique across all variants, and the
 parser checks that, exactly as it checks operation names.
@@ -156,7 +156,7 @@ than emitting a world it cannot honour.
 ## Types have names now, and names may mention themselves
 
 ```
-type list = < Nil, Cons : { head : int, tail : list } >
+type list = < Nil, Cons: { head: int, tail: list } >
 
 let rec total xs =
   match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
@@ -175,7 +175,7 @@ terminate: two unrelated names fail at once instead of unfolding for ever,
 and a name against a shape uses up one step of a finite tree.
 
 It also means a plain value still fits where a named type is wanted.
-`{ x : 1, y : 2 }` is a `point` and `1` is an `inches`, so no construction
+`{ x: 1, y: 2 }` is a `point` and `1` is an `inches`, so no construction
 syntax was needed. But `inches` and `feet` are different types, which is the
 whole reason for naming them.
 
@@ -185,7 +185,7 @@ second is the one that matters.
 `type a = a` says nothing, so the mention must sit inside a record field or a
 variant case. That is guardedness.
 
-`type stream = { head : int, rest : stream }` passes that and is still no
+`type stream = { head: int, rest: stream }` passes that and is still no
 use: every way of building one needs another one first, and the machine is
 strict, so it would never stop. The parser rejects it, and says where the
 building could end.
@@ -195,16 +195,16 @@ field, a variant has one case, or a scalar. An __arrow always counts__,
 because a closure is built without running its body:
 
 ```
-type stream = { head : int, rest : unit -> stream }
+type stream = { head: int, rest: unit -> stream }
 
 let rec spin u = spin u;
-{ head : 1, rest : spin }
+{ head: 1, rest: spin }
 ```
 
 That is a real value. `spin` never returns, and it is a value all the same.
 
 The check is a least fixed point, so it gets a pair that need each other
-right: `type a = < X : b >` with `type b = < Y : a >` is rejected, and adding
+right: `type a = < X: b >` with `type b = < Y: a >` is rejected, and adding
 one case that stops to either makes both fine.
 
 **A recursive type does not cross the boundary.** WIT forbids one outright:
@@ -248,15 +248,22 @@ clause used to take a `;`, which now separates the statements inside one arm.
 A record, a variant and an effect declaration take a `,` as well. So `;` says
 "another statement" and nothing else, wherever it appears.
 
-**A label takes a `:`, and `=` binds a name.** `{ x : 1 }` builds a record,
-`{ x : int }` is its type, and `{ x : held }` is the pattern that takes one
+**A label takes a `:`, and `=` binds a name.** `{ x: 1 }` builds a record,
+`{ x: int }` is its type, and `{ x: held }` is the pattern that takes one
 apart. A record value used to take a `=`, which made one brace read two ways
 for no reason: a field says what it holds, and that is what `:` says
 everywhere else in the language. `=` is left with one job.
 
 The two never stand in the same place, so nothing is ambiguous to read.
-`{ x : 1 }` is only ever an expression and `{ x : int }` only ever a type,
+`{ x: 1 }` is only ever an expression and `{ x: int }` only ever a type,
 and the position says which.
+
+**The colon sits against the label**, with no space in front of it. It binds
+the label to what follows, so a space on both sides made it look like an
+operator between two things of equal weight. That is the spacing WIT already
+uses, so the world a program becomes reads the way the program does. The
+parser skips whitespace, so a file written the old way still reads; only the
+layout `--format` gives has changed.
 
 ## What an arm may say
 
@@ -338,9 +345,9 @@ needs, and that decision has not been taken.
 ## Types take parameters
 
 ```
-type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
-type option<a> = < Some : a, None >
-type result<a, e> = < Ok : a, Err : e >
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type option<a> = < Some: a, None >
+type result<a, e> = < Ok: a, Err: e >
 ```
 
 One declaration serves every element type. Before this, a list of strings was
@@ -359,7 +366,7 @@ is what puts an argument in for a parameter.
 `None` of the same `option<int>` carry a unit and not something else, so
 `caseEnv` hands the typechecker the parameters and `freshFor` makes one fresh
 variable for each. Reading each case on its own would give the two `a` of
-`< Left : a, Right : a >` different variables.
+`< Left: a, Right: a >` different variables.
 
 **Two names unify when they are the same name and their arguments agree.**
 `list<int>` against `list<string>` fails on the argument, and `list<int>`
@@ -375,10 +382,10 @@ check walks the expanded body rather than the written one. See
 a value exists for, because every type that can be written in its place is
 one: a declared name is checked here, and a shape is inhabited or it is
 refused where it is written. So `list<a>` is inhabited through `Nil` and
-`type stream<a> = { head : a, rest : stream<a> }` is still refused.
+`type stream<a> = { head: a, rest: stream<a> }` is still refused.
 
 **A name with arguments has no WIT name.** WIT has no user-declared generics,
-so `pair<int>` erases to `{ left : int, right : int }` and takes the name its
+so `pair<int>` erases to `{ left: int, right: int }` and takes the name its
 labels give it, `rec-left-right`. It still crosses: erasing is what an alias
 means, and the record it stands for is what the boundary sees.
 
@@ -388,7 +395,7 @@ to carry a payload, which is the same change open records need.
 ## An effect takes parameters, and a row label carries them
 
 ```
-effect error<e> { throw : e -> a }
+effect error<e> { throw: e -> a }
 ```
 
 `perform throw "boom"` puts `error<string>` in the row, not a bare `error`.
@@ -405,7 +412,7 @@ fresh variable for each parameter of its effect, and shares it with the label
 it discharges and with every clause. That is what makes `throw why k` in the
 clause see the `string` that `perform throw` put in the row.
 
-**A parameter is not what makes an effect polymorphic.** `throw : e -> a` has
+**A parameter is not what makes an effect polymorphic.** `throw: e -> a` has
 two variables and they are not the same kind. `e` is a parameter, so the row
 answers it and the world can name it. `a` is the operation's own, fresh at
 every use, and that is what still forces `error` to be handled inside the
@@ -413,7 +420,7 @@ program when an operation answers with anything.
 
 Two things are refused at the boundary, and both say the host cannot make the
 value: a signature with a variable of its own, and an argument nothing
-settled. `effect store<a> { ping : unit -> bool }` is the second one, because
+settled. `effect store<a> { ping: unit -> bool }` is the second one, because
 nothing in it ever says what `a` is.
 
 **Two throw sites of one type still have to agree.** `perform throw 1` and
@@ -427,7 +434,7 @@ This is what a program collecting its own error cases needs, and it is what
 the last section could not give on its own.
 
 ```
-effect error<e> { throw : e -> a }
+effect error<e> { throw: e -> a }
 
 let checked n =
   if n < 0 then
@@ -583,13 +590,13 @@ any order, and a program may be only declarations with no body yet.
 ## A case that carries nothing
 
 ```
-type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 
 let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
-total (Cons { head : 1, tail : Nil })
+total (Cons { head: 1, tail: Nil })
 ```
 
-`Nil` is `Nil : unit`, and `: unit` is what a case with no payload means. An
+`Nil` is `Nil: unit`, and `: unit` is what a case with no payload means. An
 arm for one already needed no pattern, so this is the same shorthand at the
 other two ends: where the case is declared, and where one is built.
 
@@ -610,20 +617,20 @@ is what `just grammar-check` asks.
 ## What a binding may say
 
 ```
-let double : int -> int = \x -> x * 2;
-let rec sum n : int -> int = if n == 0 then 0 else n + sum (n - 1);
+let double: int -> int = \x -> x * 2;
+let rec sum n: int -> int = if n == 0 then 0 else n + sum (n - 1);
 ```
 
 **The signature is the type of the name being bound.** Naming the parameters
-does not change what it says, so `let f x : int -> int = x + 1` and
-`let f : int -> int = \x -> x + 1` are the same binding. That is the rule that
+does not change what it says, so `let f x: int -> int = x + 1` and
+`let f: int -> int = \x -> x + 1` are the same binding. That is the rule that
 makes one form printable as the other, which is what `--format` does.
 
 **It says the shape, and nothing about effects.** A written arrow carries no
 row, the same way an operation's signature does not, so a signature says what
 a value is rather than what reaching it performs.
 
-**Unifying is not enough on its own.** `let f : a -> a = \x -> x + 1` would
+**Unifying is not enough on its own.** `let f: a -> a = \x -> x + 1` would
 pass with `a` solved to `int`, and the signature would then say more than the
 body gives. So every variable the signature wrote has to still be an unsolved
 variable afterwards, and a different one from the others, and one the scope
@@ -678,8 +685,8 @@ turned up, worst first:
 | --- | --- |
 | No `/`, `<=`, `>=`, `!=`, `&&`, `\|\|`, `not` | `show` divides by ten by counting down, and a test reads `> 0`. |
 | No `to_int` | A string cannot be read back as a number. It needs the answer division needs. |
-| No `{ r with x : 3 }` | A record is rebuilt field by field. |
-| A pattern does not test | `Add { left : 0 }` is not an arm, because a case arm cannot fail. |
+| No `{ r with x: 3 }` | A record is rebuilt field by field. |
+| A pattern does not test | `Add { left: 0 }` is not an arm, because a case arm cannot fail. |
 
 ## What the boundary really costs
 
@@ -734,8 +741,8 @@ against `wasm-tools` rather than read off a specification.
 name, and that is the point of writing one:
 
 ```
-type point = { x : int, y : int }
-type person = { home : point, name : string }
+type point = { x: int, y: int }
+type person = { home: point, name: string }
 ```
 
 ```wit
@@ -766,7 +773,7 @@ through it: inference, the layout rules, and the code generator all see the
 shape. One alias may name another, in any order. One that reaches itself has
 no shape, and the parser says so.
 
-Without an alias the name is made from the labels: `{ id : int, label :
+Without an alias the name is made from the labels: `{ id: int, label :
 string }` becomes `record rec-id-label`. That is stable for one program and
 means nothing outside it.
 
@@ -850,8 +857,8 @@ and supplies one clause per operation, plus a return clause.
 
 ```
 effect console {
-  print_int : int -> unit,
-  print_string : string -> unit
+  print_int: int -> unit,
+  print_string: string -> unit
 }
 
 handle (perform print_int 1)
@@ -916,17 +923,17 @@ so the row code is the record row code with the field type removed.
 - `Lambda` moves the body row onto the arrow. `App` absorbs it back.
 - Every effect in the entry point's row must be monomorphic. A polymorphic
   effect cannot be an import, because the host cannot make a value of unknown
-  type. An operation `fail : forall a. unit -> a` must be handled inside the
+  type. An operation `fail: forall a. unit -> a` must be handled inside the
   program.
 
 The rule for `handle`, with effect `E` declaring operations `o1 .. on`:
 
 ```
-G |- e : t ! <E | eps>
-G, x:t |- rbody : t' ! eps
-for each i:  G, pi:ai, ki:(bi -{eps}-> t') |- bodyi : t' ! eps
+G |- e: t ! <E | eps>
+G, x:t |- rbody: t' ! eps
+for each i:  G, pi:ai, ki:(bi -{eps}-> t') |- bodyi: t' ! eps
 --------------------------------------------------------------
-G |- handle e with E { return x -> rbody | oi pi ki -> bodyi } : t' ! eps
+G |- handle e with E { return x -> rbody | oi pi ki -> bodyi }: t' ! eps
 ```
 
 Three things to read off it. Every clause shares the answer type `t'` and the

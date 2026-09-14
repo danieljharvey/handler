@@ -1,9 +1,9 @@
 -- One list declaration, used at two element types in one program. Before a
 -- type could take a parameter, a list of strings was a second declaration
 -- with a second pair of case names.
-type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 let rec each xs =
   match xs with {
@@ -14,7 +14,7 @@ let rec each xs =
 let rec total xs =
   match xs with { Nil -> 0, Cons { head, tail } -> head + total tail };
 
-let words = Cons { head : "one", tail : Cons { head : "two", tail : Nil } };
-let numbers = Cons { head : 1, tail : Cons { head : 2, tail : Nil } };
+let words = Cons { head: "one", tail: Cons { head: "two", tail: Nil } };
+let numbers = Cons { head: 1, tail: Cons { head: 2, tail: Nil } };
 each words;
 total numbers

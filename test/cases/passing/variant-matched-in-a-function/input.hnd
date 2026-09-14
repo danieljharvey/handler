@@ -1,8 +1,8 @@
 -- The arms say which variant this is, so a match works on a value the
 -- function was handed. That is the same lookup the constructor uses.
-type result = < Ok : int, Err : string >
+type result = < Ok: int, Err: string >
 
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 let describe r = match r with { Ok -> "found", Err e -> e };
 let a = perform print_string (describe (Ok 8));

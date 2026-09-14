@@ -3,10 +3,10 @@
 --
 -- A parameter is in scope in the body and nowhere else, so the a of option
 -- and the a of result are unrelated.
-type option<a> = < Some : a, None >
-type result<a, e> = < Ok : a, Err : e >
+type option<a> = < Some: a, None >
+type result<a, e> = < Ok: a, Err: e >
 
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 -- option says whether there is an answer. It carries no reason, which is the
 -- whole difference between the two.

@@ -4,9 +4,9 @@
 --
 -- The subject is a let binding, because a pattern reads a field and a
 -- record has to be known where a field is read.
-effect writer { print : int -> unit }
+effect writer { print: int -> unit }
 
-let crate = { label : "crate", inner : { width : 3, height : 4 } };
+let crate = { label: "crate", inner: { width: 3, height: 4 } };
 (
   let p = crate;
   let what = p.label;

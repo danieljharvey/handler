@@ -3,9 +3,9 @@
 -- building to stop.
 --
 -- spin never returns, which is fine: it is still a value.
-type stream = { head : int, rest : unit -> stream }
+type stream = { head: int, rest: unit -> stream }
 
-effect host { discard : stream -> unit }
+effect host { discard: stream -> unit }
 
 let rec spin u = spin u;
-perform discard { head : 1, rest : spin }
+perform discard { head: 1, rest: spin }

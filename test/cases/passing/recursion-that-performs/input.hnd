@@ -1,6 +1,6 @@
 -- The recursive function performs, so its arrow carries the writer label and
 -- the caller inherits it.
-effect writer { print : int -> unit }
+effect writer { print: int -> unit }
 
 let rec countdown n =
   if n == 0 then () else (let x = perform print n; countdown (n - 1));

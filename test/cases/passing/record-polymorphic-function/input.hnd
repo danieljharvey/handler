@@ -3,4 +3,4 @@
 -- agree on the fields they do not share.
 let name r = r.name;
 
-name { name : "a", size : 1 } ++ name { name : "b", other : true }
+name { name: "a", size: 1 } ++ name { name: "b", other: true }

@@ -3,6 +3,6 @@
 type inches = int
 type feet = int
 
-effect host { read_int : unit -> feet, discard : inches -> unit }
+effect host { read_int: unit -> feet, discard: inches -> unit }
 
 perform discard (perform read_int ())

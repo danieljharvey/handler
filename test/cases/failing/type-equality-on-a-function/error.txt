@@ -1,4 +1,4 @@
-[error]: == cannot compare {f : a -{e}-> a, tag : int}. It walks a record and a variant, but a function has no answer and an open one does not say what it holds
+[error]: == cannot compare {f: a -{e}-> a, tag: int}. It walks a record and a variant, but a function has no answer and an open one does not say what it holds
      ╭──▶ input@5:1-5:13
      │
    5 │ held == held

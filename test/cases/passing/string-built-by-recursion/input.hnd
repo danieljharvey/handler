@@ -1,6 +1,6 @@
 -- The string is built in the GC heap, then copied out to the host byte by
 -- byte. That copy is the whole cost of the boundary.
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 let rec repeat n s = if n == 0 then "" else s ++ repeat (n - 1) s;
 perform print_string (repeat 4 "ab")

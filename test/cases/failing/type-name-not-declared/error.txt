@@ -1,6 +1,6 @@
 [error]: no type named bag is declared
-     ╭──▶ input@4:1-4:33
+     ╭──▶ input@4:1-4:32
      │
-   4 │ type wrong = { held : bag<int> }
-     • ┬───────────────────────────────
+   4 │ type wrong = { held: bag<int> }
+     • ┬──────────────────────────────
 ─────╯

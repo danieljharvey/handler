@@ -3,11 +3,11 @@
 -- The handler still answers a function, so the state is threaded as an
 -- argument. What is new is the end: the return clause hands back the answer
 -- and the last state together, instead of dropping one of them.
-effect state { get : unit -> int, put : int -> unit }
+effect state { get: unit -> int, put: int -> unit }
 
 (
   handle (let a = perform get (); let b = perform put (a + 1); a) with state {
-    return x -> \s -> { value : x, state : s },
+    return x -> \s -> { value: x, state: s },
     get u k -> \s -> k s s,
     put v k -> \s -> k () v
   }

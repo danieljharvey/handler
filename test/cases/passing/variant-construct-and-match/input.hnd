@@ -1,6 +1,6 @@
 -- A variant is closed, so its type names every case it has. Which variant a
 -- constructor belongs to is looked up from its name, the way perform looks
 -- up its effect, so Ok 8 needs no annotation.
-type result = < Ok : int, Err : string >
+type result = < Ok: int, Err: string >
 
 match Ok 8 with { Ok n -> n + 1, Err -> 0 }

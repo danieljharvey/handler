@@ -1,7 +1,7 @@
 -- A case nothing declares is no longer rejected where it is written, so a
 -- typo is caught where the types meet instead. Cons is declared and Con is
 -- not, so Con builds a variant of its own and the two do not agree.
-type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 
 let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
-total (Con { head : 1, tail : Nil })
+total (Con { head: 1, tail: Nil })

@@ -1,8 +1,8 @@
 -- An arm takes a pattern, so a case that carries a record hands its fields
 -- straight to the body. p.left and p.right needed a name for the record
 -- itself, which nothing else used.
-type pair = < Add : { left : int, right : int }, Neg : int >
+type pair = < Add: { left: int, right: int }, Neg: int >
 
 let value e =
   match e with { Add { left, right } -> left + right, Neg n -> 0 - n };
-value (Add { left : 40, right : 2 })
+value (Add { left: 40, right: 2 })

@@ -1,6 +1,6 @@
-[error]: cannot match <Cons : {head : int, tail : list<int>}, Nil : unit> with <Con : {head : int, tail : <Cons : {head : a, tail : list<a>}, Nil : unit>} | b>
-     ╭──▶ input@7:7-7:37
+[error]: cannot match <Cons: {head: int, tail: list<int>}, Nil: unit> with <Con: {head: int, tail: <Cons: {head: a, tail: list<a>}, Nil: unit>} | b>
+     ╭──▶ input@7:7-7:35
      │
-   7 │ total (Con { head : 1, tail : Nil })
-     •       ┬─────────────────────────────
+   7 │ total (Con { head: 1, tail: Nil })
+     •       ┬───────────────────────────
 ─────╯

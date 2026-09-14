@@ -1,2 +1,2 @@
 -- A record inside a record is laid out inline, not behind a pointer.
-{ at : { x : 1, y : 2 }, tag : 9 }
+{ at: { x: 1, y: 2 }, tag: 9 }

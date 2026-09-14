@@ -808,12 +808,12 @@ renderType names@(Names typeNames _) = \case
   TypeString -> "string"
   TypeRecord fields tailVar ->
     "{"
-      <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- fields]
+      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- fields]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> "}"
   TypeVariant cases tailVar ->
     "<"
-      <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- cases]
+      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- cases]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> ">"
   TypeNamed (TyName name) [] -> name

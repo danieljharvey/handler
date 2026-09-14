@@ -1,3 +1,3 @@
 -- The body answers with an int where the signature says string.
-let wrong x : int -> string = x + 1;
+let wrong x: int -> string = x + 1;
 wrong 1

@@ -1,5 +1,5 @@
-type list<a> = < Nil, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 
-let rec upto n = if n == 0 then Nil else Cons { head : n, tail : upto (n - 1) };
+let rec upto n = if n == 0 then Nil else Cons { head: n, tail: upto (n - 1) };
 let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
 total (upto 10)

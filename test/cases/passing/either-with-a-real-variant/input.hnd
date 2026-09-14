@@ -3,9 +3,9 @@
 -- The tagged record it replaces let you read value when ok was false. A
 -- variant carries one case or the other and nothing else, so the match has
 -- to say what to do in both.
-type outcome = < Found : int, Missing >
+type outcome = < Found: int, Missing >
 
-effect abort { fail : unit -> a }
+effect abort { fail: unit -> a }
 
 let search limit =
   (

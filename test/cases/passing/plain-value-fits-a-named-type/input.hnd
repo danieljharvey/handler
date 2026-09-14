@@ -2,10 +2,10 @@
 -- shape are compared by looking under the name, so a plain literal still fits
 -- where a named type is wanted.
 type inches = int
-type point = { x : int, y : int }
+type point = { x: int, y: int }
 
-effect host { discard : point -> unit, read_int : unit -> inches }
+effect host { discard: point -> unit, read_int: unit -> inches }
 
 let here = perform read_int ();
-let a = perform discard { x : 1, y : 2 };
+let a = perform discard { x: 1, y: 2 };
 here + 1

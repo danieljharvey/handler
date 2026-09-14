@@ -1,7 +1,7 @@
 -- A type alias is not a new type. It stands for its shape everywhere, and
 -- the typechecker never sees it. Its one job is to give the shape a name,
 -- which is what WIT wants and what a reader wants.
-type point = { x : int, y : int }
+type point = { x: int, y: int }
 
-let here = { x : 11, y : 22 };
+let here = { x: 11, y: 22 };
 here.x + here.y
