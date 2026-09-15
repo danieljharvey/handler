@@ -74,7 +74,6 @@ data Env = Env
 printProgram :: Text -> Program Span -> String
 printProgram source program =
   concatMap declaration declared
-    <> lead env (spanStart (exprAnn body))
     <> block env False 0 body
     <> "\n"
     <> unlines trailing
@@ -231,23 +230,31 @@ caseText at pair = fieldText at pair
 -- broke happened to start. That is what keeps a nested record or a long
 -- operator run from walking off the right of the page.
 block :: Env -> Bool -> Int -> Expr Span -> String
-block env flat home e = case exprBody e of
-  _ | Just (subject, arms) <- asValueMatch env e -> valueMatch env flat home subject arms
-  Let (Identifier "_") Nothing bound rest
-    | not (occurs "_" rest) -> statement (expr env flat home home 0 bound) rest
-  Let held said bound rest -> statement (binding env flat home held said bound) rest
-  LetRec bindings rest ->
-    statement (recursiveBinding env flat home bindings) rest
-  _ -> expr env flat home home 0 e
+block env flat home e = saidHere home (saidBefore env (offsetOf e)) <> laidOut
   where
+    laidOut = case exprBody e of
+      _ | Just (subject, arms) <- asValueMatch env e -> valueMatch env flat home subject arms
+      Let (Identifier "_") Nothing bound rest
+        | not (occurs "_" rest) -> statement (expr env flat home home 0 bound) rest
+      Let held said bound rest -> statement (binding env flat home held said bound) rest
+      LetRec bindings rest ->
+        statement (recursiveBinding env flat home bindings) rest
+      _ -> expr env flat home home 0 e
+
     statement line rest
       | flat = line <> "; " <> block env flat home rest
-      | otherwise =
-          line
-            <> ";\n"
-            <> leadLines home (saidBefore env (offsetOf rest))
-            <> pad home
-            <> block env flat home rest
+      | otherwise = line <> ";\n" <> pad home <> block env flat home rest
+
+-- | The comments in front of a block, where the caller has already written
+-- the padding of the first line.
+--
+-- A comment needs a line of its own, so a block that has one is never flat:
+-- 'fits' turns down anything with a newline in it, and every flat form is
+-- chosen by 'group'.
+saidHere :: Int -> [String] -> String
+saidHere home said
+  | null said = ""
+  | otherwise = intercalate ("\n" <> pad home) said <> "\n" <> pad home
 
 -- | A statement's offset, which is how a comment finds it.
 offsetOf :: Expr Span -> Int
@@ -595,9 +602,19 @@ caseArms env arms =
     (pattern, body) <- ofCase (armBind arm) (armBody arm)
   ]
   where
-    ofCase held body = case asTestedArm env held body of
-      Just (pattern, taken, rest) -> (" " <> pattern, taken) : ofCase held rest
-      Nothing -> [armPattern env held body]
+    ofCase held body
+      -- A statement that carries a comment is not folded into the pattern.
+      -- Folding it would drop what was written in front of it, and a name
+      -- for the payload costs one word.
+      | not (null (saidBefore env (offsetOf body))) = [plain held body]
+      | otherwise = case asTestedArm env held body of
+          Just (pattern, taken, rest) -> (" " <> pattern, taken) : ofCase held rest
+          Nothing -> [armPattern env held body]
+    plain held body
+      | occurs name body = (" " <> spell env held, body)
+      | otherwise = ("", body)
+      where
+        Identifier name = held
 
 -- | One arm of a case that tests, as its pattern, its body, and the arms
 -- after it.

@@ -47,7 +47,7 @@ imports.
 | Signatures | `let f x: int -> int = ..`. Goes in before the body is read, and says nothing about effects. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
-| Printing | `compiler --format` writes the tree back out. Every case file is in that layout. |
+| Printing | `compiler --format` writes the tree back out, comments and all. Every case file is in that layout. |
 | Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
 
 ## How the work is checked
@@ -585,6 +585,22 @@ line where the source had one. A comment inside an expression moves to the
 statement it is in. That is the one place the text does not come back where
 it was.
 
+A block writes the comments of its own first statement, so every block keeps
+them: the whole program, what brackets hold, a match arm body and a handler
+clause body. A comment needs a line of its own, so a block that has one never
+takes the flat form; `fits` turns down anything with a newline in it, and
+every flat form is chosen by `group`.
+
+Two things follow from a comment finding a statement by its offset. A
+bracketed block starts where its first statement does rather than at the
+bracket, or a comment after the bracket would go to the second statement. And
+a statement that carries a comment is never folded into an arm's pattern,
+because folding it would drop what was written in front of it. See
+`test/cases/passing/comments-in-every-block`.
+
+A match arm has no offset of its own, so a comment in front of one comes out
+in front of the arm body. Giving an arm a span is what that would need.
+
 The parser desugars, and the printer puts every one of them back. A record
 pattern is a run of field reads off the arm's binder, a match on a value is
 an `if` chain over `==`, and `let f x y = e` is two lambdas.
@@ -607,9 +623,9 @@ change to one belongs in the other. `just grammar` regenerates
 `src/parser.c`, which is checked in, and `just nvim` compiles that and copies
 the queries to `~/.config/nvim/queries/handler`.
 
-`just grammar-check` parses every case file with it. All 80 that pass read,
-and the four the compiler rejects for their syntax are rejected here too.
-That is what says the two agree.
+`just grammar-check` parses every case file with it. Every one that passes
+reads, and the ones the compiler rejects for their syntax are rejected here
+too. That is what says the two agree.
 
 Two rules are looser on purpose, because an editor reads a file while it is
 still being written: a type declaration and an effect declaration may come in

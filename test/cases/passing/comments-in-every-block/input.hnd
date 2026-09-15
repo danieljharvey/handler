@@ -1,0 +1,39 @@
+-- A comment goes in front of a statement, and a block is in four places: the
+-- whole program, inside brackets, a match arm body, and a handler clause
+-- body. This case is one of each, and PrintSpec is what says none of them is
+-- dropped or moved.
+type t = < A: int, B: int >
+
+effect reader { get: unit -> int }
+
+let g =
+  (
+    -- inside brackets
+    let y = 1;
+    y
+  );
+
+let f e =
+  match e with {
+    A n ->
+      -- an arm has no offset of its own, so a comment in front of one comes
+      -- out in front of the arm body
+      -- inside an arm
+      let x = n + 1;
+      x,
+    B n -> n
+  };
+
+handle
+  (
+    -- the body of a handle
+    let z = perform get ();
+    z + g + f (A 1)
+  )
+with reader {
+  return v -> v,
+  get u k ->
+    -- inside a clause
+    let answer = 7;
+    k answer
+}

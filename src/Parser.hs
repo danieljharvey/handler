@@ -1116,7 +1116,18 @@ parensParser = do
   end <- getOffset
   pure $ case inner of
     Nothing -> Expr (Span start end) (Lit LUnit)
-    Just expr -> expr {exprAnn = Span start end}
+    -- A block keeps the start of its first statement, because a comment
+    -- after the opening bracket belongs there and a comment finds a
+    -- statement by its offset. Anything else takes in the brackets, which is
+    -- what an error wants to underline.
+    Just expr
+      | binds (exprBody expr) -> expr {exprAnn = Span (spanStart (exprAnn expr)) end}
+      | otherwise -> expr {exprAnn = Span start end}
+  where
+    binds = \case
+      Let {} -> True
+      LetRec {} -> True
+      _ -> False
 
 -------------------------------------------------------------------------------
 -- resolve
