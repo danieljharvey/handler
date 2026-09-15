@@ -45,7 +45,6 @@ import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Void (Void)
 import Text.Megaparsec hiding (Label, ParseError, State, label)
 import Text.Megaparsec qualified as M
 import Text.Megaparsec.Char
@@ -54,7 +53,31 @@ import Text.Megaparsec.Char.Lexer qualified as L
 -- | The parser reads the declarations before the body, so it can carry what
 -- they said. The state holds the cases that carry a unit, because those are
 -- the constructors that take no argument.
-type Parser = ParsecT Void Text (State (S.Set Label))
+type Parser = ParsecT Hint Text (State (S.Set Label))
+
+-- | A failure the parser raises itself, where megaparsec\'s own answer would
+-- name the token and not the mistake.
+data Hint
+  = -- | A @let@ where a block cannot go. See 'letNotHere'.
+    LetNeedsBrackets
+  deriving (Eq, Ord, Show)
+
+-- | The first line is the message and the rest go under it as notes, the
+-- same shape 'syntaxError' reads out of megaparsec.
+--
+-- 'errorComponentLen' is what underlines the whole @let@ and not one letter
+-- of it.
+instance ShowErrorComponent Hint where
+  showErrorComponent LetNeedsBrackets =
+    unlines
+      [ "a let needs brackets here",
+        "A block is the whole program, what brackets hold, a match arm body"
+          <> " or a handler clause body. Anywhere else the ; would be read as"
+          <> " the separator of the block outside, so nothing would say where"
+          <> " this block ends.",
+        "Brackets say it: (let x = 1; x)"
+      ]
+  errorComponentLen LetNeedsBrackets = 3
 
 data ParseError
   = -- | The input is not a program. The span is what the parser stopped on,
@@ -164,13 +187,17 @@ renderParseError source = \case
 -- The span covers the token it stopped on, so a message underlines the word
 -- and not one character of it. At the end of the input there is no token,
 -- and \'Compiler.Report\' widens an empty span to one column.
-syntaxError :: M.ParseErrorBundle Text Void -> ParseError
+syntaxError :: M.ParseErrorBundle Text Hint -> ParseError
 syntaxError bundle = Syntax (Span at (at + width)) message notes
   where
     first = NE.head (M.bundleErrors bundle)
     at = M.errorOffset first
     width = case first of
       M.TrivialError _ (Just (M.Tokens found)) _ -> NE.length found
+      M.FancyError _ fancy -> maximum (0 : map fancyWidth (S.toList fancy))
+      _ -> 0
+    fancyWidth = \case
+      M.ErrorCustom hint -> errorComponentLen hint
       _ -> 0
     said = lines (M.parseErrorTextPretty first)
     (message, notes) = case said of
@@ -451,7 +478,8 @@ braces = between (symbol "{") (symbol "}")
 exprParser :: Parser (Expr Span)
 exprParser =
   choice
-    [ lambdaParser,
+    [ letNotHere,
+      lambdaParser,
       handleParser,
       matchParser,
       ifParser,
@@ -796,6 +824,27 @@ ifParser = spanned $ do
   this <- exprParser
   keyword "else"
   If condition this <$> exprParser
+
+-- | A @let@ that is not the start of a block.
+--
+-- 'blockParser' reads a binding before it reads an expression, and a @let@
+-- commits as soon as its keyword is read. So a @let@ that reaches here is
+-- one in an expression position: the body of a lambda, what a binding is
+-- bound to, the body of a @handle@, or a branch of an @if@.
+--
+-- Megaparsec would say the next word is not a name, which points past the
+-- mistake at the name the @let@ was going to bind. This says what to do.
+--
+-- The keyword is read and not looked at, so the failure is a consuming one
+-- and 'choice' stops here. Left unconsumed, every other branch would run
+-- and 'name' would get further than this does, which is the error that
+-- would then be kept.
+letNotHere :: Parser a
+letNotHere = do
+  start <- getOffset
+  keyword "let"
+  setOffset start
+  fancyFailure (S.singleton (M.ErrorCustom LetNeedsBrackets))
 
 -- | @\\x -> body@
 lambdaParser :: Parser (Expr Span)
