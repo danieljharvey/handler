@@ -90,32 +90,40 @@ and check e want: expr -> ty -> ty =
 
 let show_type t = match t with { TyInt -> "Int", TyBool -> "Bool" };
 
-let run e =
+-- One handler to a function. report turns a throw into the message it
+-- prints. It drops the continuation, so nothing after the throw runs.
+let report body =
+  handle body () with error {
+    return v -> v,
+    throw why k ->
+      match why with {
+        Unbound name -> perform print_string ("no type for " ++ name),
+        Mismatch { want, got } ->
+          perform print_string (
+            "wanted "
+              ++ show_type want
+              ++ ", got "
+              ++ show_type got
+          )
+      }
+  };
+
+-- in_scope carries the bindings. Every clause answers a function of the
+-- list, so the handler gives back a function, and Nil starts it empty.
+let in_scope body =
   (
-    handle
-      (
-        handle perform print_string (show_type (infer e)) with error {
-          return v -> v,
-          throw why k ->
-            match why with {
-              Unbound name -> perform print_string ("no type for " ++ name),
-              Mismatch { want, got } ->
-                perform print_string (
-                  "wanted "
-                    ++ show_type want
-                    ++ ", got "
-                    ++ show_type got
-                )
-            }
-        }
-      )
-    with vars {
+    handle body () with vars {
       return x -> \s -> x,
       bind_var b k -> \s -> k () (Cons { head: b, tail: s }),
       lookup_var name k -> \s -> k (find_var name s) s
     }
   )
     Nil;
+
+-- Each handler takes the work as a thunk, because a perform has to happen
+-- inside the handle. report sits inside in_scope, as the nesting did.
+let run e =
+  in_scope (\u -> report (\u -> perform print_string (show_type (infer e))));
 
 run (Add { l: Var "a", r: IntLit 100 });
 run (
