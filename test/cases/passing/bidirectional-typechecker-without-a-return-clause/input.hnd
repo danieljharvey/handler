@@ -1,0 +1,151 @@
+-- The bidirectional typechecker again, with no return clause anywhere.
+--
+-- A return clause is the one adapter from what the body answers to what the
+-- handle expression answers. Drop it and the two must already agree, so
+-- every exit writes the shape by hand.
+--
+-- vars is what makes this visible. Its clauses answer a function of the
+-- bindings, so every exit under it has to end in \s -> ..., down to the
+-- error handler nested inside it. See bidirectional-typechecker for the
+-- same program with return clauses.
+type expr =
+  < Var: string
+  , IntLit: int
+  , BoolLit: bool
+  , Add: { l: expr, r: expr }
+  , If: { p: expr, then_expr: expr, else_expr: expr }
+  , Let: { var: string, body_expr: expr, rest_expr: expr }
+  >
+
+type ty = < TyInt, TyBool >
+
+type option<a> = < Some: a, None >
+
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+
+type binding = { var: string, ty: ty }
+
+effect error<e> { throw: e -> a }
+effect writer { print_string: string -> unit }
+effect vars { bind_var: binding -> unit, lookup_var: string -> option<ty> }
+
+let unify want got: ty -> ty -> ty =
+  match want with {
+    TyInt ->
+      match got with {
+        TyInt -> got,
+        TyBool -> perform throw (Mismatch { want: want, got: got })
+      },
+    TyBool ->
+      match got with {
+        TyBool -> got,
+        TyInt -> perform throw (Mismatch { want: want, got: got })
+      }
+  };
+
+let store_var var ty = perform bind_var { var: var, ty: ty };
+
+let rec find_var needle st: string -> list<binding> -> option<ty> =
+  match st with {
+    Cons { head: { var, ty }, tail } ->
+      if needle == var then Some ty else find_var needle tail,
+    Nil -> None
+  };
+
+let rec infer e: expr -> ty =
+  match e with {
+    Var var ->
+      match perform lookup_var var with {
+        Some t -> t,
+        None -> perform throw (Unbound var)
+      },
+    IntLit -> TyInt,
+    BoolLit -> TyBool,
+    Add { l, r } -> let tyL = check l TyInt; let tyR = check r TyInt; TyInt,
+    If { p, then_expr, else_expr } ->
+      let tyP = check p TyBool;
+      let tyT = infer then_expr;
+      check else_expr tyT,
+    Let { var, body_expr, rest_expr } ->
+      let ty_body = infer body_expr;
+      let bound = store_var var ty_body;
+      infer rest_expr
+  }
+and check e want: expr -> ty -> ty =
+  match e with {
+    If { p, then_expr, else_expr } ->
+      let tyP = check p TyBool;
+      let tyT = check then_expr want;
+      check else_expr want,
+    Let { var, body_expr, rest_expr } ->
+      let ty_body = infer body_expr;
+      let bound = store_var var ty_body;
+      check rest_expr want,
+    Var -> unify want (infer e),
+    IntLit -> unify want (infer e),
+    BoolLit -> unify want (infer e),
+    Add -> unify want (infer e)
+  };
+
+let show_type t = match t with { TyInt -> "Int", TyBool -> "Bool" };
+
+-- The throw clause drops k, so this is the last thing that runs on a type
+-- error. It has to hand back the same function the vars clauses hand back,
+-- which is why each arm ends in \s -> m.
+let report body =
+  handle body () with error {
+    throw why k ->
+      match why with {
+        Unbound name ->
+          let m = perform print_string ("no type for " ++ name);
+          \s -> m,
+        Mismatch { want, got } ->
+          let m =
+            perform print_string (
+              "wanted "
+                ++ show_type want
+                ++ ", got "
+                ++ show_type got
+            );
+          \s -> m
+      }
+  };
+
+-- The implicit return clause is return x -> x, so the answer type is the
+-- body type. Both are list<binding> -> unit here.
+let in_scope body =
+  (
+    handle body () with vars {
+      bind_var b k -> \s -> k () (Cons { head: b, tail: s }),
+      lookup_var name k -> \s -> k (find_var name s) s
+    }
+  )
+    Nil;
+
+-- The wrapper the return clauses used to write. Every caller pays for it.
+let run e =
+  in_scope (
+    \u -> report (
+      \u -> (
+        let t = perform print_string (show_type (infer e));
+        \s -> t
+      )
+    )
+  );
+
+run (Add { l: Var "a", r: IntLit 100 });
+run (
+  Let {
+    var: "a",
+    body_expr: IntLit 1,
+    rest_expr: Add { l: Var "a", r: IntLit 100 }
+  }
+);
+run (Add { l: BoolLit true, r: IntLit 1 });
+run (
+  Add {
+    l: If { p: BoolLit true, then_expr: IntLit 1, else_expr: IntLit 2 },
+    r: IntLit 3
+  }
+);
+run (If { p: IntLit 1, then_expr: IntLit 1, else_expr: IntLit 2 })
