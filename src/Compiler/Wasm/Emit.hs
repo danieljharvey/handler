@@ -22,7 +22,7 @@ module Compiler.Wasm.Emit
   )
 where
 
-import Compiler.Machine.Rep (Rep (..), repOf)
+import Compiler.Machine.Rep (Rep (..), recordLabels, repOf)
 import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
@@ -238,9 +238,10 @@ loadFrom program ty at = case ty of
       <> ") (i32.load (i32.add "
       <> at
       <> " (i32.const 4))))"
+  -- A record holds its fields in label order wherever it came from, so the
+  -- host's order is only where to read them.
   TRecord fields ->
-    record
-      program
+    record program . sortFields $
       [ ( name,
           loadFrom
             program
@@ -626,16 +627,10 @@ emitBody scope indent body = case body of
   BRecord fields ty rest ->
     line (setLocal (sharedRecord program [(name, operand scope v) | (name, v) <- fields]))
       <> emitBody (bindSlot ty False scope) indent rest
+  -- A closed record's type says where the field is. An open one does not,
+  -- so the labels are searched.
   BField source name ty rest ->
-    line
-      ( setLocal
-          ( "(call $field "
-              <> operand scope source
-              <> " (i32.const "
-              <> show (labelNumber program name)
-              <> "))"
-          )
-      )
+    line (setLocal (fieldRead scope source name))
       <> emitBody (bindSlot ty False scope) indent rest
   BVariant name payload ty rest ->
     line
@@ -709,6 +704,21 @@ emitBody scope indent body = case body of
     closure blockId captures =
       "(struct.new $Closure (ref.func " <> blockName blockId <> ") " <> env captures <> ")"
     env = valueArray scope
+
+-- | One field of a record value.
+fieldRead :: Scope -> Operand -> Label -> String
+fieldRead scope source name =
+  case operandType scope source >>= recordLabels (mpTypes program) >>= elemIndex name of
+    Just index ->
+      "(array.get $Env (struct.get $Record $values (ref.cast (ref $Record) "
+        <> operand scope source
+        <> ")) (i32.const "
+        <> show index
+        <> "))"
+    Nothing ->
+      "(call $field " <> operand scope source <> " (i32.const " <> show (labelNumber program name) <> "))"
+  where
+    program = scProgram scope
 
 -- | The values an environment holds, as one fixed array.
 valueArray :: Scope -> [Operand] -> String

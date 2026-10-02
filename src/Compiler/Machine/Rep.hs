@@ -8,11 +8,13 @@ module Compiler.Machine.Rep
     repOf,
     fieldType,
     caseType,
+    recordLabels,
   )
 where
 
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Label, Ty (..), TyVar, TypeTable, expand)
+import Data.List (sort)
 import Data.Map qualified as M
 
 data Rep
@@ -86,4 +88,23 @@ caseType table ty label = case ty of
       TVariant cases -> surfaceRep table assign <$> lookup label cases
       TNamed name args -> expand table name args >>= inSurface assign
       TVar var -> M.lookup var assign >>= \inner -> caseType table inner label
+      _ -> Nothing
+
+-- | The labels of a closed record, in the order its fields are held.
+--
+-- A record value always holds its fields in label order, so a closed type
+-- says where each one is. An open record type does not say what else the
+-- value holds, so it says nothing here.
+recordLabels :: TypeTable -> Type -> Maybe [Label]
+recordLabels table = \case
+  TypeRecord fields Nothing -> Just (map fst fields)
+  TypeNamed name args -> do
+    (params, body) <- M.lookup name table
+    inSurface (M.fromList (zip params args)) body
+  _ -> Nothing
+  where
+    inSurface assign = \case
+      TRecord fields -> Just (sort (map fst fields))
+      TNamed name args -> expand table name args >>= inSurface assign
+      TVar var -> M.lookup var assign >>= recordLabels table
       _ -> Nothing
