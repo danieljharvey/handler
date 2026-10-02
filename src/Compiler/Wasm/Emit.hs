@@ -22,9 +22,10 @@ module Compiler.Wasm.Emit
   )
 where
 
+import Compiler.Machine.Rep (Rep (..), repOf)
 import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
-import Compiler.Typecheck.Types (Type)
+import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
 import Compiler.Wasm.Abi (crosses, fieldOffsets, flatWidth, sizeOf)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
@@ -33,7 +34,7 @@ import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
 import Data.List (elemIndex, nub)
 import Data.Map qualified as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Numeric (showHex)
 
 -- | Every operation of every declared effect, in a fixed order.
@@ -483,10 +484,6 @@ boxed n
 fitsI31 :: Int -> Bool
 fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 
--- | A bool, from the @i32@ that says which.
-boxedBool :: String -> String
-boxedBool condition = "(ref.i31 " <> condition <> ")"
-
 dataSegments :: MachineProgram -> String
 dataSegments program =
   unlines
@@ -538,11 +535,57 @@ emitBlock program (blockId, block) =
       "    (param $k (ref null $Frame))",
       "    (result (ref eq))"
     ]
-      <> [ "    (local $l" <> show index <> " (ref null eq))"
+      -- Every slot has room for a value and for a plain number. Only one of
+      -- the two is used, and a local nothing uses costs nothing.
+      <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
          | index <- [0 .. localCount (bBody block) - 1]
          ]
-      <> [emitBody program 4 0 (bBody block)]
+      <> [emitBody (Scope program block []) 4 (bBody block)]
       <> ["    (unreachable))"]
+
+-- | What a body can see while it is written out.
+data Scope = Scope
+  { scProgram :: MachineProgram,
+    scBlock :: Block,
+    -- | Every local laid down so far, in order: its type, and whether it is
+    -- a plain number in @$r@ rather than a value in @$l@.
+    scLocals :: [(Type, Bool)]
+  }
+
+-- | The index the next local gets.
+nextSlot :: Scope -> Int
+nextSlot = length . scLocals
+
+bindSlot :: Type -> Bool -> Scope -> Scope
+bindSlot ty raw scope = scope {scLocals = scLocals scope <> [(ty, raw)]}
+
+-- | What the typechecker said an operand holds. A block's continuation and
+-- the closure running it are not values anything compares, so they have no
+-- type here.
+operandType :: Scope -> Operand -> Maybe Type
+operandType scope = \case
+  OLit lit -> Just (litType lit)
+  OParam -> Just (bParam (scBlock scope))
+  OEnv index -> listToMaybe (drop index (bEnv (scBlock scope)))
+  OLocal index -> fst <$> listToMaybe (drop index (scLocals scope))
+  OSelf -> Nothing
+  OCont -> Nothing
+  where
+    litType = \case
+      LInt _ -> TypeInt
+      LBool _ -> TypeBool
+      LString _ -> TypeString
+      LUnit -> TypeUnit
+
+operandRep :: Scope -> Operand -> Rep
+operandRep scope =
+  maybe RAny (repOf (mpTypes (scProgram scope))) . operandType scope
+
+-- | Whether a local is a plain number, and of what.
+rawLocal :: Scope -> Int -> Maybe Rep
+rawLocal scope index = case listToMaybe (drop index (scLocals scope)) of
+  Just (ty, True) -> Just (repOf (mpTypes (scProgram scope)) ty)
+  _ -> Nothing
 
 -- | How many locals the block lays down. Both arms of a branch start from
 -- the same count, so the widest arm decides.
@@ -561,70 +604,77 @@ localCount = go 0
       BMark _ rest -> go n rest
       _ -> n
 
--- | @slot@ is the index the next local gets. Both arms of a branch start
--- from the same one, because only one of them runs.
-emitBody :: MachineProgram -> Int -> Int -> Body -> String
-emitBody program indent slot body = case body of
-  BPrim op operands _ rest ->
-    line (setLocal slot (prim program op operands))
-      <> emitBody program indent (slot + 1) rest
-  BClosure blockId captures _ rest ->
-    line (setLocal slot (closure blockId captures))
-      <> emitBody program indent (slot + 1) rest
-  BRecord fields _ rest ->
-    line (setLocal slot (sharedRecord program [(name, operand program v) | (name, v) <- fields]))
-      <> emitBody program indent (slot + 1) rest
-  BField source name _ rest ->
+-- | Both arms of a branch start from the same scope, because only one of
+-- them runs.
+--
+-- A primitive that answers an int or a bool keeps it as a plain number, so
+-- the next primitive reads it with nothing to take apart. It becomes a value
+-- only where one is needed. A field or a payload arrives as a value, so it
+-- stays one.
+emitBody :: Scope -> Int -> Body -> String
+emitBody scope indent body = case body of
+  BPrim op operands ty rest
+    | answersNumber op ->
+        line ("(local.set $r" <> show slot <> " " <> numberPrim scope op operands <> ")")
+          <> emitBody (bindSlot ty True scope) indent rest
+    | otherwise ->
+        line (setLocal (valuePrim scope op operands))
+          <> emitBody (bindSlot ty False scope) indent rest
+  BClosure blockId captures ty rest ->
+    line (setLocal (closure blockId captures))
+      <> emitBody (bindSlot ty False scope) indent rest
+  BRecord fields ty rest ->
+    line (setLocal (sharedRecord program [(name, operand scope v) | (name, v) <- fields]))
+      <> emitBody (bindSlot ty False scope) indent rest
+  BField source name ty rest ->
     line
       ( setLocal
-          slot
           ( "(call $field "
-              <> operand program source
+              <> operand scope source
               <> " (i32.const "
               <> show (labelNumber program name)
               <> "))"
           )
       )
-      <> emitBody program indent (slot + 1) rest
-  BVariant name payload _ rest ->
+      <> emitBody (bindSlot ty False scope) indent rest
+  BVariant name payload ty rest ->
     line
       ( setLocal
-          slot
           ( "(struct.new $Variant (i32.const "
               <> show (labelNumber program name)
               <> ") "
-              <> operand program payload
+              <> operand scope payload
               <> ")"
           )
       )
-      <> emitBody program indent (slot + 1) rest
+      <> emitBody (bindSlot ty False scope) indent rest
   -- The payload is taken out once, before the arms, because every arm binds
   -- it at the same place.
   BMatch subject arms ->
-    line (setLocal slot (payloadOf (operand program subject)))
-      <> concatMap (arm (tagOf (operand program subject))) arms
+    line (setLocal (payloadOf (operand scope subject)))
+      <> concatMap (arm (tagOf (operand scope subject))) arms
       <> line "(unreachable)"
     where
-      arm tag (name, _, chosen) =
+      arm tag (name, ty, chosen) =
         line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber program name) <> ")) (then")
-          <> emitBody program (indent + 2) (slot + 1) chosen
+          <> emitBody (bindSlot ty False scope) (indent + 2) chosen
           <> line "  (unreachable)))"
   BIf condition this that ->
-    line ("(if " <> boolOperand program condition)
+    line ("(if " <> boolOperand scope condition)
       <> line "  (then"
-      <> emitBody program (indent + 4) slot this
+      <> emitBody scope (indent + 4) this
       <> line "    (unreachable))"
       <> line "  (else"
-      <> emitBody program (indent + 4) slot that
+      <> emitBody scope (indent + 4) that
       <> line "    (unreachable)))"
   BReturn value ->
-    line ("(return_call $ret " <> operand program value <> " (local.get $k))")
+    line ("(return_call $ret " <> operand scope value <> " (local.get $k))")
   BTail fn arg ->
     line
       ( "(return_call $apply "
-          <> operand program fn
+          <> operand scope fn
           <> " "
-          <> operand program arg
+          <> operand scope arg
           <> " (local.get $k))"
       )
   BPerform effect operation arg ->
@@ -634,7 +684,7 @@ emitBody program indent slot body = case body of
           <> ") (i32.const "
           <> show (operationNumber program operation)
           <> ") "
-          <> operand program arg
+          <> operand scope arg
           <> " (local.get $k))"
       )
   -- A push replaces the continuation this block holds. The old one becomes
@@ -647,20 +697,26 @@ emitBody program indent slot body = case body of
           <> env captures
           <> "))"
       )
-      <> emitBody program indent slot rest
+      <> emitBody scope indent rest
   BMark handler rest ->
-    line ("(local.set $k " <> mark program handler <> ")")
-      <> emitBody program indent slot rest
+    line ("(local.set $k " <> mark scope handler <> ")")
+      <> emitBody scope indent rest
   where
+    program = scProgram scope
+    slot = nextSlot scope
     line text = replicate indent ' ' <> text <> "\n"
-    setLocal index value = "(local.set $l" <> show index <> " " <> value <> ")"
+    setLocal value = "(local.set $l" <> show slot <> " " <> value <> ")"
     closure blockId captures =
       "(struct.new $Closure (ref.func " <> blockName blockId <> ") " <> env captures <> ")"
-    env captures =
-      "(array.new_fixed $Env "
-        <> show (length captures)
-        <> concatMap ((" " <>) . operand program) captures
-        <> ")"
+    env = valueArray scope
+
+-- | The values an environment holds, as one fixed array.
+valueArray :: Scope -> [Operand] -> String
+valueArray scope captures =
+  "(array.new_fixed $Env "
+    <> show (length captures)
+    <> concatMap ((" " <>) . operand scope) captures
+    <> ")"
 
 -- | A record is two arrays side by side: its labels, as numbers, and its
 -- values.
@@ -714,55 +770,69 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
       BMark _ rest -> ofBody rest
       _ -> []
 
--- | Anything that touches a GC array is a call. The rest are one instruction
--- on two unboxed numbers.
-prim :: MachineProgram -> PrimOp -> [Operand] -> String
-prim program op given = case (op, map (operand program) given, map (intOperand program) given) of
-  (PConcat, [left, right], _) -> "(call $concat " <> left <> " " <> right <> ")"
-  -- @==@ reads its operands, because nothing here knows their type.
-  (PEq, [left, right], _) -> "(call $equal " <> left <> " " <> right <> ")"
+-- | Whether a primitive answers a plain number: an int or a bool.
+answersNumber :: PrimOp -> Bool
+answersNumber = \case
+  PConcat -> False
+  PTake -> False
+  PDrop -> False
+  _ -> True
+
+-- | A primitive that answers an int or a bool, as an @i32@.
+--
+-- @==@ looks at the type of what it compares. Two numbers are one
+-- instruction and two strings are a byte walk. Only a record or a variant
+-- still needs '$same' to walk it.
+numberPrim :: Scope -> PrimOp -> [Operand] -> String
+numberPrim scope op given = case (op, given) of
+  (PEq, [left, right]) -> case operandRep scope left of
+    RInt -> "(i32.eq " <> intOperand scope left <> " " <> intOperand scope right <> ")"
+    RBool -> "(i32.eq " <> boolOperand scope left <> " " <> boolOperand scope right <> ")"
+    -- There is one unit, so two of them are always equal.
+    RUnit -> "(i32.const 1)"
+    RString -> "(call $bytesEqual " <> operand scope left <> " " <> operand scope right <> ")"
+    _ -> "(call $same " <> operand scope left <> " " <> operand scope right <> ")"
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
-  (PLength, [string], _) -> "(call $boxInt (call $charLength " <> string <> "))"
-  (PTake, [string, _], [_, n]) ->
-    "(call $takeChars " <> string <> " " <> n <> ")"
-  (PDrop, [string, _], [_, n]) ->
-    "(call $dropChars " <> string <> " " <> n <> ")"
-  -- A comparison answers a bool, and both bools already exist.
-  (_, _, [left, right])
-    | op `elem` [PLess, PGreater] ->
-        boxedBool ("(" <> primInstruction op <> " " <> left <> " " <> right <> ")")
-  (_, _, [left, right]) ->
-    "(call $boxInt ("
-      <> primInstruction op
-      <> " "
-      <> left
-      <> " "
-      <> right
-      <> "))"
+  (PLength, [string]) -> "(call $charLength " <> operand scope string <> ")"
+  (_, [left, right]) ->
+    "(" <> primInstruction op <> " " <> intOperand scope left <> " " <> intOperand scope right <> ")"
+  _ -> "(unreachable)"
+
+-- | A primitive that answers a string. Each one is a call, because each one
+-- touches a GC array.
+valuePrim :: Scope -> PrimOp -> [Operand] -> String
+valuePrim scope op given = case (op, given) of
+  (PConcat, [left, right]) -> "(call $concat " <> operand scope left <> " " <> operand scope right <> ")"
+  (PTake, [string, n]) -> "(call $takeChars " <> operand scope string <> " " <> intOperand scope n <> ")"
+  (PDrop, [string, n]) -> "(call $dropChars " <> operand scope string <> " " <> intOperand scope n <> ")"
   _ -> "(unreachable)"
 
 -- | Where a block finds a value, as an expression.
 --
 -- A string literal needs the program, because it becomes a copy of a data
--- segment and the segment is named by its position.
-operand :: MachineProgram -> Operand -> String
-operand program (OLit (LString text)) =
-  case elemIndex text (stringLiterals program) of
-    Just index ->
-      "(struct.new $Str (array.new_data $Bytes $str"
-        <> show index
-        <> " (i32.const 0) (i32.const "
-        <> show (length (concatMap utf8 text))
-        <> ")))"
-    Nothing -> "(unreachable)"
-operand _ other = case other of
+-- segment and the segment is named by its position. A local that is a plain
+-- number becomes a value here, where a value is needed.
+operand :: Scope -> Operand -> String
+operand scope = \case
+  OLit (LString text) ->
+    case elemIndex text (stringLiterals (scProgram scope)) of
+      Just index ->
+        "(struct.new $Str (array.new_data $Bytes $str"
+          <> show index
+          <> " (i32.const 0) (i32.const "
+          <> show (length (concatMap utf8 text))
+          <> ")))"
+      Nothing -> "(unreachable)"
   OLit lit -> boxed (scalar lit)
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> show index <> "))"
-  OLocal index -> "(ref.as_non_null (local.get $l" <> show index <> "))"
+  OLocal index -> case rawLocal scope index of
+    Just RInt -> "(call $boxInt (local.get $r" <> show index <> "))"
+    Just _ -> "(ref.i31 (local.get $r" <> show index <> "))"
+    Nothing -> "(ref.as_non_null (local.get $l" <> show index <> "))"
 
 -- | Every scalar is one @i32@. false is 0 and unit is 0, because the
 -- typechecker already proved which of the three a value is.
@@ -774,15 +844,20 @@ scalar = \case
   LString _ -> 0
   LUnit -> 0
 
--- | An int operand as the @i32@ inside it. A literal is never boxed.
-intOperand :: MachineProgram -> Operand -> String
-intOperand _ (OLit lit) = "(i32.const " <> show (scalar lit) <> ")"
-intOperand program other = unboxInt (operand program other)
+-- | An int operand as the @i32@ inside it. A literal is never boxed, and a
+-- local that is already a plain number is read as it is.
+intOperand :: Scope -> Operand -> String
+intOperand scope = \case
+  OLit lit -> "(i32.const " <> show (scalar lit) <> ")"
+  OLocal index | Just _ <- rawLocal scope index -> "(local.get $r" <> show index <> ")"
+  other -> unboxInt (operand scope other)
 
 -- | A bool operand as an @i32@ that is 0 or 1.
-boolOperand :: MachineProgram -> Operand -> String
-boolOperand _ (OLit lit) = "(i32.const " <> show (scalar lit) <> ")"
-boolOperand program other = unboxBool (operand program other)
+boolOperand :: Scope -> Operand -> String
+boolOperand scope = \case
+  OLit lit -> "(i32.const " <> show (scalar lit) <> ")"
+  OLocal index | Just _ <- rawLocal scope index -> "(local.get $r" <> show index <> ")"
+  other -> unboxBool (operand scope other)
 
 -- | An int is an i31 or a @$Num@, so taking one apart is a test.
 unboxInt :: String -> String
@@ -826,8 +901,8 @@ primInstruction = \case
   PTake -> "unreachable"
   PDrop -> "unreachable"
 
-mark :: MachineProgram -> MHandler -> String
-mark program handler =
+mark :: Scope -> MHandler -> String
+mark scope handler =
   "(struct.new $Mark (i32.const 1) (local.get $k) (call $nearest (local.get $k)) (i32.const "
     <> show (effectNumber program (mhEffect handler))
     <> ") (ref.func "
@@ -848,11 +923,8 @@ mark program handler =
         <> ") "
         <> envOf captures
         <> ")"
-    envOf captures =
-      "(array.new_fixed $Env "
-        <> show (length captures)
-        <> concatMap ((" " <>) . operand program) captures
-        <> ")"
+    program = scProgram scope
+    envOf = valueArray scope
 
 effectNumber :: MachineProgram -> Effect -> Int
 effectNumber program effect =

@@ -282,17 +282,13 @@ helpers =
       "      (then (return (i31.get_s (ref.cast (ref i31) (local.get $x))))))",
       "    (struct.get $Num $v (ref.cast (ref $Num) (local.get $x))))",
       "",
-      -- @==@. The typechecker proved both sides are one type, so the shape of
-      -- the left one says which comparison this is.
-      "  (func $equal (param $a (ref eq)) (param $b (ref eq))",
-      "        (result (ref eq))",
-      "    (ref.i31 (call $same (local.get $a) (local.get $b))))",
-      "",
-      -- @==@ walks the value, because nothing after the typechecker knows a
-      -- type. It has already said the two sides are one type, so a record
-      -- meets a record and a variant meets a variant, and two records of one
-      -- type carry their fields in the same order. So the fields are compared
-      -- by position and the labels need no second scan.
+      -- @==@ on a record or a variant walks the value. On anything else the
+      -- emitter knows the type and compares directly, so this is reached only
+      -- for a field or a payload inside one. The typechecker has said the two
+      -- sides are one type, so a record meets a record and a variant meets a
+      -- variant, and two records of one type carry their fields in the same
+      -- order. So the fields are compared by position and the labels need no
+      -- second scan.
       "  (func $same (param $a (ref eq)) (param $b (ref eq)) (result i32)",
       "    (local $ra (ref $Record)) (local $rb (ref $Record)) (local $i i32)",
       "    (local $va (ref $Variant)) (local $vb (ref $Variant))",
