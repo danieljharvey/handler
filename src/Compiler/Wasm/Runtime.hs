@@ -11,9 +11,15 @@ module Compiler.Wasm.Runtime (types, helpers) where
 
 -- | The recursive type group.
 --
--- @$Num@ boxes every scalar. The typechecker already proved which of int,
--- bool and unit a value is, so nothing needs a runtime tag: false is 0 and
--- unit is 0.
+-- Every value is a @(ref eq)@. A scalar is an @i31ref@ when it fits in 31
+-- bits, which a bool and a unit always do and an int nearly always does, so
+-- a scalar is not an allocation. An int that does not fit is a @$Num@. The
+-- typechecker already proved which of int, bool and unit a value is, so
+-- nothing needs a runtime tag: false is 0 and unit is 0.
+--
+-- One int has one form: an i31 when it fits and a @$Num@ only when it does
+-- not. So two equal ints are either two equal i31s or two @$Num@s, and never
+-- one of each.
 --
 -- @$Code@ is one signature for every block, so any block can
 -- @return_call_ref@ any other. The four registers are its parameters, and
@@ -36,17 +42,17 @@ types =
       -- A variant is which case it is, and what that case carries. The tag is
       -- the same small integer a record uses for a field name.
       "    (type $Variant (sub $Value (struct (field $tag i32)",
-      "                                       (field $payload (ref $Value)))))",
+      "                                       (field $payload (ref eq)))))",
       "    (type $Labels (array i32))",
       "    (type $Record (sub $Value (struct (field $labels (ref $Labels))",
       "                                      (field $values (ref $Env)))))",
-      "    (type $Env (array (ref $Value)))",
-      "    (type $Code (func (param (ref $Value))         ;; param",
-      "                      (param (ref null $Value))    ;; self",
-      "                      (param (ref null $Value))    ;; cont",
+      "    (type $Env (array (ref eq)))",
+      "    (type $Code (func (param (ref eq))         ;; param",
+      "                      (param (ref null eq))    ;; self",
+      "                      (param (ref null eq))    ;; cont",
       "                      (param (ref $Env))           ;; env",
       "                      (param (ref null $Frame))    ;; k",
-      "                      (result (ref $Value))))",
+      "                      (result (ref eq))))",
       "    (type $Closure (sub $Value (struct (field $code (ref $Code))",
       "                                       (field $env (ref $Env)))))",
       -- A captured continuation is the frames from the head down to the mark
@@ -89,8 +95,8 @@ helpers =
   unlines
     [ -- Hand a value to the continuation. An empty one ends the program; a
       -- return frame runs its block; a mark pops and runs the return clause.
-      "  (func $ret (param $v (ref $Value)) (param $k (ref null $Frame))",
-      "        (result (ref $Value))",
+      "  (func $ret (param $v (ref eq)) (param $k (ref null $Frame))",
+      "        (result (ref eq))",
       "    (local $f (ref $Frame))",
       "    (local $r (ref $Return))",
       "    (local $m (ref $Mark))",
@@ -101,16 +107,16 @@ helpers =
       "        (local.set $r (ref.cast (ref $Return) (local.get $f)))",
       "        (return_call_ref $Code",
       "          (local.get $v)",
-      "          (ref.null $Value)",
-      "          (ref.null $Value)",
+      "          (ref.null eq)",
+      "          (ref.null eq)",
       "          (struct.get $Return $env (local.get $r))",
       "          (struct.get $Frame $next (local.get $f))",
       "          (struct.get $Return $code (local.get $r)))))",
       "    (local.set $m (ref.cast (ref $Mark) (local.get $f)))",
       "    (return_call_ref $Code",
       "      (local.get $v)",
-      "      (ref.null $Value)",
-      "      (ref.null $Value)",
+      "      (ref.null eq)",
+      "      (ref.null eq)",
       "      (struct.get $Mark $renv (local.get $m))",
       "      (struct.get $Frame $next (local.get $f))",
       "      (struct.get $Mark $rcode (local.get $m))))",
@@ -120,7 +126,7 @@ helpers =
       -- The cost of a boundary, in full. A string lives in the GC heap, and
       -- fd_write reads linear memory, so every byte is copied across by hand.
       -- There is no instruction that does it.
-      "  (func $copyToMemory (param $s (ref $Value)) (param $at i32) (result i32)",
+      "  (func $copyToMemory (param $s (ref eq)) (param $at i32) (result i32)",
       "    (local $b (ref $Bytes)) (local $i i32) (local $n i32)",
       "    (local.set $b (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s))))",
       "    (local.set $n (array.len (local.get $b)))",
@@ -132,7 +138,7 @@ helpers =
       "      (br $byte)))",
       "    (local.get $n))",
       "",
-      "  (func $byteLength (param $s (ref $Value)) (result i32)",
+      "  (func $byteLength (param $s (ref eq)) (result i32)",
       "    (array.len (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s)))))",
       "",
       -- @length@, @take@ and @drop@ count characters, not bytes. A byte is
@@ -140,7 +146,7 @@ helpers =
       -- other byte starts one character. Counting bytes instead would let
       -- @take@ cut a character in half, and half a character is not a
       -- string a component may hand across the boundary.
-      "  (func $charLength (param $s (ref $Value)) (result i32)",
+      "  (func $charLength (param $s (ref eq)) (result i32)",
       "    (local $b (ref $Bytes)) (local $i i32) (local $n i32)",
       "    (local.set $b (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s))))",
       "    (block $done (loop $scan",
@@ -179,7 +185,7 @@ helpers =
       "",
       -- The bytes from @$from@ up to @$to@, as a new string.
       "  (func $slice (param $b (ref $Bytes)) (param $from i32) (param $to i32)",
-      "        (result (ref $Value))",
+      "        (result (ref eq))",
       "    (local $out (ref $Bytes))",
       "    (local.set $out",
       "      (array.new_default $Bytes (i32.sub (local.get $to) (local.get $from))))",
@@ -188,15 +194,15 @@ helpers =
       "      (i32.sub (local.get $to) (local.get $from)))",
       "    (struct.new $Str (local.get $out)))",
       "",
-      "  (func $takeChars (param $s (ref $Value)) (param $n i32)",
-      "        (result (ref $Value))",
+      "  (func $takeChars (param $s (ref eq)) (param $n i32)",
+      "        (result (ref eq))",
       "    (local $b (ref $Bytes))",
       "    (local.set $b (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s))))",
       "    (call $slice (local.get $b) (i32.const 0)",
       "      (call $charOffset (local.get $b) (local.get $n))))",
       "",
-      "  (func $dropChars (param $s (ref $Value)) (param $n i32)",
-      "        (result (ref $Value))",
+      "  (func $dropChars (param $s (ref eq)) (param $n i32)",
+      "        (result (ref eq))",
       "    (local $b (ref $Bytes))",
       "    (local.set $b (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s))))",
       "    (call $slice (local.get $b)",
@@ -206,7 +212,7 @@ helpers =
       -- Read a string back out of linear memory. The other half of
       -- @$copyToMemory@: a host answers in bytes, and a value has to be a GC
       -- array before anything here can hold it.
-      "  (func $fromMemory (param $at i32) (param $len i32) (result (ref $Value))",
+      "  (func $fromMemory (param $at i32) (param $len i32) (result (ref eq))",
       "    (local $b (ref $Bytes)) (local $i i32)",
       "    (local.set $b (array.new_default $Bytes (local.get $len)))",
       "    (block $done (loop $byte",
@@ -218,8 +224,8 @@ helpers =
       "    (struct.new $Str (local.get $b)))",
       "",
       -- Find one field. The label list is short, so a scan is honest.
-      "  (func $field (param $r (ref $Value)) (param $label i32)",
-      "        (result (ref $Value))",
+      "  (func $field (param $r (ref eq)) (param $label i32)",
+      "        (result (ref eq))",
       "    (local $rec (ref $Record)) (local $labels (ref $Labels)) (local $i i32)",
       "    (local.set $rec (ref.cast (ref $Record) (local.get $r)))",
       "    (local.set $labels (struct.get $Record $labels (local.get $rec)))",
@@ -234,8 +240,8 @@ helpers =
       "    (unreachable))",
       "",
       -- @++@. A fresh array, then both halves copied into it.
-      "  (func $concat (param $a (ref $Value)) (param $b (ref $Value))",
-      "        (result (ref $Value))",
+      "  (func $concat (param $a (ref eq)) (param $b (ref eq))",
+      "        (result (ref eq))",
       "    (local $x (ref $Bytes)) (local $y (ref $Bytes)) (local $out (ref $Bytes))",
       "    (local.set $x (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $a))))",
       "    (local.set $y (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $b))))",
@@ -248,7 +254,7 @@ helpers =
       "    (struct.new $Str (local.get $out)))",
       "",
       -- @==@ on two strings. The length first, then the bytes.
-      "  (func $bytesEqual (param $a (ref $Value)) (param $b (ref $Value))",
+      "  (func $bytesEqual (param $a (ref eq)) (param $b (ref eq))",
       "        (result i32)",
       "    (local $x (ref $Bytes)) (local $y (ref $Bytes)) (local $i i32)",
       "    (local.set $x (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $a))))",
@@ -264,20 +270,30 @@ helpers =
       "      (br $next)))",
       "    (i32.const 1))",
       "",
-      -- @==@. The typechecker proved both sides are one scalar type, so the
-      -- shape of the left one says which comparison this is. Every scalar
-      -- other than a string is one @i32@ in a @$Num@.
-      "  (func $equal (param $a (ref $Value)) (param $b (ref $Value))",
-      "        (result (ref $Value))",
-      "    (select (result (ref $Num)) (global.get $n1) (global.get $n0)",
-      "      (call $same (local.get $a) (local.get $b))))",
+      -- An int as a value. See 'types' for why there are two forms.
+      "  (func $boxInt (param $x i32) (result (ref eq))",
+      "    (if (i32.eq (i32.shr_s (i32.shl (local.get $x) (i32.const 1)) (i32.const 1))",
+      "                (local.get $x))",
+      "      (then (return (ref.i31 (local.get $x)))))",
+      "    (struct.new $Num (local.get $x)))",
+      "",
+      "  (func $unboxInt (param $x (ref eq)) (result i32)",
+      "    (if (ref.test (ref i31) (local.get $x))",
+      "      (then (return (i31.get_s (ref.cast (ref i31) (local.get $x))))))",
+      "    (struct.get $Num $v (ref.cast (ref $Num) (local.get $x))))",
+      "",
+      -- @==@. The typechecker proved both sides are one type, so the shape of
+      -- the left one says which comparison this is.
+      "  (func $equal (param $a (ref eq)) (param $b (ref eq))",
+      "        (result (ref eq))",
+      "    (ref.i31 (call $same (local.get $a) (local.get $b))))",
       "",
       -- @==@ walks the value, because nothing after the typechecker knows a
       -- type. It has already said the two sides are one type, so a record
       -- meets a record and a variant meets a variant, and two records of one
       -- type carry their fields in the same order. So the fields are compared
       -- by position and the labels need no second scan.
-      "  (func $same (param $a (ref $Value)) (param $b (ref $Value)) (result i32)",
+      "  (func $same (param $a (ref eq)) (param $b (ref eq)) (result i32)",
       "    (local $ra (ref $Record)) (local $rb (ref $Record)) (local $i i32)",
       "    (local $va (ref $Variant)) (local $vb (ref $Variant))",
       "    (if (ref.test (ref $Str) (local.get $a))",
@@ -308,12 +324,19 @@ helpers =
       "        (return (call $same",
       "          (struct.get $Variant $payload (local.get $va))",
       "          (struct.get $Variant $payload (local.get $vb))))))",
-      "    (i32.eq",
-      "      (struct.get $Num $v (ref.cast (ref $Num) (local.get $a)))",
-      "      (struct.get $Num $v (ref.cast (ref $Num) (local.get $b)))))",
+      -- A scalar. An int has one form, so a boxed one only equals a boxed
+      -- one, and two i31s are equal exactly when ref.eq says so.
+      "    (if (ref.test (ref $Num) (local.get $a))",
+      "      (then",
+      "        (if (i32.eqz (ref.test (ref $Num) (local.get $b)))",
+      "          (then (return (i32.const 0))))",
+      "        (return (i32.eq",
+      "          (struct.get $Num $v (ref.cast (ref $Num) (local.get $a)))",
+      "          (struct.get $Num $v (ref.cast (ref $Num) (local.get $b)))))))",
+      "    (ref.eq (local.get $a) (local.get $b)))",
       "",
-      "  (func $apply (param $fn (ref $Value)) (param $arg (ref $Value))",
-      "        (param $k (ref null $Frame)) (result (ref $Value))",
+      "  (func $apply (param $fn (ref eq)) (param $arg (ref eq))",
+      "        (param $k (ref null $Frame)) (result (ref eq))",
       "    (local $c (ref $Closure))",
       "    (local $t (ref $Cont))",
       "    (if (ref.test (ref $Cont) (local.get $fn))",
@@ -326,7 +349,7 @@ helpers =
       "    (return_call_ref $Code",
       "      (local.get $arg)",
       "      (local.get $fn)",
-      "      (ref.null $Value)",
+      "      (ref.null eq)",
       "      (struct.get $Closure $env (local.get $c))",
       "      (local.get $k)",
       "      (struct.get $Closure $code (local.get $c))))",
@@ -405,8 +428,8 @@ helpers =
       -- operation. The walk goes from mark to mark. The captured part keeps
       -- the mark, so a resume reinstalls the handler. These are deep
       -- handlers, as phase 0 settled.
-      "  (func $perform (param $effect i32) (param $op i32) (param $arg (ref $Value))",
-      "        (param $k (ref null $Frame)) (result (ref $Value))",
+      "  (func $perform (param $effect i32) (param $op i32) (param $arg (ref eq))",
+      "        (param $k (ref null $Frame)) (result (ref eq))",
       "    (local $m (ref null $Mark))",
       "    (local $cs (ref $Clauses))",
       "    (local $c (ref $Clause))",
@@ -428,7 +451,7 @@ helpers =
       "                  (then",
       "                    (return_call_ref $Code",
       "                      (local.get $arg)",
-      "                      (ref.null $Value)",
+      "                      (ref.null eq)",
       "                      (struct.new $Cont (local.get $k) (ref.as_non_null (local.get $m)))",
       "                      (struct.get $Clause $env (local.get $c))",
       "                      (struct.get $Frame $next (ref.as_non_null (local.get $m)))",

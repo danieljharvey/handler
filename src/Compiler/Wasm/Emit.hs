@@ -136,12 +136,12 @@ entry :: Host -> Answer -> MachineProgram -> String
 entry host answer program =
   unlines $
     [ "  (func (export \"run\")" <> result,
-      "    (local $answer (ref $Value))",
+      "    (local $answer (ref eq))",
       "    (local $at i32) (local $len i32)",
       "    (local.set $answer",
       "      (call " <> blockName (mpEntry program),
       "        " <> boxed 0,
-      "        (ref.null $Value) (ref.null $Value)",
+      "        (ref.null eq) (ref.null eq)",
       "        (array.new_fixed $Env 0) (ref.null $Frame)))"
     ]
       <> body
@@ -156,7 +156,7 @@ entry host answer program =
     body = case (host, answer) of
       (Wasi, TString) ->
         ["    (call $printString (local.get $answer))", "    (i32.const 0)"]
-      (Wasi, _) -> ["    " <> unbox "(local.get $answer)"]
+      (Wasi, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
       (_, TUnit) -> []
       (_, TString) ->
         [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (mpTypes program) TString) <> ")))",
@@ -170,7 +170,7 @@ entry host answer program =
           "    " <> storeInto program (TRecord fields) "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
-      (_, _) -> ["    " <> unbox "(local.get $answer)"]
+      (_, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
 
 -------------------------------------------------------------------------------
 -- laying a value out
@@ -191,7 +191,7 @@ flatten program ty value = case ty of
       [ flatten program fieldType (fieldOf program name value)
       | (name, fieldType) <- fields
       ]
-  _ -> " " <> unbox value
+  _ -> " " <> unboxAs program ty value
 
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: MachineProgram -> Ty -> String -> String -> String
@@ -220,7 +220,7 @@ storeInto program ty value at = case ty of
           ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
-  _ -> "(i32.store " <> at <> " " <> unbox value <> ")"
+  _ -> "(i32.store " <> at <> " " <> unboxAs program ty value <> ")"
 
 -- | Read a value back out of linear memory at an address.
 loadFrom :: MachineProgram -> Ty -> String -> String
@@ -248,7 +248,7 @@ loadFrom program ty at = case ty of
         )
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
-  _ -> "(struct.new $Num (i32.load " <> at <> "))"
+  _ -> boxAs program ty ("(i32.load " <> at <> ")")
 
 tagOf :: String -> String
 tagOf value = "(struct.get $Variant $tag (ref.cast (ref $Variant) " <> value <> "))"
@@ -296,7 +296,7 @@ hostSection (Component imported) program =
 hostDispatch :: Host -> MachineProgram -> String
 hostDispatch host program =
   unlines $
-    ["  (func $host (param $op i32) (param $arg (ref $Value)) (result (ref $Value))"]
+    ["  (func $host (param $op i32) (param $arg (ref eq)) (result (ref eq))"]
       <> concatMap (call host) (hostOperations program)
       <> [end host]
   where
@@ -304,7 +304,7 @@ hostDispatch host program =
     -- line and traps, so the runner can name it.
     call Wasi (number, _, Operation "print") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
-        "      (call $print " <> unbox "(local.get $arg)" <> ")",
+        "      (call $print " <> unboxInt "(local.get $arg)" <> ")",
         "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi (number, _, Operation "print_string") =
@@ -345,14 +345,14 @@ hostDispatch host program =
     -- is read out of memory afterwards. Unit is nothing at all.
     importCall number sig = case flatWidth (mpTypes program) (opResult sig) of
       0 ->
-        "(block (result (ref $Value)) "
+        "(block (result (ref eq)) "
           <> callImport number sig
           <> " "
           <> boxed 0
           <> ")"
-      1 -> "(struct.new $Num " <> callImport number sig <> ")"
+      1 -> boxAs program (opResult sig) (callImport number sig)
       _ ->
-        "(block (result (ref $Value)) "
+        "(block (result (ref eq)) "
           <> callImport number sig
           <> " "
           <> loadFrom program (opResult sig) ("(i32.const " <> show returnArea <> ")")
@@ -428,9 +428,8 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
         <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
     ofOperand = pure
 
--- | One immutable global for every number the program mentions, and for 0
--- and 1 whether it mentions them or not, because every bool and every unit
--- is one of those two. A literal is then a read and not an allocation.
+-- | One immutable global for every number the program mentions that is too
+-- big for an i31. Every other literal is an i31, which is not an allocation.
 --
 -- Every record shape gets one too. A record's labels never change, so every
 -- record of one shape can share them.
@@ -446,7 +445,13 @@ literalGlobals program =
 
 numberLiterals :: MachineProgram -> [Int]
 numberLiterals program =
-  nub (0 : 1 : [scalar lit | OLit lit <- allOperands program, not (isString lit)])
+  nub
+    [ n
+    | OLit lit <- allOperands program,
+      not (isString lit),
+      let n = scalar lit,
+      not (fitsI31 n)
+    ]
   where
     isString (LString _) = True
     isString _ = False
@@ -467,15 +472,20 @@ recordShapes program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks progra
       BMark _ rest -> ofBody rest
       _ -> []
 
--- | A number the program mentions, already boxed. Only a number in
--- 'numberLiterals' has a global.
+-- | A number the program mentions, as a value. One too big for an i31 is in
+-- 'numberLiterals', so it has a global.
 boxed :: Int -> String
-boxed n = "(global.get $n" <> show n <> ")"
+boxed n
+  | fitsI31 n = "(ref.i31 (i32.const " <> show n <> "))"
+  | otherwise = "(global.get $n" <> show n <> ")"
+
+-- | Whether a signed number fits in 31 bits. @$boxInt@ asks the same.
+fitsI31 :: Int -> Bool
+fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 
 -- | A bool, from the @i32@ that says which.
 boxedBool :: String -> String
-boxedBool condition =
-  "(select (result (ref $Num)) " <> boxed 1 <> " " <> boxed 0 <> " " <> condition <> ")"
+boxedBool condition = "(ref.i31 " <> condition <> ")"
 
 dataSegments :: MachineProgram -> String
 dataSegments program =
@@ -523,12 +533,12 @@ emitBlock program (blockId, block) =
   unlines $
     [ "  ;; " <> bName block,
       "  (func " <> blockName blockId <> " (type $Code)",
-      "    (param $param (ref $Value)) (param $self (ref null $Value))",
-      "    (param $cont (ref null $Value)) (param $env (ref $Env))",
+      "    (param $param (ref eq)) (param $self (ref null eq))",
+      "    (param $cont (ref null eq)) (param $env (ref $Env))",
       "    (param $k (ref null $Frame))",
-      "    (result (ref $Value))"
+      "    (result (ref eq))"
     ]
-      <> [ "    (local $l" <> show index <> " (ref null $Value))"
+      <> [ "    (local $l" <> show index <> " (ref null eq))"
          | index <- [0 .. localCount (bBody block) - 1]
          ]
       <> [emitBody program 4 0 (bBody block)]
@@ -600,7 +610,7 @@ emitBody program indent slot body = case body of
           <> emitBody program (indent + 2) (slot + 1) chosen
           <> line "  (unreachable)))"
   BIf condition this that ->
-    line ("(if " <> unboxOperand program condition)
+    line ("(if " <> boolOperand program condition)
       <> line "  (then"
       <> emitBody program (indent + 4) slot this
       <> line "    (unreachable))"
@@ -707,13 +717,13 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
 -- | Anything that touches a GC array is a call. The rest are one instruction
 -- on two unboxed numbers.
 prim :: MachineProgram -> PrimOp -> [Operand] -> String
-prim program op given = case (op, map (operand program) given, map (unboxOperand program) given) of
+prim program op given = case (op, map (operand program) given, map (intOperand program) given) of
   (PConcat, [left, right], _) -> "(call $concat " <> left <> " " <> right <> ")"
   -- @==@ reads its operands, because nothing here knows their type.
   (PEq, [left, right], _) -> "(call $equal " <> left <> " " <> right <> ")"
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
-  (PLength, [string], _) -> "(struct.new $Num (call $charLength " <> string <> "))"
+  (PLength, [string], _) -> "(call $boxInt (call $charLength " <> string <> "))"
   (PTake, [string, _], [_, n]) ->
     "(call $takeChars " <> string <> " " <> n <> ")"
   (PDrop, [string, _], [_, n]) ->
@@ -723,7 +733,7 @@ prim program op given = case (op, map (operand program) given, map (unboxOperand
     | op `elem` [PLess, PGreater] ->
         boxedBool ("(" <> primInstruction op <> " " <> left <> " " <> right <> ")")
   (_, _, [left, right]) ->
-    "(struct.new $Num ("
+    "(call $boxInt ("
       <> primInstruction op
       <> " "
       <> left
@@ -764,14 +774,43 @@ scalar = \case
   LString _ -> 0
   LUnit -> 0
 
--- | An operand as the @i32@ inside it. A literal never needs its box.
-unboxOperand :: MachineProgram -> Operand -> String
-unboxOperand _ (OLit lit@(LInt _)) = "(i32.const " <> show (scalar lit) <> ")"
-unboxOperand _ (OLit lit@(LBool _)) = "(i32.const " <> show (scalar lit) <> ")"
-unboxOperand program other = unbox (operand program other)
+-- | An int operand as the @i32@ inside it. A literal is never boxed.
+intOperand :: MachineProgram -> Operand -> String
+intOperand _ (OLit lit) = "(i32.const " <> show (scalar lit) <> ")"
+intOperand program other = unboxInt (operand program other)
 
-unbox :: String -> String
-unbox value = "(struct.get $Num $v (ref.cast (ref $Num) " <> value <> "))"
+-- | A bool operand as an @i32@ that is 0 or 1.
+boolOperand :: MachineProgram -> Operand -> String
+boolOperand _ (OLit lit) = "(i32.const " <> show (scalar lit) <> ")"
+boolOperand program other = unboxBool (operand program other)
+
+-- | An int is an i31 or a @$Num@, so taking one apart is a test.
+unboxInt :: String -> String
+unboxInt value = "(call $unboxInt " <> value <> ")"
+
+-- | A bool and a unit are always an i31.
+unboxBool :: String -> String
+unboxBool value = "(i31.get_u (ref.cast (ref i31) " <> value <> "))"
+
+-- | A scalar of a known surface type, as an @i32@. The boundary is where
+-- types are surface types, so this is what the boundary uses.
+unboxAs :: MachineProgram -> Ty -> String -> String
+unboxAs program ty value = case scalarOf program ty of
+  TInt -> unboxInt value
+  _ -> unboxBool value
+
+-- | The other direction: an @i32@ of a known surface type, as a value.
+boxAs :: MachineProgram -> Ty -> String -> String
+boxAs program ty value = case scalarOf program ty of
+  TInt -> "(call $boxInt " <> value <> ")"
+  _ -> "(ref.i31 " <> value <> ")"
+
+-- | Look under declared names until a type that is not one appears.
+scalarOf :: MachineProgram -> Ty -> Ty
+scalarOf program = \case
+  TNamed name args
+    | Just inner <- expand (mpTypes program) name args -> scalarOf program inner
+  other -> other
 
 primInstruction :: PrimOp -> String
 primInstruction = \case

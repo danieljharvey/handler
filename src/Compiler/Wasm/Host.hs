@@ -57,7 +57,7 @@ memory =
       -- leaves the second here, and operands are read left to right, so the
       -- pair always belongs together.
       "  (global $lastLen (mut i32) (i32.const 0))",
-      "  (func $lowerString (param $s (ref $Value)) (result i32)",
+      "  (func $lowerString (param $s (ref eq)) (result i32)",
       "    (local $at i32) (local $len i32)",
       "    (local.set $len (call $byteLength (local.get $s)))",
       "    (local.set $at (call $realloc (local.get $len)))",
@@ -128,7 +128,7 @@ wasi =
       "  (func $print (param $n i32)",
       "    (call $write (call $format (local.get $n))))",
       "",
-      "  (func $printString (param $s (ref $Value))",
+      "  (func $printString (param $s (ref eq))",
       "    (local $n i32)",
       "    (local.set $n (call $copyToMemory (local.get $s) (i32.const 16)))",
       "    (i32.store8 (i32.add (i32.const 16) (local.get $n)) (i32.const 10))",
