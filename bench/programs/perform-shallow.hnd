@@ -1,0 +1,6 @@
+-- One perform for each step, close to the handler.
+
+effect reader { read : unit -> int }
+
+let rec loop n acc = if n == 0 then acc else loop (n - 1) (acc + perform read ());
+handle loop {{N}} 0 with reader { read x k -> k 1 }

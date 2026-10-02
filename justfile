@@ -81,3 +81,31 @@ nvim:
 		-o ~/.local/share/nvim/site/parser/handler.so \
 		tree-sitter-handler/src/parser.c
 	cp tree-sitter-handler/queries/*.scm ~/.config/nvim/queries/handler/
+
+# Time the code we generate, and check every answer. See bench/run.mjs.
+#
+# `just bench --engine wasmtime` runs it under wasmtime instead of V8.
+# `--save before.json` keeps the times and `--against before.json` compares.
+bench *args:
+	cabal build -v0 exe:compiler
+	node --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}}
+
+# Compare the code we generate now with the code a revision generated.
+#
+# Times drift between runs that are minutes apart, so a saved number from
+# earlier is not a fair "before". This builds the revision in a worktree of
+# its own and runs both, one straight after the other.
+#
+# `just bench-against HEAD --only loop,fib` compares two programs with the
+# last commit. A size the revision fails on has no "before".
+bench-against rev *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	dir=$(mktemp -d)
+	git worktree add --quiet --detach "$dir/tree" {{rev}}
+	trap 'git worktree remove --force "$dir/tree"' EXIT
+	(cd "$dir/tree" && cabal build -v0 exe:compiler)
+	before=$(cd "$dir/tree" && cabal list-bin -v0 exe:compiler)
+	cabal build -v0 exe:compiler
+	node --no-warnings=ExperimentalWarning bench/run.mjs "$before" {{args}} --save "$dir/before.json" > /dev/null || true
+	node --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}} --against "$dir/before.json"

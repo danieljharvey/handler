@@ -1,0 +1,5 @@
+-- Calls and arithmetic. A function of two arguments is a function of one
+-- that answers another, so every call here is two applications.
+
+let rec loop n acc = if n == 0 then acc else loop (n - 1) (acc + 1);
+loop {{N}} 0

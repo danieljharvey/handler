@@ -111,6 +111,7 @@ emitModule host answer program =
     ["(module"]
       <> [hostSection host program]
       <> [types]
+      <> [literalGlobals program]
       <> [dataSegments program]
       <> [declareFuncs]
       <> [helpers]
@@ -139,7 +140,7 @@ entry host answer program =
       "    (local $at i32) (local $len i32)",
       "    (local.set $answer",
       "      (call " <> blockName (mpEntry program),
-      "        (struct.new $Num (i32.const 0))",
+      "        " <> boxed 0,
       "        (ref.null $Value) (ref.null $Value)",
       "        (array.new_fixed $Env 0) (ref.null $Frame)))"
     ]
@@ -229,7 +230,7 @@ loadFrom program ty at = case ty of
       "(unreachable)"
       (\inner -> loadFrom program inner at)
       (expand (mpTypes program) name args)
-  TUnit -> "(struct.new $Num (i32.const 0))"
+  TUnit -> boxed 0
   TString ->
     "(call $fromMemory (i32.load "
       <> at
@@ -304,18 +305,18 @@ hostDispatch host program =
     call Wasi (number, _, Operation "print") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
         "      (call $print " <> unbox "(local.get $arg)" <> ")",
-        "      (return (struct.new $Num (i32.const 0)))))"
+        "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi (number, _, Operation "print_string") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
         "      (call $printString (local.get $arg))",
-        "      (return (struct.new $Num (i32.const 0)))))"
+        "      (return " <> boxed 0 <> ")))"
       ]
     -- The host reads nothing and says so, so an operation that answers with
     -- a string has somewhere to come from.
     call Wasi (number, _, Operation "discard") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
-        "      (return (struct.new $Num (i32.const 0)))))"
+        "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi (number, _, Operation "read_string") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
@@ -323,7 +324,7 @@ hostDispatch host program =
       ]
     call Wasi (number, _, Operation "read_int") =
       [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
-        "      (return (struct.new $Num (i32.const 0)))))"
+        "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi _ = []
     -- In a component every operation that can arrive here is an import, so
@@ -344,9 +345,11 @@ hostDispatch host program =
     -- is read out of memory afterwards. Unit is nothing at all.
     importCall number sig = case flatWidth (mpTypes program) (opResult sig) of
       0 ->
-        "(struct.new $Num (block (result i32) "
+        "(block (result (ref $Value)) "
           <> callImport number sig
-          <> " (i32.const 0)))"
+          <> " "
+          <> boxed 0
+          <> ")"
       1 -> "(struct.new $Num " <> callImport number sig <> ")"
       _ ->
         "(block (result (ref $Value)) "
@@ -399,11 +402,14 @@ blockName (BlockId n) = "$b" <> show n
 -- A literal becomes a passive data segment, and @array.new_data@ copies it
 -- into a fresh GC array each time it is evaluated.
 stringLiterals :: MachineProgram -> [String]
-stringLiterals program =
-  nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
+stringLiterals program = nub [text | OLit (LString text) <- allOperands program]
+
+-- | Every operand of every block, in a fixed order.
+allOperands :: MachineProgram -> [Operand]
+allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
   where
     ofBody body = case body of
-      BPrim _ operands rest -> concatMap ofOperand operands <> ofBody rest
+      BPrim _ given rest -> concatMap ofOperand given <> ofBody rest
       BRecord fields rest -> concatMap (ofOperand . snd) fields <> ofBody rest
       BField source _ rest -> ofOperand source <> ofBody rest
       BVariant _ payload rest -> ofOperand payload <> ofBody rest
@@ -420,8 +426,56 @@ stringLiterals program =
     ofHandler handler =
       concatMap ofOperand (snd (mhReturn handler))
         <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
-    ofOperand (OLit (LString text)) = [text]
-    ofOperand _ = []
+    ofOperand = pure
+
+-- | One immutable global for every number the program mentions, and for 0
+-- and 1 whether it mentions them or not, because every bool and every unit
+-- is one of those two. A literal is then a read and not an allocation.
+--
+-- Every record shape gets one too. A record's labels never change, so every
+-- record of one shape can share them.
+literalGlobals :: MachineProgram -> String
+literalGlobals program =
+  unlines $
+    [ "  (global $n" <> show n <> " (ref $Num) (struct.new $Num (i32.const " <> show n <> ")))"
+    | n <- numberLiterals program
+    ]
+      <> [ "  (global $shape" <> show index <> " (ref $Labels) " <> labelArray program names <> ")"
+         | (index, names) <- zip [(0 :: Int) ..] (recordShapes program)
+         ]
+
+numberLiterals :: MachineProgram -> [Int]
+numberLiterals program =
+  nub (0 : 1 : [scalar lit | OLit lit <- allOperands program, not (isString lit)])
+  where
+    isString (LString _) = True
+    isString _ = False
+
+-- | The labels of every record a block builds, in a fixed order.
+recordShapes :: MachineProgram -> [[Label]]
+recordShapes program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
+  where
+    ofBody body = case body of
+      BPrim _ _ rest -> ofBody rest
+      BClosure _ _ rest -> ofBody rest
+      BRecord fields rest -> map fst fields : ofBody rest
+      BField _ _ rest -> ofBody rest
+      BVariant _ _ rest -> ofBody rest
+      BMatch _ arms -> concatMap (ofBody . snd) arms
+      BIf _ this that -> ofBody this <> ofBody that
+      BPush _ _ rest -> ofBody rest
+      BMark _ rest -> ofBody rest
+      _ -> []
+
+-- | A number the program mentions, already boxed. Only a number in
+-- 'numberLiterals' has a global.
+boxed :: Int -> String
+boxed n = "(global.get $n" <> show n <> ")"
+
+-- | A bool, from the @i32@ that says which.
+boxedBool :: String -> String
+boxedBool condition =
+  "(select (result (ref $Num)) " <> boxed 1 <> " " <> boxed 0 <> " " <> condition <> ")"
 
 dataSegments :: MachineProgram -> String
 dataSegments program =
@@ -508,7 +562,7 @@ emitBody program indent slot body = case body of
     line (setLocal slot (closure blockId captures))
       <> emitBody program indent (slot + 1) rest
   BRecord fields rest ->
-    line (setLocal slot (record program [(name, operand program v) | (name, v) <- fields]))
+    line (setLocal slot (sharedRecord program [(name, operand program v) | (name, v) <- fields]))
       <> emitBody program indent (slot + 1) rest
   BField source name rest ->
     line
@@ -546,7 +600,7 @@ emitBody program indent slot body = case body of
           <> emitBody program (indent + 2) (slot + 1) chosen
           <> line "  (unreachable)))"
   BIf condition this that ->
-    line ("(if " <> unbox (operand program condition))
+    line ("(if " <> unboxOperand program condition)
       <> line "  (then"
       <> emitBody program (indent + 4) slot this
       <> line "    (unreachable))"
@@ -577,7 +631,7 @@ emitBody program indent slot body = case body of
   -- the new frame's tail, so nothing is lost.
   BPush blockId captures rest ->
     line
-      ( "(local.set $k (struct.new $Return (i32.const 0) (local.get $k) (ref.func "
+      ( "(local.set $k (struct.new $Return (i32.const 0) (local.get $k) (call $nearest (local.get $k)) (ref.func "
           <> blockName blockId
           <> ") "
           <> env captures
@@ -600,15 +654,35 @@ emitBody program indent slot body = case body of
 
 -- | A record is two arrays side by side: its labels, as numbers, and its
 -- values.
+--
+-- This one makes its own labels. It is for a record that arrives from the
+-- host, whose shape comes from a signature and not from a block.
 record :: MachineProgram -> [(Label, String)] -> String
-record program fields =
-  "(struct.new $Record (array.new_fixed $Labels "
-    <> show (length fields)
-    <> concatMap (\(name, _) -> " (i32.const " <> show (labelNumber program name) <> ")") fields
-    <> ") (array.new_fixed $Env "
+record program fields = recordWith (labelArray program (map fst fields)) fields
+
+-- | A record a block builds. Its shape is in 'recordShapes', so its labels
+-- are a global.
+sharedRecord :: MachineProgram -> [(Label, String)] -> String
+sharedRecord program fields =
+  case elemIndex (map fst fields) (recordShapes program) of
+    Just index -> recordWith ("(global.get $shape" <> show index <> ")") fields
+    Nothing -> record program fields
+
+recordWith :: String -> [(Label, String)] -> String
+recordWith labelsValue fields =
+  "(struct.new $Record "
+    <> labelsValue
+    <> " (array.new_fixed $Env "
     <> show (length fields)
     <> concatMap ((" " <>) . snd) fields
     <> "))"
+
+labelArray :: MachineProgram -> [Label] -> String
+labelArray program names =
+  "(array.new_fixed $Labels "
+    <> show (length names)
+    <> concatMap (\name -> " (i32.const " <> show (labelNumber program name) <> ")") names
+    <> ")"
 
 -- | Every label the program mentions gets a number, so a lookup compares an
 -- @i32@ and never a string.
@@ -633,24 +707,28 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
 -- | Anything that touches a GC array is a call. The rest are one instruction
 -- on two unboxed numbers.
 prim :: MachineProgram -> PrimOp -> [Operand] -> String
-prim program op operands = case (op, map (operand program) operands) of
-  (PConcat, [left, right]) -> "(call $concat " <> left <> " " <> right <> ")"
+prim program op given = case (op, map (operand program) given, map (unboxOperand program) given) of
+  (PConcat, [left, right], _) -> "(call $concat " <> left <> " " <> right <> ")"
   -- @==@ reads its operands, because nothing here knows their type.
-  (PEq, [left, right]) -> "(call $equal " <> left <> " " <> right <> ")"
+  (PEq, [left, right], _) -> "(call $equal " <> left <> " " <> right <> ")"
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
-  (PLength, [string]) -> "(struct.new $Num (call $charLength " <> string <> "))"
-  (PTake, [string, n]) ->
-    "(call $takeChars " <> string <> " " <> unbox n <> ")"
-  (PDrop, [string, n]) ->
-    "(call $dropChars " <> string <> " " <> unbox n <> ")"
-  (_, [left, right]) ->
+  (PLength, [string], _) -> "(struct.new $Num (call $charLength " <> string <> "))"
+  (PTake, [string, _], [_, n]) ->
+    "(call $takeChars " <> string <> " " <> n <> ")"
+  (PDrop, [string, _], [_, n]) ->
+    "(call $dropChars " <> string <> " " <> n <> ")"
+  -- A comparison answers a bool, and both bools already exist.
+  (_, _, [left, right])
+    | op `elem` [PLess, PGreater] ->
+        boxedBool ("(" <> primInstruction op <> " " <> left <> " " <> right <> ")")
+  (_, _, [left, right]) ->
     "(struct.new $Num ("
       <> primInstruction op
       <> " "
-      <> unbox left
+      <> left
       <> " "
-      <> unbox right
+      <> right
       <> "))"
   _ -> "(unreachable)"
 
@@ -669,7 +747,7 @@ operand program (OLit (LString text)) =
         <> ")))"
     Nothing -> "(unreachable)"
 operand _ other = case other of
-  OLit lit -> "(struct.new $Num (i32.const " <> show (scalar lit) <> "))"
+  OLit lit -> boxed (scalar lit)
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
   OCont -> "(ref.as_non_null (local.get $cont))"
@@ -685,6 +763,12 @@ scalar = \case
   LBool False -> 0
   LString _ -> 0
   LUnit -> 0
+
+-- | An operand as the @i32@ inside it. A literal never needs its box.
+unboxOperand :: MachineProgram -> Operand -> String
+unboxOperand _ (OLit lit@(LInt _)) = "(i32.const " <> show (scalar lit) <> ")"
+unboxOperand _ (OLit lit@(LBool _)) = "(i32.const " <> show (scalar lit) <> ")"
+unboxOperand program other = unbox (operand program other)
 
 unbox :: String -> String
 unbox value = "(struct.get $Num $v (ref.cast (ref $Num) " <> value <> "))"
@@ -705,7 +789,7 @@ primInstruction = \case
 
 mark :: MachineProgram -> MHandler -> String
 mark program handler =
-  "(struct.new $Mark (i32.const 1) (local.get $k) (i32.const "
+  "(struct.new $Mark (i32.const 1) (local.get $k) (call $nearest (local.get $k)) (i32.const "
     <> show (effectNumber program (mhEffect handler))
     <> ") (ref.func "
     <> blockName returnBlock

@@ -1,0 +1,7 @@
+-- Allocation. Each Cons is a variant holding a record.
+
+type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+
+let rec build n acc = if n == 0 then acc else build (n - 1) (Cons { head = n, tail = acc });
+let rec sum xs acc = match xs with { Nil -> acc, Cons c -> sum c.tail (acc + c.head) };
+sum (build {{N}} (Nil ())) 0

@@ -1,0 +1,7 @@
+-- One perform, fifty thousand frames above the handler, resumed with work
+-- still to do after it. The resume copies every one of those frames, and the
+-- copy is a loop: a copy that recursed once per frame ran out of stack.
+effect reader { read : unit -> int }
+
+let rec down n = if n == 0 then perform read () else 1 + down (n - 1);
+handle down 50000 with reader { read x k -> 1 + k 0 }

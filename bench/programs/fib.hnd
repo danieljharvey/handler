@@ -1,0 +1,4 @@
+-- Calls that are not tail calls, and two of them for each call.
+
+let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2);
+fib {{N}}

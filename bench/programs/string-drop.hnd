@@ -1,0 +1,5 @@
+-- Take a string apart one character at a time. Each drop copies the rest, so this is quadratic by design.
+
+let rec repeat n s = if n == 0 then "" else s ++ repeat (n - 1) s;
+let rec count s acc = if length s == 0 then acc else count (drop s 1) (acc + 1);
+count (repeat {{N}} "a") 0
