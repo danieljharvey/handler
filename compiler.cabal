@@ -65,6 +65,8 @@ library
                     , Compiler.Core.Lower
                     , Compiler.Core.Eval
                     , Compiler.Core.Free
+                    , Compiler.Core.Arity
+                    , Compiler.Core.Optimise
                     , Compiler.Machine.Types
                     , Compiler.Machine.Rep
                     , Compiler.Machine.Lower

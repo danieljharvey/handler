@@ -55,6 +55,9 @@ data Operand
     OEnv Int
   | -- | A value this block bound earlier, by position.
     OLocal Int
+  | -- | One of the arguments after the first, in a block that takes several.
+    -- The first is still 'OParam'.
+    OArg Int
   deriving (Eq, Ord, Show)
 
 -- | A handler as the compiler laid it out. The blocks are top level; each
@@ -94,6 +97,11 @@ data Body
     BReturn Operand
   | -- | A call in tail position. It needs no frame.
     BTail Operand Operand
+  | -- | A call in tail position of a function whose code is known, with
+    -- every argument it takes. The block is that function's entry for all of
+    -- them at once, and the operand is its closure, which the block reads its
+    -- environment from.
+    BCall BlockId Operand [Operand]
   | -- | A perform in tail position.
     BPerform Effect Operation Operand
   | -- | Push a frame, then carry on. The frame's block will be entered with
@@ -108,6 +116,9 @@ data Block = Block
     bName :: String,
     -- | What 'OParam' holds. The entry block is entered with a unit.
     bParam :: Type,
+    -- | What each 'OArg' holds. Only a block that takes every argument of a
+    -- function at once has any.
+    bArgs :: [Type],
     -- | What each 'OEnv' slot holds, in order.
     bEnv :: [Type],
     bBody :: Body
@@ -182,6 +193,8 @@ renderBody indent body = case body of
       <> renderBody (indent + 2) that
   BReturn operand -> line ("return " <> renderOperand operand)
   BTail fn arg -> line ("tail " <> renderOperand fn <> " " <> renderOperand arg)
+  BCall blockId fn args ->
+    line ("call " <> show blockId <> " " <> renderOperand fn <> " " <> unwords (map renderOperand args))
   BPerform (Effect effect) (Operation operation) arg ->
     line ("perform " <> effect <> "." <> operation <> " " <> renderOperand arg)
   BPush blockId captures rest ->
@@ -214,3 +227,4 @@ renderOperand = \case
   OSelf -> "self"
   OEnv index -> "env" <> show index
   OLocal index -> "local" <> show index
+  OArg index -> "arg" <> show index

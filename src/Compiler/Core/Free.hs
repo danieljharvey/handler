@@ -26,6 +26,7 @@ freeVars (Core _ body) = case body of
   CLetRec name param lambdaBody letBody ->
     S.delete name (S.delete param (freeVars lambdaBody) <> freeVars letBody)
   CApp fn arg -> ofAtom fn <> ofAtom arg
+  CCall fn args -> S.insert fn (foldMap ofAtom args)
   CPrim _ atoms -> foldMap ofAtom atoms
   CRecord fields -> foldMap (ofAtom . snd) fields
   CField record _ -> ofAtom record

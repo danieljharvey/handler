@@ -422,6 +422,7 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
         ofOperand condition <> ofBody this <> ofBody that
       BReturn value -> ofOperand value
       BTail fn arg -> concatMap ofOperand [fn, arg]
+      BCall _ fn args -> concatMap ofOperand (fn : args)
       BPerform _ _ arg -> ofOperand arg
       BPush _ captures rest -> concatMap ofOperand captures <> ofBody rest
       BMark handler rest -> ofHandler handler <> ofBody rest
@@ -530,12 +531,15 @@ emitBlock :: MachineProgram -> (BlockId, Block) -> String
 emitBlock program (blockId, block) =
   unlines $
     [ "  ;; " <> bName block,
-      "  (func " <> blockName blockId <> " (type $Code)",
+      "  (func " <> blockName blockId <> typeUse,
       "    (param $param (ref eq)) (param $self (ref null eq))",
       "    (param $cont (ref null eq)) (param $env (ref $Env))",
-      "    (param $k (ref null $Frame))",
-      "    (result (ref eq))"
+      "    (param $k (ref null $Frame))"
     ]
+      <> [ "    (param $a" <> show index <> " (ref eq))"
+         | index <- [0 .. length (bArgs block) - 1]
+         ]
+      <> ["    (result (ref eq))"]
       -- Every slot has room for a value and for a plain number. Only one of
       -- the two is used, and a local nothing uses costs nothing.
       <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
@@ -543,6 +547,14 @@ emitBlock program (blockId, block) =
          ]
       <> [emitBody (Scope program block []) 4 (bBody block)]
       <> ["    (unreachable))"]
+  where
+    -- A block that takes one argument can be a closure's code or a frame's,
+    -- so it has the one type every such block shares. One that takes all of
+    -- a function's arguments is only ever called by name, so its type is
+    -- whatever its parameters make it.
+    typeUse
+      | null (bArgs block) = " (type $Code)"
+      | otherwise = ""
 
 -- | What a body can see while it is written out.
 data Scope = Scope
@@ -569,6 +581,7 @@ operandType scope = \case
   OParam -> Just (bParam (scBlock scope))
   OEnv index -> listToMaybe (drop index (bEnv (scBlock scope)))
   OLocal index -> fst <$> listToMaybe (drop index (scLocals scope))
+  OArg index -> listToMaybe (drop index (bArgs (scBlock scope)))
   OSelf -> Nothing
   OCont -> Nothing
   where
@@ -672,6 +685,25 @@ emitBody scope indent body = case body of
           <> operand scope arg
           <> " (local.get $k))"
       )
+  -- The callee is known, so this is a direct call and not one through
+  -- '$apply'. It reads its environment from the closure, which is also its
+  -- self.
+  BCall blockId fn args -> case args of
+    first : rest ->
+      line
+        ( "(return_call "
+            <> blockName blockId
+            <> " "
+            <> operand scope first
+            <> " "
+            <> operand scope fn
+            <> " (ref.null eq) (struct.get $Closure $env (ref.cast (ref $Closure) "
+            <> operand scope fn
+            <> ")) (local.get $k)"
+            <> concatMap ((" " <>) . operand scope) rest
+            <> ")"
+        )
+    [] -> line "(unreachable)"
   BPerform effect operation arg ->
     line
       ( "(return_call $perform (i32.const "
@@ -843,6 +875,7 @@ operand scope = \case
     Just RInt -> "(call $boxInt (local.get $r" <> show index <> "))"
     Just _ -> "(ref.i31 (local.get $r" <> show index <> "))"
     Nothing -> "(ref.as_non_null (local.get $l" <> show index <> "))"
+  OArg index -> "(local.get $a" <> show index <> ")"
 
 -- | Every scalar is one @i32@. false is 0 and unit is 0, because the
 -- typechecker already proved which of the three a value is.

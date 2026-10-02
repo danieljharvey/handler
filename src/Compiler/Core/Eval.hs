@@ -111,6 +111,10 @@ coreStep (CoreEval (Core _ body) env k) = case body of
     withAtom env fn $ \fnValue ->
       withAtom env arg $ \argValue ->
         applyValue fnValue argValue k
+  -- Every argument is there, so the lambdas are entered one inside the
+  -- other with nothing built in between.
+  CCall fn args -> withAtom env (AVar fn) $ \fnValue ->
+    withAtoms env args $ \values -> applyAll fnValue values k
   CPrim op atoms -> primStep env op atoms k
   -- Every field is an atom, so a record is built in one step.
   CRecord fields -> withAtoms env (map snd fields) $ \values ->
@@ -173,6 +177,19 @@ applyValue fnValue argValue k = case fnValue of
     CoreMore (CoreEval body (bind param argValue (bind name fnValue cenv)) k)
   CVCont captured -> CoreMore (CoreApply argValue (captured <> k))
   other -> CoreStuck ("cannot apply " <> show other <> ", it is not a function")
+
+-- | Apply a function to every argument it takes. Its body is that many
+-- lambdas, so each argument binds the next one's parameter.
+applyAll :: CoreValue a -> [CoreValue a] -> CoreKont a -> CoreStep a
+applyAll fnValue values k = case (fnValue, values) of
+  (CVClosure cenv name body, value : rest) -> enter (bind name value cenv) body rest
+  (CVRecClosure cenv name param body, value : rest) ->
+    enter (bind param value (bind name fnValue cenv)) body rest
+  _ -> CoreStuck ("cannot call " <> show fnValue <> " with every argument")
+  where
+    enter env body [] = CoreMore (CoreEval body env k)
+    enter env (Core _ (CLam name inner)) (value : rest) = enter (bind name value env) inner rest
+    enter _ _ _ = CoreStuck "called with more arguments than it takes"
 
 primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
 primStep env op atoms k =

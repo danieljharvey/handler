@@ -24,13 +24,16 @@ module Compiler.Machine.Lower
   )
 where
 
+import Compiler.Core.Arity (called)
 import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
+import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types
 import Compiler.Machine.Types
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Label, Operation)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, gets, modify', runState)
+import Data.Foldable (traverse_)
 import Data.Map qualified as M
 import Data.Set qualified as S
 
@@ -42,23 +45,36 @@ data Ctx = Ctx
 
 -- | Lowering runs after the typechecker and after Core, so this means a bug
 -- in this file.
-newtype MachineError = NameNotReachable Name
+data MachineError
+  = NameNotReachable Name
+  | -- | A call with every argument names a function that has no entry for
+    -- them. "Compiler.Core.Arity" and this file disagree about arity.
+    NoDirectEntry Name
   deriving (Eq, Ord, Show)
 
 renderMachineError :: MachineError -> String
-renderMachineError (NameNotReachable name) =
-  "internal error: " <> show name <> " is not reachable from its block"
+renderMachineError = \case
+  NameNotReachable name ->
+    "internal error: " <> show name <> " is not reachable from its block"
+  NoDirectEntry name ->
+    "internal error: " <> show name <> " is called with every argument but has no entry for that"
 
 data Build = Build
   { buildNext :: Int,
-    buildBlocks :: M.Map BlockId Block
+    buildBlocks :: M.Map BlockId Block,
+    -- | The entry that takes every argument, of each function that has one.
+    buildEntries :: M.Map Name BlockId,
+    -- | The functions that need one. Read only.
+    buildCalled :: S.Set Name
   }
 
 newtype Lower a = Lower (ExceptT MachineError (State Build) a)
   deriving newtype (Functor, Applicative, Monad)
 
+-- | "Compiler.Core.Optimise" runs first, so the Core that comes in is the
+-- Core the Core machine runs, and the oracle is not moved by it.
 lowerMachine :: CoreProgram Ann -> Either MachineError MachineProgram
-lowerMachine program =
+lowerMachine original =
   case run (lowerBody (Ctx mempty 0) (cpBody program) >>= emit "main" TypeUnit []) of
     (Left err, _) -> Left err
     (Right entry, build) ->
@@ -70,20 +86,72 @@ lowerMachine program =
             mpDecls = cpDecls program
           }
   where
-    run (Lower action) = runState (runExceptT action) (Build 0 mempty)
+    program = optimise original
+    run (Lower action) =
+      runState (runExceptT action) (Build 0 mempty mempty (called (cpBody program)))
 
 -- | Store a finished block and hand back its name.
 emit :: String -> Type -> [Type] -> Body -> Lower BlockId
-emit name param env body = Lower $ do
-  next <- gets buildNext
-  let blockId = BlockId next
-      block = Block {bName = name, bParam = param, bEnv = env, bBody = body}
-  modify' $ \build ->
-    build
-      { buildNext = next + 1,
-        buildBlocks = M.insert blockId block (buildBlocks build)
-      }
+emit name param env body = do
+  blockId <- reserve
+  store blockId Block {bName = name, bParam = param, bArgs = [], bEnv = env, bBody = body}
   pure blockId
+
+-- | A name for a block that is not built yet.
+reserve :: Lower BlockId
+reserve = Lower $ do
+  next <- gets buildNext
+  modify' (\build -> build {buildNext = next + 1})
+  pure (BlockId next)
+
+store :: BlockId -> Block -> Lower ()
+store blockId block =
+  Lower (modify' (\build -> build {buildBlocks = M.insert blockId block (buildBlocks build)}))
+
+-------------------------------------------------------------------------------
+-- entries that take every argument
+-------------------------------------------------------------------------------
+
+-- | Give a function an entry for every argument, if anything calls it that
+-- way. The name is fixed now, before the function's own body is lowered,
+-- because a recursive call inside it needs to name it.
+reserveDirect :: Name -> Lower (Maybe BlockId)
+reserveDirect fn = do
+  needed <- Lower (gets (S.member fn . buildCalled))
+  if needed
+    then do
+      blockId <- reserve
+      Lower (modify' (\build -> build {buildEntries = M.insert fn blockId (buildEntries build)}))
+      pure (Just blockId)
+    else pure Nothing
+
+-- | The entry itself. The first argument is 'OParam' and the rest are
+-- 'OArg'. It reads the same environment the function's closure holds, in the
+-- same order, because a caller hands it that closure and nothing else.
+buildDirect :: Maybe Name -> Name -> Name -> Core Ann -> BlockId -> Lower ()
+buildDirect self fn param lambdaBody blockId = do
+  let (rest, inner) = lambdas lambdaBody
+      captured = S.toList free
+      free = case self of
+        Nothing -> freeVarsOfLambda param lambdaBody
+        Just name -> freeVarsOfRecursive name param lambdaBody
+      names =
+        M.fromList ((param, OParam) : zip rest (map OArg [0 ..]))
+          <> maybe mempty (\name -> M.singleton name OSelf) self
+          <> M.fromList (zip captured (map OEnv [0 ..]))
+  body <- lowerBody (Ctx names 0) inner
+  store
+    blockId
+    Block
+      { bName = "all_" <> nameHint fn,
+        bParam = nameType param,
+        bArgs = map nameType rest,
+        bEnv = map nameType captured,
+        bBody = body
+      }
+  where
+    lambdas (Core _ (CLam name body)) = let (more, inner) = lambdas body in (name : more, inner)
+    lambdas core = ([], core)
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -187,9 +255,16 @@ lowerBody ctx (Core ann core) = case core of
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
     pure (BClosure blockId captures (annType ann) returned)
   CLetRec self param lambdaBody letBody -> do
+    direct <- reserveDirect self
     (blockId, captures) <- makeClosure ctx (Just self) param lambdaBody
+    traverse_ (buildDirect (Just self) self param lambdaBody) direct
     BClosure blockId captures (nameType self) <$> lowerBody (bindLocal self ctx) letBody
   CApp fn arg -> BTail <$> atomOperand ctx fn <*> atomOperand ctx arg
+  CCall fn args -> do
+    direct <- Lower (gets (M.lookup fn . buildEntries))
+    case direct of
+      Nothing -> Lower (throwError (NoDirectEntry fn))
+      Just blockId -> BCall blockId <$> nameOperand ctx fn <*> traverse (atomOperand ctx) args
   CPerform effect operation arg ->
     BPerform effect operation <$> atomOperand ctx arg
   CRecord fields -> do
@@ -244,7 +319,9 @@ lowerLet ctx name bound rest = case coreBody bound of
     operand <- atomOperand ctx payload
     BVariant field operand (nameType name) <$> lowerBody (bindLocal name ctx) rest
   CLam param lambdaBody -> do
+    direct <- reserveDirect name
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
+    traverse_ (buildDirect Nothing name param lambdaBody) direct
     BClosure blockId captures (nameType name) <$> lowerBody (bindLocal name ctx) rest
   -- The rest becomes a block of its own, and the call runs in tail position
   -- with that block waiting for it.

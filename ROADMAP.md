@@ -613,21 +613,21 @@ What is done, and what it bought against where it started:
 | A scalar is an `i31ref` | An int, a bool or a unit is not an allocation unless the int needs more than 31 bits. |
 | A number stays a number in a block | Arithmetic reads plain `i32` locals, and `==` on a scalar or a string is direct. |
 | A known record field by position | The fields of a closed record are not searched. A host record is in label order too. |
+| A let floats out of a let | `let t = (let t0 = n - 1 in f t0)` pushed a frame for arithmetic. Now only the call does. |
+| A call with every argument | A known function given all it takes is one direct `return_call`, with no closure for the first argument and no frame for the rest. |
 
-Together: `loop` 0.78x, `fib` 0.86x, `list` 0.80x and `recurse-deep` 0.72x
-under V8, and `recurse-deep` 0.20x under wasmtime. `state` has not moved.
+The last two together, against the commit before them: `loop` 0.15x under V8
+and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
+and 0.36x. `state` has not moved.
 
 ### What is next
 
-**Calls of more than one argument.** `let rec loop n acc = ..` is a function
-of one argument that answers another. So `loop (n - 1) (acc + 1)` allocates a
-closure and its environment for the first application, and a return frame
-and its environment to wait for it: four allocations, and two indirect calls
-through `$apply`. That is now the largest cost left in `loop` and `list`. A
-function whose body is a run of lambdas gets a second entry that takes all of
-them at once, and a call that supplies all of them, of a function whose
-definition it can see, uses it. Every other call still goes through the one
-argument entry, so nothing about what a function is changes.
+**Calls of more than one argument. Done.** `Compiler.Core.Arity` turns a call
+that gives a known function every argument into one `CCall`, and the machine
+gives that function a second entry that takes them all. Every other call
+still goes one argument at a time, so nothing about what a function is
+changes. The arguments still arrive boxed; the worker that takes them as
+plain numbers is the next step on the same road.
 
 **`i64`.** A separate type, so `int` keeps its meaning and its `s32` at the
 boundary. The open question is the operators: there are no type classes, so
@@ -643,7 +643,7 @@ is strict. What is left, against this pipeline:
 
 | GHC | Here | Worth it |
 | --- | --- | --- |
-| Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | First. It is the biggest cost left. |
+| Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | Done. |
 | Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | With arity. |
 | Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | High. Every branch in a let pays now. |
 | Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Cheap to do. |

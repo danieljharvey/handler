@@ -8,6 +8,7 @@ module Compiler.Run
     RunError (..),
     run,
     runViaCore,
+    runViaOptimisedCore,
     runViaMachine,
     render,
     frontEnd,
@@ -34,6 +35,7 @@ import Compiler.Core.Eval
     coreStepsPrintWriter,
   )
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
+import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
 import Compiler.Machine.Eval
   ( MState,
@@ -96,6 +98,13 @@ runViaCore :: Text -> Outcome
 runViaCore = checked $ \program -> case lowerProgram program of
   Left err -> Failed (LowerFailed err)
   Right core -> evaluateCore core
+
+-- | The same, after "Compiler.Core.Optimise". Its passes move work around,
+-- so the Core machine has to agree with itself across them.
+runViaOptimisedCore :: Text -> Outcome
+runViaOptimisedCore = checked $ \program -> case lowerProgram program of
+  Left err -> Failed (LowerFailed err)
+  Right core -> evaluateCore (optimise core)
 
 -- | The same, but taken all the way to the defunctionalised machine.
 --

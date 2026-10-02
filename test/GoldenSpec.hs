@@ -14,7 +14,7 @@
 -- Every case runs on all three machines. See 'everyMachine'.
 module GoldenSpec (goldenTests) where
 
-import Compiler.Run (Outcome (..), render, run, runViaCore, runViaMachine)
+import Compiler.Run (Outcome (..), render, run, runViaCore, runViaMachine, runViaOptimisedCore)
 import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Maybe (catMaybes)
@@ -127,6 +127,7 @@ machines :: [(String, Text -> IO (Maybe Outcome))]
 machines =
   [ ("reference", pure . Just . run),
     ("core", pure . Just . runViaCore),
+    ("optimised core", pure . Just . runViaOptimisedCore),
     ("machine", pure . Just . runViaMachine),
     ("wasm", runViaWasm)
   ]

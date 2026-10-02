@@ -79,51 +79,65 @@ faults :: MachineProgram -> [String]
 faults program =
   [ show blockId <> " " <> bName block <> ": " <> fault
   | (blockId, block) <- M.toList (mpBlocks program),
-    fault <- inBody (bEnvSize block) 0 (bBody block)
+    fault <- inBody block 0 (bBody block)
   ]
     <> [ "the entry block " <> show (mpEntry program) <> " does not exist"
        | not (M.member (mpEntry program) (mpBlocks program))
        ]
   where
-    -- @envSize@ is what this block captured, @bound@ how many locals it has
-    -- laid down by this point.
-    inBody envSize bound body = case body of
+    -- @bound@ is how many locals the block has laid down by this point.
+    inBody block bound body = case body of
       BPrim _ operands _ rest ->
-        concatMap (operand envSize bound) operands <> inBody envSize (bound + 1) rest
+        concatMap (operand block bound) operands <> inBody block (bound + 1) rest
       BClosure blockId captures _ rest ->
         target blockId captures
-          <> concatMap (operand envSize bound) captures
-          <> inBody envSize (bound + 1) rest
+          <> concatMap (operand block bound) captures
+          <> inBody block (bound + 1) rest
       -- Both arms start from the same locals, and each lays down its own.
       BRecord fields _ rest ->
-        concatMap (operand envSize bound . snd) fields <> inBody envSize (bound + 1) rest
+        concatMap (operand block bound . snd) fields <> inBody block (bound + 1) rest
       BField record _ _ rest ->
-        operand envSize bound record <> inBody envSize (bound + 1) rest
+        operand block bound record <> inBody block (bound + 1) rest
       BVariant _ payload _ rest ->
-        operand envSize bound payload <> inBody envSize (bound + 1) rest
+        operand block bound payload <> inBody block (bound + 1) rest
       -- Every arm binds the payload, so each starts one local further on.
       BMatch subject arms ->
-        operand envSize bound subject
-          <> concatMap (\(_, _, chosen) -> inBody envSize (bound + 1) chosen) arms
+        operand block bound subject
+          <> concatMap (\(_, _, chosen) -> inBody block (bound + 1) chosen) arms
       BIf condition this that ->
-        operand envSize bound condition
-          <> inBody envSize bound this
-          <> inBody envSize bound that
-      BReturn value -> operand envSize bound value
-      BTail fn arg -> concatMap (operand envSize bound) [fn, arg]
-      BPerform _ _ arg -> operand envSize bound arg
+        operand block bound condition
+          <> inBody block bound this
+          <> inBody block bound that
+      BReturn value -> operand block bound value
+      BTail fn arg -> concatMap (operand block bound) [fn, arg]
+      -- The callee reads the closure's environment, so only the number of
+      -- arguments can be wrong here.
+      BCall blockId fn args ->
+        concatMap (operand block bound) (fn : args) <> case M.lookup blockId (mpBlocks program) of
+          Nothing -> ["calls " <> show blockId <> ", which does not exist"]
+          Just callee
+            | length (bArgs callee) + 1 == length args -> []
+            | otherwise ->
+                [ "calls "
+                    <> show blockId
+                    <> " with "
+                    <> show (length args)
+                    <> " arguments, but it takes "
+                    <> show (length (bArgs callee) + 1)
+                ]
+      BPerform _ _ arg -> operand block bound arg
       BPush blockId captures rest ->
         target blockId captures
-          <> concatMap (operand envSize bound) captures
-          <> inBody envSize bound rest
+          <> concatMap (operand block bound) captures
+          <> inBody block bound rest
       BMark handler rest ->
         uncurry target (mhReturn handler)
-          <> concatMap (operand envSize bound) (snd (mhReturn handler))
+          <> concatMap (operand block bound) (snd (mhReturn handler))
           <> concatMap clause (mhClauses handler)
-          <> inBody envSize bound rest
+          <> inBody block bound rest
         where
           clause (_, blockId, captures) =
-            target blockId captures <> concatMap (operand envSize bound) captures
+            target blockId captures <> concatMap (operand block bound) captures
 
     target blockId captures = case M.lookup blockId (mpBlocks program) of
       Nothing -> ["names " <> show blockId <> ", which does not exist"]
@@ -138,13 +152,16 @@ faults program =
                 <> show (bEnvSize block)
             ]
 
-    operand envSize bound = \case
+    operand block bound = \case
       OEnv index
-        | index >= envSize ->
-            ["env" <> show index <> " is outside an environment of " <> show envSize]
+        | index >= bEnvSize block ->
+            ["env" <> show index <> " is outside an environment of " <> show (bEnvSize block)]
       OLocal index
         | index >= bound ->
             ["local" <> show index <> " is read before it is bound"]
+      OArg index
+        | index >= length (bArgs block) ->
+            ["arg" <> show index <> " is past the " <> show (length (bArgs block)) <> " the block takes"]
       _ -> []
 
 -- | Every type the program records that disagrees with what reads it.
@@ -227,6 +244,7 @@ typeFaults program =
       OParam -> Just (bParam block)
       OEnv index -> listToMaybe (drop index (bEnv block))
       OLocal index -> listToMaybe (drop index locals)
+      OArg index -> listToMaybe (drop index (bArgs block))
       OSelf -> Nothing
       OCont -> Nothing
 

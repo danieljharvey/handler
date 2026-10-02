@@ -1,0 +1,24 @@
+-- A call that gives a known function every argument it takes is one call,
+-- with no closure built for the arguments it has so far. Every other call
+-- still goes one argument at a time, and both have to agree.
+effect reader { read : unit -> int }
+
+let rec sum3 a b c = if a == 0 then b + c else sum3 (a - 1) (b + 1) c;
+let add x y = x + y;
+let twice f x = f (f x);
+let inc = add 1;
+let both = add 10;
+let pick b = if b then add 2 3 else 0;
+let more u = add;
+handle
+  (
+    let a = sum3 3 4 5;
+    let b = twice inc 7;
+    let c = both 1 + both 2;
+    let d = add (perform read ()) (perform read ());
+    let e = more () 1 2;
+    a + b + c + d + e + pick true
+  )
+with reader {
+  read u k -> k 100
+}

@@ -69,7 +69,9 @@ data MActivation = MActivation
     acSelf :: Maybe MValue,
     acCont :: Maybe MValue,
     acEnv :: Seq MValue,
-    acLocals :: Seq MValue
+    acLocals :: Seq MValue,
+    -- | The arguments after the first, in a block that takes several.
+    acArgs :: Seq MValue
   }
   deriving (Eq, Ord, Show)
 
@@ -90,7 +92,7 @@ data MStep
 entryState :: MachineProgram -> Either String MState
 entryState program = case M.lookup (mpEntry program) (mpBlocks program) of
   Nothing -> Left ("no entry block " <> show (mpEntry program))
-  Just block -> Right (MExec (bBody block) (MActivation (MLit LUnit) Nothing Nothing mempty mempty) [])
+  Just block -> Right (MExec (bBody block) (MActivation (MLit LUnit) Nothing Nothing mempty mempty mempty) [])
 
 machineSteps :: MachineProgram -> MState -> MStep
 machineSteps program state = case machineStep program state of
@@ -160,6 +162,12 @@ machineStep program (MExec body act k) = case body of
   BReturn operand -> with act operand (\value -> MMore (MRet value k))
   BTail fn arg -> with act fn $ \fnValue ->
     with act arg $ \argValue -> applyValue program fnValue argValue k
+  -- The block reads the closure's environment, and the closure is its self.
+  BCall blockId fn args -> with act fn $ \fnValue -> withAll act args $ \values ->
+    case (fnValue, values) of
+      (MClosure _ env, first : rest) ->
+        enter program blockId (MActivation first (Just fnValue) Nothing env mempty (Seq.fromList rest)) k
+      _ -> MStuck ("cannot call " <> show fnValue <> " with every argument")
   BPerform effect operation arg -> with act arg $ \value ->
     case splitAtHandler effect operation k of
       Nothing -> MBlocked effect operation value k
@@ -172,12 +180,12 @@ machineStep program (MExec body act k) = case body of
     Right runtime -> MMore (MExec rest act (MFMark runtime : k))
 machineStep _ (MRet value []) = MDone value
 machineStep program (MRet value (MFReturn blockId env : k)) =
-  enter program blockId (MActivation value Nothing Nothing env mempty) k
+  enter program blockId (MActivation value Nothing Nothing env mempty mempty) k
 -- The body finished without performing, so the mark pops and the return
 -- block runs. Core made that block total, so there is always one.
 machineStep program (MRet value (MFMark handler : k)) =
   let (blockId, env) = rhReturn handler
-   in enter program blockId (MActivation value Nothing Nothing env mempty) k
+   in enter program blockId (MActivation value Nothing Nothing env mempty mempty) k
 
 enter :: MachineProgram -> BlockId -> MActivation -> MKont -> MStep
 enter program blockId act k = case M.lookup blockId (mpBlocks program) of
@@ -187,13 +195,13 @@ enter program blockId act k = case M.lookup blockId (mpBlocks program) of
 applyValue :: MachineProgram -> MValue -> MValue -> MKont -> MStep
 applyValue program fnValue argValue k = case fnValue of
   MClosure blockId env ->
-    enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty) k
+    enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty mempty) k
   MCont captured -> MMore (MRet argValue (captured <> k))
   other -> MStuck ("cannot apply " <> show other <> ", it is not a function")
 
 clauseActivation :: MValue -> MKont -> Seq MValue -> MActivation
 clauseActivation value captured env =
-  MActivation value Nothing (Just (MCont captured)) env mempty
+  MActivation value Nothing (Just (MCont captured)) env mempty mempty
 
 -------------------------------------------------------------------------------
 -- operands
@@ -213,6 +221,7 @@ resolve act = \case
   OSelf -> note "self read outside a closure" (acSelf act)
   OEnv index -> at "env" index (acEnv act)
   OLocal index -> at "local" index (acLocals act)
+  OArg index -> at "argument" index (acArgs act)
   where
     note message = maybe (Left message) Right
     at what index values = case Seq.lookup index values of

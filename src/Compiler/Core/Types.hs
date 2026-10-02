@@ -74,6 +74,10 @@ data CoreF e
     -- this into an ordinary closure whose code block knows its own id.
     CLetRec Name Name e e
   | CApp Atom Atom
+  | -- | A function of several arguments, given all of them at once. The
+    -- name is bound to a run of that many lambdas. "Compiler.Core.Arity"
+    -- makes these; lowering never does.
+    CCall Name [Atom]
   | CPrim PrimOp [Atom]
   | -- | The fields are in label order by the time they get here, so nothing
     -- downstream has to sort them.
