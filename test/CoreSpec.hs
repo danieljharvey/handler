@@ -10,7 +10,7 @@ module CoreSpec (freeVarTests) where
 import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Core.Types
-import Compiler.Types (Span)
+import Compiler.Typecheck (typecheckTyped)
 import Data.List (sort)
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -63,9 +63,11 @@ captured (Core _ body) = case body of
     orElse (Just a) _ = Just a
     orElse Nothing b = b
 
-hints :: (Core Span -> S.Set Name) -> Text -> [String]
+hints :: (Core Ann -> S.Set Name) -> Text -> [String]
 hints f source = case parseProgram source of
   Left err -> ["parse error: " <> show err]
-  Right program -> case lowerProgram program of
-    Left err -> ["lowering error: " <> show err]
-    Right core -> sort (map nameHint (S.toList (f (cpBody core))))
+  Right parsed -> case typecheckTyped parsed of
+    Left err -> ["type error: " <> show err]
+    Right (program, _, _) -> case lowerProgram program of
+      Left err -> ["lowering error: " <> show err]
+      Right core -> sort (map nameHint (S.toList (f (cpBody core))))

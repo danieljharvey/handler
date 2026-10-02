@@ -10,6 +10,7 @@
 -- the program does not handle. That set is the import list for phase 6.
 module Compiler.Typecheck
   ( typecheck,
+    typecheckTyped,
     toSurface,
     renderTypeError,
   )
@@ -251,7 +252,15 @@ toSurface = \case
 -- handle, with the arguments they are used at, which is what phase 6 turns
 -- into imports.
 typecheck :: Program Span -> Either TypeError (Type, [(Effect, [Ty])])
-typecheck program = runInfer (typeTable (pTypes program)) $ do
+typecheck program = (\(_, ty, imports) -> (ty, imports)) <$> typecheckTyped program
+
+-- | The same, and the program again with what was learnt on every node.
+--
+-- The final substitution is applied to the whole tree at the end, because a
+-- node's type can be settled by something much later in the program.
+typecheckTyped ::
+  Program Span -> Either TypeError (Program Typed, Type, [(Effect, [Ty])])
+typecheckTyped program = runInfer (typeTable (pTypes program)) $ do
   let ops =
         Decls
           { declOps = operationEnv (pDecls program),
@@ -260,11 +269,16 @@ typecheck program = runInfer (typeTable (pTypes program)) $ do
           }
       polymorphic = polymorphicEffects (pDecls program)
       ann = exprAnn (pBody program)
-  (ty, row) <- infer ops mempty (pBody program)
+  (body, row) <- infer ops mempty (pBody program)
   closeRow row
   labels <- nubBy sameLabel . rowLabels <$> zonkRow row
   imports <- traverse (boundaryCheck ann polymorphic) labels
-  (,) <$> zonkType ty <*> pure imports
+  subst <- currentSubst
+  pure
+    ( program {pBody = fmap (zonkTyped subst) body},
+      applyType subst (typeOf body),
+      imports
+    )
   where
     sameLabel (a, _) (b, _) = a == b
     -- An import needs a settled type for every argument, as well as a
@@ -289,29 +303,45 @@ rowLabels = \case
   RowVar _ -> []
   RowExtend label args rest -> (label, args) : rowLabels rest
 
+-- | The type of a node, as far as it is known so far.
+typeOf :: Expr Typed -> Type
+typeOf = typedType . exprAnn
+
+-- | A node, with its type and the types of what it binds.
+node :: Span -> Type -> [Type] -> ExprF (Expr Typed) -> Expr Typed
+node ann ty binders = Expr (Typed ann ty binders)
+
 -- | The type of an expression, and the effects one evaluation of it performs.
-infer :: Decls -> TypeEnv -> Expr Span -> Infer (Type, Row)
+--
+-- The tree comes back with that type on every node. The types are the ones
+-- known when each node was done, so they still need the final substitution.
+infer :: Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, Row)
 infer ops env (Expr ann body) = case body of
-  Lit (LInt _) -> (,) TypeInt <$> freshRow
-  Lit (LBool _) -> (,) TypeBool <$> freshRow
-  Lit (LString _) -> (,) TypeString <$> freshRow
-  Lit LUnit -> (,) TypeUnit <$> freshRow
+  Lit lit@(LInt _) -> (,) (node ann TypeInt [] (Lit lit)) <$> freshRow
+  Lit lit@(LBool _) -> (,) (node ann TypeBool [] (Lit lit)) <$> freshRow
+  Lit lit@(LString _) -> (,) (node ann TypeString [] (Lit lit)) <$> freshRow
+  Lit LUnit -> (,) (node ann TypeUnit [] (Lit LUnit)) <$> freshRow
   Var identifier -> case M.lookup identifier env of
     Nothing -> throwType (UnboundVariable ann identifier)
-    Just scheme -> (,) <$> instantiate scheme <*> freshRow
+    Just scheme -> do
+      ty <- instantiate scheme
+      (,) (node ann ty [] (Var identifier)) <$> freshRow
   -- The body's row moves onto the arrow. Making the closure performs nothing,
   -- so the lambda itself gets a fresh open row.
   Lambda identifier lambdaBody -> do
     param <- freshType
-    (result, row) <- infer ops (M.insert identifier (mono param) env) lambdaBody
-    (,) (TypeFun param row result) <$> freshRow
+    (lambdaBody', row) <- infer ops (M.insert identifier (mono param) env) lambdaBody
+    (,)
+      (node ann (TypeFun param row (typeOf lambdaBody')) [param] (Lambda identifier lambdaBody'))
+      <$> freshRow
   App fn arg -> inferApp ops env ann fn arg
   -- The fields run left to right, as written, but the type sorts them, so
   -- @{x = 1, y = 2}@ and @{y = 2, x = 1}@ are the same record.
   Record fields -> do
     row <- freshRow
     typed <- traverse (inferField ops env row) fields
-    pure (TypeRecord (sortFields typed) Nothing, row)
+    let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) Nothing
+    pure (node ann ty [] (Record typed), row)
   -- A closed record, so the record's type has to be known here. There is no
   -- row variable yet, which is why @\r -> r.x@ does not typecheck.
   -- Which variant a case belongs to is looked up, not inferred, because a
@@ -322,47 +352,50 @@ infer ops env (Expr ann body) = case body of
   -- closes what they came to.
   Variant name payload -> case M.lookup name (declCases ops) of
     Nothing -> do
-      (payloadType, row) <- infer ops env payload
+      (payload', row) <- infer ops env payload
       tailVar <- freshTypeVar
-      pure (TypeVariant [(name, payloadType)] (Just tailVar), row)
+      let ty = TypeVariant [(name, typeOf payload')] (Just tailVar)
+      pure (node ann ty [] (Variant name payload'), row)
     Just (params, carries, cases) -> do
-      (payloadType, row) <- infer ops env payload
+      (payload', row) <- infer ops env payload
       -- One fresh variable for each parameter, shared by this case's payload
       -- and by every other case. That is what makes @Some 1@ say the @None@
       -- of the same @option<int>@ carries a unit and not something else.
       assign <- freshFor params
       expected <- fromSurface assign carries
-      unify (exprAnn payload) expected payloadType
+      unify (exprAnn payload) expected (typeOf payload')
       whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
-      pure (TypeVariant (sortFields whole) Nothing, row)
+      let ty = TypeVariant (sortFields whole) Nothing
+      pure (node ann ty [] (Variant name payload'), row)
   -- Every arm answers the same type and runs in the same row. The resolve
   -- pass already checked that the arms are exactly the variant's cases.
   -- The arms say which variant this is, the same way a constructor does. So
   -- @\r -> match r with { Ok n -> ..; Err e -> .. }@ works, even though a
   -- closed variant cannot be worked out from the subject alone.
   Match subject arms -> do
-    (subjectType, row) <- infer ops env subject
+    (subject', row) <- infer ops env subject
     expected <- variantOfArms ops (exprAnn subject) arms
-    unify (exprAnn subject) expected subjectType
+    unify (exprAnn subject) expected (typeOf subject')
     case expected of
       TypeVariant cases _ -> do
         answer <- freshType
-        mapM_ (inferArm ops env cases row answer) arms
-        pure (answer, row)
+        typed <- traverse (inferArm ops env cases row answer) arms
+        pure (node ann answer (map snd typed) (Match subject' (map fst typed)), row)
       other -> throwType (NotAVariant (exprAnn subject) other)
   -- A field read is what opens a record. Reading @r.x@ off something whose
   -- shape is not known says only that it is a record with an @x@, so
   -- @\r -> r.x@ has the type @{ x : a | b } -> a@.
   Field record name -> do
-    (recordType, row) <- infer ops env record
-    recordType' <- shapeOf ann recordType
-    let grow = do
+    (record', row) <- infer ops env record
+    recordType' <- shapeOf ann (typeOf record')
+    let found fieldType = pure (node ann fieldType [] (Field record' name), row)
+        grow = do
           fieldType <- freshType
           tailVar <- freshTypeVar
           unify ann (TypeRecord [(name, fieldType)] (Just tailVar)) recordType'
-          pure (fieldType, row)
+          found fieldType
     case recordType' of
-      TypeRecord fields _ | Just fieldType <- lookup name fields -> pure (fieldType, row)
+      TypeRecord fields _ | Just fieldType <- lookup name fields -> found fieldType
       -- A closed record names every field it has, so this is the one case
       -- that can say the field is not there.
       TypeRecord _ Nothing -> throwType (NoSuchField ann name recordType')
@@ -380,46 +413,49 @@ infer ops env (Expr ann body) = case body of
         sequence_
           [ do
               wanted <- fromSurface mempty surface
-              unify (exprAnn operand) wanted operandType
-          | (surface, operand, (operandType, _)) <- zip3 surfaces operands inferred
+              unify (exprAnn operand) wanted (typeOf operand')
+          | (surface, operand, (operand', _)) <- zip3 surfaces operands inferred
           ]
       -- @==@ takes the type it is given, so the operands match each other.
       -- Which type that is has to be known here, the way a field read has to
       -- know its record.
       Nothing -> case (operands, inferred) of
-        ([_, right], [(leftType, _), (rightType, _)]) -> do
-          unify (exprAnn right) leftType rightType
-          ok <- comparable ann leftType
+        ([_, right], [(left', _), (right', _)]) -> do
+          unify (exprAnn right) (typeOf left') (typeOf right')
+          ok <- comparable ann (typeOf left')
           unless ok $ do
-            shape <- shapeOf ann leftType
+            shape <- shapeOf ann (typeOf left')
             throwType (NotComparable ann shape)
         _ -> pure ()
     row <- freshRow
     traverse_ (\(_, operandRow) -> unifyRow ann operandRow row) inferred
     result <- fromSurface mempty (primResultType op)
-    pure (result, row)
+    pure (node ann result [] (Prim op (map fst inferred)), row)
   -- One branch runs, but either may, so both share a type and a row.
   If condition this that -> do
-    (conditionType, conditionRow) <- infer ops env condition
-    unify (exprAnn condition) TypeBool conditionType
-    (thisType, thisRow) <- infer ops env this
-    (thatType, thatRow) <- infer ops env that
-    unify (exprAnn that) thisType thatType
+    (condition', conditionRow) <- infer ops env condition
+    unify (exprAnn condition) TypeBool (typeOf condition')
+    (this', thisRow) <- infer ops env this
+    (that', thatRow) <- infer ops env that
+    unify (exprAnn that) (typeOf this') (typeOf that')
     row <- freshRow
     unifyRow ann conditionRow row
     unifyRow ann thisRow row
     unifyRow ann thatRow row
-    pure (thisType, row)
+    pure (node ann (typeOf this') [] (If condition' this' that'), row)
   Let identifier bound letBody -> do
-    (boundType, boundRow) <- infer ops env bound
+    (bound', boundRow) <- infer ops env bound
     -- Generalise values only. That is the syntactic value restriction.
     scheme <-
       if isValue bound
-        then generalise env boundType
-        else pure (mono boundType)
-    (result, row) <- infer ops (M.insert identifier scheme env) letBody
+        then generalise env (typeOf bound')
+        else pure (mono (typeOf bound'))
+    (letBody', row) <- infer ops (M.insert identifier scheme env) letBody
     unifyRow ann boundRow row
-    pure (result, row)
+    pure
+      ( node ann (typeOf letBody') [typeOf bound'] (Let identifier bound' letBody'),
+        row
+      )
   -- The label comes from the declaration, not from the field the parser
   -- filled in. Both read the same table, and this way the row and the
   -- signature cannot disagree.
@@ -434,12 +470,20 @@ infer ops env (Expr ann body) = case body of
           M.insert param (mono paramType)
             . M.insert name (mono self)
             $ env
-    (bodyType, bodyRow) <- infer ops inner lambdaBody
-    unify (exprAnn lambdaBody) resultType bodyType
+    (lambdaBody', bodyRow) <- infer ops inner lambdaBody
+    unify (exprAnn lambdaBody) resultType (typeOf lambdaBody')
     unifyRow (exprAnn lambdaBody) lambdaRow bodyRow
     scheme <- generalise env self
-    infer ops (M.insert name scheme env) letBody
-  Perform _ operation arg -> case M.lookup operation (declOps ops) of
+    (letBody', row) <- infer ops (M.insert name scheme env) letBody
+    pure
+      ( node
+          ann
+          (typeOf letBody')
+          [self, paramType]
+          (LetRec name param lambdaBody' letBody'),
+        row
+      )
+  Perform effect operation arg -> case M.lookup operation (declOps ops) of
     Nothing -> throwType (UnknownOperation ann operation)
     Just info -> do
       -- One fresh variable for each parameter of the effect. They go into the
@@ -447,14 +491,14 @@ infer ops env (Expr ann body) = case body of
       -- to agree on them and the handler sees what they settled on.
       (assign, args) <- freshArgs (oiParams info)
       (param, result) <- instantiateOp assign info
-      (argType, argRow) <- infer ops env arg
-      unify (exprAnn arg) param argType
+      (arg', argRow) <- infer ops env arg
+      unify (exprAnn arg) param (typeOf arg')
       row <- freshRow
       unifyRow ann argRow row
       -- The row must carry the effect's label. An open tail grows to take it.
       _ <- rewriteRow ann (oiEffect info) args row
-      pure (result, row)
-  Handle handleBody handler -> inferHandle ops env handler handleBody
+      pure (node ann result [] (Perform effect operation arg'), row)
+  Handle handleBody handler -> inferHandle ops env ann handler handleBody
 
 -- | Look under any names until a shape appears.
 --
@@ -531,7 +575,8 @@ freshArgs params = do
   pure (M.fromList pairs, map snd pairs)
 
 -- | One arm of a match. It binds the case's payload and answers the type
--- every arm answers.
+-- every arm answers. The payload's type comes back beside it, because the
+-- match is what records it.
 inferArm ::
   Decls ->
   TypeEnv ->
@@ -539,22 +584,23 @@ inferArm ::
   Row ->
   Type ->
   Arm (Expr Span) ->
-  Infer ()
+  Infer (Arm (Expr Typed), Type)
 inferArm ops env cases row answer arm = case lookup (armCase arm) cases of
   Nothing -> throwType (UnknownCase (exprAnn (armBody arm)) (armCase arm))
   Just carries -> do
     let bound = M.insert (armBind arm) (mono carries) env
-    (armType, armRow) <- infer ops bound (armBody arm)
-    unify (exprAnn (armBody arm)) answer armType
+    (armBody', armRow) <- infer ops bound (armBody arm)
+    unify (exprAnn (armBody arm)) answer (typeOf armBody')
     unifyRow (exprAnn (armBody arm)) armRow row
+    pure (arm {armBody = armBody'}, carries)
 
 -- | One field of a record, in the row the whole record runs in.
 inferField ::
-  Decls -> TypeEnv -> Row -> (Label, Expr Span) -> Infer (Label, Type)
+  Decls -> TypeEnv -> Row -> (Label, Expr Span) -> Infer (Label, Expr Typed)
 inferField ops env row (name, expr) = do
-  (fieldType, fieldRow) <- infer ops env expr
+  (expr', fieldRow) <- infer ops env expr
   unifyRow (exprAnn expr) fieldRow row
-  pure (name, fieldType)
+  pure (name, expr')
 
 -- | Only these may be generalised.
 isValue :: Expr a -> Bool
@@ -569,22 +615,22 @@ isValue (Expr _ body) = case body of
 -- The function's type is taken apart by hand when it is already an arrow, so
 -- a mismatched argument is reported at the argument and not at the whole
 -- application.
-inferApp :: Decls -> TypeEnv -> Span -> Expr Span -> Expr Span -> Infer (Type, Row)
+inferApp :: Decls -> TypeEnv -> Span -> Expr Span -> Expr Span -> Infer (Expr Typed, Row)
 inferApp ops env ann fn arg = do
-  (fnType, fnRow) <- infer ops env fn
-  (argType, argRow) <- infer ops env arg
+  (fn', fnRow) <- infer ops env fn
+  (arg', argRow) <- infer ops env arg
   result <- freshType
   row <- freshRow
-  fnType' <- zonkType fnType
+  fnType' <- zonkType (typeOf fn')
   case fnType' of
     TypeFun param callRow returned -> do
-      unify (exprAnn arg) param argType
+      unify (exprAnn arg) param (typeOf arg')
       unifyRow ann callRow row
       unify ann returned result
-    other -> unify (exprAnn fn) other (TypeFun argType row result)
+    other -> unify (exprAnn fn) other (TypeFun (typeOf arg') row result)
   unifyRow ann fnRow row
   unifyRow ann argRow row
-  pure (result, row)
+  pure (node ann result [] (App fn' arg'), row)
 
 -- | The handle rule.
 --
@@ -596,10 +642,12 @@ inferApp ops env ann fn arg = do
 --
 -- Every clause answers the same type, which is what the handle expression
 -- answers.
-inferHandle :: Decls -> TypeEnv -> Handler (Expr Span) -> Expr Span -> Infer (Type, Row)
-inferHandle ops env handler handleBody = do
+inferHandle ::
+  Decls -> TypeEnv -> Span -> Handler (Expr Span) -> Expr Span -> Infer (Expr Typed, Row)
+inferHandle ops env ann handler handleBody = do
   residual <- freshRow
-  (bodyType, bodyRow) <- infer ops env handleBody
+  (handleBody', bodyRow) <- infer ops env handleBody
+  let bodyType = typeOf handleBody'
   -- One assignment for the effect's parameters, shared by the label this
   -- discharges and by every clause. That is what ties @perform throw x@
   -- inside the body to @throw x k@ in the clause.
@@ -607,16 +655,25 @@ inferHandle ops env handler handleBody = do
     freshArgs (M.findWithDefault [] (hEffect handler) (declEffects ops))
   unifyRow (exprAnn handleBody) bodyRow (RowExtend (hEffect handler) args residual)
   answer <- freshType
-  case hReturn handler of
+  returned <- case hReturn handler of
     -- No return clause means the implicit @return x -> x@.
-    Nothing -> unify (exprAnn handleBody) bodyType answer
+    Nothing -> do
+      unify (exprAnn handleBody) bodyType answer
+      pure Nothing
     Just (identifier, returnBody) -> do
-      (returnType, returnRow) <- infer ops (M.insert identifier (mono bodyType) env) returnBody
-      unify (exprAnn returnBody) answer returnType
+      (returnBody', returnRow) <- infer ops (M.insert identifier (mono bodyType) env) returnBody
+      unify (exprAnn returnBody) answer (typeOf returnBody')
       unifyRow (exprAnn returnBody) returnRow residual
-  mapM_ (inferClause ops env assign residual answer) (hClauses handler)
-  pure (answer, residual)
+      pure (Just (identifier, returnBody'))
+  clauses <- traverse (inferClause ops env assign residual answer) (hClauses handler)
+  let handler' = handler {hReturn = returned, hClauses = map fst clauses}
+  pure
+    ( node ann answer (bodyType : concatMap snd clauses) (Handle handleBody' handler'),
+      residual
+    )
 
+-- | One clause, and the types of the parameter and the continuation it
+-- binds, in that order.
 inferClause ::
   Decls ->
   TypeEnv ->
@@ -624,19 +681,21 @@ inferClause ::
   Row ->
   Type ->
   Clause (Expr Span) ->
-  Infer ()
+  Infer (Clause (Expr Typed), [Type])
 inferClause ops env assign residual answer clause =
   case M.lookup (cOperation clause) (declOps ops) of
     Nothing -> throwType (UnknownOperation ann (cOperation clause))
     Just info -> do
       (param, result) <- instantiateOp assign info
-      let bound =
+      let continuation = TypeFun result residual answer
+          bound =
             M.insert (cParam clause) (mono param)
-              . M.insert (cContinuation clause) (mono (TypeFun result residual answer))
+              . M.insert (cContinuation clause) (mono continuation)
               $ env
-      (clauseType, clauseRow) <- infer ops bound (cBody clause)
-      unify ann answer clauseType
+      (clauseBody', clauseRow) <- infer ops bound (cBody clause)
+      unify ann answer (typeOf clauseBody')
       unifyRow ann clauseRow residual
+      pure (clause {cBody = clauseBody'}, [param, continuation])
   where
     ann = exprAnn (cBody clause)
 

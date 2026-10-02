@@ -9,10 +9,11 @@
 -- atomic operands there is nothing to hold, so a Core machine needs only a
 -- let frame and a handler mark.
 --
--- Core carries no types. Phase 5 gives every value the same representation,
--- so code generation never asks what type something is.
+-- Every binder carries the type the typechecker gave it, and so does every
+-- node, so code generation can ask what a value is.
 module Compiler.Core.Types
   ( Name (..),
+    Ann (..),
     Atom (..),
     Core (..),
     CoreF (..),
@@ -22,16 +23,21 @@ module Compiler.Core.Types
   )
 where
 
-import Compiler.Types (Effect, EffectDecl, Label, Lit, Operation, PrimOp, TypeTable)
+import Compiler.Typecheck.Types (Type)
+import Compiler.Types (Effect, EffectDecl, Label, Lit, Operation, PrimOp, Span, TypeTable)
 
 -- | A name with a unique. Shadowing is gone by the time Core is built, so
 -- two names are equal exactly when their uniques match.
 --
 -- @nameHint@ is for reading a dump and for error messages. It never takes
--- part in comparison.
+-- part in comparison, and neither does @nameType@.
+--
+-- @nameType@ is what the typechecker said the name holds, with the final
+-- substitution applied. A type variable in it means a value of any type.
 data Name = Name
   { nameUnique :: Int,
-    nameHint :: String
+    nameHint :: String,
+    nameType :: Type
   }
 
 instance Eq Name where
@@ -41,7 +47,14 @@ instance Ord Name where
   compare a b = compare (nameUnique a) (nameUnique b)
 
 instance Show Name where
-  show (Name unique hint) = hint <> "_" <> show unique
+  show (Name unique hint _) = hint <> "_" <> show unique
+
+-- | Where a node came from, and what it evaluates to.
+data Ann = Ann
+  { annSpan :: Span,
+    annType :: Type
+  }
+  deriving (Eq, Ord, Show)
 
 -- | No work, no effects, no allocation. Every operand in Core is one of
 -- these.

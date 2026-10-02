@@ -19,7 +19,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
 import Compiler.Run (render, run)
-import Compiler.Typecheck (renderTypeError, typecheck)
+import Compiler.Typecheck (renderTypeError, typecheckTyped)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
   ( Import,
@@ -139,8 +139,9 @@ compile ::
 compile path use = do
   source <- TIO.readFile path
   program <- orDie (renderParseError source) (parseProgram source)
-  (answerType, imports) <- orDie (renderTypeError source) (typecheck program)
-  core <- orDie show (lowerProgram program)
+  (typed, answerType, imports) <-
+    orDie (renderTypeError source) (typecheckTyped program)
+  core <- orDie show (lowerProgram typed)
   machine <- orDie show (lowerMachine core)
   use source (imports, answerType, program) machine
   where

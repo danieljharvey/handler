@@ -409,13 +409,13 @@ allOperands :: MachineProgram -> [Operand]
 allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
   where
     ofBody body = case body of
-      BPrim _ given rest -> concatMap ofOperand given <> ofBody rest
-      BRecord fields rest -> concatMap (ofOperand . snd) fields <> ofBody rest
-      BField source _ rest -> ofOperand source <> ofBody rest
-      BVariant _ payload rest -> ofOperand payload <> ofBody rest
+      BPrim _ given _ rest -> concatMap ofOperand given <> ofBody rest
+      BRecord fields _ rest -> concatMap (ofOperand . snd) fields <> ofBody rest
+      BField source _ _ rest -> ofOperand source <> ofBody rest
+      BVariant _ payload _ rest -> ofOperand payload <> ofBody rest
       BMatch subject arms ->
-        ofOperand subject <> concatMap (ofBody . snd) arms
-      BClosure _ captures rest -> concatMap ofOperand captures <> ofBody rest
+        ofOperand subject <> concatMap (\(_, _, chosen) -> ofBody chosen) arms
+      BClosure _ captures _ rest -> concatMap ofOperand captures <> ofBody rest
       BIf condition this that ->
         ofOperand condition <> ofBody this <> ofBody that
       BReturn value -> ofOperand value
@@ -456,12 +456,12 @@ recordShapes :: MachineProgram -> [[Label]]
 recordShapes program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
   where
     ofBody body = case body of
-      BPrim _ _ rest -> ofBody rest
-      BClosure _ _ rest -> ofBody rest
-      BRecord fields rest -> map fst fields : ofBody rest
-      BField _ _ rest -> ofBody rest
-      BVariant _ _ rest -> ofBody rest
-      BMatch _ arms -> concatMap (ofBody . snd) arms
+      BPrim _ _ _ rest -> ofBody rest
+      BClosure _ _ _ rest -> ofBody rest
+      BRecord fields _ rest -> map fst fields : ofBody rest
+      BField _ _ _ rest -> ofBody rest
+      BVariant _ _ _ rest -> ofBody rest
+      BMatch _ arms -> concatMap (\(_, _, chosen) -> ofBody chosen) arms
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
@@ -540,12 +540,12 @@ localCount :: Body -> Int
 localCount = go 0
   where
     go n body = case body of
-      BPrim _ _ rest -> go (n + 1) rest
-      BClosure _ _ rest -> go (n + 1) rest
-      BRecord _ rest -> go (n + 1) rest
-      BField _ _ rest -> go (n + 1) rest
-      BVariant _ _ rest -> go (n + 1) rest
-      BMatch _ arms -> maximum (n + 1 : map (go (n + 1) . snd) arms)
+      BPrim _ _ _ rest -> go (n + 1) rest
+      BClosure _ _ _ rest -> go (n + 1) rest
+      BRecord _ _ rest -> go (n + 1) rest
+      BField _ _ _ rest -> go (n + 1) rest
+      BVariant _ _ _ rest -> go (n + 1) rest
+      BMatch _ arms -> maximum (n + 1 : map (\(_, _, chosen) -> go (n + 1) chosen) arms)
       BIf _ this that -> max (go n this) (go n that)
       BPush _ _ rest -> go n rest
       BMark _ rest -> go n rest
@@ -555,16 +555,16 @@ localCount = go 0
 -- from the same one, because only one of them runs.
 emitBody :: MachineProgram -> Int -> Int -> Body -> String
 emitBody program indent slot body = case body of
-  BPrim op operands rest ->
+  BPrim op operands _ rest ->
     line (setLocal slot (prim program op operands))
       <> emitBody program indent (slot + 1) rest
-  BClosure blockId captures rest ->
+  BClosure blockId captures _ rest ->
     line (setLocal slot (closure blockId captures))
       <> emitBody program indent (slot + 1) rest
-  BRecord fields rest ->
+  BRecord fields _ rest ->
     line (setLocal slot (sharedRecord program [(name, operand program v) | (name, v) <- fields]))
       <> emitBody program indent (slot + 1) rest
-  BField source name rest ->
+  BField source name _ rest ->
     line
       ( setLocal
           slot
@@ -576,7 +576,7 @@ emitBody program indent slot body = case body of
           )
       )
       <> emitBody program indent (slot + 1) rest
-  BVariant name payload rest ->
+  BVariant name payload _ rest ->
     line
       ( setLocal
           slot
@@ -595,7 +595,7 @@ emitBody program indent slot body = case body of
       <> concatMap (arm (tagOf (operand program subject))) arms
       <> line "(unreachable)"
     where
-      arm tag (name, chosen) =
+      arm tag (name, _, chosen) =
         line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber program name) <> ")) (then")
           <> emitBody program (indent + 2) (slot + 1) chosen
           <> line "  (unreachable)))"
@@ -693,12 +693,12 @@ labels :: MachineProgram -> [Label]
 labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
   where
     ofBody body = case body of
-      BPrim _ _ rest -> ofBody rest
-      BClosure _ _ rest -> ofBody rest
-      BRecord fields rest -> map fst fields <> ofBody rest
-      BField _ name rest -> name : ofBody rest
-      BVariant name _ rest -> name : ofBody rest
-      BMatch _ arms -> concatMap (\(name, chosen) -> name : ofBody chosen) arms
+      BPrim _ _ _ rest -> ofBody rest
+      BClosure _ _ _ rest -> ofBody rest
+      BRecord fields _ rest -> map fst fields <> ofBody rest
+      BField _ name _ rest -> name : ofBody rest
+      BVariant name _ _ rest -> name : ofBody rest
+      BMatch _ arms -> concatMap (\(name, _, chosen) -> name : ofBody chosen) arms
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest

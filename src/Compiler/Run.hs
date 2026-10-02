@@ -44,8 +44,8 @@ import Compiler.Machine.Eval
   )
 import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
-import Compiler.Typecheck (renderTypeError, typecheck)
-import Compiler.Typecheck.Types (Type, TypeError)
+import Compiler.Typecheck (renderTypeError, typecheckTyped)
+import Compiler.Typecheck.Types (Type, TypeError, Typed (..))
 import Compiler.Types
   ( Effect (..),
     Identifier (..),
@@ -110,7 +110,7 @@ runViaMachine = checked $ \program -> case lowerProgram program of
       Right start -> evaluateMachine machine start
 
 -- | Everything before the machine, which they all share.
-checked :: (Program Span -> Outcome) -> Text -> Outcome
+checked :: (Program Typed -> Outcome) -> Text -> Outcome
 checked continue source =
   either id (\(program, _, _) -> continue program) (frontEnd source)
 
@@ -121,22 +121,24 @@ checked continue source =
 --
 -- A back end needs the type when it can carry only an @i32@ across its
 -- boundary, and the effects when it has to declare them as imports.
-frontEnd :: Text -> Either Outcome (Program Span, Type, [Import])
+frontEnd :: Text -> Either Outcome (Program Typed, Type, [Import])
 frontEnd source = case parseProgram source of
   Left err -> Left (Failed (ParseFailed err))
-  Right program -> case typecheck program of
+  Right program -> case typecheckTyped program of
     Left err -> Left (Failed (TypeFailed err))
-    Right (ty, imports) -> Right (program, ty, imports)
+    Right typed -> Right typed
 
-evaluate :: Program Span -> Outcome
+-- | The reference machine reads the tree as the parser made it, so it sees
+-- only the spans.
+evaluate :: Program Typed -> Outcome
 evaluate program =
-  case stepsPrintWriter (Eval (pBody program) (Env mempty) []) of
+  case stepsPrintWriter (Eval (typedSpan <$> pBody program) (Env mempty) []) of
     (printed, Done value) -> Succeeded printed (renderValue value)
     (_, Blocked effect operation _ _) -> Failed (Unhandled effect operation)
     (_, Stuck err) -> Failed (EvalFailed err)
     (_, More _) -> Failed (Internal "the machine did not finish")
 
-evaluateCore :: CoreProgram Span -> Outcome
+evaluateCore :: CoreProgram a -> Outcome
 evaluateCore program =
   case coreStepsPrintWriter (CoreEval (cpBody program) (CoreEnv mempty) []) of
     (printed, CoreDone value) -> Succeeded printed (renderCoreValue value)

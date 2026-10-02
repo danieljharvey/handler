@@ -130,27 +130,27 @@ printed other = show other
 
 machineStep :: MachineProgram -> MState -> MStep
 machineStep program (MExec body act k) = case body of
-  BPrim op operands rest -> withAll act operands $ \values ->
+  BPrim op operands _ rest -> withAll act operands $ \values ->
     case traverse compared values of
       Left other -> MStuck ("cannot use " <> show other <> " as an operand")
       Right ready -> case applyPrim op ready of
         Just answer -> MMore (MExec rest (pushLocal (MLit answer) act) k)
         Nothing ->
           MStuck (show op <> " cannot take " <> show (length ready) <> " operands")
-  BClosure blockId captures rest -> withAll act captures $ \values ->
+  BClosure blockId captures _ rest -> withAll act captures $ \values ->
     MMore (MExec rest (pushLocal (MClosure blockId (Seq.fromList values)) act) k)
-  BRecord fields rest -> withAll act (map snd fields) $ \values ->
+  BRecord fields _ rest -> withAll act (map snd fields) $ \values ->
     MMore (MExec rest (pushLocal (MRecord (zip (map fst fields) values)) act) k)
-  BField record name rest -> with act record $ \value -> case value of
+  BField record name _ rest -> with act record $ \value -> case value of
     MRecord fields
       | Just found <- lookup name fields ->
           MMore (MExec rest (pushLocal found act) k)
     other -> MStuck ("cannot read a field of " <> show other)
-  BVariant name payload rest -> with act payload $ \value ->
+  BVariant name payload _ rest -> with act payload $ \value ->
     MMore (MExec rest (pushLocal (MVariant name value) act) k)
   BMatch subject arms -> with act subject $ \value -> case value of
     MVariant name payload
-      | Just (_, chosen) <- find ((== name) . fst) arms ->
+      | Just (_, _, chosen) <- find (\(label, _, _) -> label == name) arms ->
           MMore (MExec chosen (pushLocal payload act) k)
     other -> MStuck ("cannot match on " <> show other)
   BIf condition this that -> with act condition $ \value -> case value of

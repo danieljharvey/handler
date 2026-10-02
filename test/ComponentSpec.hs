@@ -20,6 +20,7 @@ module ComponentSpec (componentTests) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), frontEnd, render, run)
+import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
   ( Effect,
     OpSig (..),
@@ -107,7 +108,7 @@ worldOf source = case frontEnd source of
   Right (program, resultType, imports) ->
     either (\err -> renderWitError (const "") err <> "\n") id $
       witWorld
-        (exprAnn (pBody program))
+        (typedSpan (exprAnn (pBody program)))
         resultType
         (pTypes program)
         (pDecls program)
@@ -124,7 +125,7 @@ buildable source = case frontEnd source of
       Nothing -> False
       Just _ ->
         case witWorld
-          (exprAnn (pBody program))
+          (typedSpan (exprAnn (pBody program)))
           ty
           (pTypes program)
           (pDecls program)
@@ -148,7 +149,7 @@ component source = case frontEnd source of
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
            witWorld
-             (exprAnn (pBody program))
+             (typedSpan (exprAnn (pBody program)))
              resultType
              (pTypes program)
              (pDecls program)

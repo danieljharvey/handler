@@ -20,6 +20,7 @@ module Compiler.Core.Lower
 where
 
 import Compiler.Core.Types
+import Compiler.Typecheck.Types (Type, Typed (..))
 import Compiler.Types
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
@@ -31,15 +32,23 @@ type Scope = M.Map Identifier Name
 
 -- | This can only fire on a tree the typechecker has already accepted, so it
 -- means a bug in this file, not in the input.
-data LowerError = UnboundInLowering Span Identifier
+data LowerError
+  = UnboundInLowering Span Identifier
+  | -- | The typechecker records a type for every name a node binds. A node
+    -- with too few means the two files disagree about the order.
+    MissingBinderType Span
   deriving (Eq, Ord, Show)
 
 renderLowerError :: Text -> LowerError -> String
-renderLowerError source (UnboundInLowering ann (Identifier identifier)) =
-  renderPosition source ann
-    <> ": internal error: "
-    <> identifier
-    <> " reached lowering without a binder"
+renderLowerError source = \case
+  UnboundInLowering ann (Identifier identifier) ->
+    renderPosition source ann
+      <> ": internal error: "
+      <> identifier
+      <> " reached lowering without a binder"
+  MissingBinderType ann ->
+    renderPosition source ann
+      <> ": internal error: a binder reached lowering without a type"
 
 newtype Lower a = Lower (ExceptT LowerError (State Int) a)
   deriving newtype (Functor, Applicative, Monad)
@@ -48,22 +57,30 @@ runLower :: Lower a -> Either LowerError a
 runLower (Lower action) = evalState (runExceptT action) 0
 
 -- | A new name. The hint is for reading a dump; it takes no part in equality.
-fresh :: String -> Lower Name
-fresh hint = Lower $ do
+fresh :: String -> Type -> Lower Name
+fresh hint ty = Lower $ do
   unique <- gets id
   modify' (+ 1)
-  pure Name {nameUnique = unique, nameHint = hint}
+  pure Name {nameUnique = unique, nameHint = hint, nameType = ty}
 
-freshFor :: Identifier -> Lower Name
+freshFor :: Identifier -> Type -> Lower Name
 freshFor (Identifier hint) = fresh hint
 
 -- | Rename a binder and hand back the scope its body sees.
-bind :: Scope -> Identifier -> Lower (Name, Scope)
-bind scope identifier = do
-  name <- freshFor identifier
+bind :: Scope -> Identifier -> Type -> Lower (Name, Scope)
+bind scope identifier ty = do
+  name <- freshFor identifier ty
   pure (name, M.insert identifier name scope)
 
-lowerProgram :: Program Span -> Either LowerError (CoreProgram Span)
+-- | The type of the @index@th name a node binds. See 'typedBinders'.
+binder :: Typed -> Int -> Lower Type
+binder ann index = case drop index (typedBinders ann) of
+  (ty : _) -> pure ty
+  [] -> throwLower (MissingBinderType (typedSpan ann))
+
+-- | Lower a program the typechecker has accepted. Every node keeps its type,
+-- and every name gets the type of what it binds.
+lowerProgram :: Program Typed -> Either LowerError (CoreProgram Ann)
 lowerProgram program =
   runLower
     ( CoreProgram (typeTable (pTypes program)) (pDecls program)
@@ -74,26 +91,26 @@ lowerProgram program =
 -- expressions
 -------------------------------------------------------------------------------
 
-lower :: Scope -> Expr Span -> Lower (Core Span)
-lower scope (Expr ann body) = case body of
+lower :: Scope -> Expr Typed -> Lower (Core Ann)
+lower scope (Expr typed body) = case body of
   Lit lit -> pure (Core ann (CAtom (ALit lit)))
   Var identifier -> case M.lookup identifier scope of
-    Nothing -> throwLower (UnboundInLowering ann identifier)
+    Nothing -> throwLower (UnboundInLowering span' identifier)
     Just name -> pure (Core ann (CAtom (AVar name)))
   Lambda identifier lambdaBody -> do
-    (name, inner) <- bind scope identifier
+    (name, inner) <- bind scope identifier =<< binder typed 0
     Core ann . CLam name <$> lower inner lambdaBody
   -- The bound expression is lowered in the outer scope, so a let does not
   -- see its own name.
   Let identifier bound letBody -> do
     bound' <- lower scope bound
-    (name, inner) <- bind scope identifier
+    (name, inner) <- bind scope identifier =<< binder typed 0
     Core ann . CLet name bound' <$> lower inner letBody
   -- The parameter is bound after the function name, so a parameter of the
   -- same name shadows it. That is what the machine does.
   LetRec identifier param lambdaBody letBody -> do
-    (name, outer) <- bind scope identifier
-    (param', inner) <- bind outer param
+    (name, outer) <- bind scope identifier =<< binder typed 0
+    (param', inner) <- bind outer param =<< binder typed 1
     lambdaBody' <- lower inner lambdaBody
     Core ann . CLetRec name param' lambdaBody' <$> lower outer letBody
   App fn arg -> do
@@ -118,7 +135,10 @@ lower scope (Expr ann body) = case body of
     pure (wrapPayload (Core ann (CVariant name payloadAtom)))
   Match subject arms -> do
     (subjectAtom, wrapSubject) <- atomise scope subject
-    lowered <- traverse (lowerArm scope) arms
+    lowered <-
+      traverse
+        (\(index, arm) -> lowerArm scope arm =<< binder typed index)
+        (zip [0 ..] arms)
     pure (wrapSubject (Core ann (CMatch subjectAtom lowered)))
   If condition this that -> do
     (conditionAtom, wrapCondition) <- atomise scope condition
@@ -130,15 +150,18 @@ lower scope (Expr ann body) = case body of
     pure (wrapArg (Core ann (CPerform effect operation argAtom)))
   Handle handleBody handler -> do
     handleBody' <- lower scope handleBody
-    Core ann . CHandle handleBody' <$> lowerHandler ann scope handler
+    Core ann . CHandle handleBody' <$> lowerHandler typed scope handler
+  where
+    span' = typedSpan typed
+    ann = Ann span' (typedType typed)
 
-lowerArm :: Scope -> Arm (Expr Span) -> Lower (Label, Name, Core Span)
-lowerArm scope arm = do
-  (bound, inner) <- bind scope (armBind arm)
+lowerArm :: Scope -> Arm (Expr Typed) -> Type -> Lower (Label, Name, Core Ann)
+lowerArm scope arm ty = do
+  (bound, inner) <- bind scope (armBind arm) ty
   (,,) (armCase arm) bound <$> lower inner (armBody arm)
 
 atomiseField ::
-  Scope -> (Label, Expr Span) -> Lower ((Label, Atom), Core Span -> Core Span)
+  Scope -> (Label, Expr Typed) -> Lower ((Label, Atom), Core Ann -> Core Ann)
 atomiseField scope (name, expr) = do
   (atom, wrap) <- atomise scope expr
   pure ((name, atom), wrap)
@@ -147,15 +170,20 @@ atomiseField scope (name, expr) = do
 --
 -- The second half wraps whatever comes next in the @let@ that binds the
 -- atom. An expression that is already an atom needs no binding, so it wraps
--- with 'id'.
-atomise :: Scope -> Expr Span -> Lower (Atom, Core Span -> Core Span)
+-- with 'id'. The @let@ answers what comes next answers, so it takes that
+-- type and not the type of the atom.
+atomise :: Scope -> Expr Typed -> Lower (Atom, Core Ann -> Core Ann)
 atomise scope expr = do
   core <- lower scope expr
   case coreBody core of
     CAtom atom -> pure (atom, id)
     _ -> do
-      name <- fresh "t"
-      pure (AVar name, Core (exprAnn expr) . CLet name core)
+      name <- fresh "t" (typedType (exprAnn expr))
+      let wrap rest =
+            Core
+              (Ann (typedSpan (exprAnn expr)) (annType (coreAnn rest)))
+              (CLet name core rest)
+      pure (AVar name, wrap)
 
 -------------------------------------------------------------------------------
 -- handlers
@@ -167,24 +195,33 @@ atomise scope expr = do
 -- when it pops a mark with no clause. The made-up binder takes the span of
 -- the whole @handle@, because it comes from no input.
 lowerHandler ::
-  Span -> Scope -> Handler (Expr Span) -> Lower (CoreHandler (Core Span))
-lowerHandler ann scope handler = do
+  Typed -> Scope -> Handler (Expr Typed) -> Lower (CoreHandler (Core Ann))
+lowerHandler typed scope handler = do
+  returnType <- binder typed 0
   chReturn <- case hReturn handler of
     Just (identifier, returnBody) -> do
-      (name, inner) <- bind scope identifier
+      (name, inner) <- bind scope identifier returnType
       (,) name <$> lower inner returnBody
     Nothing -> do
-      name <- fresh "x"
-      pure (name, Core ann (CAtom (AVar name)))
-  chClauses <- traverse (lowerClause scope) (hClauses handler)
+      name <- fresh "x" returnType
+      pure (name, Core (Ann (typedSpan typed) returnType) (CAtom (AVar name)))
+  chClauses <-
+    traverse
+      ( \(index, clause) -> do
+          param <- binder typed (1 + 2 * index)
+          continuation <- binder typed (2 + 2 * index)
+          lowerClause scope clause param continuation
+      )
+      (zip [0 ..] (hClauses handler))
   pure CoreHandler {chEffect = hEffect handler, chReturn, chClauses}
 
 -- | The parameter is bound after the continuation, so a parameter of the
 -- same name shadows it. That is what the machine does.
-lowerClause :: Scope -> Clause (Expr Span) -> Lower (CoreClause (Core Span))
-lowerClause scope clause = do
-  (ccContinuation, withK) <- bind scope (cContinuation clause)
-  (ccParam, inner) <- bind withK (cParam clause)
+lowerClause ::
+  Scope -> Clause (Expr Typed) -> Type -> Type -> Lower (CoreClause (Core Ann))
+lowerClause scope clause paramType continuationType = do
+  (ccContinuation, withK) <- bind scope (cContinuation clause) continuationType
+  (ccParam, inner) <- bind withK (cParam clause) paramType
   ccBody <- lower inner (cBody clause)
   pure CoreClause {ccOperation = cOperation clause, ccParam, ccContinuation, ccBody}
 

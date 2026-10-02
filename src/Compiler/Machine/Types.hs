@@ -19,10 +19,12 @@ module Compiler.Machine.Types
     Block (..),
     MHandler (..),
     MachineProgram (..),
+    bEnvSize,
     renderMachineProgram,
   )
 where
 
+import Compiler.Typecheck.Types (Type)
 import Compiler.Types
   ( Effect (..),
     EffectDecl,
@@ -64,23 +66,29 @@ data MHandler = MHandler
   }
   deriving (Eq, Ord, Show)
 
--- | The body of a block. The first three bind a local and carry on. The rest
+-- | The body of a block. The first five bind a local and carry on. The rest
 -- are the ends: either the block hands a value to the continuation, or it
 -- jumps somewhere with the continuation it has.
+--
+-- Everything that binds a local says the type of what it binds, so a local's
+-- type is found where the local is made. It cannot be a list on the block:
+-- two arms of a match lay down the same local, and their payloads can have
+-- different types.
 data Body
   = -- | Bind the next local to the result of a primitive.
-    BPrim PrimOp [Operand] Body
+    BPrim PrimOp [Operand] Type Body
   | -- | Bind the next local to a new closure over those values.
-    BClosure BlockId [Operand] Body
+    BClosure BlockId [Operand] Type Body
   | -- | Bind the next local to a record. The fields arrive in label order.
-    BRecord [(Label, Operand)] Body
+    BRecord [(Label, Operand)] Type Body
   | -- | Bind the next local to one field of a record.
-    BField Operand Label Body
+    BField Operand Label Type Body
   | -- | Bind the next local to a new variant value.
-    BVariant Label Operand Body
+    BVariant Label Operand Type Body
   | -- | Every arm binds the payload as its next local, so they all start
-    -- from the same place, the way both halves of an @if@ do.
-    BMatch Operand [(Label, Body)]
+    -- from the same place, the way both halves of an @if@ do. The type is
+    -- the payload's.
+    BMatch Operand [(Label, Type, Body)]
   | BIf Operand Body Body
   | -- | Hand the value to the current continuation.
     BReturn Operand
@@ -98,10 +106,16 @@ data Body
 data Block = Block
   { -- | For reading a dump. It takes no part in anything.
     bName :: String,
-    bEnvSize :: Int,
+    -- | What 'OParam' holds. The entry block is entered with a unit.
+    bParam :: Type,
+    -- | What each 'OEnv' slot holds, in order.
+    bEnv :: [Type],
     bBody :: Body
   }
   deriving (Eq, Ord, Show)
+
+bEnvSize :: Block -> Int
+bEnvSize = length . bEnv
 
 data MachineProgram = MachineProgram
   { mpBlocks :: M.Map BlockId Block,
@@ -140,26 +154,26 @@ renderMachineProgram program =
 
 renderBody :: Int -> Body -> String
 renderBody indent body = case body of
-  BPrim op operands rest ->
+  BPrim op operands _ rest ->
     line (show op <> " " <> unwords (map renderOperand operands)) <> next rest
-  BClosure blockId captures rest ->
+  BClosure blockId captures _ rest ->
     line ("closure " <> show blockId <> " " <> renderCaptures captures) <> next rest
-  BRecord fields rest ->
+  BRecord fields _ rest ->
     line
       ( "record {"
           <> intercalate ", " [name <> " = " <> renderOperand v | (Label name, v) <- fields]
           <> "}"
       )
       <> next rest
-  BField record (Label name) rest ->
+  BField record (Label name) _ rest ->
     line ("field " <> renderOperand record <> "." <> name) <> next rest
-  BVariant (Label name) payload rest ->
+  BVariant (Label name) payload _ rest ->
     line ("variant " <> name <> " " <> renderOperand payload) <> next rest
   BMatch subject arms ->
     line ("match " <> renderOperand subject)
       <> concatMap arm arms
     where
-      arm (Label name, armBody) =
+      arm (Label name, _, armBody) =
         line ("case " <> name) <> renderBody (indent + 2) armBody
   BIf condition this that ->
     line ("if " <> renderOperand condition)

@@ -27,6 +27,7 @@ where
 import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
 import Compiler.Core.Types
 import Compiler.Machine.Types
+import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Label, Operation)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, gets, modify', runState)
@@ -56,9 +57,9 @@ data Build = Build
 newtype Lower a = Lower (ExceptT MachineError (State Build) a)
   deriving newtype (Functor, Applicative, Monad)
 
-lowerMachine :: CoreProgram a -> Either MachineError MachineProgram
+lowerMachine :: CoreProgram Ann -> Either MachineError MachineProgram
 lowerMachine program =
-  case run (lowerBody (Ctx mempty 0) (cpBody program) >>= emit "main" 0) of
+  case run (lowerBody (Ctx mempty 0) (cpBody program) >>= emit "main" TypeUnit []) of
     (Left err, _) -> Left err
     (Right entry, build) ->
       Right
@@ -72,11 +73,11 @@ lowerMachine program =
     run (Lower action) = runState (runExceptT action) (Build 0 mempty)
 
 -- | Store a finished block and hand back its name.
-emit :: String -> Int -> Body -> Lower BlockId
-emit name envSize body = Lower $ do
+emit :: String -> Type -> [Type] -> Body -> Lower BlockId
+emit name param env body = Lower $ do
   next <- gets buildNext
   let blockId = BlockId next
-      block = Block {bName = name, bEnvSize = envSize, bBody = body}
+      block = Block {bName = name, bParam = param, bEnv = env, bBody = body}
   modify' $ \build ->
     build
       { buildNext = next + 1,
@@ -92,15 +93,17 @@ emit name envSize body = Lower $ do
 --
 -- @captured@ is what the new block reads from outside, in the order that
 -- fixes its environment layout. @extra@ is what it reaches without an
--- environment: its parameter, its continuation, or itself.
+-- environment: its parameter, its continuation, or itself. @param@ is the
+-- name its parameter is bound to.
 buildBlock ::
   Ctx ->
   String ->
+  Name ->
   [Name] ->
   M.Map Name Operand ->
-  Core a ->
+  Core Ann ->
   Lower (BlockId, [Operand])
-buildBlock ctx name captured extra body = do
+buildBlock ctx name param captured extra body = do
   captures <- traverse (nameOperand ctx) captured
   let inner =
         Ctx
@@ -108,14 +111,14 @@ buildBlock ctx name captured extra body = do
             ctxNextLocal = 0
           }
   lowered <- lowerBody inner body
-  blockId <- emit name (length captured) lowered
+  blockId <- emit name (nameType param) (map nameType captured) lowered
   pure (blockId, captures)
 
 -- | The block of a function. A recursive one reaches itself through 'OSelf',
 -- so it never captures itself.
-makeClosure :: Ctx -> Maybe Name -> Name -> Core a -> Lower (BlockId, [Operand])
+makeClosure :: Ctx -> Maybe Name -> Name -> Core Ann -> Lower (BlockId, [Operand])
 makeClosure ctx self param lambdaBody =
-  buildBlock ctx (hintOf self param) (S.toList free) extra lambdaBody
+  buildBlock ctx (hintOf self param) param (S.toList free) extra lambdaBody
   where
     free = case self of
       Nothing -> freeVarsOfLambda param lambdaBody
@@ -129,16 +132,17 @@ makeClosure ctx self param lambdaBody =
 -- | The block that runs after a call comes back. Its parameter is the value
 -- the call produced, and its environment is what the rest of the code still
 -- needs.
-makeFrame :: Ctx -> Name -> Core a -> Lower (BlockId, [Operand])
+makeFrame :: Ctx -> Name -> Core Ann -> Lower (BlockId, [Operand])
 makeFrame ctx name rest =
   buildBlock
     ctx
     ("k_" <> nameHint name)
+    name
     (S.toList (S.delete name (freeVars rest)))
     (M.singleton name OParam)
     rest
 
-lowerHandler :: Ctx -> CoreHandler (Core a) -> Lower MHandler
+lowerHandler :: Ctx -> CoreHandler (Core Ann) -> Lower MHandler
 lowerHandler ctx handler = do
   mhReturn <- uncurry (makeFrame ctx) (chReturn handler)
   mhClauses <- traverse (lowerClause ctx) (chClauses handler)
@@ -147,12 +151,13 @@ lowerHandler ctx handler = do
 -- | A clause is entered with two values, so its continuation is 'OCont' and
 -- neither of the two is in its environment.
 lowerClause ::
-  Ctx -> CoreClause (Core a) -> Lower (Operation, BlockId, [Operand])
+  Ctx -> CoreClause (Core Ann) -> Lower (Operation, BlockId, [Operand])
 lowerClause ctx clause = do
   (blockId, captures) <-
     buildBlock
       ctx
       ("op_" <> nameHint (ccParam clause))
+      (ccParam clause)
       (S.toList free)
       extra
       (ccBody clause)
@@ -169,30 +174,33 @@ lowerClause ctx clause = do
 -------------------------------------------------------------------------------
 
 -- | Lower a term whose value goes to the current continuation.
-lowerBody :: Ctx -> Core a -> Lower Body
-lowerBody ctx (Core _ core) = case core of
+--
+-- A term that is not an atom is bound to a local and then returned. That
+-- local has no name in Core, so its type is the type of the term.
+lowerBody :: Ctx -> Core Ann -> Lower Body
+lowerBody ctx (Core ann core) = case core of
   CAtom atom -> BReturn <$> atomOperand ctx atom
   CPrim op atoms -> do
     operands <- traverse (atomOperand ctx) atoms
-    pure (BPrim op operands (BReturn (OLocal (ctxNextLocal ctx))))
+    pure (BPrim op operands (annType ann) returned)
   CLam param lambdaBody -> do
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
-    pure (BClosure blockId captures (BReturn (OLocal (ctxNextLocal ctx))))
+    pure (BClosure blockId captures (annType ann) returned)
   CLetRec self param lambdaBody letBody -> do
     (blockId, captures) <- makeClosure ctx (Just self) param lambdaBody
-    BClosure blockId captures <$> lowerBody (bindLocal self ctx) letBody
+    BClosure blockId captures (nameType self) <$> lowerBody (bindLocal self ctx) letBody
   CApp fn arg -> BTail <$> atomOperand ctx fn <*> atomOperand ctx arg
   CPerform effect operation arg ->
     BPerform effect operation <$> atomOperand ctx arg
   CRecord fields -> do
     operands <- traverse (\(name, atom) -> (,) name <$> atomOperand ctx atom) fields
-    pure (BRecord operands (BReturn (OLocal (ctxNextLocal ctx))))
+    pure (BRecord operands (annType ann) returned)
   CField record name -> do
     operand <- atomOperand ctx record
-    pure (BField operand name (BReturn (OLocal (ctxNextLocal ctx))))
+    pure (BField operand name (annType ann) returned)
   CVariant name payload -> do
     operand <- atomOperand ctx payload
-    pure (BVariant name operand (BReturn (OLocal (ctxNextLocal ctx))))
+    pure (BVariant name operand (annType ann) returned)
   CMatch subject arms -> do
     operand <- atomOperand ctx subject
     BMatch operand <$> traverse (lowerArm ctx) arms
@@ -205,16 +213,18 @@ lowerBody ctx (Core _ core) = case core of
     mhandler <- lowerHandler ctx handler
     BMark mhandler <$> lowerBody ctx handleBody
   CLet name bound rest -> lowerLet ctx name bound rest
+  where
+    returned = BReturn (OLocal (ctxNextLocal ctx))
 
 -- | One arm. Its payload is the next local, so every arm starts from the
 -- same place.
-lowerArm :: Ctx -> (Label, Name, Core a) -> Lower (Label, Body)
+lowerArm :: Ctx -> (Label, Name, Core Ann) -> Lower (Label, Type, Body)
 lowerArm ctx (name, bound, body) =
-  (,) name <$> lowerBody (bindLocal bound ctx) body
+  (,,) name (nameType bound) <$> lowerBody (bindLocal bound ctx) body
 
 -- | A binding that needs no frame is done in place. Everything else splits
 -- the block in two.
-lowerLet :: Ctx -> Name -> Core a -> Core a -> Lower Body
+lowerLet :: Ctx -> Name -> Core Ann -> Core Ann -> Lower Body
 lowerLet ctx name bound rest = case coreBody bound of
   -- An atom needs no local at all. The name is another way to say the same
   -- operand.
@@ -223,19 +233,19 @@ lowerLet ctx name bound rest = case coreBody bound of
     lowerBody ctx {ctxNames = M.insert name operand (ctxNames ctx)} rest
   CPrim op atoms -> do
     operands <- traverse (atomOperand ctx) atoms
-    BPrim op operands <$> lowerBody (bindLocal name ctx) rest
+    BPrim op operands (nameType name) <$> lowerBody (bindLocal name ctx) rest
   CRecord fields -> do
     operands <- traverse (\(field, atom) -> (,) field <$> atomOperand ctx atom) fields
-    BRecord operands <$> lowerBody (bindLocal name ctx) rest
+    BRecord operands (nameType name) <$> lowerBody (bindLocal name ctx) rest
   CField record field -> do
     operand <- atomOperand ctx record
-    BField operand field <$> lowerBody (bindLocal name ctx) rest
+    BField operand field (nameType name) <$> lowerBody (bindLocal name ctx) rest
   CVariant field payload -> do
     operand <- atomOperand ctx payload
-    BVariant field operand <$> lowerBody (bindLocal name ctx) rest
+    BVariant field operand (nameType name) <$> lowerBody (bindLocal name ctx) rest
   CLam param lambdaBody -> do
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
-    BClosure blockId captures <$> lowerBody (bindLocal name ctx) rest
+    BClosure blockId captures (nameType name) <$> lowerBody (bindLocal name ctx) rest
   -- The rest becomes a block of its own, and the call runs in tail position
   -- with that block waiting for it.
   _ -> do

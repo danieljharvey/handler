@@ -12,6 +12,10 @@ module Compiler.Typecheck.Types
     RowVarId (..),
     Scheme (..),
 
+    -- * what inference leaves behind
+    Typed (..),
+    zonkTyped,
+
     -- * substitution
     Subst (..),
     applyType,
@@ -121,6 +125,35 @@ data Scheme = Scheme
     schemeType :: Type
   }
   deriving (Eq, Ord, Show)
+
+-------------------------------------------------------------------------------
+-- what inference leaves behind
+-------------------------------------------------------------------------------
+
+-- | What the typechecker learnt about one node. The tree it hands back has
+-- one of these on every node, so nothing after it has to infer anything.
+data Typed = Typed
+  { typedSpan :: Span,
+    typedType :: Type,
+    -- | The types of the names this node binds, in the order it binds them.
+    -- A lambda binds its parameter, a let its name, a recursive let the
+    -- function and then its parameter, and a match one payload for each
+    -- arm. A handle binds the return clause's name first, even when there is
+    -- no return clause, then a parameter and a continuation for each clause.
+    --
+    -- A name of a type that is still a variable stands for a value of any
+    -- type. That is a generalised let, or a parameter nothing constrains.
+    typedBinders :: [Type]
+  }
+  deriving (Eq, Ord, Show)
+
+-- | Apply the final substitution, once inference is over.
+zonkTyped :: Subst -> Typed -> Typed
+zonkTyped subst typed =
+  typed
+    { typedType = applyType subst (typedType typed),
+      typedBinders = map (applyType subst) (typedBinders typed)
+    }
 
 -------------------------------------------------------------------------------
 -- substitution

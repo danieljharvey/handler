@@ -16,7 +16,7 @@ module WasmSpec (runViaWasm, wasmTooOld) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Outcome (..), RunError (..), frontEnd)
-import Compiler.Types (Effect, Operation, Program, Span, Ty (..), TypeTable, expand, pTypes, typeTable)
+import Compiler.Types (Effect, Operation, Program, Ty (..), TypeTable, expand, pTypes, typeTable)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, hostOperations, wasiAnswers)
 import Control.Exception (SomeException, try)
 import Data.List (isPrefixOf)
@@ -57,7 +57,7 @@ wasmTooOld = do
           [] -> Nothing
           spelled -> readMaybe (takeWhile (/= '.') (last spelled))
 
-table :: Program Span -> TypeTable
+table :: Program a -> TypeTable
 table = typeTable . pTypes
 
 -- | 'Nothing' when wasm cannot answer for this program at all, because its

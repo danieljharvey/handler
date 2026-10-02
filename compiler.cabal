@@ -66,6 +66,7 @@ library
                     , Compiler.Core.Eval
                     , Compiler.Core.Free
                     , Compiler.Machine.Types
+                    , Compiler.Machine.Rep
                     , Compiler.Machine.Lower
                     , Compiler.Machine.Eval
                     , Compiler.Wasm.Runtime
