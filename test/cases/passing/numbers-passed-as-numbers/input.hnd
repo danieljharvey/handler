@@ -1,0 +1,17 @@
+-- An entry that takes every argument takes an int or a bool as a plain
+-- number, and its caller hands it one. A parameter whose type is still a
+-- variable takes a value, because the same code serves every type.
+let rec countdown up n acc =
+  if n == 0 then
+    acc
+  else
+    countdown (if up then false else true) (n - 1) (
+      if up then
+        acc + 1073741824
+      else
+        acc - 1073741823
+    );
+let first a b = a;
+let rec steps n big = if n == 0 then big else steps (n - 1) (big + 1);
+let picked = if first true 5 then first 7 false else 0;
+countdown true 4 0 + picked + steps 3 1073741824 - 1073741827

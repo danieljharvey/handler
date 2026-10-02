@@ -615,6 +615,7 @@ What is done, and what it bought against where it started:
 | A known record field by position | The fields of a closed record are not searched. A host record is in label order too. |
 | A let floats out of a let | `let t = (let t0 = n - 1 in f t0)` pushed a frame for arithmetic. Now only the call does. |
 | A call with every argument | A known function given all it takes is one direct `return_call`, with no closure for the first argument and no frame for the rest. |
+| Worker/wrapper | That entry takes an int or a bool as an `i32`, so `loop` runs on plain numbers. Its closure's entry stays uniform. |
 
 The last two together, against the commit before them: `loop` 0.15x under V8
 and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
@@ -626,8 +627,9 @@ and 0.36x. `state` has not moved.
 that gives a known function every argument into one `CCall`, and the machine
 gives that function a second entry that takes them all. Every other call
 still goes one argument at a time, so nothing about what a function is
-changes. The arguments still arrive boxed; the worker that takes them as
-plain numbers is the next step on the same road.
+changes. That entry is the worker: it takes an int or a bool as a plain
+`i32`, and the closure's own entry is the wrapper. `loop` is 0.20x again
+under V8 for it, ten million steps in about 4ms.
 
 **`i64`.** A separate type, so `int` keeps its meaning and its `s32` at the
 boundary. The open question is the operators: there are no type classes, so
@@ -644,7 +646,7 @@ is strict. What is left, against this pipeline:
 | GHC | Here | Worth it |
 | --- | --- | --- |
 | Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | Done. |
-| Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | With arity. |
+| Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | Done. A function of one argument has no worker yet. |
 | Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | High. Every branch in a let pays now. |
 | Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Cheap to do. |
 | Inlining and beta reduction | A small function or one used once is copied to where it is called. A lambda is a value, so this is safe across a handler. A `let rec` is never inlined into itself. | High, once there is a simplifier to run it in. |

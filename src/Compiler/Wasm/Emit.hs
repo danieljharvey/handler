@@ -532,12 +532,12 @@ emitBlock program (blockId, block) =
   unlines $
     [ "  ;; " <> bName block,
       "  (func " <> blockName blockId <> typeUse,
-      "    (param $param (ref eq)) (param $self (ref null eq))",
+      "    (param $param " <> paramType (bParam block) <> ") (param $self (ref null eq))",
       "    (param $cont (ref null eq)) (param $env (ref $Env))",
       "    (param $k (ref null $Frame))"
     ]
-      <> [ "    (param $a" <> show index <> " (ref eq))"
-         | index <- [0 .. length (bArgs block) - 1]
+      <> [ "    (param $a" <> show index <> " " <> paramType ty <> ")"
+         | (index, ty) <- zip [0 :: Int ..] (bArgs block)
          ]
       <> ["    (result (ref eq))"]
       -- Every slot has room for a value and for a plain number. Only one of
@@ -555,6 +555,11 @@ emitBlock program (blockId, block) =
     typeUse
       | null (bArgs block) = " (type $Code)"
       | otherwise = ""
+    -- The worker half of worker/wrapper: an entry that takes every argument
+    -- takes a number as a number. The closure's own entry is the wrapper.
+    paramType ty = case rawParam program block ty of
+      Just _ -> "i32"
+      Nothing -> "(ref eq)"
 
 -- | What a body can see while it is written out.
 data Scope = Scope
@@ -595,11 +600,35 @@ operandRep :: Scope -> Operand -> Rep
 operandRep scope =
   maybe RAny (repOf (mpTypes (scProgram scope))) . operandType scope
 
--- | Whether a local is a plain number, and of what.
-rawLocal :: Scope -> Int -> Maybe Rep
-rawLocal scope index = case listToMaybe (drop index (scLocals scope)) of
-  Just (ty, True) -> Just (repOf (mpTypes (scProgram scope)) ty)
+-- | Whether an operand is held as a plain number, of what, and where.
+--
+-- A local is one when a primitive made it. A parameter is one in an entry
+-- that takes every argument, when its type is an int or a bool: that entry
+-- is only ever called by name, so its caller knows to hand it a number.
+rawAt :: Scope -> Operand -> Maybe (Rep, String)
+rawAt scope = \case
+  OLocal index -> case listToMaybe (drop index (scLocals scope)) of
+    Just (ty, True) -> Just (repOf (mpTypes program) ty, "$r" <> show index)
+    _ -> Nothing
+  OParam -> (\r -> (r, "$param")) <$> rawParam program block (bParam block)
+  OArg index ->
+    listToMaybe (drop index (bArgs block)) >>= \ty ->
+      (\r -> (r, "$a" <> show index)) <$> rawParam program block ty
   _ -> Nothing
+  where
+    program = scProgram scope
+    block = scBlock scope
+
+-- | Whether a parameter of this type, in this block, is a plain number.
+-- Only an entry that takes every argument has any: every other block is
+-- entered through '$apply' or '$ret', which hand it a value.
+rawParam :: MachineProgram -> Block -> Type -> Maybe Rep
+rawParam program block ty
+  | null (bArgs block) = Nothing
+  | otherwise = case repOf (mpTypes program) ty of
+      RInt -> Just RInt
+      RBool -> Just RBool
+      _ -> Nothing
 
 -- | How many locals the block lays down. Both arms of a branch start from
 -- the same count, so the widest arm decides.
@@ -688,22 +717,28 @@ emitBody scope indent body = case body of
   -- The callee is known, so this is a direct call and not one through
   -- '$apply'. It reads its environment from the closure, which is also its
   -- self.
-  BCall blockId fn args -> case args of
-    first : rest ->
+  BCall blockId fn args -> case (args, M.lookup blockId (mpBlocks program)) of
+    (first : rest, Just callee) ->
       line
         ( "(return_call "
             <> blockName blockId
             <> " "
-            <> operand scope first
+            <> argument callee (bParam callee) first
             <> " "
             <> operand scope fn
             <> " (ref.null eq) (struct.get $Closure $env (ref.cast (ref $Closure) "
             <> operand scope fn
             <> ")) (local.get $k)"
-            <> concatMap ((" " <>) . operand scope) rest
+            <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
             <> ")"
         )
-    [] -> line "(unreachable)"
+    _ -> line "(unreachable)"
+    where
+      -- The callee says which of its parameters are numbers.
+      argument callee ty given = case rawParam program callee ty of
+        Just RInt -> intOperand scope given
+        Just _ -> boolOperand scope given
+        Nothing -> operand scope given
   BPerform effect operation arg ->
     line
       ( "(return_call $perform (i32.const "
@@ -867,14 +902,14 @@ operand scope = \case
           <> ")))"
       Nothing -> "(unreachable)"
   OLit lit -> boxed (scalar lit)
+  other | Just (r, name) <- rawAt scope other -> case r of
+    RInt -> "(call $boxInt (local.get " <> name <> "))"
+    _ -> "(ref.i31 (local.get " <> name <> "))"
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> show index <> "))"
-  OLocal index -> case rawLocal scope index of
-    Just RInt -> "(call $boxInt (local.get $r" <> show index <> "))"
-    Just _ -> "(ref.i31 (local.get $r" <> show index <> "))"
-    Nothing -> "(ref.as_non_null (local.get $l" <> show index <> "))"
+  OLocal index -> "(ref.as_non_null (local.get $l" <> show index <> "))"
   OArg index -> "(local.get $a" <> show index <> ")"
 
 -- | Every scalar is one @i32@. false is 0 and unit is 0, because the
@@ -892,14 +927,14 @@ scalar = \case
 intOperand :: Scope -> Operand -> String
 intOperand scope = \case
   OLit lit -> "(i32.const " <> show (scalar lit) <> ")"
-  OLocal index | Just _ <- rawLocal scope index -> "(local.get $r" <> show index <> ")"
+  other | Just (_, name) <- rawAt scope other -> "(local.get " <> name <> ")"
   other -> unboxInt (operand scope other)
 
 -- | A bool operand as an @i32@ that is 0 or 1.
 boolOperand :: Scope -> Operand -> String
 boolOperand scope = \case
   OLit lit -> "(i32.const " <> show (scalar lit) <> ")"
-  OLocal index | Just _ <- rawLocal scope index -> "(local.get $r" <> show index <> ")"
+  other | Just (_, name) <- rawAt scope other -> "(local.get " <> name <> ")"
   other -> unboxBool (operand scope other)
 
 -- | An int is an i31 or a @$Num@, so taking one apart is a test.
