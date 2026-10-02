@@ -24,6 +24,7 @@ import Compiler.Types
     OpSig (..),
     Operation (..),
     Program (..),
+    RecBinding (..),
     Span (..),
     Ty (..),
     TyVar (..),
@@ -43,7 +44,7 @@ decls =
 -- | An effect with more than one operation.
 consoleDecl :: Text
 consoleDecl =
-  "effect console { print_int : int -> unit; read_int : unit -> int } "
+  "effect console { print_int : int -> unit, read_int : unit -> int } "
 
 -- | Build a node with no annotation. Tests compare trees, not spans.
 e :: ExprF (Expr ()) -> Expr ()
@@ -93,6 +94,7 @@ parserTests =
           `parsesTo` e
             ( Let
                 (Identifier "x")
+                Nothing
                 (e (Lit (LInt 1)))
                 (e (Var (Identifier "x")))
             ),
@@ -124,18 +126,46 @@ parserTests =
         "let rec f x = x; f"
           `parsesTo` e
             ( LetRec
-                (Identifier "f")
-                (Identifier "x")
-                (e (Var (Identifier "x")))
+                [ RecBinding
+                    { rbName = Identifier "f",
+                      rbSignature = Nothing,
+                      rbParam = Identifier "x",
+                      rbBody = e (Var (Identifier "x"))
+                    }
+                ]
                 (e (Var (Identifier "f")))
             ),
       testCase "A second parameter becomes a nested lambda" $
         "let rec f x y = y; f"
           `parsesTo` e
             ( LetRec
-                (Identifier "f")
-                (Identifier "x")
-                (e (Lambda (Identifier "y") (e (Var (Identifier "y")))))
+                [ RecBinding
+                    { rbName = Identifier "f",
+                      rbSignature = Nothing,
+                      rbParam = Identifier "x",
+                      rbBody = e (Lambda (Identifier "y") (e (Var (Identifier "y"))))
+                    }
+                ]
+                (e (Var (Identifier "f")))
+            ),
+      testCase "and joins a group of recursive bindings" $
+        "let rec f x = g x and g y = y; f"
+          `parsesTo` e
+            ( LetRec
+                [ RecBinding
+                    { rbName = Identifier "f",
+                      rbSignature = Nothing,
+                      rbParam = Identifier "x",
+                      rbBody =
+                        e (App (e (Var (Identifier "g"))) (e (Var (Identifier "x"))))
+                    },
+                  RecBinding
+                    { rbName = Identifier "g",
+                      rbSignature = Nothing,
+                      rbParam = Identifier "y",
+                      rbBody = e (Var (Identifier "y"))
+                    }
+                ]
                 (e (Var (Identifier "f")))
             ),
       testCase "A handler takes a return clause" $

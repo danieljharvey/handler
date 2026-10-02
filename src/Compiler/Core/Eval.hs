@@ -27,8 +27,9 @@ import Data.Map qualified as M
 data CoreValue a
   = CVLit Lit
   | CVClosure (CoreEnv a) Name (Core a)
-  | -- | Carries its own name, so applying it can bind that name to itself.
-    CVRecClosure (CoreEnv a) Name Name (Core a)
+  | -- | Carries its whole group, so applying it can bind every name of the
+    -- group. The int says which binding of the group this value is.
+    CVRecClosure (CoreEnv a) [(Name, Name, Core a)] Int
   | CVRecord [(Label, CoreValue a)]
   | CVVariant Label (CoreValue a)
   | CVCont (CoreKont a)
@@ -108,10 +109,8 @@ coreStep (CoreEval (Core _ body) env k) = case body of
   CAtom atom -> withAtom env atom (\value -> CoreMore (CoreApply value k))
   CLam name lambdaBody -> CoreMore (CoreApply (CVClosure env name lambdaBody) k)
   CLet name bound letBody -> CoreMore (CoreEval bound env (CFLet name env letBody : k))
-  -- Making the closure performs nothing, so there is no frame and no step.
-  CLetRec name param lambdaBody letBody ->
-    let self = CVRecClosure env name param lambdaBody
-     in CoreMore (CoreEval letBody (bind name self env) k)
+  -- Making the closures performs nothing, so there is no frame and no step.
+  CLetRec group letBody -> CoreMore (CoreEval letBody (bindGroup env group) k)
   -- Both operands are atoms, so an application needs no frame at all.
   CApp fn arg ->
     withAtom env fn $ \fnValue ->
@@ -190,9 +189,10 @@ withAtoms env (atom : rest) use =
 applyValue :: CoreValue a -> CoreValue a -> CoreKont a -> CoreStep a
 applyValue fnValue argValue k = case fnValue of
   CVClosure cenv name body -> CoreMore (CoreEval body (bind name argValue cenv) k)
-  -- The name is bound first, so a parameter of the same name shadows it.
-  CVRecClosure cenv name param body ->
-    CoreMore (CoreEval body (bind param argValue (bind name fnValue cenv)) k)
+  -- The group is bound first, so a parameter of the same name shadows it.
+  CVRecClosure cenv group index
+    | ((_, param, body) : _) <- drop index group ->
+        CoreMore (CoreEval body (bind param argValue (bindGroup cenv group)) k)
   -- A handler that holds a value resumes with the next one too, so the
   -- first argument waits for the second.
   CVCont captured
@@ -206,8 +206,9 @@ applyValue fnValue argValue k = case fnValue of
 applyAll :: CoreValue a -> [CoreValue a] -> CoreKont a -> CoreStep a
 applyAll fnValue values k = case (fnValue, values) of
   (CVClosure cenv name body, value : rest) -> enter (bind name value cenv) body rest
-  (CVRecClosure cenv name param body, value : rest) ->
-    enter (bind param value (bind name fnValue cenv)) body rest
+  (CVRecClosure cenv group index, value : rest)
+    | ((_, param, body) : _) <- drop index group ->
+        enter (bind param value (bindGroup cenv group)) body rest
   _ -> CoreStuck ("cannot call " <> show fnValue <> " with every argument")
   where
     enter env body [] = CoreMore (CoreEval body env k)
@@ -268,6 +269,15 @@ holding next captured = case reverse captured of
 
 bind :: Name -> CoreValue a -> CoreEnv a -> CoreEnv a
 bind name value (CoreEnv env) = CoreEnv (M.insert name value env)
+
+-- | Bind every name of a recursive group, each to a closure over the same
+-- environment. No value holds another, so there is no cycle to tie.
+bindGroup :: CoreEnv a -> [(Name, Name, Core a)] -> CoreEnv a
+bindGroup env group =
+  foldr
+    (\(index, (name, _, _)) -> bind name (CVRecClosure env group index))
+    env
+    (zip [0 ..] group)
 
 -- | The same search "Compiler" does. The captured continuation keeps the
 -- mark, so a resume reinstalls the handler.

@@ -8,4 +8,4 @@ let get r = r.x;
 let area b =
   (let p = b; let width = p.width; let height = p.height; width * height);
 
-get { x = 3, y = 4 } + area { width = 3, height = 4, label = "big" }
+get { x: 3, y: 4 } + area { width: 3, height: 4, label: "big" }

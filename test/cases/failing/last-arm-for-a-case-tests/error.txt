@@ -1,0 +1,6 @@
+[error]: the last arm for a case has to take every value of it, so it cannot test one
+     ╭──▶ input@4:18-4:19
+     │
+   4 │ match A 1 with { A 0 -> 1, B n -> n }
+     •                  ┬
+─────╯

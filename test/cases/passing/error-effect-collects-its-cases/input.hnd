@@ -4,8 +4,8 @@
 -- Each throw site puts one case in, they join in the row, and the arms of
 -- the handler's match are what close it. Leaving one out is a type error,
 -- because the arms are a closed variant and the subject still has the case.
-effect error<e> { throw : e -> a }
-effect writer { print_string : string -> unit }
+effect error<e> { throw: e -> a }
+effect writer { print_string: string -> unit }
 
 let checked n =
   if n < 0 then

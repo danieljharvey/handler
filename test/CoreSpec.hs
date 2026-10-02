@@ -7,7 +7,7 @@
 -- free-variable set, which no program can print.
 module CoreSpec (freeVarTests) where
 
-import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
+import Compiler.Core.Free (freeVars, freeVarsOfGroup, freeVarsOfLambda)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Core.Types
 import Compiler.Typecheck (typecheckTyped)
@@ -39,7 +39,12 @@ freeVarTests =
       testCase "A recursive function does not capture its own name" $
         capturedBy "let rec f x = f x; f" @?= [],
       testCase "A recursive function still captures the rest" $
-        capturedBy "let y = 1; let rec f x = f y; f" @?= ["y"]
+        capturedBy "let y = 1; let rec f x = f y; f" @?= ["y"],
+      testCase "A group captures neither of its own names" $
+        capturedBy "let rec even n = odd n and odd n = even n; even" @?= [],
+      testCase "A group captures what both bodies need" $
+        capturedBy "let y = 1; let rec even n = odd y and odd n = even n; even"
+          @?= ["y"]
     ]
 
 -- | The free names of the whole program.
@@ -53,8 +58,7 @@ capturedBy = hints (\core -> maybe mempty id (captured core))
 captured :: Core a -> Maybe (S.Set Name)
 captured (Core _ body) = case body of
   CLam param lambdaBody -> Just (freeVarsOfLambda param lambdaBody)
-  CLetRec self param lambdaBody letBody ->
-    Just (freeVarsOfRecursive self param lambdaBody) `orElse` captured letBody
+  CLetRec group letBody -> Just (freeVarsOfGroup group) `orElse` captured letBody
   CLet _ bound letBody -> captured bound `orElse` captured letBody
   CIf _ this that -> captured this `orElse` captured that
   CHandle handleBody _ -> captured handleBody

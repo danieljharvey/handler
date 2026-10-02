@@ -1,7 +1,7 @@
 -- Matching is by label, and the arguments are unified where the label is
 -- found. So one row cannot carry error<int> and error<string> at once, the
 -- same way a record cannot have one field at two types.
-effect error<e> { throw : e -> a }
+effect error<e> { throw: e -> a }
 
 handle (let first = perform throw 1; perform throw "second") with error {
   return v -> v,

@@ -3,7 +3,7 @@
 -- The clause runs the rest of the program twice and folds both answers into
 -- one, so the handler reports how many ways there were and the best of them.
 -- Counting alone would have needed no record; reporting two things does.
-effect choice { flip : unit -> bool }
+effect choice { flip: unit -> bool }
 
 handle
   (
@@ -12,12 +12,12 @@ handle
     (if a then 1 else 0) + (if b then 10 else 0)
   )
 with choice {
-  return x -> { count = 1, best = x },
+  return x -> { count: 1, best: x },
   flip u k ->
     let yes = k true;
     let no = k false;
     {
-      count = yes.count + no.count,
-      best = if yes.best > no.best then yes.best else no.best
+      count: yes.count + no.count,
+      best: if yes.best > no.best then yes.best else no.best
     }
 }

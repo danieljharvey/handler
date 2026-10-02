@@ -3,24 +3,25 @@
 -- Every helper is a top level binding, so the file reads as a list of
 -- declarations and then the program that uses them.
 type expr =
-  < Lit : int
-  , Var : string
-  , Add : { left : expr, right : expr }
-  , Sub : { left : expr, right : expr }
-  , Mul : { left : expr, right : expr }
-  , Bind : { name : string, bound : expr, body : expr }
-  , When : { test : expr, yes : expr, no : expr }
+  < Lit: int
+  , Var: string
+  , Add: { left: expr, right: expr }
+  , Sub: { left: expr, right: expr }
+  , Mul: { left: expr, right: expr }
+  , Bind: { name: string, bound: expr, body: expr }
+  , When: { test: expr, yes: expr, no: expr }
   >
 
-type scope = < Top : unit, Push : { key : string, held : int, under : scope } >
+type scope = < Top, Push: { key: string, held: int, under: scope } >
 
-type answer = < Ok : { value : int, steps : int }, Missing : string >
+type answer = < Ok: { value: int, steps: int }, Missing: string >
 
-effect broken { unbound : string -> a }
-effect tick { step : unit -> unit }
-effect writer { print_string : string -> unit }
+effect broken { unbound: string -> a }
+effect tick { step: unit -> unit }
+effect writer { print_string: string -> unit }
 
--- A number as a string. There is no division, so tenths counts down by ten.
+-- A number as a string. / truncates, so n / 10 is every digit but the last
+-- and n - 10 * (n / 10) is the last one.
 let digit d =
   match d with {
     0 -> "0",
@@ -35,17 +36,15 @@ let digit d =
     other -> "9"
   };
 
-let rec tenths n = if n < 10 then 0 else 1 + tenths (n - 10);
-
 let rec digits n =
-  if n < 10 then digit n else digits (tenths n) ++ digit (n - 10 * tenths n);
+  if n < 10 then digit n else digits (n / 10) ++ digit (n - 10 * (n / 10));
 
 let show n = if n < 0 then "-" ++ digits (0 - n) else digits n;
 
 let rec look s key =
   match s with {
     Top -> perform unbound key,
-    Push { key = k, held, under } -> if k == key then held else look under key
+    Push { key: k, held, under } -> if k == key then held else look under key
   };
 
 -- The body is a block, so it needs brackets: a bound expression is one
@@ -60,9 +59,9 @@ let rec eval env e =
       Sub { left, right } -> eval env left - eval env right,
       Mul { left, right } -> eval env left * eval env right,
       Bind { name, bound, body } ->
-        eval (Push { key = name, held = eval env bound, under = env }) body,
+        eval (Push { key: name, held: eval env bound, under: env }) body,
       When { test, yes, no } ->
-        if eval env test > 0 then eval env yes else eval env no
+        if eval env test != 0 then eval env yes else eval env no
     }
   );
 
@@ -71,11 +70,11 @@ let report label e =
     let a =
       handle
         (
-          handle eval (Top ()) e with tick {
-            return v -> { value = v, steps = 0 },
+          handle eval Top e with tick {
+            return v -> { value: v, steps: 0 },
             step u k ->
               let rest = k ();
-              { value = rest.value, steps = 1 + rest.steps }
+              { value: rest.value, steps: 1 + rest.steps }
           }
         )
       with broken {
@@ -99,12 +98,12 @@ let report label e =
 -- let x = 6 in let y = x + 1 in x * y
 report "x=6; y=x+1; x*y" (
   Bind {
-    name = "x",
-    bound = Lit 6,
-    body = Bind {
-      name = "y",
-      bound = Add { left = Var "x", right = Lit 1 },
-      body = Mul { left = Var "x", right = Var "y" }
+    name: "x",
+    bound: Lit 6,
+    body: Bind {
+      name: "y",
+      bound: Add { left: Var "x", right: Lit 1 },
+      body: Mul { left: Var "x", right: Var "y" }
     }
   }
 );
@@ -112,14 +111,14 @@ report "x=6; y=x+1; x*y" (
 -- if x - 5 then x * 10 else 0, with x bound to 7
 report "x=7; if x-5 then x*10 else 0" (
   Bind {
-    name = "x",
-    bound = Lit 7,
-    body = When {
-      test = Sub { left = Var "x", right = Lit 5 },
-      yes = Mul { left = Var "x", right = Lit 10 },
-      no = Lit 0
+    name: "x",
+    bound: Lit 7,
+    body: When {
+      test: Sub { left: Var "x", right: Lit 5 },
+      yes: Mul { left: Var "x", right: Lit 10 },
+      no: Lit 0
     }
   }
 );
 
-report "y + 1, with y unbound" (Add { left = Var "y", right = Lit 1 })
+report "y + 1, with y unbound" (Add { left: Var "y", right: Lit 1 })

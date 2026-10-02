@@ -1,0 +1,20 @@
+-- && stops at the first operand when that settles the answer, and || does
+-- the same. An operand may perform, so this is what says whether the second
+-- one runs at all.
+--
+-- Four operands are written and two run. left runs and settles nothing, so
+-- its partner runs too. skipped never runs, because false && anything is
+-- false and true || anything is true.
+effect writer { print_string: string -> unit }
+
+let shout s answer = (perform print_string s; answer);
+handle
+  (
+    let a = shout "ran" true && shout "ran too" false;
+    let b = false && shout "skipped" true;
+    let c = true || shout "skipped" true;
+    if a then 0 else if b then 1 else if c then 2 else 3
+  )
+with writer {
+  print_string s k -> perform print_string s; k ()
+}

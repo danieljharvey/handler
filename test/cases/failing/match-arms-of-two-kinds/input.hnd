@@ -1,5 +1,5 @@
 -- The first arm settles what the match is. A case and a value cannot be
 -- arms of the same one.
-type t = < A : int >
+type t = < A: int >
 
 match A 1 with { A n -> n, 0 -> 1 }

@@ -1,6 +1,6 @@
 -- A constructor says which variant it belongs to on its own, so a case name
 -- belongs to one variant and no other.
-type a = < Same : int >
-type b = < Same : int >
+type a = < Same: int >
+type b = < Same: int >
 
 1

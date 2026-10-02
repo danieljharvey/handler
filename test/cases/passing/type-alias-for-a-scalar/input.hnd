@@ -3,10 +3,10 @@
 -- still says which is which.
 type inches = int
 type feet = int
-type point = { x : inches, y : inches }
+type point = { x: inches, y: inches }
 
-effect host { read_int : unit -> feet; discard : point -> unit }
+effect host { read_int: unit -> feet, discard: point -> unit }
 
 let here = perform read_int ();
-let a = perform discard { x = 1, y = 2 };
+let a = perform discard { x: 1, y: 2 };
 here

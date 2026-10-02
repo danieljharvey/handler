@@ -3,9 +3,9 @@
 --
 -- The list is the same one every other case uses, at string. It stays inside
 -- the program, because a recursive type does not cross the boundary.
-type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 -- Where the word starting at i ends: the first space at or after it, or the
 -- end of the string. length s is an int, so i is one too and == knows what
@@ -20,14 +20,11 @@ let rec endOfWord s i =
 
 let rec split s =
   if length s == 0 then
-    Nil ()
+    Nil
   else if take s 1 == " " then
     split (drop s 1)
   else
-    (
-      let at = endOfWord s 0;
-      Cons { head = take s at, tail = split (drop s at) }
-    );
+    (let at = endOfWord s 0; Cons { head: take s at, tail: split (drop s at) });
 
 let rec each xs =
   match xs with {

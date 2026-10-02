@@ -1,2 +1,2 @@
-let outer = { inner = { deep = 7 }, other = 1 };
+let outer = { inner: { deep: 7 }, other: 1 };
 outer.inner.deep

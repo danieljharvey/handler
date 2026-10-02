@@ -1,0 +1,7 @@
+-- A block is the whole program, what brackets hold, a match arm body or a
+-- handler clause body. A lambda body is none of those, so the ; after 1
+-- would be read as the separator of the block this let is in.
+--
+-- Brackets say where the block ends: \x -> (let y = 1; y).
+let g = \x -> let y = 1; y;
+g 2

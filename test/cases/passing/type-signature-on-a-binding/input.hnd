@@ -1,0 +1,12 @@
+-- A binding may say what it binds. The signature is the type of the name,
+-- whichever way the binding was written, so naming the parameters does not
+-- change what it says.
+--
+-- It says the shape and nothing about effects, the way an operation
+-- signature does.
+type point = { x: int, y: int }
+
+let shift p: point -> point = { x: p.x + 1, y: p.y };
+let id v: a -> a = v;
+let rec sum n: int -> int = if n == 0 then 0 else n + sum (n - 1);
+(id (shift { x: 1, y: 2 })).x + sum 3

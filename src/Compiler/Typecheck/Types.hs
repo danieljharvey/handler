@@ -272,6 +272,14 @@ data TypeError
   | -- | An effect at the entry point must be monomorphic, because the host
     -- cannot make a value of unknown type.
     PolymorphicBoundaryEffect Span Effect
+  | -- | A binding said a variable where its body needs one type. The
+    -- variable is what the signature wrote, and the type is what the body
+    -- needs in its place.
+    SignatureTooGeneral Span TyVar Type
+  | -- | A variable of a signature is tied to something else: to another
+    -- variable of the same signature, or to a type the scope around it
+    -- already fixed. Either way the binding is not as general as it says.
+    SignatureVariableTied Span TyVar
   deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------

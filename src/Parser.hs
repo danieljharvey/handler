@@ -26,6 +26,7 @@ import Compiler.Types
     Operation (..),
     PrimOp (..),
     Program (..),
+    RecBinding (..),
     Span (..),
     Ty (..),
     TyName (..),
@@ -35,20 +36,48 @@ import Compiler.Types
     expand,
     mergeSpan,
   )
+import Control.Monad.State (State, evalState, get, put)
 import Data.Either (lefts, rights)
+import Data.Foldable (traverse_)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Void (Void)
-import Text.Megaparsec hiding (Label, ParseError, label)
+import Text.Megaparsec hiding (Label, ParseError, State, label)
 import Text.Megaparsec qualified as M
 import Text.Megaparsec.Char
 import Text.Megaparsec.Char.Lexer qualified as L
 
-type Parser = Parsec Void Text
+-- | The parser reads the declarations before the body, so it can carry what
+-- they said. The state holds the cases that carry a unit, because those are
+-- the constructors that take no argument.
+type Parser = ParsecT Hint Text (State (S.Set Label))
+
+-- | A failure the parser raises itself, where megaparsec\'s own answer would
+-- name the token and not the mistake.
+data Hint
+  = -- | A @let@ where a block cannot go. See 'letNotHere'.
+    LetNeedsBrackets
+  deriving (Eq, Ord, Show)
+
+-- | The first line is the message and the rest go under it as notes, the
+-- same shape 'syntaxError' reads out of megaparsec.
+--
+-- 'errorComponentLen' is what underlines the whole @let@ and not one letter
+-- of it.
+instance ShowErrorComponent Hint where
+  showErrorComponent LetNeedsBrackets =
+    unlines
+      [ "a let needs brackets here",
+        "A block is the whole program, what brackets hold, a match arm body"
+          <> " or a handler clause body. Anywhere else the ; would be read as"
+          <> " the separator of the block outside, so nothing would say where"
+          <> " this block ends.",
+        "Brackets say it: (let x = 1; x)"
+      ]
+  errorComponentLen LetNeedsBrackets = 3
 
 data ParseError
   = -- | The input is not a program. The span is what the parser stopped on,
@@ -158,13 +187,17 @@ renderParseError source = \case
 -- The span covers the token it stopped on, so a message underlines the word
 -- and not one character of it. At the end of the input there is no token,
 -- and \'Compiler.Report\' widens an empty span to one column.
-syntaxError :: M.ParseErrorBundle Text Void -> ParseError
+syntaxError :: M.ParseErrorBundle Text Hint -> ParseError
 syntaxError bundle = Syntax (Span at (at + width)) message notes
   where
     first = NE.head (M.bundleErrors bundle)
     at = M.errorOffset first
     width = case first of
       M.TrivialError _ (Just (M.Tokens found)) _ -> NE.length found
+      M.FancyError _ fancy -> maximum (0 : map fancyWidth (S.toList fancy))
+      _ -> 0
+    fancyWidth = \case
+      M.ErrorCustom hint -> errorComponentLen hint
       _ -> 0
     said = lines (M.parseErrorTextPretty first)
     (message, notes) = case said of
@@ -178,7 +211,7 @@ syntaxError bundle = Syntax (Span at (at + width)) message notes
 -- pass when the typechecker arrives.
 parseProgram :: Text -> Either ParseError (Program Span)
 parseProgram input =
-  case runParser (spaceConsumer *> programParser <* eof) "input" input of
+  case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) mempty of
     Left err -> Left (syntaxError err)
     Right program -> either (Left . Resolve) Right (resolve program)
 
@@ -212,6 +245,7 @@ keywords =
     "effect",
     "return",
     "rec",
+    "and",
     "type",
     "match",
     "if",
@@ -219,6 +253,7 @@ keywords =
     "else",
     "true",
     "false",
+    "not",
     "length",
     "take",
     "drop"
@@ -324,9 +359,17 @@ atomTypeParser =
 angles :: Parser a -> Parser a
 angles = between (symbol "<") (symbol ">")
 
--- | @Ok : int@, one case of a variant type.
+-- | @Ok : int@, one case of a variant type, or @Nil@ for one that carries
+-- nothing.
+--
+-- A case with no payload carries a unit, and @: unit@ is what it means. The
+-- arm that reads it already needs no pattern, so this is the same shorthand
+-- at the other end.
 caseTypeParser :: Parser (Label, Ty)
-caseTypeParser = (,) <$> constructor <* symbol ":" <*> typeParser
+caseTypeParser = do
+  held <- constructor
+  ty <- option TUnit (symbol ":" *> typeParser)
+  pure (held, ty)
 
 -- | @x : int@, one field of a record type.
 fieldTypeParser :: Parser (Label, Ty)
@@ -334,6 +377,14 @@ fieldTypeParser = (,) <$> fieldLabel <* symbol ":" <*> typeParser
 
 fieldLabel :: Parser Label
 fieldLabel = Label . T.unpack <$> name
+
+-- | What goes between a field label and what it holds.
+--
+-- @:@ everywhere: in a record type, in a record value, and in a field
+-- pattern. So @:@ says a label holds this, and @=@ binds a name and does
+-- nothing else.
+fieldSeparator :: Parser ()
+fieldSeparator = () <$ symbol ":"
 
 -------------------------------------------------------------------------------
 -- declarations
@@ -347,7 +398,23 @@ fieldLabel = Label . T.unpack <$> name
 programParser :: Parser (Program Span)
 programParser = do
   declared <- many (Left <$> typeDeclParser <|> Right <$> effectDeclParser)
-  Program (lefts declared) (rights declared) <$> blockParser
+  let types = lefts declared
+  put (nullaryCases types)
+  Program types (rights declared) <$> blockParser
+
+-- | The cases a declaration gives a unit payload.
+--
+-- A constructor in that set takes no argument, so @unify TyInt ty@ applies
+-- @unify@ to two things rather than making a @TyInt@ that carries @ty@. Every
+-- other constructor takes the atom after it, which is what a case nothing
+-- declares needs.
+nullaryCases :: [TypeDecl] -> S.Set Label
+nullaryCases types =
+  S.fromList
+    [ held
+    | TypeDecl _ _ _ (TVariant cases) <- types,
+      (held, TUnit) <- cases
+    ]
 
 -- | @type point = { x : int, y : int }@, or @type list<a> = ..@.
 --
@@ -368,18 +435,21 @@ typeDeclParser = do
 typeParamParser :: Parser TyVar
 typeParamParser = TyVar . T.unpack <$> name
 
--- | @effect console { print_int : int -> unit; read : unit -> int }@, or
+-- | @effect console { print_int : int -> unit, read : unit -> int }@, or
 -- @effect error<e> { throw : e -> a }@ with parameters.
 --
 -- A parameter becomes an argument the effect row carries, the same way a
 -- type's parameter becomes an argument of its name.
+--
+-- The separator is a comma, the one every other list in the language uses.
+-- A semicolon separates the statements of a block and nothing else.
 effectDeclParser :: Parser EffectDecl
 effectDeclParser = do
   start <- getOffset
   keyword "effect"
   edName <- effect
   edParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
-  edOps <- braces (opSigParser `sepEndBy1` symbol ";")
+  edOps <- braces (opSigParser `sepEndBy1` symbol ",")
   end <- getOffset
   pure EffectDecl {edSpan = Span start end, edName, edParams, edOps}
 
@@ -408,11 +478,12 @@ braces = between (symbol "{") (symbol "}")
 exprParser :: Parser (Expr Span)
 exprParser =
   choice
-    [ lambdaParser,
+    [ letNotHere,
+      lambdaParser,
       handleParser,
       matchParser,
       ifParser,
-      comparisonParser
+      orParser
     ]
 
 -- | @match e with { Ok x -> this, Err s -> that }@, or a match on a value:
@@ -435,8 +506,10 @@ matchParser = do
 -- offset it starts at, so a complaint points at the arm and not at the
 -- brace.
 data RawArm
-  = -- | @Ok x -> body@
-    CaseArm Int (Arm (Expr Span))
+  = -- | @Ok x -> body@, or @Ok { left: 0 } -> body@. The pattern is kept
+    -- whole, because several arms may name one case and the group is what
+    -- becomes a single 'Arm'.
+    CaseArm Int Label (Maybe Pattern) (Expr Span)
   | -- | @0 -> body@. The literal is an expression, because it becomes the
     -- right hand side of an @==@.
     LiteralArm Int (Expr Span) (Expr Span)
@@ -445,7 +518,7 @@ data RawArm
 
 rawArmOffset :: RawArm -> Int
 rawArmOffset = \case
-  CaseArm offset _ -> offset
+  CaseArm offset _ _ _ -> offset
   LiteralArm offset _ _ -> offset
   DefaultArm offset _ _ -> offset
 
@@ -453,7 +526,7 @@ rawArmParser :: Parser RawArm
 rawArmParser = do
   offset <- getOffset
   choice
-    [ CaseArm offset <$> caseArmParser,
+    [ caseArmParser offset,
       do
         literal <- literalPatternParser
         _ <- symbol "->"
@@ -464,36 +537,101 @@ rawArmParser = do
         DefaultArm offset pattern <$> blockParser
     ]
 
--- | @Ok x -> body@, @Ok { left, right } -> body@, or @Nil -> body@.
+-- | @Ok x -> body@, @Ok { left, right } -> body@, @Ok { left: 0 } -> body@,
+-- or @Nil -> body@.
 --
 -- The payload pattern is optional, because a case that carries a unit has
 -- nothing worth naming.
-caseArmParser :: Parser (Arm (Expr Span))
-caseArmParser = do
+caseArmParser :: Int -> Parser RawArm
+caseArmParser offset = do
   armCase <- constructor
   payload <- optional patternParser
   _ <- symbol "->"
-  body <- blockParser
-  pure $ case payload of
-    Just (PName _ held) -> Arm {armCase, armBind = held, armBody = body}
-    Just pattern ->
-      let ann = patternSpan pattern
-          held = generated ann
-       in Arm
-            { armCase,
-              armBind = held,
-              armBody = bindPattern (Expr ann (Var held)) pattern body
-            }
-    Nothing -> Arm {armCase, armBind = generated (exprAnn body), armBody = body}
+  CaseArm offset armCase payload <$> blockParser
 
 -- | Turn the arms into a tree, or say why they are not a match.
 buildMatch :: Span -> Expr Span -> [RawArm] -> Parser (Expr Span)
 buildMatch ann subject arms = case arms of
-  (CaseArm _ _ : _) -> Expr ann . Match subject <$> traverse onlyCase arms
+  (CaseArm {} : _) -> Expr ann . Match subject <$> caseArmsOf arms
   _ -> valueMatch (init arms) (last arms)
   where
-    onlyCase (CaseArm _ arm) = pure arm
+    -- Several arms may name one case, and the group becomes one 'Arm' whose
+    -- body tries each pattern in turn. So a case still has exactly one arm by
+    -- the time anything else looks, which is what the check that every case
+    -- has an arm and the machine both read.
+    caseArmsOf raw = do
+      grouped <- traverse onlyCase raw
+      traverse oneCase (groupByCase grouped)
+
+    onlyCase (CaseArm offset held payload body) = pure (offset, held, payload, body)
     onlyCase other = mixed (rawArmOffset other)
+
+    -- The cases in the order they were first written, each with its arms in
+    -- the order they were written.
+    groupByCase entries =
+      [ (held, [entry | entry@(_, c, _, _) <- entries, c == held])
+      | held <- foldr keep [] [c | (_, c, _, _) <- entries]
+      ]
+      where
+        keep c seen = if c `elem` seen then seen else c : seen
+
+    -- One case. The arms before the last have to test something, or nothing
+    -- after them could run, and the last has to test nothing, or the case
+    -- would have values no arm matches.
+    oneCase (armCase, entries) = do
+      let (earlier, final) = (init entries, last entries)
+      traverse_ mustTest earlier
+      mustNotTest final
+      let held = bindFor entries
+      pure
+        Arm
+          { armCase,
+            armBind = held,
+            armBody = foldr (step held) (taken held final) earlier
+          }
+
+    -- An arm that tests runs its body only when every test holds, and hands
+    -- what is left to the arms after it.
+    --
+    -- The pattern binds around the @if@ and not inside it, because a test
+    -- reads what the pattern bound. The arms after it sit in the same
+    -- bindings, and each one binds its own names again.
+    step held entry@(_, _, payload, body) rest = case payload of
+      Just p
+        | Just condition <- patternTests (Expr (patternSpan p) (Var held)) p ->
+            bindPattern
+              (Expr (patternSpan p) (Var held))
+              p
+              (Expr (patternSpan p) (If condition body rest))
+      _ -> taken held entry
+
+    -- One arm's body, with everything its pattern names bound around it. An
+    -- arm that binds the name the case already uses needs nothing.
+    taken held (_, _, payload, body) = case payload of
+      Just (PName _ h) | h == held -> body
+      Just p -> bindPattern (Expr (patternSpan p) (Var held)) p body
+      Nothing -> body
+
+    -- One arm that binds a plain name keeps it, so a match written the way it
+    -- always was lowers the way it always did. Anything else needs a name of
+    -- its own for the arms of the case to share.
+    bindFor [(_, _, Just (PName _ held), _)] = held
+    bindFor ((offset, _, _, _) : _) = generated (Span offset offset)
+    bindFor [] = generated ann
+
+    mustTest (offset, _, payload, _)
+      | maybe False refutable payload = pure ()
+      | otherwise =
+          failAt
+            offset
+            "this arm takes every value of its case, so nothing after it can run"
+
+    mustNotTest (offset, _, payload, _)
+      | maybe False refutable payload =
+          failAt
+            offset
+            "the last arm for a case has to take every value of it, so it cannot test one"
+      | otherwise = pure ()
 
     mixed offset =
       failAt
@@ -506,7 +644,7 @@ buildMatch ann subject arms = case arms of
     valueMatch earlier final = do
       tests <- traverse onlyLiteral earlier
       case final of
-        CaseArm offset _ -> mixed offset
+        CaseArm offset _ _ _ -> mixed offset
         LiteralArm offset literal body
           -- true and false are every bool, so those two arms need no third.
           | [(first, firstBody)] <- tests,
@@ -517,6 +655,7 @@ buildMatch ann subject arms = case arms of
                     ann
                     ( Let
                         held
+                        Nothing
                         subject
                         (test held (first, firstBody) body)
                     )
@@ -528,10 +667,10 @@ buildMatch ann subject arms = case arms of
         DefaultArm _ pattern body -> do
           let held = generated (exprAnn subject)
               rest = bindPattern (Expr (exprAnn subject) (Var held)) pattern body
-          pure (Expr ann (Let held subject (foldr (test held) rest tests)))
+          pure (Expr ann (Let held Nothing subject (foldr (test held) rest tests)))
 
     onlyLiteral (LiteralArm _ literal body) = pure (literal, body)
-    onlyLiteral (CaseArm offset _) = mixed offset
+    onlyLiteral (CaseArm offset _ _ _) = mixed offset
     onlyLiteral (DefaultArm offset _ _) =
       failAt offset "this arm takes every value, so nothing after it can run"
 
@@ -572,26 +711,69 @@ failAt offset message = do
 -- is a test, and 'buildMatch' holds it.
 data Pattern
   = PName Span Identifier
-  | -- | @{ head, tail }@, or @{ head = h }@ to name it something else.
+  | -- | @{ head, tail }@, or @{ head: h }@ to name it something else.
     PFields Span [(Label, Pattern)]
+  | -- | @0@, @"x"@, @true@ or @()@. This one may fail, which is what makes
+    -- an arm a test rather than a binding.
+    PLit Span (Expr Span)
 
 patternSpan :: Pattern -> Span
 patternSpan = \case
   PName ann _ -> ann
   PFields ann _ -> ann
+  PLit ann _ -> ann
+
+-- | Whether a pattern can fail. One that cannot takes every value its case
+-- holds, so nothing after it in that case could ever run.
+refutable :: Pattern -> Bool
+refutable = \case
+  PName _ _ -> False
+  PLit _ _ -> True
+  PFields _ fields -> any (refutable . snd) fields
+
+-- | The name a pattern is reached by. One that names itself keeps its name,
+-- and everything else gets one, so a test and the binding it reads agree.
+binderOf :: Pattern -> Identifier
+binderOf = \case
+  PName _ held -> held
+  other -> generated (patternSpan other)
+
+-- | What has to hold for a pattern to match, or 'Nothing' when it always
+-- does.
+--
+-- Every part of a pattern is bound before the tests run, so a test reads a
+-- name and not a field. That is what keeps the fields of a pattern in the
+-- order they were written: the bindings are the record of that order, and
+-- 'Compiler.Print' reads them back.
+patternTests :: Expr Span -> Pattern -> Maybe (Expr Span)
+patternTests subject = conjoin . walk subject
+  where
+    walk at = \case
+      PName _ _ -> []
+      PLit ann literal -> [Expr ann (Prim PEq [at, literal])]
+      PFields _ fields ->
+        concat [walk (reach inner) inner | (_, inner) <- fields]
+    reach inner = Expr (patternSpan inner) (Var (binderOf inner))
+    -- @a && b@, which is an @if@ the way the parser writes one.
+    conjoin [] = Nothing
+    conjoin [only] = Just only
+    conjoin (first : rest) =
+      Just (shortCircuit first (False, fromMaybe first (conjoin rest)))
 
 patternParser :: Parser Pattern
 patternParser = do
   start <- getOffset
   shape <-
     choice
-      [ Left <$> identifier,
-        Right <$> braces (fieldPatternParser `sepEndBy1` symbol ",")
+      [ Right <$> literalPatternParser,
+        Left . Left <$> identifier,
+        Left . Right <$> braces (fieldPatternParser `sepEndBy1` symbol ",")
       ]
   end <- getOffset
   pure $ case shape of
-    Left held -> PName (Span start end) held
-    Right fields -> PFields (Span start end) fields
+    Left (Left held) -> PName (Span start end) held
+    Left (Right fields) -> PFields (Span start end) fields
+    Right literal -> PLit (Span start end) literal
 
 -- | @x@ binds the field to its own name. @x = p@ binds it to a pattern.
 fieldPatternParser :: Parser (Label, Pattern)
@@ -599,31 +781,31 @@ fieldPatternParser = do
   start <- getOffset
   field@(Label spelled) <- fieldLabel
   end <- getOffset
-  pattern <- optional (symbol "=" *> patternParser)
+  pattern <- optional (fieldSeparator *> patternParser)
   pure (field, fromMaybe (PName (Span start end) (Identifier spelled)) pattern)
 
--- | Bind everything a pattern names, around the body.
+-- | Bind everything a pattern reads, around the body.
 --
 -- The subject is a variable, so reading it once per field costs nothing.
+--
+-- Every field is bound, even one the pattern only tests, because the test
+-- reads the name. So the bindings say which fields the pattern had and in
+-- what order, whether they were named or tested.
 bindPattern :: Expr Span -> Pattern -> Expr Span -> Expr Span
 bindPattern subject pattern body = case pattern of
-  PName ann held -> Expr ann (Let held subject body)
+  PName ann held -> Expr ann (Let held Nothing subject body)
+  -- The subject is already a name, and that is what the test reads.
+  PLit _ _ -> body
   PFields ann fields -> foldr one body fields
     where
       one (label, inner) rest =
         let mark = patternSpan inner
             field = Expr mark (Field subject label)
-         in case inner of
-              PName _ held -> Expr ann (Let held field rest)
-              PFields {} ->
-                let held = generated mark
-                 in Expr
-                      ann
-                      ( Let
-                          held
-                          field
-                          (bindPattern (Expr mark (Var held)) inner rest)
-                      )
+            held = binderOf inner
+            inside = case inner of
+              PFields {} -> bindPattern (Expr mark (Var held)) inner rest
+              _ -> rest
+         in Expr ann (Let held Nothing field inside)
 
 -- | A name for something the source did not name.
 --
@@ -642,6 +824,27 @@ ifParser = spanned $ do
   this <- exprParser
   keyword "else"
   If condition this <$> exprParser
+
+-- | A @let@ that is not the start of a block.
+--
+-- 'blockParser' reads a binding before it reads an expression, and a @let@
+-- commits as soon as its keyword is read. So a @let@ that reaches here is
+-- one in an expression position: the body of a lambda, what a binding is
+-- bound to, the body of a @handle@, or a branch of an @if@.
+--
+-- Megaparsec would say the next word is not a name, which points past the
+-- mistake at the name the @let@ was going to bind. This says what to do.
+--
+-- The keyword is read and not looked at, so the failure is a consuming one
+-- and 'choice' stops here. Left unconsumed, every other branch would run
+-- and 'name' would get further than this does, which is the error that
+-- would then be kept.
+letNotHere :: Parser a
+letNotHere = do
+  start <- getOffset
+  keyword "let"
+  setOffset start
+  fancyFailure (S.singleton (M.ErrorCustom LetNeedsBrackets))
 
 -- | @\\x -> body@
 lambdaParser :: Parser (Expr Span)
@@ -685,16 +888,22 @@ blockParser = do
       first <- exprParser
       option first $ do
         _ <- symbol ";"
-        wrap start (Let (Identifier "_") first) <$> blockParser
+        wrap start (Let (Identifier "_") Nothing first) <$> blockParser
 
     -- A binding covers itself and everything after it.
     wrap start build body =
       Expr (Span start (spanEnd (exprAnn body))) (build body)
 
--- | @let x = e@, @let f x y = e@, or @let rec f x y = e@.
+-- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
+-- what it binds: @let f x : int -> int = e@.
 --
 -- A recursive binding names its parameters, so it can only be a function.
 -- That is the whole restriction: there is no syntax for a recursive value.
+--
+-- The signature is the type of the name being bound, whichever way the
+-- binding was written. @let f x : int -> int = x + 1@ and
+-- @let f : int -> int = \\x -> x + 1@ are the same binding, so the parameters
+-- a binding names do not change what its signature says.
 letBindingParser :: Parser (Expr Span -> ExprF (Expr Span))
 letBindingParser = do
   keyword "let"
@@ -703,20 +912,29 @@ letBindingParser = do
     Nothing -> do
       var <- identifier
       params <- many identifier
+      signature <- optional (symbol ":" *> typeParser)
       _ <- symbol "="
       bound <- exprParser
-      pure (Let var (foldr nested bound params))
+      pure (Let var signature (foldr nested bound params))
     Just () -> do
-      self <- identifier
-      param <- identifier
-      more <- many identifier
-      _ <- symbol "="
-      body <- exprParser
-      pure (LetRec self param (foldr nested body more))
+      first <- recBindingParser
+      group <- many (keyword "and" *> recBindingParser)
+      pure (LetRec (first : group))
   where
     -- @let f x y = e@ is @let f = \x -> \y -> e@. A made-up lambda takes the
     -- span of the body it wraps.
     nested param body = Expr (exprAnn body) (Lambda param body)
+
+    -- @f x y : t = e@, one binding of a @let rec@ group. The first parameter
+    -- is the one the closure takes, and the rest are lambdas inside it.
+    recBindingParser = do
+      rbName <- identifier
+      rbParam <- identifier
+      more <- many identifier
+      rbSignature <- optional (symbol ":" *> typeParser)
+      _ <- symbol "="
+      body <- exprParser
+      pure RecBinding {rbName, rbSignature, rbParam, rbBody = foldr nested body more}
 
 -- | @handle expr with console { return x -> x, print_int i k -> k () }@
 --
@@ -792,7 +1010,8 @@ performParser = spanned $ do
 stringPrimParser :: Parser (Expr Span)
 stringPrimParser =
   choice
-    [ spanned (keyword "length" *> (one PLength <$> atomParser)),
+    [ spanned (keyword "not" *> (one PNot <$> atomParser)),
+      spanned (keyword "length" *> (one PLength <$> atomParser)),
       spanned (keyword "take" *> (two PTake <$> atomParser <*> atomParser)),
       spanned (keyword "drop" *> (two PDrop <$> atomParser <*> atomParser))
     ]
@@ -800,8 +1019,36 @@ stringPrimParser =
     one op operand = Prim op [operand]
     two op left right = Prim op [left, right]
 
--- | Comparison binds loosest, and does not chain. @a < b < c@ is not an
--- expression, because @a < b@ is a bool and @<@ takes two ints.
+-- | @a || b@, which is @if a then true else b@.
+--
+-- @&&@ and @||@ stop at the first operand when that settles the answer, and
+-- an operand here may perform, so neither one can be an operator that takes
+-- two values. Each becomes an @if@ instead, and the printer reads it back.
+orParser :: Parser (Expr Span)
+orParser = do
+  first <- andParser
+  rest <- many (operatorSymbol "||" *> andParser)
+  pure (foldl shortCircuit first [(True, right) | right <- rest])
+
+-- | @a && b@, which is @if a then b else false@.
+andParser :: Parser (Expr Span)
+andParser = do
+  first <- comparisonParser
+  rest <- many (operatorSymbol "&&" *> comparisonParser)
+  pure (foldl shortCircuit first [(False, right) | right <- rest])
+
+-- | The @if@ one of these turns into. @taken@ says which branch the operand
+-- on the right goes in: @||@ answers true without it, and @&&@ answers false.
+shortCircuit :: Expr Span -> (Bool, Expr Span) -> Expr Span
+shortCircuit left (taken, right) =
+  Expr ann (If left this that)
+  where
+    ann = mergeSpan (exprAnn left) (exprAnn right)
+    settled = Expr (exprAnn left) (Lit (LBool taken))
+    (this, that) = if taken then (settled, right) else (right, settled)
+
+-- | Comparison does not chain. @a < b < c@ is not an expression, because
+-- @a < b@ is a bool and @<@ takes two ints.
 comparisonParser :: Parser (Expr Span)
 comparisonParser = do
   left <- additiveParser
@@ -826,10 +1073,14 @@ binary :: Expr Span -> PrimOp -> Expr Span -> Expr Span
 binary left op right =
   Expr (mergeSpan (exprAnn left) (exprAnn right)) (Prim op [left, right])
 
+-- | @<=@ and @>=@ come first, or @<@ takes the first half of one.
 comparisonOp :: Parser PrimOp
 comparisonOp =
   choice
     [ PEq <$ operatorSymbol "==",
+      PNotEq <$ operatorSymbol "!=",
+      PLessEq <$ operatorSymbol "<=",
+      PGreaterEq <$ operatorSymbol ">=",
       PLess <$ operatorSymbol "<",
       PGreater <$ operatorSymbol ">"
     ]
@@ -844,13 +1095,14 @@ additiveOp =
     ]
 
 multiplicativeOp :: Parser PrimOp
-multiplicativeOp = PMul <$ operatorSymbol "*"
+multiplicativeOp =
+  choice [PMul <$ operatorSymbol "*", PDiv <$ operatorSymbol "/"]
 
 -- | Match an operator, and not a longer one that starts with it. Without
 -- this, @-@ takes the first half of an arrow.
 operatorSymbol :: Text -> Parser ()
 operatorSymbol op =
-  lexeme (try (string op *> notFollowedBy (oneOf ("=<>-+*" :: String))))
+  lexeme (try (string op *> notFollowedBy (oneOf ("=<>-+*/&|" :: String))))
 
 -- | One or more atoms. Application goes to the left. Each App node spans
 -- from the start of the function to the end of the argument.
@@ -878,7 +1130,7 @@ headParser =
   choice
     [ parensParser,
       recordParser,
-      spanned (Variant <$> constructor <*> atomParser),
+      spanned (variantParser),
       performParser,
       stringPrimParser,
       spanned (Lit . LInt <$> integer),
@@ -888,11 +1140,25 @@ headParser =
       spanned (Var <$> identifier)
     ]
 
+-- | @Ok 1@, or @Nil@ for a case that carries nothing.
+--
+-- A case a declaration gives a unit payload takes no argument at all, so the
+-- atom after it belongs to whatever application it is part of. A case
+-- nothing declares has no declared payload to read, so it takes the atom
+-- after it if there is one.
+variantParser :: Parser (ExprF (Expr Span))
+variantParser = do
+  at <- getOffset
+  made <- constructor
+  nullary <- S.member made <$> get
+  payload <- if nullary then pure Nothing else optional atomParser
+  pure (Variant made (fromMaybe (Expr (Span at at) (Lit LUnit)) payload))
+
 -- | @{ x = 1, y = 2 }@
 recordParser :: Parser (Expr Span)
 recordParser = spanned (Record <$> braces (fieldParser `sepEndBy` symbol ","))
   where
-    fieldParser = (,) <$> fieldLabel <* symbol "=" <*> exprParser
+    fieldParser = (,) <$> fieldLabel <* fieldSeparator <*> exprParser
 
 -- | @()@ is the unit literal. @(block)@ groups a block, and the span widens
 -- to take in the brackets.
@@ -905,7 +1171,18 @@ parensParser = do
   end <- getOffset
   pure $ case inner of
     Nothing -> Expr (Span start end) (Lit LUnit)
-    Just expr -> expr {exprAnn = Span start end}
+    -- A block keeps the start of its first statement, because a comment
+    -- after the opening bracket belongs there and a comment finds a
+    -- statement by its offset. Anything else takes in the brackets, which is
+    -- what an error wants to underline.
+    Just expr
+      | binds (exprBody expr) -> expr {exprAnn = Span (spanStart (exprAnn expr)) end}
+      | otherwise -> expr {exprAnn = Span start end}
+  where
+    binds = \case
+      Let {} -> True
+      LetRec {} -> True
+      _ -> False
 
 -------------------------------------------------------------------------------
 -- resolve
@@ -937,7 +1214,7 @@ resolve (Program types decls body) = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
-  Program named referred <$> go cases effects operations body
+  Program named referred <$> go table cases effects operations body
   where
     -- A signature that mentions a declared type refers to it by name.
     referDecl table decl =
@@ -998,14 +1275,39 @@ resolve (Program types decls body) = do
         Nothing ->
           Right (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
 
-    go cases effects operations = walk
+    go table cases effects operations = walk
       where
         walk (Expr ann body') = Expr ann <$> walkF ann body'
+
+        -- A binding covers everything after it, so a complaint about its
+        -- signature would underline the rest of the program. This is the
+        -- part before the value, which is where the signature is written.
+        upTo ann value = Span (spanStart ann) (spanStart (exprAnn value))
+
+        -- A signature names the types it mentions, the same way an
+        -- operation's does, and every name it uses has to be declared with
+        -- the arguments it was written with.
+        signature ann ty = do
+          let referred = refer table mempty ty
+          checkArities table ann referred
+          pure referred
 
         -- A case nothing declares is not an error now: the typechecker gives
         -- it an open variant, and two such sites join. A typo still fails,
         -- but where the types meet rather than here.
         walkF _ (Variant made payload) = Variant made <$> walk payload
+        walkF ann (Let held said value letBody) =
+          Let held
+            <$> traverse (signature (upTo ann value)) said
+            <*> walk value
+            <*> walk letBody
+        walkF ann (LetRec group letBody) =
+          LetRec <$> traverse recBinding group <*> walk letBody
+          where
+            recBinding b = do
+              said <- traverse (signature (upTo ann (rbBody b))) (rbSignature b)
+              walked <- walk (rbBody b)
+              pure b {rbSignature = said, rbBody = walked}
         walkF ann (Match subject arms) = do
           checkArms ann cases arms
           Match <$> walk subject <*> traverse (traverse walk) arms

@@ -1,8 +1,8 @@
 -- One alias may name another. The inner record is declared first in the
 -- world, because a record has to exist before anything mentions it.
-type point = { x : int, y : int }
-type person = { home : point, name : string }
+type point = { x: int, y: int }
+type person = { home: point, name: string }
 
-effect host { discard : person -> unit }
+effect host { discard: person -> unit }
 
-perform discard { name = "ada", home = { x = 1, y = 2 } }
+perform discard { name: "ada", home: { x: 1, y: 2 } }

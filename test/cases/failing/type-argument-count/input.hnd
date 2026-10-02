@@ -1,6 +1,6 @@
 -- A name has to be written with the number of arguments it was declared
 -- with. A bare pair is one argument short, not a type of its own.
-type pair<a, b> = { left : a, right : b }
-type wrong = { held : pair<int> }
+type pair<a, b> = { left: a, right: b }
+type wrong = { held: pair<int> }
 
-{ held = { left = 1, right = 2 } }
+{ held: { left: 1, right: 2 } }

@@ -1,0 +1,6 @@
+[error]: cannot match string with int
+     ╭──▶ input@2:30-2:35
+     │
+   2 │ let wrong x: int -> string = x + 1;
+     •                              ┬────
+─────╯

@@ -60,8 +60,8 @@ resumeInPlace program = program {cpBody = go (cpBody program)}
             finish effect t value rest
       CLet name bound rest
         | untouched k bound, pure' bound -> Core ann . CLet name bound <$> tailHeld effect k rest
-      CLetRec name param lambdaBody rest
-        | untouched k lambdaBody -> Core ann . CLetRec name param lambdaBody <$> tailHeld effect k rest
+      CLetRec group rest
+        | all (\(_, _, lambdaBody) -> untouched k lambdaBody) group -> Core ann . CLetRec group <$> tailHeld effect k rest
       CIf condition this that
         | not (mentions k condition) ->
             (\this' that' -> Core ann (CIf condition this' that'))
@@ -86,8 +86,8 @@ resumeInPlace program = program {cpBody = go (cpBody program)}
         | k' == k, not (mentions k value) -> Just (Core ann (CAtom value))
       CLet name bound rest
         | untouched k bound, pure' bound -> Core ann . CLet name bound <$> tailResume k rest
-      CLetRec name param lambdaBody rest
-        | untouched k lambdaBody -> Core ann . CLetRec name param lambdaBody <$> tailResume k rest
+      CLetRec group rest
+        | all (\(_, _, lambdaBody) -> untouched k lambdaBody) group -> Core ann . CLetRec group <$> tailResume k rest
       CIf condition this that
         | not (mentions k condition) ->
             (\this' that' -> Core ann (CIf condition this' that'))

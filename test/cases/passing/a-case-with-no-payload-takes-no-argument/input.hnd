@@ -1,0 +1,13 @@
+-- A case a declaration gives a unit takes no argument at all, so the atom
+-- after it belongs to the application it is part of. Without that rule
+-- same TyInt TyBool reads as one TyInt that carries a TyBool.
+type ty = < TyInt, TyBool >
+
+let same l r =
+  match l with {
+    TyInt -> match r with { TyInt -> true, TyBool -> false },
+    TyBool -> match r with { TyInt -> false, TyBool -> true }
+  };
+let agree = same TyInt TyInt;
+let differ = same TyInt TyBool;
+if agree then if differ then 0 else 1 else 0

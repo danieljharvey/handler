@@ -1,0 +1,6 @@
+[error]: the signature says b is any type, but the body ties it to one the signature already has
+     ╭──▶ input@3:29-3:30
+     │
+   3 │ let same x y: a -> b -> a = y;
+     •                             ┬
+─────╯

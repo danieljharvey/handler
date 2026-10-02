@@ -66,7 +66,7 @@ module.exports = grammar({
       field('name', alias($.name, $.effect_name)),
       optional($.type_parameters),
       '{',
-      sepEnd1(';', $.operation_signature),
+      sepEnd1(',', $.operation_signature),
       '}',
     ),
 
@@ -111,10 +111,11 @@ module.exports = grammar({
 
     variant_type: $ => seq('<', sepEnd(',', $.case_type), '>'),
 
+    // A case that carries a unit writes its name alone, so the payload is
+    // optional here the way it is in a match arm.
     case_type: $ => seq(
       field('case', $.constructor),
-      ':',
-      field('type', $._type),
+      optional(seq(':', field('type', $._type))),
     ),
 
     // -----------------------------------------------------------------
@@ -125,19 +126,29 @@ module.exports = grammar({
 
     _statement: $ => choice($.binding, $.recursive_binding, $._expression),
 
+    // A binding may say what it binds. The signature is the type of the
+    // name, so the parameters it writes do not change what it says.
     binding: $ => seq(
       'let',
       field('name', $.name),
       repeat(field('parameter', $.name)),
+      optional(seq(':', field('signature', $._type))),
       '=',
       field('value', $._expression),
     ),
 
+    // @and@ joins a group whose names are all in scope in every body.
     recursive_binding: $ => seq(
       'let',
       'rec',
+      $._rec_clause,
+      repeat(seq('and', $._rec_clause)),
+    ),
+
+    _rec_clause: $ => seq(
       field('name', $.name),
       repeat1(field('parameter', $.name)),
+      optional(seq(':', field('signature', $._type))),
       '=',
       field('value', $._expression),
     ),
@@ -151,8 +162,34 @@ module.exports = grammar({
       $.handle,
       $.match,
       $.if_expression,
-      $._comparison,
+      $._or,
     ),
+
+    // || binds loosest of the operators, then &&, then a comparison. The
+    // compiler turns each of these two into an if, because an operand may
+    // perform and the second one must not run when the first settles the
+    // answer. An editor only has to know where they bind.
+    _or: $ => choice(
+      $._and,
+      alias($._or_operation, $.binary_expression),
+    ),
+
+    _or_operation: $ => prec.left(seq(
+      field('left', $._or),
+      field('operator', '||'),
+      field('right', $._and),
+    )),
+
+    _and: $ => choice(
+      $._comparison,
+      alias($._and_operation, $.binary_expression),
+    ),
+
+    _and_operation: $ => prec.left(seq(
+      field('left', $._and),
+      field('operator', '&&'),
+      field('right', $._comparison),
+    )),
 
     lambda: $ => seq('\\', field('parameter', $.name), '->', $._expression),
 
@@ -173,7 +210,7 @@ module.exports = grammar({
 
     _comparison_operation: $ => seq(
       field('left', $._additive),
-      field('operator', choice('==', '<', '>')),
+      field('operator', choice('==', '!=', '<=', '>=', '<', '>')),
       field('right', $._additive),
     ),
 
@@ -195,7 +232,7 @@ module.exports = grammar({
 
     _multiplicative_operation: $ => prec.left(seq(
       field('left', $._multiplicative),
-      field('operator', '*'),
+      field('operator', choice('*', '/')),
       field('right', $._application),
     )),
 
@@ -236,13 +273,22 @@ module.exports = grammar({
 
     record: $ => seq('{', sepEnd(',', $.field_value), '}'),
 
+    // A label takes a ':' wherever it appears: in a type, in a value, and in
+    // a pattern. '=' binds a name and does nothing else.
     field_value: $ => seq(
       field('label', alias($.name, $.label)),
-      '=',
+      ':',
       field('value', $._expression),
     ),
 
-    variant: $ => seq(field('case', $.constructor), field('payload', $._atom)),
+    // The payload is optional, because a case that carries a unit takes no
+    // argument. An editor has no declarations to read, so it takes the atom
+    // after a constructor whenever there is one. The compiler leaves that
+    // atom alone for a case it knows carries a unit.
+    variant: $ => prec.right(seq(
+      field('case', $.constructor),
+      optional(field('payload', $._atom)),
+    )),
 
     perform: $ => seq(
       'perform',
@@ -253,6 +299,7 @@ module.exports = grammar({
     // @length s@, @take s n@ and @drop s n@. Each one is a keyword and its
     // atoms, the way @perform@ is, so no program can bind these names.
     string_prim: $ => choice(
+      seq('not', field('argument', $._atom)),
       seq('length', field('argument', $._atom)),
       seq('take', field('argument', $._atom), field('count', $._atom)),
       seq('drop', field('argument', $._atom), field('count', $._atom)),
@@ -273,7 +320,7 @@ module.exports = grammar({
 
     arm: $ => seq(field('pattern', $._arm_pattern), '->', field('body', $.block)),
 
-    _arm_pattern: $ => choice($.case_pattern, $._literal_pattern, $._pattern),
+    _arm_pattern: $ => choice($.case_pattern, $._pattern),
 
     case_pattern: $ => seq(
       field('case', $.constructor),
@@ -282,13 +329,16 @@ module.exports = grammar({
 
     _literal_pattern: $ => choice($.integer, $.string, $.boolean, $.unit),
 
-    _pattern: $ => choice($.name, $.record_pattern),
+    // A literal in a pattern is a test, which is what lets several arms name
+    // one case. The last arm for a case tests nothing, so it takes every
+    // value the case holds.
+    _pattern: $ => choice($.name, $.record_pattern, $._literal_pattern),
 
     record_pattern: $ => seq('{', sepEnd1(',', $.field_pattern), '}'),
 
     field_pattern: $ => seq(
       field('label', alias($.name, $.label)),
-      optional(seq('=', field('pattern', $._pattern))),
+      optional(seq(':', field('pattern', $._pattern))),
     ),
 
     // -----------------------------------------------------------------

@@ -4,7 +4,7 @@
 -- serve. Kont is a persistent list, so k stays good after it is called.
 --
 -- The four assignments give 11, 1, 10 and 0, and the handler adds them.
-effect choice { flip : unit -> bool }
+effect choice { flip: unit -> bool }
 
 handle
   (

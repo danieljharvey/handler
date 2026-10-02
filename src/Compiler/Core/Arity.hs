@@ -77,7 +77,7 @@ pureUnder known candidates = go
       CApp _ _ -> False
       CCall fn _ -> fn `S.member` candidates
       CLam {} -> True
-      CLetRec _ _ _ rest -> go rest
+      CLetRec _ rest -> go rest
       other -> all go (foldr (:) [] other)
 
 -- | Every function's body once all its arguments are in, by name.
@@ -85,7 +85,7 @@ definitions :: Core a -> [(Name, Core a)]
 definitions core@(Core _ body) = here <> concatMap definitions (children core)
   where
     here = case body of
-      CLetRec name _ lambdaBody _ -> [(name, innermost lambdaBody)]
+      CLetRec group _ -> [(name, innermost lambdaBody) | (name, _, lambdaBody) <- group]
       CLet name bound _ | arity bound >= 1 -> [(name, innermost bound)]
       _ -> []
     innermost (Core _ (CLam _ inner)) = innermost inner
@@ -103,7 +103,7 @@ arities :: Core a -> M.Map Name Int
 arities core@(Core _ body) = here <> foldMap arities (children core)
   where
     here = case body of
-      CLetRec name _ lambdaBody _ -> function name (1 + arity lambdaBody)
+      CLetRec group _ -> mconcat [function name (1 + arity lambdaBody) | (name, _, lambdaBody) <- group]
       CLet name bound _ -> function name (arity bound)
       _ -> mempty
     function name n

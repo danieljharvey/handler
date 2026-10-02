@@ -1,5 +1,5 @@
 -- A string literal becomes a passive data segment, and a fresh GC array of
 -- bytes each time it is evaluated.
-effect writer { print_string : string -> unit }
+effect writer { print_string: string -> unit }
 
 perform print_string "hello, world"

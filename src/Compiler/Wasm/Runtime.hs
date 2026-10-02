@@ -168,6 +168,15 @@ helpers =
       "  (func $byteLength (param $s (ref eq)) (result i32)",
       "    (array.len (struct.get $Str $bytes (ref.cast (ref $Str) (local.get $s)))))",
       "",
+      -- i32.div_s traps on a zero divisor, and the language answers zero, so
+      -- the divisor is tested before the instruction runs. take and drop
+      -- clamp for the same reason: the language answers an edge rather than
+      -- stopping, so there is no runtime error for a machine to report.
+      "  (func $divide (param $a i32) (param $b i32) (result i32)",
+      "    (if (result i32) (i32.eqz (local.get $b))",
+      "      (then (i32.const 0))",
+      "      (else (i32.div_s (local.get $a) (local.get $b)))))",
+      "",
       -- @length@, @take@ and @drop@ count characters, not bytes. A byte is
       -- a UTF-8 continuation byte when its top two bits are 10, and every
       -- other byte starts one character. Counting bytes instead would let

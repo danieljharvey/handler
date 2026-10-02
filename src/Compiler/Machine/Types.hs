@@ -52,6 +52,12 @@ data Operand
   | -- | The closure running this block, so a recursive function can call
     -- itself without capturing itself.
     OSelf
+  | -- | A closure over that block, holding this block's environment.
+    --
+    -- Every block of a recursive group takes the same environment, so one
+    -- member reaches another by naming its code. Nothing captures anything,
+    -- so a group of functions that call each other needs no cycle.
+    OCode BlockId
   | -- | The block's captured environment, by position.
     OEnv Int
   | -- | A value this block bound earlier, by position.
@@ -295,6 +301,7 @@ renderOperand = \case
   OParam -> "param"
   OCont -> "cont"
   OSelf -> "self"
+  OCode (BlockId blockId) -> "code " <> show blockId
   OEnv index -> "env" <> show index
   OLocal index -> "local" <> show index
   OArg index -> "arg" <> show index

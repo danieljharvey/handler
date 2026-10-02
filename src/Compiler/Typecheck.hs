@@ -20,12 +20,13 @@ import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
-import Control.Monad (unless)
-import Data.Foldable (traverse_)
+import Control.Monad (foldM_, unless)
+import Data.Foldable (for_, traverse_)
 import Data.List (intercalate, nub, nubBy)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
+import Data.Traversable (for)
 
 -------------------------------------------------------------------------------
 -- environments
@@ -443,8 +444,16 @@ infer ops env (Expr ann body) = case body of
     unifyRow ann thisRow row
     unifyRow ann thatRow row
     pure (node ann (typeOf this') [] (If condition' this' that'), row)
-  Let identifier bound letBody -> do
-    (bound', boundRow) <- infer ops env bound
+  -- A signature goes in before the body is read, so what it says about the
+  -- parameters is known inside it.
+  Let identifier said bound letBody -> do
+    (bound', boundRow) <- case said of
+      Nothing -> infer ops env bound
+      Just written -> do
+        (assign, declared) <- openSignature written
+        (bound', boundRow) <- inferAgainst ops env declared bound
+        closeSignature env (exprAnn bound) assign declared (typeOf bound')
+        pure (bound', boundRow)
     -- Generalise values only. That is the syntactic value restriction.
     scheme <-
       if isValue bound
@@ -453,36 +462,62 @@ infer ops env (Expr ann body) = case body of
     (letBody', row) <- infer ops (M.insert identifier scheme env) letBody
     unifyRow ann boundRow row
     pure
-      ( node ann (typeOf letBody') [typeOf bound'] (Let identifier bound' letBody'),
+      ( node ann (typeOf letBody') [typeOf bound'] (Let identifier said bound' letBody'),
         row
       )
   -- The label comes from the declaration, not from the field the parser
   -- filled in. Both read the same table, and this way the row and the
   -- signature cannot disagree.
-  -- Recursion is monomorphic inside the function and general outside it. The
-  -- bound value is a lambda, so generalising keeps the value restriction.
-  LetRec name param lambdaBody letBody -> do
-    paramType <- freshType
-    resultType <- freshType
-    lambdaRow <- freshRow
-    let self = TypeFun paramType lambdaRow resultType
-        inner =
-          M.insert param (mono paramType)
-            . M.insert name (mono self)
-            $ env
-    (lambdaBody', bodyRow) <- infer ops inner lambdaBody
-    unify (exprAnn lambdaBody) resultType (typeOf lambdaBody')
-    unifyRow (exprAnn lambdaBody) lambdaRow bodyRow
-    scheme <- generalise env self
-    (letBody', row) <- infer ops (M.insert name scheme env) letBody
+  -- The binders are each function and then its parameter, in the order the
+  -- group was written.
+  LetRec group letBody -> do
+    -- One arrow for each binding, and every name in scope in every body.
+    -- That is what makes the group mutual rather than a run of separate
+    -- bindings.
+    arrows <- traverse (const recArrow) group
+    let known =
+          foldr
+            (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
+            env
+            (zip group arrows)
+    typed <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
+      let at = exprAnn (rbBody b)
+      -- A signature goes in before the body is read, so the parameter and the
+      -- result are known inside it. The arrow is ours, so unifying is all it
+      -- takes; a plain @let@ has to peel the lambdas by hand instead.
+      said <- traverse openSignature (rbSignature b)
+      for_ said $ \(_, declared) -> unify at declared self
+      let inner = M.insert (rbParam b) (mono paramType) known
+      (body', bodyRow) <- case said of
+        Nothing -> infer ops inner (rbBody b)
+        Just _ -> inferAgainst ops inner resultType (rbBody b)
+      unify at resultType (typeOf body')
+      unifyRow at lambdaRow bodyRow
+      for_ said $ \(assign, declared) -> closeSignature env at assign declared self
+      pure b {rbBody = body'}
+    -- Recursion is monomorphic inside the group and general outside it, so
+    -- every binding is generalised only once every body has been read.
+    schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+    let outer =
+          foldr
+            (\(b, scheme) -> M.insert (rbName b) scheme)
+            env
+            (zip group schemes)
+    (letBody', row) <- infer ops outer letBody
     pure
       ( node
           ann
           (typeOf letBody')
-          [self, paramType]
-          (LetRec name param lambdaBody' letBody'),
+          (concat [[self, paramType] | (paramType, _, _, self) <- arrows])
+          (LetRec typed letBody'),
         row
       )
+    where
+      recArrow = do
+        paramType <- freshType
+        resultType <- freshType
+        lambdaRow <- freshRow
+        pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
   Perform effect operation arg -> case M.lookup operation (declOps ops) of
     Nothing -> throwType (UnknownOperation ann operation)
     Just info -> do
@@ -601,6 +636,94 @@ inferField ops env row (name, expr) = do
   (expr', fieldRow) <- infer ops env expr
   unifyRow (exprAnn expr) fieldRow row
   pure (name, expr')
+
+-- | Check what a binding inferred against what it said.
+--
+-- Each variable the signature wrote becomes one fresh variable, shared
+-- everywhere the signature writes that name, and the two types are unified.
+-- So the signature says the shape, and the arrows in it say nothing about
+-- effects: a written arrow carries a fresh open row, the way an operation's
+-- does.
+--
+-- Unifying on its own would let a signature say more than its body gives:
+-- @let f : a -> a = \\x -> x + 1@ would pass with @a@ solved to @int@. So
+-- every written variable has to still be an unsolved variable afterwards, and
+-- a different one from the others, and one the scope around it has not
+-- already fixed.
+--
+-- That check reads what is solved where the binding is. A binding whose value
+-- is not generalised can still have a variable settled by a later use, and
+-- nothing says so there.
+-- | What a signature says, as an inference type, with one fresh variable for
+-- each variable it wrote. The assignment goes to 'closeSignature', which is
+-- what checks those variables afterwards.
+openSignature :: Ty -> Infer (M.Map TyVar Type, Type)
+openSignature said = do
+  assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars said))
+  (,) assign <$> fromSurface assign said
+
+-- | Unify what the binding said with what its body gives, then check the
+-- variables it wrote.
+closeSignature :: TypeEnv -> Span -> M.Map TyVar Type -> Type -> Type -> Infer ()
+closeSignature env ann assign declared inferred = do
+  unify ann declared inferred
+  solved <- traverse zonkType assign
+  held <- envTypeFree env
+  foldM_ (check held) mempty (M.toList solved)
+  where
+    check held seen (wrote, got) = case got of
+      TypeVar var
+        | var `S.member` seen || var `S.member` held ->
+            throwType (SignatureVariableTied ann wrote)
+        | otherwise -> pure (S.insert var seen)
+      other -> throwType (SignatureTooGeneral ann wrote other)
+
+-- | Read a bound expression with what its binding said already in place.
+--
+-- A lambda the signature covers takes its parameter's type from the
+-- signature rather than a fresh variable, so the body is read with the
+-- parameters known. That is what @==@ needs: it has to know what it compares
+-- where it is written, and a signature is where a program says so.
+--
+-- The signature is followed only as far as the lambdas go. Anything else is
+-- read the ordinary way, and 'closeSignature' still says whether the two
+-- agree.
+inferAgainst :: Decls -> TypeEnv -> Type -> Expr Span -> Infer (Expr Typed, Row)
+inferAgainst ops env declared e = do
+  shape <- arrowOf declared
+  case (exprBody e, shape) of
+    (Lambda identifier lambdaBody, Just (param, result)) -> do
+      (lambdaBody', bodyRow) <-
+        inferAgainst ops (M.insert identifier (mono param) env) result lambdaBody
+      (,)
+        ( node
+            (exprAnn e)
+            (TypeFun param bodyRow (typeOf lambdaBody'))
+            [param]
+            (Lambda identifier lambdaBody')
+        )
+        <$> freshRow
+    _ -> infer ops env e
+  where
+    -- A name has to be looked through, or @type fn = int -> int@ would hide
+    -- the arrow a signature is pointing at.
+    arrowOf ty = do
+      ty' <- zonkType ty
+      case ty' of
+        TypeFun param _ result -> pure (Just (param, result))
+        TypeNamed found args ->
+          unfold found args >>= maybe (pure Nothing) arrowOf
+        _ -> pure Nothing
+
+-- | The type variables the environment has already fixed. Generalising over
+-- one of these would be unsound, which is what 'generalise' subtracts.
+envTypeFree :: TypeEnv -> Infer (S.Set TypeVarId)
+envTypeFree env = do
+  subst <- currentSubst
+  pure (foldMap (schemeTypeFree . applyScheme subst) (M.elems env))
+  where
+    schemeTypeFree scheme =
+      typeFree (schemeType scheme) `S.difference` S.fromList (schemeTypeVars scheme)
 
 -- | Only these may be generalised.
 isValue :: Expr a -> Bool
@@ -748,6 +871,8 @@ typeErrorSpan = \case
   UnknownType s _ -> s
   UnknownOperation s _ -> s
   PolymorphicBoundaryEffect s _ -> s
+  SignatureTooGeneral s _ _ -> s
+  SignatureVariableTied s _ -> s
 
 typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
@@ -780,6 +905,16 @@ typeErrorMessage = \case
     "no effect declares the operation " <> operation
   PolymorphicBoundaryEffect _ (Effect label) ->
     "the effect " <> label <> " is polymorphic, so it cannot be an import"
+  SignatureTooGeneral _ (TyVar wrote) got ->
+    "the signature says "
+      <> wrote
+      <> ", which is any type, but the body needs "
+      <> renderOne got
+      <> " there"
+  SignatureVariableTied _ (TyVar wrote) ->
+    "the signature says "
+      <> wrote
+      <> " is any type, but the body ties it to one the signature already has"
 
 -- | One type on its own.
 renderOne :: Type -> String
@@ -820,12 +955,12 @@ renderType names@(Names typeNames _) = \case
   TypeString -> "string"
   TypeRecord fields tailVar ->
     "{"
-      <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- fields]
+      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- fields]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> "}"
   TypeVariant cases tailVar ->
     "<"
-      <> intercalate ", " [name <> " : " <> renderType names ty | (Label name, ty) <- cases]
+      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- cases]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> ">"
   TypeNamed (TyName name) [] -> name

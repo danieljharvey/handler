@@ -1,0 +1,9 @@
+[error]: a let needs brackets here
+     ╭──▶ input@6:15-6:18
+     │
+   6 │ let g = \x -> let y = 1; y;
+     •               ┬──
+     •
+     │ Note: A block is the whole program, what brackets hold, a match arm body or a handler clause body. Anywhere else the ; would be read as the separator of the block outside, so nothing would say where this block ends.
+     │ Note: Brackets say it: (let x = 1; x)
+─────╯

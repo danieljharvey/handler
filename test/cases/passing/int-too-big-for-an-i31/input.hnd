@@ -2,7 +2,7 @@
 -- does not is boxed. This one is 2^30, the first that does not fit, so it
 -- goes through the box both ways, and == has to see that a box and an i31
 -- are never the same int.
-effect writer { print : int -> unit }
+effect writer { print: int -> unit }
 
 let big = 1073741823 + 1;
 let u = perform print big;
@@ -12,7 +12,7 @@ if big == 1073741824 then
   if big - 1 == 1073741823 then
     if big == big - 1 then
       0
-    else if { x = big } == { x = 1073741824 } then
+    else if { x: big } == { x: 1073741824 } then
       1
     else
       4

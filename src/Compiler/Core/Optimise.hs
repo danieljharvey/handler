@@ -29,7 +29,7 @@ flatten (Core ann body) = case body of
   CLet name bound rest -> case flatten bound of
     Core _ (CLet inner first second) ->
       flatten (Core ann (CLet inner first (Core ann (CLet name second rest))))
-    Core _ (CLetRec self param lambdaBody second) ->
-      Core ann (CLetRec self param lambdaBody (flatten (Core ann (CLet name second rest))))
+    Core _ (CLetRec group second) ->
+      Core ann (CLetRec [(self, param, flatten body') | (self, param, body') <- group] (flatten (Core ann (CLet name second rest))))
     bound' -> Core ann (CLet name bound' (flatten rest))
   _ -> Core ann (flatten <$> body)

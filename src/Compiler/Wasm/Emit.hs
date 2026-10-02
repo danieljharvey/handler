@@ -732,6 +732,7 @@ operandType scope = \case
   OLocal index -> fst <$> listToMaybe (drop index (scLocals scope))
   OArg index -> listToMaybe (drop index (bArgs (scBlock scope)))
   OState -> Nothing
+  OCode _ -> Nothing
   OSelf -> Nothing
   OCont -> Nothing
   where
@@ -1062,6 +1063,8 @@ emitBody scope indent body = case body of
     -- the block was entered with, so a call of itself passes that on.
     closureEnv = \case
       OSelf -> "(local.get $env)"
+      -- Every member of a group holds the environment this block holds.
+      OCode _ -> "(local.get $env)"
       fn -> "(struct.get $Closure $env (ref.cast (ref $Closure) " <> operand scope fn <> "))"
     asJoined r value = case r of
       RInt -> intOperand scope value
@@ -1248,22 +1251,31 @@ answersNumber = \case
 --
 -- @==@ looks at the type of what it compares. Two numbers are one
 -- instruction and two strings are a byte walk. Only a record or a variant
--- still needs '$same' to walk it.
+-- still needs '$same' to walk it. @!=@ is the same, the other way round.
 numberPrim :: Scope -> PrimOp -> [Operand] -> String
 numberPrim scope op given = case (op, given) of
-  (PEq, [left, right]) -> case operandRep scope left of
-    RInt -> "(i32.eq " <> intOperand scope left <> " " <> intOperand scope right <> ")"
-    RBool -> "(i32.eq " <> boolOperand scope left <> " " <> boolOperand scope right <> ")"
-    -- There is one unit, so two of them are always equal.
-    RUnit -> "(i32.const 1)"
-    RString -> "(call $bytesEqual " <> operand scope left <> " " <> operand scope right <> ")"
-    _ -> "(call $same " <> operand scope left <> " " <> operand scope right <> ")"
+  (PEq, [left, right]) -> equal left right
+  (PNotEq, [left, right]) -> "(i32.eqz " <> equal left right <> ")"
+  -- i32.div_s traps on a zero divisor, and the language answers zero, so the
+  -- divisor is tested first.
+  (PDiv, [left, right]) ->
+    "(call $divide " <> intOperand scope left <> " " <> intOperand scope right <> ")"
+  -- not takes one operand, so it does not reach the pair below.
+  (PNot, [only]) -> "(i32.eqz " <> boolOperand scope only <> ")"
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
   (PLength, [string]) -> "(call $charLength " <> operand scope string <> ")"
   (_, [left, right]) ->
     "(" <> primInstruction op <> " " <> intOperand scope left <> " " <> intOperand scope right <> ")"
   _ -> "(unreachable)"
+  where
+    equal left right = case operandRep scope left of
+      RInt -> "(i32.eq " <> intOperand scope left <> " " <> intOperand scope right <> ")"
+      RBool -> "(i32.eq " <> boolOperand scope left <> " " <> boolOperand scope right <> ")"
+      -- There is one unit, so two of them are always equal.
+      RUnit -> "(i32.const 1)"
+      RString -> "(call $bytesEqual " <> operand scope left <> " " <> operand scope right <> ")"
+      _ -> "(call $same " <> operand scope left <> " " <> operand scope right <> ")"
 
 -- | A primitive that answers a string. Each one is a call, because each one
 -- touches a GC array.
@@ -1303,6 +1315,12 @@ operand scope = \case
         sharedRecord (scProgram scope) [(name, operand scope field) | (name, field) <- fields]
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
+  -- A member of a recursive group. Every member takes the same environment,
+  -- so this is the one this block already holds.
+  OCode blockId ->
+    "(struct.new $Closure (ref.func "
+      <> blockName blockId
+      <> ") (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> show index <> "))"
   OLocal index -> "(ref.as_non_null (local.get $l" <> show index <> "))"
@@ -1371,8 +1389,13 @@ primInstruction = \case
   PMul -> "i32.mul"
   PLess -> "i32.lt_s"
   PGreater -> "i32.gt_s"
+  PLessEq -> "i32.le_s"
+  PGreaterEq -> "i32.ge_s"
+  PNot -> "i32.eqz"
   -- Every one of these is a call, not an instruction. See 'prim'.
+  PDiv -> "unreachable"
   PEq -> "unreachable"
+  PNotEq -> "unreachable"
   PConcat -> "unreachable"
   PLength -> "unreachable"
   PTake -> "unreachable"
