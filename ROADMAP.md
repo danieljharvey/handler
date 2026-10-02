@@ -35,7 +35,8 @@ imports.
 | Blocks | `let f x = e; rest`. Top level bindings. Arms and clauses take `,`. |
 | Core | A-normal form, unique names, a total return clause. Two frames, not five. |
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
-| WasmGC | Every case runs under wasmtime. `print` goes out over WASI. |
+| WasmGC | Every case runs under wasmtime. `print` goes out over WASI. A scalar is an `i31ref`. |
+| Types downstream | Every Core name and node, and every machine local and slot, has the type the checker found. |
 | Component | Every case builds a component, and its world is the entry point's effect row. |
 | Strings | A GC array of bytes. `++`, `length`, `take`, `drop` and literals. They cross a component boundary. |
 | Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
@@ -590,6 +591,79 @@ turned up, worst first:
 | No type signature | `let f : int -> int = ..` does not parse, so intent is nowhere. |
 | No `{ r with x = 3 }` | A record is rebuilt field by field. |
 | A pattern does not test | `Add { left = 0 }` is not an arm, because a case arm cannot fail. |
+| No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
+
+## The code we generate
+
+`just bench` runs `bench/programs` at three sizes each and checks every
+answer. `just bench-against <rev>` builds a revision beside the working tree
+and runs both straight after each other, because a number saved minutes
+earlier is not a fair "before". Under V8 two such runs agree within 5%.
+Under wasmtime one run can be off by a fifth, so only a second run that
+agrees counts. wasmtime is about ten times slower than V8 on every program
+here, so compare engines before blaming a change.
+
+What is done, and what it bought against where it started:
+
+| Change | What it fixed |
+| --- | --- |
+| A frame knows its nearest mark, and a tail resume shares | A perform under deep recursion was quadratic and ran out of stack. It is now constant. |
+| Literals are not allocated | A literal was boxed and unboxed on the spot. |
+| Types after the typechecker | Every binder, node, local and environment slot has a type. |
+| A scalar is an `i31ref` | An int, a bool or a unit is not an allocation unless the int needs more than 31 bits. |
+| A number stays a number in a block | Arithmetic reads plain `i32` locals, and `==` on a scalar or a string is direct. |
+| A known record field by position | The fields of a closed record are not searched. A host record is in label order too. |
+
+Together: `loop` 0.78x, `fib` 0.86x, `list` 0.80x and `recurse-deep` 0.72x
+under V8, and `recurse-deep` 0.20x under wasmtime. `state` has not moved.
+
+### What is next
+
+**Calls of more than one argument.** `let rec loop n acc = ..` is a function
+of one argument that answers another. So `loop (n - 1) (acc + 1)` allocates a
+closure and its environment for the first application, and a return frame
+and its environment to wait for it: four allocations, and two indirect calls
+through `$apply`. That is now the largest cost left in `loop` and `list`. A
+function whose body is a run of lambdas gets a second entry that takes all of
+them at once, and a call that supplies all of them, of a function whose
+definition it can see, uses it. Every other call still goes through the one
+argument entry, so nothing about what a function is changes.
+
+**`i64`.** A separate type, so `int` keeps its meaning and its `s32` at the
+boundary. The open question is the operators: there are no type classes, so
+either `+` works on both and the operands decide, falling back to `int` when
+nothing does, the way F# does it, or `i64` gets operators of its own. A
+literal needs a suffix or a type from context either way.
+
+### What GHC does, and what carries over
+
+GHC's optimiser is mostly the simplifier run many times over Core, plus a
+few analyses that feed it. Most of it is about laziness, and this language
+is strict. What is left, against this pipeline:
+
+| GHC | Here | Worth it |
+| --- | --- | --- |
+| Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | First. It is the biggest cost left. |
+| Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | With arity. |
+| Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | High. Every branch in a let pays now. |
+| Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Cheap to do. |
+| Inlining and beta reduction | A small function or one used once is copied to where it is called. A lambda is a value, so this is safe across a handler. A `let rec` is never inlined into itself. | High, once there is a simplifier to run it in. |
+| Case of known constructor | `match Cons { .. } with ..` picks its arm at compile time, and so does `if true`. Mostly what inlining leaves behind. | With inlining. |
+| Dead code | A pure binding nothing reads is dropped. A perform is never pure. | With inlining. |
+| Float in | A pure binding moves into the one branch that reads it, so the other branch does not allocate it. Every primitive here is total, so moving one cannot add a failure. | Medium. |
+| Float out, full laziness | A pure binding that depends on nothing inside a lambda moves out of it, so it is built once. Only a value that allocates is worth moving. | Low. Static closures get most of it. |
+| Loopification | A function that calls itself in tail position becomes a loop with plain locals. After direct calls, that call is already a `return_call` to a known function. | After calls. |
+| Specialisation | A polymorphic function used at `int` gets an `int` copy, so its numbers can be plain. Costs code size. | Later. |
+| Common subexpressions | Two equal pure expressions are worked out once. ANF names them both already, so it is a lookup. | Low. |
+| Constructed product result | A function that answers a record answers its fields. Here an answer goes through `$ret` to a frame, so this needs typed frames first. | Not yet. |
+| Rewrite rules, the static argument transformation | Rules need a library to write them in. The transformation helps a recursion that passes one argument unchanged. | No. |
+
+One thing GHC has no reason to do matters here: **a clause that resumes as
+the last thing it does**. That is a function call, not a capture. The frame
+sharing above already avoids the copy, but the clause still allocates a
+`$Cont` and the search still runs. Koka passes the handler down instead, when
+the handler is known, and compiles such a clause as a plain call. That is
+what `state` and `perform-shallow` are waiting for.
 
 ## What the boundary really costs
 
@@ -1135,5 +1209,5 @@ Phases 5 and 6 are transcription. The shapes to declare in WasmGC are the
 ones `Compiler.Machine.Eval` already has: a value, a closure, a frame, and a
 nullable linked list of frames.
 
-Not covered: optimisation, runtime error reporting, source positions in
-diagnostics, and any effect payload larger than an integer.
+Not covered: runtime error reporting, and any effect payload larger than an
+integer. Optimisation has started; see "The code we generate".
