@@ -90,6 +90,10 @@ data CoreF e
     -- branch is taken.
     CIf Atom e e
   | CPerform Effect Operation Atom
+  | -- | The end of a clause of a handler that holds a value, run in place:
+    -- answer the first atom, and leave the handler serving the effect
+    -- holding the second. "Compiler.Core.Resume" makes these.
+    CAnswerHolding Effect Atom Atom
   | CHandle e (CoreHandler e)
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 

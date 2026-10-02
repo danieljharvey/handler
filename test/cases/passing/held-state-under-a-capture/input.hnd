@@ -1,0 +1,31 @@
+-- A handler that holds a count, inside one whose clause captures the
+-- continuation and then resumes it as its last act. The capture holds the
+-- counting handler too, so a tick may not change it in place: it is copied,
+-- and the copy counts.
+effect count { tick : unit -> unit }
+effect choose { flip : unit -> bool }
+effect other { ping : unit -> int }
+
+handle
+  (
+    handle
+      (
+        handle
+          (
+            let b = perform flip ();
+            let u = perform tick ();
+            let v = perform tick ();
+            if b then 1 else 2
+          )
+        with count(n = 0) {
+          return x -> x * 10 + n,
+          tick u k -> k () (n + 1)
+        }
+      )
+    with choose {
+      flip u k -> let r = perform ping (); k (r > 0)
+    }
+  )
+with other {
+  ping u k -> k 7
+}

@@ -69,6 +69,7 @@ pureUnder known candidates = go
   where
     go (Core _ body) = case body of
       CPerform {} -> False
+      CAnswerHolding {} -> False
       CHandle {} -> False
       -- Applying a function of more than one argument to its first only
       -- builds a closure.
@@ -167,6 +168,7 @@ uses name core@(Core _ body) = here + sum (map (uses name) (children core))
       CMatch subject _ -> atom' subject
       CIf condition _ _ -> atom' condition
       CPerform _ _ arg -> atom' arg
+      CAnswerHolding _ value next -> atom' value + atom' next
       CHandle _ handler -> maybe 0 (atom' . snd) (chState handler)
       _ -> 0
     atom' (AVar other) | other == name = 1

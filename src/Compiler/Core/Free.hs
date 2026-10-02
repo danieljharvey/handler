@@ -37,6 +37,7 @@ freeVars (Core _ body) = case body of
   CIf condition this that ->
     ofAtom condition <> freeVars this <> freeVars that
   CPerform _ _ arg -> ofAtom arg
+  CAnswerHolding _ value next -> ofAtom value <> ofAtom next
   CHandle handleBody handler -> freeVars handleBody <> ofHandler handler
 
 -- | What a lambda must capture: everything its body uses but the parameter.

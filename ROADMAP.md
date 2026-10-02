@@ -621,6 +621,7 @@ What is done, and what it bought against where it started:
 | A direct-style worker | A pure function whose body never needs a continuation gets a third entry with none. It returns an int or a bool as an `i32`, and its stack budget is a parameter, not a global. `fib` 28 is 1.4ms under V8, against 1.0ms for `fib` written by hand in plain Wasm. |
 | A clause that resumes last runs in place | `read u k -> k 1` captures nothing: it runs at the perform, with the perform's continuation, and answers where it resumed. Only when nothing before the resume can perform. `perform-shallow` 0.64x under V8. |
 | Join points | `let x = if c then a else b; rest` pushed a frame for `rest`. A branch that answers now branches to `rest`, written in place, and only a branch that calls or performs pushes the frame. A loop with a branch in it can then have a direct-style worker. `join` 0.11x under V8, 0.03x under wasmtime. |
+| A held value written in place | `k v s` at the end of a clause run in place writes the handler's mark, unless a capture holds it. `state-held` 0.27x under V8, 0.35x under wasmtime. |
 | Flat data | A record is one array, labels first. A case declared to carry a closed record holds the record's fields after its tag, so `Cons` is one allocation, not three, and a record only read as that payload is never built. `list` at a million 0.06x under V8, 0.38x under wasmtime. |
 
 The last two together, against the commit before them: `loop` 0.15x under V8
@@ -685,9 +686,13 @@ the first value is worked out outside the handler, every clause and the
 return clause see what it holds now as `s`, and a resume gives the answer
 and the next value. Nothing changes in place, so a resume twice gives each
 its own: the old continuation still holds what it held when it was caught.
-So far every resume still captures and copies the frames up to the mark,
-which costs about what the closures did. A clause that resumes last could
-instead run in place and write the mark, whenever no capture shares it.
+A clause of such a handler that resumes last, with only pure work before,
+runs in place: it answers, and the handler holds the next value from then
+on. The mark is written when no captured continuation holds it, and the
+frames down to it are copied when one does, so the old continuation still
+holds what it held. A capture marks every handler it holds as shared.
+`state-held`, which is `state` with the handler holding the count, is 20ms
+at a million against 79ms for the closure version under V8.
 
 ## What the boundary really costs
 

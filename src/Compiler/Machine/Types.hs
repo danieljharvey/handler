@@ -131,6 +131,10 @@ data Body
     BJoin Type Body (BlockId, [Operand]) Body
   | -- | Hand the value to the innermost 'BJoin'.
     BJump Operand
+  | -- | The end of a clause run in place, of a handler that holds a value:
+    -- the first handler for the effect on the way out holds the second
+    -- operand from now on, and the first goes to the continuation.
+    BHold Effect Operand Operand
   | -- | Push a frame, then carry on. The frame's block will be entered with
     -- whatever the rest produces.
     BPush BlockId [Operand] Body
@@ -241,6 +245,8 @@ renderBody indent body = case body of
       <> line "then"
       <> next rest
   BJump value -> line ("jump " <> renderOperand value)
+  BHold (Effect effect) value held ->
+    line ("hold " <> effect <> " " <> renderOperand held <> " and return " <> renderOperand value)
   BPureCall blockId fn args _ (frame, captures) rest ->
     line
       ( "pure call "

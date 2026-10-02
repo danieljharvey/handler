@@ -155,6 +155,11 @@ coreStep (CoreEval (Core _ body) env k) = case body of
               bind (ccParam clause) value $
                 bind (ccContinuation clause) (CVCont captured) (heldIn captured henv)
          in CoreMore (CoreEval (ccBody clause) bound rest)
+  -- The clause ran in place, so the handler it belongs to is the first one
+  -- for its effect on the way out. It holds the next value from here on.
+  CAnswerHolding effect value next ->
+    withAtom env value $ \answer -> withAtom env next $ \held ->
+      CoreMore (CoreApply answer (rehold effect held k))
   CHandle handleBody handler -> case chState handler of
     Nothing -> CoreMore (CoreEval handleBody env (CFMark handler env Nothing : k))
     Just (_, initial) -> withAtom env initial $ \held ->
@@ -226,6 +231,16 @@ primStep env op atoms k =
 
 wrongOperand :: CoreValue a -> String
 wrongOperand value = "cannot use " <> show value <> " as an operand"
+
+-- | The continuation with the first handler for an effect holding a new
+-- value. Nothing is changed in place: the frames above it are copied.
+rehold :: Effect -> CoreValue a -> CoreKont a -> CoreKont a
+rehold effect held = go
+  where
+    go (CFMark handler henv (Just _) : rest)
+      | chEffect handler == effect = CFMark handler henv (Just held) : rest
+    go (frame : rest) = frame : go rest
+    go [] = []
 
 -- | The name a handler holds its value under, bound to that value.
 holdingIn :: CoreHandler e -> Maybe (CoreValue a) -> CoreEnv a -> CoreEnv a

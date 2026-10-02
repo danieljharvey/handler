@@ -15,6 +15,11 @@
 -- A clause that returns a function which resumes later, the way a handler
 -- that threads state does, resumes inside a lambda and not as its last act.
 -- It is left as it is.
+--
+-- A handler that holds a value resumes with @k v s@. In place, that answers
+-- @v@ and leaves the handler holding @s@: 'CAnswerHolding'. The handler is
+-- the first one for its effect on the way out, because a pure clause pushes
+-- no handler of its own.
 module Compiler.Core.Resume (resumeInPlace) where
 
 import Compiler.Core.Arity (arities, pureFunctions, pureUnder)
@@ -31,14 +36,48 @@ resumeInPlace program = program {cpBody = go (cpBody program)}
       CHandle handleBody handler ->
         Core ann (CHandle (go handleBody) (handler' handler))
       _ -> Core ann (go <$> term)
-    -- A handler that holds a value resumes with two arguments, so none of
-    -- its clauses has the shape this looks for.
-    handler' handler
-      | Just _ <- chState handler = go <$> handler
-      | otherwise = (go <$> handler) {chClauses = map (clause . fmap go) (chClauses handler)}
-    clause one = case tailResume (ccContinuation one) (ccBody one) of
+    -- A handler that holds a value resumes with two arguments, so its
+    -- clauses end the other way.
+    handler' handler =
+      (go <$> handler)
+        { chClauses = map (clause handler . fmap go) (chClauses handler)
+        }
+    clause handler one = case ending handler (ccContinuation one) (ccBody one) of
       Just rewritten -> one {ccBody = rewritten, ccInPlace = True}
       Nothing -> one
+    ending handler k = case chState handler of
+      Nothing -> tailResume k
+      Just _ -> tailHeld (chEffect handler) k
+
+    -- @k v s@ is @let t = k v in t s@, maybe with pure lets between. In
+    -- place it answers @v@ and leaves the handler holding @s@.
+    tailHeld effect k (Core ann term) = case term of
+      CLet t bound rest
+        | CApp (AVar k') value <- coreBody bound,
+          k' == k,
+          not (mentions k value),
+          untouched k rest ->
+            finish effect t value rest
+      CLet name bound rest
+        | untouched k bound, pure' bound -> Core ann . CLet name bound <$> tailHeld effect k rest
+      CLetRec name param lambdaBody rest
+        | untouched k lambdaBody -> Core ann . CLetRec name param lambdaBody <$> tailHeld effect k rest
+      CIf condition this that
+        | not (mentions k condition) ->
+            (\this' that' -> Core ann (CIf condition this' that'))
+              <$> tailHeld effect k this
+              <*> tailHeld effect k that
+      CMatch subject arms
+        | not (mentions k subject) ->
+            Core ann . CMatch subject
+              <$> traverse (\(label, bound, armBody) -> (,,) label bound <$> tailHeld effect k armBody) arms
+      _ -> Nothing
+    finish effect t value (Core ann term) = case term of
+      CApp (AVar t') next
+        | t' == t, not (mentions t next) -> Just (Core ann (CAnswerHolding effect value next))
+      CLet name bound rest
+        | untouched t bound, pure' bound -> Core ann . CLet name bound <$> finish effect t value rest
+      _ -> Nothing
 
     -- The body with every resume turned into an answer, if every way
     -- through it ends in one and nothing else names the continuation.

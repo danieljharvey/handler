@@ -321,6 +321,8 @@ lowerBody ctx (Core ann core) = case core of
       Just blockId -> BCall blockId <$> nameOperand ctx fn <*> traverse (atomOperand ctx) args
   CPerform effect operation arg ->
     BPerform effect operation <$> atomOperand ctx arg
+  CAnswerHolding effect value next ->
+    BHold effect <$> atomOperand ctx value <*> atomOperand ctx next
   CRecord fields -> do
     operands <- traverse (\(name, atom) -> (,) name <$> atomOperand ctx atom) fields
     pure (BRecord operands (annType ann) returned)

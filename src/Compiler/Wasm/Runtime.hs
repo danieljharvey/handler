@@ -97,9 +97,14 @@ types =
       "                                    (field $rcode (ref $Code))",
       "                                    (field $renv (ref $Env))",
       "                                    (field $clauses (ref $Clauses))",
-      -- What the handler holds now. Null when it holds nothing. A mark is
-      -- never changed: a resume that holds something else builds a new one.
-      "                                    (field $state (ref null eq))))))"
+      -- What the handler holds now. Null when it holds nothing.
+      --
+      -- A clause run in place writes it, which is the one change a frame
+      -- ever sees, and only while no captured continuation holds the mark:
+      -- \$shared says one may. Then the frames up to it are copied instead,
+      -- and the copy holds the new value.
+      "                                    (field $state (mut (ref null eq)))",
+      "                                    (field $shared (mut i32))))))"
     ]
 
 -- | The steps that are not per-block.
@@ -472,7 +477,43 @@ helpers =
       "      (struct.get $Mark $clauses (local.get $m))",
       "      (if (result (ref null eq)) (local.get $replace)",
       "        (then (local.get $state))",
-      "        (else (struct.get $Mark $state (local.get $m))))))",
+      "        (else (struct.get $Mark $state (local.get $m))))",
+      "      (i32.const 0)))",
+      "",
+      -- Capture the frames from @$k@ down to @$m@. Every mark among them may
+      -- now be seen again by a resume, so none of them may change in place.
+      "  (func $capture (param $k (ref null $Frame)) (param $m (ref $Mark))",
+      "        (result (ref $Cont))",
+      "    (local $at (ref null $Mark))",
+      "    (local.set $at (call $nearest (local.get $k)))",
+      "    (block $done (loop $mark",
+      "      (br_if $done (ref.is_null (local.get $at)))",
+      "      (struct.set $Mark $shared (ref.as_non_null (local.get $at)) (i32.const 1))",
+      "      (br_if $done (ref.eq (local.get $at) (local.get $m)))",
+      "      (local.set $at (struct.get $Frame $handler (ref.as_non_null (local.get $at))))",
+      "      (br $mark)))",
+      "    (struct.new $Cont (local.get $k) (local.get $m)))",
+      "",
+      -- The end of a clause run in place, of a handler that holds a value.
+      -- Its handler is the first one for the effect on the way out, and it
+      -- holds @$next@ from here on. When nothing captured holds that mark it
+      -- is written; otherwise the frames down to it are copied, the copy
+      -- holds @$next@, and the old frames still hold what they did.
+      "  (func $hold (param $effect i32) (param $v (ref eq)) (param $next (ref eq))",
+      "        (param $k (ref null $Frame)) (result (ref eq))",
+      "    (local $m (ref $Mark))",
+      "    (local.set $m (ref.as_non_null (call $nearest (local.get $k))))",
+      "    (block $found (loop $walk",
+      "      (br_if $found (i32.eq (struct.get $Mark $effect (local.get $m)) (local.get $effect)))",
+      "      (local.set $m (ref.as_non_null (struct.get $Frame $handler (local.get $m))))",
+      "      (br $walk)))",
+      "    (if (i32.eqz (struct.get $Mark $shared (local.get $m)))",
+      "      (then",
+      "        (struct.set $Mark $state (local.get $m) (local.get $next))",
+      "        (return_call $ret (local.get $v) (local.get $k))))",
+      "    (return_call $ret (local.get $v)",
+      "      (call $relink (struct.new $Cont (local.get $k) (local.get $m))",
+      "        (struct.get $Frame $next (local.get $m)) (i32.const 1) (local.get $next))))",
       "",
       -- Find the innermost mark for the effect that has a clause for the
       -- operation. The walk goes from mark to mark. The captured part keeps
@@ -512,7 +553,7 @@ helpers =
       "                    (return_call_ref $Code",
       "                      (local.get $arg)",
       "                      (struct.get $Mark $state (ref.as_non_null (local.get $m)))",
-      "                      (struct.new $Cont (local.get $k) (ref.as_non_null (local.get $m)))",
+      "                      (call $capture (local.get $k) (ref.as_non_null (local.get $m)))",
       "                      (struct.get $Clause $env (local.get $c))",
       "                      (struct.get $Frame $next (ref.as_non_null (local.get $m)))",
       "                      (struct.get $Clause $code (local.get $c)))))",

@@ -136,6 +136,7 @@ faults program =
           <> concatMap (operand block bound) captures
           <> inBody block (bound + 1) rest
       BJump value -> operand block bound value
+      BHold _ value next -> concatMap (operand block bound) [value, next]
       BPureCall blockId fn args _ (frame, captures) rest ->
         inBody block bound (BCall blockId fn args)
           <> target frame captures

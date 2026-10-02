@@ -205,6 +205,8 @@ machineStep program (MExec body act k) = case body of
   BJump value -> with act value $ \answer -> case acJoin act of
     Just (frame, env) -> enter program frame (MActivation answer Nothing Nothing env mempty mempty Nothing) k
     Nothing -> MStuck "a jump with no join to go to"
+  BHold effect value next -> with act value $ \answer -> with act next $ \held ->
+    MMore (MRet answer (rehold effect held k))
   BMark handler rest -> case runtimeHandler act handler of
     Left message -> MStuck message
     Right runtime -> MMore (MExec rest act (MFMark runtime : k))
@@ -245,6 +247,16 @@ stateOf :: MKont -> Maybe MValue
 stateOf captured = case reverse captured of
   MFMark handler : _ -> rhState handler
   _ -> Nothing
+
+-- | The continuation with the first handler for an effect holding a new
+-- value. The machine changes nothing in place; Wasm does, when it can.
+rehold :: Effect -> MValue -> MKont -> MKont
+rehold effect held = go
+  where
+    go (MFMark handler : rest)
+      | rhEffect handler == effect = MFMark handler {rhState = Just held} : rest
+    go (frame : rest) = frame : go rest
+    go [] = []
 
 -- | The captured continuation with its mark holding the next value. The old
 -- one is left as it was, so resuming it again starts from there.

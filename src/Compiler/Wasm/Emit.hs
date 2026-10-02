@@ -459,6 +459,7 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
       BJoin _ bound (_, captures) rest ->
         ofBody bound <> concatMap ofOperand captures <> ofBody rest
       BJump value -> ofOperand value
+      BHold _ value next -> concatMap ofOperand [value, next]
     ofHandler handler =
       concatMap ofOperand (toList (mhState handler))
         <> concatMap ofOperand (snd (mhReturn handler))
@@ -672,6 +673,7 @@ nativeOf program blockId = do
       BPureCall _ _ _ _ _ rest -> frameFree rest
       BJoin _ bound _ rest -> frameFree bound && frameFree rest
       BJump _ -> True
+      BHold {} -> False
       BTail {} -> False
       BPerform {} -> False
       BPush {} -> False
@@ -931,6 +933,16 @@ emitBody scope indent body = case body of
         _ -> RRef
       raw = joinRep /= RRef
       target = (if raw then "$r" else "$l") <> show slot
+  BHold effect value next ->
+    line
+      ( "(return_call $hold (i32.const "
+          <> show (effectNumber program effect)
+          <> ") "
+          <> operand scope value
+          <> " "
+          <> operand scope next
+          <> " (local.get $k))"
+      )
   BJump value -> case scJoin scope of
     Just (label, r) -> line ("(br " <> label <> " " <> asJoined r value <> ")")
     Nothing -> line "(unreachable)"
@@ -1132,6 +1144,7 @@ bodyOperands body = here <> concatMap bodyOperands (bodies body)
       BPureCall _ fn args _ (_, captures) _ -> fn : args <> captures
       BJoin _ _ (_, captures) _ -> captures
       BJump value -> [value]
+      BHold _ value next -> [value, next]
 
 -- | The bodies directly inside one.
 bodies :: Body -> [Body]
@@ -1378,7 +1391,7 @@ mark scope handler =
     <> concatMap clause (mhClauses handler)
     <> ") "
     <> maybe "(ref.null eq)" (operand scope) (mhState handler)
-    <> ")"
+    <> " (i32.const 0))"
   where
     (returnBlock, returnCaptures) = mhReturn handler
     clause (operation, blockId, captures) =
