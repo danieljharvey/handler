@@ -1,0 +1,5 @@
+-- A branch whose answer the rest of the step needs. Without a join point
+-- the rest is a frame, pushed on every step.
+
+let rec go n acc = if n == 0 then acc else (let step = if n > 5 then 2 else 1; go (n - 1) (acc + step));
+go {{N}} 0

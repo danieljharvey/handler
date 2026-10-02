@@ -379,11 +379,50 @@ lowerLet ctx name bound rest = case coreBody bound of
   -- with that block waiting for it.
   _ -> pushFrame ctx name bound rest
 
--- | Push a frame for the rest, then run the bound half in tail position.
+-- | Run the bound half, then the rest.
+--
+-- Where the bound half can answer without leaving the block, it jumps to the
+-- rest, which is written in place. Everywhere else it pushes a frame for the
+-- rest first, as it always did. If there is nowhere it can jump from, there
+-- is no join, and the rest is only the frame block.
 pushFrame :: Ctx -> Name -> Core Ann -> Core Ann -> Lower Body
 pushFrame ctx name bound rest = do
-  (blockId, captures) <- makeFrame ctx name rest
-  BPush blockId captures <$> lowerBody ctx bound
+  frame@(blockId, captures) <- makeFrame ctx name rest
+  lowered <- lowerBody ctx bound
+  let joined = toJoin frame lowered
+  if jumps joined
+    then BJoin (nameType name) joined frame <$> lowerBody (bindLocal name ctx) rest
+    else pure (BPush blockId captures lowered)
+
+-- | A body whose answer goes to a join. An answer is a jump. Anything that
+-- leaves the block first pushes the frame, so it finds the rest waiting.
+--
+-- A join inside one leaves the block too: its own frame has to sit on top of
+-- this one, so this one is pushed first.
+toJoin :: (BlockId, [Operand]) -> Body -> Body
+toJoin frame@(blockId, captures) body = case body of
+  BReturn value -> BJump value
+  BPrim op operands ty rest -> BPrim op operands ty (toJoin frame rest)
+  BClosure closure closureCaptures ty rest -> BClosure closure closureCaptures ty (toJoin frame rest)
+  BRecord fields ty rest -> BRecord fields ty (toJoin frame rest)
+  BField record label ty rest -> BField record label ty (toJoin frame rest)
+  BVariant label payload ty rest -> BVariant label payload ty (toJoin frame rest)
+  BIf condition this that -> BIf condition (toJoin frame this) (toJoin frame that)
+  BMatch subject arms -> BMatch subject [(label, ty, toJoin frame arm) | (label, ty, arm) <- arms]
+  other -> BPush blockId captures other
+
+-- | Whether a body jumps to its join anywhere.
+jumps :: Body -> Bool
+jumps = \case
+  BJump _ -> True
+  BPrim _ _ _ rest -> jumps rest
+  BClosure _ _ _ rest -> jumps rest
+  BRecord _ _ rest -> jumps rest
+  BField _ _ _ rest -> jumps rest
+  BVariant _ _ _ rest -> jumps rest
+  BIf _ this that -> jumps this || jumps that
+  BMatch _ arms -> any (\(_, _, arm) -> jumps arm) arms
+  _ -> False
 
 -------------------------------------------------------------------------------
 -- operands

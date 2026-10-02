@@ -428,6 +428,9 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
       BMark handler rest -> ofHandler handler <> ofBody rest
       BPureCall _ fn args _ (_, captures) rest ->
         concatMap ofOperand (fn : args <> captures) <> ofBody rest
+      BJoin _ bound (_, captures) rest ->
+        ofBody bound <> concatMap ofOperand captures <> ofBody rest
+      BJump value -> ofOperand value
     ofHandler handler =
       concatMap ofOperand (snd (mhReturn handler))
         <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
@@ -476,6 +479,7 @@ recordShapes program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks progra
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
       BPureCall _ _ _ _ _ rest -> ofBody rest
+      BJoin _ bound _ rest -> ofBody bound <> ofBody rest
       _ -> []
 
 -- | A number the program mentions, as a value. One too big for an i31 is in
@@ -548,7 +552,7 @@ emitBlock program (blockId, block) =
       <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
          | index <- [0 .. localCount (bBody block) - 1]
          ]
-      <> [emitBody (Scope program block [] Nothing) 4 (bBody block)]
+      <> [emitBody (Scope program block [] Nothing Nothing) 4 (bBody block)]
       <> ["    (unreachable))"]
       <> maybe [] native (nativeOf program blockId)
   where
@@ -571,7 +575,7 @@ emitBlock program (blockId, block) =
         <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
            | index <- [0 .. localCount (bBody block) - 1]
            ]
-        <> [emitBody (Scope program block [] (Just result)) 4 (bBody block)]
+        <> [emitBody (Scope program block [] (Just result) Nothing) 4 (bBody block)]
         <> ["    (unreachable))"]
     -- A block that takes one argument can be a closure's code or a frame's,
     -- so it has the one type every such block shares. One that takes all of
@@ -596,7 +600,10 @@ data Scope = Scope
     -- | 'Nothing' in a block of the machine, which hands its answer to a
     -- continuation. In a direct-style worker, what it returns instead: a
     -- plain number for 'RInt' and 'RBool', and a value for anything else.
-    scNative :: Maybe Rep
+    scNative :: Maybe Rep,
+    -- | The innermost join a 'BJump' goes to: its label, and whether it takes
+    -- a plain number or a value.
+    scJoin :: Maybe (String, Rep)
   }
 
 -- | The direct-style worker of a function, and what it answers, when it can
@@ -630,6 +637,8 @@ nativeOf program blockId = do
       BReturn _ -> True
       BCall {} -> True
       BPureCall _ _ _ _ _ rest -> frameFree rest
+      BJoin _ bound _ rest -> frameFree bound && frameFree rest
+      BJump _ -> True
       BTail {} -> False
       BPerform {} -> False
       BPush {} -> False
@@ -727,6 +736,9 @@ localCount = go 0
       BPush _ _ rest -> go n rest
       BMark _ rest -> go n rest
       BPureCall _ _ _ _ _ rest -> go (n + 1) rest
+      -- The bound half's locals are dead once it has answered, so the rest
+      -- starts again from the join's own.
+      BJoin _ bound _ rest -> max (go n bound) (go (n + 1) rest)
       _ -> n
 
 -- | Both arms of a branch start from the same scope, because only one of
@@ -834,6 +846,26 @@ emitBody scope indent body = case body of
   BMark handler rest ->
     line ("(local.set $k " <> mark scope handler <> ")")
       <> emitBody scope indent rest
+  -- The bound half runs inside a block that answers the join's value, and a
+  -- jump is a branch out of it. Every other way out of the bound half has
+  -- already pushed the frame and left the function. A join of an int or a
+  -- bool hands over a plain number.
+  BJoin ty bound _ rest ->
+    line ("(local.set " <> target <> " (block " <> label <> " (result " <> wasmType joinRep <> ")")
+      <> emitBody scope {scJoin = Just (label, joinRep)} (indent + 2) bound
+      <> line "  (unreachable)))"
+      <> emitBody (bindSlot ty raw scope) indent rest
+    where
+      label = "$j" <> show slot
+      joinRep = case repOf (mpTypes program) ty of
+        RInt -> RInt
+        RBool -> RBool
+        _ -> RRef
+      raw = joinRep /= RRef
+      target = (if raw then "$r" else "$l") <> show slot
+  BJump value -> case scJoin scope of
+    Just (label, r) -> line ("(br " <> label <> " " <> asJoined r value <> ")")
+    Nothing -> line "(unreachable)"
   -- On the Wasm stack while there is room, which is nearly always: the call
   -- comes straight back with the answer and the rest runs here. A callee
   -- that cannot perform cannot be captured across, so an empty continuation
@@ -951,6 +983,10 @@ emitBody scope indent body = case body of
     closureEnv = \case
       OSelf -> "(local.get $env)"
       fn -> "(struct.get $Closure $env (ref.cast (ref $Closure) " <> operand scope fn <> "))"
+    asJoined r value = case r of
+      RInt -> intOperand scope value
+      RBool -> boolOperand scope value
+      _ -> operand scope value
     asResult result value = case result of
       RInt -> intOperand scope value
       RBool -> boolOperand scope value
@@ -1047,6 +1083,7 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
       BPureCall _ _ _ _ _ rest -> ofBody rest
+      BJoin _ bound _ rest -> ofBody bound <> ofBody rest
       _ -> []
 
 -- | Whether a primitive answers a plain number: an int or a bool.

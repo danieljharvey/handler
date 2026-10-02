@@ -72,7 +72,10 @@ data MActivation = MActivation
     acEnv :: Seq MValue,
     acLocals :: Seq MValue,
     -- | The arguments after the first, in a block that takes several.
-    acArgs :: Seq MValue
+    acArgs :: Seq MValue,
+    -- | Where a 'BJump' goes: the frame block of the innermost join, and what
+    -- it captured.
+    acJoin :: Maybe (BlockId, Seq MValue)
   }
   deriving (Eq, Ord, Show)
 
@@ -93,7 +96,7 @@ data MStep
 entryState :: MachineProgram -> Either String MState
 entryState program = case M.lookup (mpEntry program) (mpBlocks program) of
   Nothing -> Left ("no entry block " <> show (mpEntry program))
-  Just block -> Right (MExec (bBody block) (MActivation (MLit LUnit) Nothing Nothing mempty mempty mempty) [])
+  Just block -> Right (MExec (bBody block) (MActivation (MLit LUnit) Nothing Nothing mempty mempty mempty Nothing) [])
 
 machineSteps :: MachineProgram -> MState -> MStep
 machineSteps program state = case machineStep program state of
@@ -167,7 +170,7 @@ machineStep program (MExec body act k) = case body of
   BCall blockId fn args -> with act fn $ \fnValue -> withAll act args $ \values ->
     case (fnValue, values) of
       (MClosure _ env, first : rest) ->
-        enter program blockId (MActivation first (Just fnValue) Nothing env mempty (Seq.fromList rest)) k
+        enter program blockId (MActivation first (Just fnValue) Nothing env mempty (Seq.fromList rest) Nothing) k
       _ -> MStuck ("cannot call " <> show fnValue <> " with every argument")
   BPerform effect operation arg -> with act arg $ \value ->
     case splitAtHandler effect operation k of
@@ -175,7 +178,7 @@ machineStep program (MExec body act k) = case body of
       -- In place, the clause answers to the whole continuation.
       Just (captured, blockId, env, rest)
         | operation `elem` inPlace captured ->
-            enter program blockId (MActivation value Nothing Nothing env mempty mempty) k
+            enter program blockId (MActivation value Nothing Nothing env mempty mempty Nothing) k
         | otherwise ->
             enter program blockId (clauseActivation value captured env) rest
     where
@@ -189,17 +192,24 @@ machineStep program (MExec body act k) = case body of
   -- computation with the frame left on the Wasm stack.
   BPureCall blockId fn args _ (frame, captures) _ -> withAll act captures $ \values ->
     machineStep program (MExec (BCall blockId fn args) act (MFReturn frame (Seq.fromList values) : k))
+  -- The machine does not write the rest twice. A jump enters the frame
+  -- block with the same value and the same captures a frame would have had.
+  BJoin _ bound (frame, captures) _ -> withAll act captures $ \values ->
+    MMore (MExec bound act {acJoin = Just (frame, Seq.fromList values)} k)
+  BJump value -> with act value $ \answer -> case acJoin act of
+    Just (frame, env) -> enter program frame (MActivation answer Nothing Nothing env mempty mempty Nothing) k
+    Nothing -> MStuck "a jump with no join to go to"
   BMark handler rest -> case runtimeHandler act handler of
     Left message -> MStuck message
     Right runtime -> MMore (MExec rest act (MFMark runtime : k))
 machineStep _ (MRet value []) = MDone value
 machineStep program (MRet value (MFReturn blockId env : k)) =
-  enter program blockId (MActivation value Nothing Nothing env mempty mempty) k
+  enter program blockId (MActivation value Nothing Nothing env mempty mempty Nothing) k
 -- The body finished without performing, so the mark pops and the return
 -- block runs. Core made that block total, so there is always one.
 machineStep program (MRet value (MFMark handler : k)) =
   let (blockId, env) = rhReturn handler
-   in enter program blockId (MActivation value Nothing Nothing env mempty mempty) k
+   in enter program blockId (MActivation value Nothing Nothing env mempty mempty Nothing) k
 
 enter :: MachineProgram -> BlockId -> MActivation -> MKont -> MStep
 enter program blockId act k = case M.lookup blockId (mpBlocks program) of
@@ -209,13 +219,13 @@ enter program blockId act k = case M.lookup blockId (mpBlocks program) of
 applyValue :: MachineProgram -> MValue -> MValue -> MKont -> MStep
 applyValue program fnValue argValue k = case fnValue of
   MClosure blockId env ->
-    enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty mempty) k
+    enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty mempty Nothing) k
   MCont captured -> MMore (MRet argValue (captured <> k))
   other -> MStuck ("cannot apply " <> show other <> ", it is not a function")
 
 clauseActivation :: MValue -> MKont -> Seq MValue -> MActivation
 clauseActivation value captured env =
-  MActivation value Nothing (Just (MCont captured)) env mempty mempty
+  MActivation value Nothing (Just (MCont captured)) env mempty mempty Nothing
 
 -------------------------------------------------------------------------------
 -- operands

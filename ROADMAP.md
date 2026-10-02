@@ -620,6 +620,7 @@ What is done, and what it bought against where it started:
 | A pure call runs on the Wasm stack | A call of a function that can perform nothing has nothing to capture across it, so it is a plain `call` that comes straight back, and the rest of the block runs in place. A byte budget sends it to the heap frame once the Wasm stack might run out. `fib` 0.39x under V8, 0.18x under wasmtime. |
 | A direct-style worker | A pure function whose body never needs a continuation gets a third entry with none. It returns an int or a bool as an `i32`, and its stack budget is a parameter, not a global. `fib` 28 is 1.4ms under V8, against 1.0ms for `fib` written by hand in plain Wasm. |
 | A clause that resumes last runs in place | `read u k -> k 1` captures nothing: it runs at the perform, with the perform's continuation, and answers where it resumed. Only when nothing before the resume can perform. `perform-shallow` 0.64x under V8. |
+| Join points | `let x = if c then a else b; rest` pushed a frame for `rest`. A branch that answers now branches to `rest`, written in place, and only a branch that calls or performs pushes the frame. A loop with a branch in it can then have a direct-style worker. `join` 0.11x under V8, 0.03x under wasmtime. |
 
 The last two together, against the commit before them: `loop` 0.15x under V8
 and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
@@ -651,7 +652,7 @@ is strict. What is left, against this pipeline:
 | --- | --- | --- |
 | Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | Done. |
 | Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | Done, for every function a call can see. The body is written twice, once per entry: 4% more Wasm over the corpus. |
-| Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | High. Every branch in a let pays now. |
+| Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | Done. A join inside the bound half of another still pushes the outer frame. |
 | Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Cheap to do. |
 | Inlining and beta reduction | A small function or one used once is copied to where it is called. A lambda is a value, so this is safe across a handler. A `let rec` is never inlined into itself. | High, once there is a simplifier to run it in. |
 | Case of known constructor | `match Cons { .. } with ..` picks its arm at compile time, and so does `if true`. Mostly what inlining leaves behind. | With inlining. |

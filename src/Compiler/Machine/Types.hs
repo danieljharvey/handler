@@ -118,6 +118,14 @@ data Body
     -- the other road instead: push the frame block with its captures, and
     -- make the call in tail position. That block runs the same rest.
     BPureCall BlockId Operand [Operand] Type (BlockId, [Operand]) Body
+  | -- | Bind the next local to what the first body answers, then run the
+    -- rest here. The first body hands its answer over with 'BJump' wherever
+    -- it can. Where it cannot, because it calls, performs or pushes, it
+    -- pushes the frame block first, with its captures, and that block runs
+    -- the same rest. A join point, in GHC's words.
+    BJoin Type Body (BlockId, [Operand]) Body
+  | -- | Hand the value to the innermost 'BJoin'.
+    BJump Operand
   | -- | Push a frame, then carry on. The frame's block will be entered with
     -- whatever the rest produces.
     BPush BlockId [Operand] Body
@@ -222,6 +230,12 @@ renderBody indent body = case body of
   BTail fn arg -> line ("tail " <> renderOperand fn <> " " <> renderOperand arg)
   BCall blockId fn args ->
     line ("call " <> show blockId <> " " <> renderOperand fn <> " " <> unwords (map renderOperand args))
+  BJoin _ bound (frame, captures) rest ->
+    line ("join, or push " <> show frame <> " " <> renderCaptures captures)
+      <> renderBody (indent + 2) bound
+      <> line "then"
+      <> next rest
+  BJump value -> line ("jump " <> renderOperand value)
   BPureCall blockId fn args _ (frame, captures) rest ->
     line
       ( "pure call "
