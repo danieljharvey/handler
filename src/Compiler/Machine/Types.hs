@@ -17,6 +17,7 @@ module Compiler.Machine.Types
     Operand (..),
     Body (..),
     Block (..),
+    Direct (..),
     MHandler (..),
     MachineProgram (..),
     bEnvSize,
@@ -131,10 +132,19 @@ data Block = Block
     -- | Whether this is such a block. It is only ever entered by a 'BCall',
     -- never through a closure or a frame, so its signature is its own. A
     -- function of one argument has one with no 'OArg' at all.
-    bDirect :: Bool,
+    bDirect :: Maybe Direct,
     -- | What each 'OEnv' slot holds, in order.
     bEnv :: [Type],
     bBody :: Body
+  }
+  deriving (Eq, Ord, Show)
+
+-- | What an entry that takes every argument knows about its function.
+data Direct = Direct
+  { -- | What the function answers.
+    dResult :: Type,
+    -- | Whether it can perform nothing a handler outside it would serve.
+    dPure :: Bool
   }
   deriving (Eq, Ord, Show)
 

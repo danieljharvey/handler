@@ -618,6 +618,7 @@ What is done, and what it bought against where it started:
 | Worker/wrapper | That entry takes an int or a bool as an `i32`, so `loop` runs on plain numbers. Its closure's entry stays uniform. |
 | One argument is every argument | A known function of one argument is called directly too, so `fib` and `recurse-deep` skip `$apply` and pass a number. |
 | A pure call runs on the Wasm stack | A call of a function that can perform nothing has nothing to capture across it, so it is a plain `call` that comes straight back, and the rest of the block runs in place. A byte budget sends it to the heap frame once the Wasm stack might run out. `fib` 0.39x under V8, 0.18x under wasmtime. |
+| A direct-style worker | A pure function whose body never needs a continuation gets a third entry with none. It returns an int or a bool as an `i32`, and its stack budget is a parameter, not a global. `fib` 28 is 1.4ms under V8, against 1.0ms for `fib` written by hand in plain Wasm. |
 
 The last two together, against the commit before them: `loop` 0.15x under V8
 and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
@@ -661,12 +662,6 @@ is strict. What is left, against this pipeline:
 | Common subexpressions | Two equal pure expressions are worked out once. ANF names them both already, so it is a lookup. | Low. |
 | Constructed product result | A function that answers a record answers its fields. Here an answer goes through `$ret` to a frame, so this needs typed frames first. | Not yet. |
 | Rewrite rules, the static argument transformation | Rules need a library to write them in. The transformation helps a recursion that passes one argument unchanged. | No. |
-
-What `fib` still pays for: every answer is boxed into a value to go back
-through `$ret`, and taken apart again by the caller. A pure function could
-have a direct-style worker that answers a plain number, the way the worker
-already takes one. That is the constructed product result row above, for a
-pure call only.
 
 One thing GHC has no reason to do matters here: **a clause that resumes as
 the last thing it does**. That is a function call, not a capture. The frame

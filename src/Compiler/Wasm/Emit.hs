@@ -34,7 +34,7 @@ import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
 import Data.List (elemIndex, nub)
 import Data.Map qualified as M
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Numeric (showHex)
 
 -- | Every operation of every declared effect, in a fixed order.
@@ -548,15 +548,37 @@ emitBlock program (blockId, block) =
       <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
          | index <- [0 .. localCount (bBody block) - 1]
          ]
-      <> [emitBody (Scope program block []) 4 (bBody block)]
+      <> [emitBody (Scope program block [] Nothing) 4 (bBody block)]
       <> ["    (unreachable))"]
+      <> maybe [] native (nativeOf program blockId)
   where
+    -- The direct-style worker, when the function can have one. It is the
+    -- same body with no continuation: an answer is returned, as a plain
+    -- number when it is an int or a bool.
+    native result =
+      [ "  ;; native " <> bName block,
+        "  (func " <> nativeName blockId,
+        "    (param $param " <> paramType (bParam block) <> ") (param $self (ref null eq))",
+        -- How many bytes of Wasm stack the pure calls under way may be
+        -- using, this one included. A parameter costs nothing to read, and
+        -- the global would be a load and a store on every call.
+        "    (param $env (ref $Env)) (param $depth i32)"
+      ]
+        <> [ "    (param $a" <> show index <> " " <> paramType ty <> ")"
+           | (index, ty) <- zip [0 :: Int ..] (bArgs block)
+           ]
+        <> ["    (result " <> wasmType result <> ")", "    (local $saved i32)"]
+        <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
+           | index <- [0 .. localCount (bBody block) - 1]
+           ]
+        <> [emitBody (Scope program block [] (Just result)) 4 (bBody block)]
+        <> ["    (unreachable))"]
     -- A block that takes one argument can be a closure's code or a frame's,
     -- so it has the one type every such block shares. One that takes all of
     -- a function's arguments is only ever called by name, so its type is
     -- whatever its parameters make it.
     typeUse
-      | not (bDirect block) = " (type $Code)"
+      | isNothing (bDirect block) = " (type $Code)"
       | otherwise = ""
     -- The worker half of worker/wrapper: an entry that takes every argument
     -- takes a number as a number. The closure's own entry is the wrapper.
@@ -570,8 +592,64 @@ data Scope = Scope
     scBlock :: Block,
     -- | Every local laid down so far, in order: its type, and whether it is
     -- a plain number in @$r@ rather than a value in @$l@.
-    scLocals :: [(Type, Bool)]
+    scLocals :: [(Type, Bool)],
+    -- | 'Nothing' in a block of the machine, which hands its answer to a
+    -- continuation. In a direct-style worker, what it returns instead: a
+    -- plain number for 'RInt' and 'RBool', and a value for anything else.
+    scNative :: Maybe Rep
   }
+
+-- | The direct-style worker of a function, and what it answers, when it can
+-- have one.
+--
+-- It needs the entry that takes every argument, a function that can perform
+-- nothing a handler outside it would serve, and a body that never needs a
+-- continuation: no frame to push, no mark, no perform, no call of a value.
+-- Then nothing in it can ever be captured, so it can run on the Wasm stack
+-- from start to finish and return.
+nativeOf :: MachineProgram -> BlockId -> Maybe Rep
+nativeOf program blockId = do
+  block <- M.lookup blockId (mpBlocks program)
+  direct <- bDirect block
+  if dPure direct && frameFree (bBody block)
+    then Just (asReturned (repOf (mpTypes program) (dResult direct)))
+    else Nothing
+  where
+    asReturned = \case
+      RInt -> RInt
+      RBool -> RBool
+      _ -> RRef
+    frameFree = \case
+      BPrim _ _ _ rest -> frameFree rest
+      BClosure _ _ _ rest -> frameFree rest
+      BRecord _ _ rest -> frameFree rest
+      BField _ _ _ rest -> frameFree rest
+      BVariant _ _ _ rest -> frameFree rest
+      BMatch _ arms -> all (\(_, _, chosen) -> frameFree chosen) arms
+      BIf _ this that -> frameFree this && frameFree that
+      BReturn _ -> True
+      BCall {} -> True
+      BPureCall _ _ _ _ _ rest -> frameFree rest
+      BTail {} -> False
+      BPerform {} -> False
+      BPush {} -> False
+      BMark {} -> False
+
+nativeName :: BlockId -> String
+nativeName (BlockId n) = "$n" <> show n
+
+wasmType :: Rep -> String
+wasmType = \case
+  RInt -> "i32"
+  RBool -> "i32"
+  _ -> "(ref eq)"
+
+-- | A value, as what a worker of this kind returns.
+fromValue :: Rep -> String -> String
+fromValue = \case
+  RInt -> unboxInt
+  RBool -> unboxBool
+  _ -> id
 
 -- | The index the next local gets.
 nextSlot :: Scope -> Int
@@ -627,7 +705,7 @@ rawAt scope = \case
 -- entered through '$apply' or '$ret', which hand it a value.
 rawParam :: MachineProgram -> Block -> Type -> Maybe Rep
 rawParam program block ty
-  | not (bDirect block) = Nothing
+  | isNothing (bDirect block) = Nothing
   | otherwise = case repOf (mpTypes program) ty of
       RInt -> Just RInt
       RBool -> Just RBool
@@ -708,8 +786,9 @@ emitBody scope indent body = case body of
       <> line "  (else"
       <> emitBody scope (indent + 4) that
       <> line "    (unreachable)))"
-  BReturn value ->
-    line ("(return_call $ret " <> operand scope value <> " (local.get $k))")
+  BReturn value -> case scNative scope of
+    Nothing -> line ("(return_call $ret " <> operand scope value <> " (local.get $k))")
+    Just result -> line ("(return " <> asResult result value <> ")")
   BTail fn arg ->
     line
       ( "(return_call $apply "
@@ -721,7 +800,16 @@ emitBody scope indent body = case body of
   -- The callee is known, so this is a direct call and not one through
   -- '$apply'. It reads its environment from the closure, which is also its
   -- self.
-  BCall blockId fn args -> line (directCall blockId fn args "(return_call" "(local.get $k)")
+  BCall blockId fn args -> case scNative scope of
+    Nothing -> line (directCall blockId fn args "(return_call" "(local.get $k)")
+    -- A worker answers what its tail call answers. Another worker that
+    -- answers the same way is a tail call too; anything else is called with
+    -- an empty continuation, which it is safe to give a pure callee.
+    Just result
+      | nativeOf program blockId == Just result ->
+          line (nativeCall blockId fn args "(return_call" "(local.get $depth)")
+      | otherwise ->
+          line ("(return " <> fromValue result (directCall blockId fn args "(call" "(ref.null $Frame)") <> ")")
   BPerform effect operation arg ->
     line
       ( "(return_call $perform (i32.const "
@@ -752,13 +840,41 @@ emitBody scope indent body = case body of
   -- is all it needs, and '$ret' on an empty one returns. Past the limit the
   -- frame block runs the rest instead, and the call goes in tail position
   -- the way any other does, so a deep recursion is as deep as the heap.
+  -- In a worker there is no heap road, because there is no continuation to
+  -- hang a frame on. Past the budget it calls the machine's entry with an
+  -- empty one instead: that is one more Wasm frame, and every call under it
+  -- takes the heap, so the stack still stops growing.
+  --
+  -- The machine reads the depth from the global, so a call into it sets the
+  -- global from the parameter first and puts back what was there after.
+  BPureCall blockId fn args ty _ rest
+    | Just _ <- scNative scope ->
+        ( case nativeOf program blockId of
+            Just _ ->
+              line ("(local.set " <> target <> " (if (result " <> wasmType calleeRep <> ") " <> withinBudget)
+                <> line ("  (then " <> nativeCall blockId fn args "(call" deeper <> ")")
+                <> line ("  (else " <> viaMachine <> ")))")
+            Nothing -> line ("(local.set " <> target <> " (block (result (ref eq)) " <> viaMachine <> "))")
+        )
+          <> emitBody (bindSlot ty raw scope) indent rest
+    where
+      calleeRep = fromMaybe RRef (nativeOf program blockId)
+      raw = calleeRep /= RRef
+      target = (if raw then "$r" else "$l") <> show slot
+      cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
+      deeper = "(i32.add (local.get $depth) (i32.const " <> show cost <> "))"
+      withinBudget = "(i32.lt_u (local.get $depth) (i32.const " <> show (stackBudget - cost) <> "))"
+      viaMachine =
+        "(local.set $saved (global.get $depth)) (global.set $depth "
+          <> deeper
+          <> ") "
+          <> fromValue calleeRep (directCall blockId fn args "(call" "(ref.null $Frame)")
+          <> " (global.set $depth (local.get $saved))"
   BPureCall blockId fn args ty (frame, captures) rest ->
     line ("(if (i32.lt_u (global.get $depth) (i32.const " <> show (stackBudget - cost) <> "))")
       <> line "  (then"
-      <> line ("    (global.set $depth (i32.add (global.get $depth) (i32.const " <> show cost <> ")))")
-      <> line ("    (local.set $l" <> show slot <> " " <> directCall blockId fn args "(call" "(ref.null $Frame)" <> ")")
-      <> line ("    (global.set $depth (i32.sub (global.get $depth) (i32.const " <> show cost <> ")))")
-      <> emitBody (bindSlot ty False scope) (indent + 4) rest
+      <> counted (line ("    (local.set " <> target <> " " <> callee <> ")"))
+      <> emitBody (bindSlot ty raw scope) (indent + 4) rest
       <> line "    (unreachable))"
       <> line "  (else"
       <> line
@@ -772,6 +888,21 @@ emitBody scope indent body = case body of
       <> line "    (unreachable)))"
     where
       cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
+      deeper = "(i32.add (global.get $depth) (i32.const " <> show cost <> "))"
+      -- A callee with a worker hands back a plain number when it can, and
+      -- is told its depth. The machine's entry reads the global, so that is
+      -- counted around it.
+      (callee, raw, target) = case nativeOf program blockId of
+        Just r
+          | r /= RRef -> (nativeCall blockId fn args "(call" deeper, True, "$r" <> show slot)
+          | otherwise -> (nativeCall blockId fn args "(call" deeper, False, "$l" <> show slot)
+        Nothing -> (directCall blockId fn args "(call" "(ref.null $Frame)", False, "$l" <> show slot)
+      counted inner = case nativeOf program blockId of
+        Just _ -> inner
+        Nothing ->
+          line ("    (global.set $depth " <> deeper <> ")")
+            <> inner
+            <> line ("    (global.set $depth (i32.sub (global.get $depth) (i32.const " <> show cost <> ")))")
   where
     program = scProgram scope
     slot = nextSlot scope
@@ -791,13 +922,39 @@ emitBody scope indent body = case body of
           <> argument callee (bParam callee) first
           <> " "
           <> operand scope fn
-          <> " (ref.null eq) (struct.get $Closure $env (ref.cast (ref $Closure) "
-          <> operand scope fn
-          <> ")) "
+          <> " (ref.null eq) "
+          <> closureEnv fn
+          <> " "
           <> continuation
           <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
           <> ")"
       _ -> "(unreachable)"
+    -- A call of a direct-style worker: no continuation, and no cont.
+    nativeCall blockId fn args how depth = case (args, M.lookup blockId (mpBlocks program)) of
+      (first : rest, Just callee) ->
+        how
+          <> " "
+          <> nativeName blockId
+          <> " "
+          <> argument callee (bParam callee) first
+          <> " "
+          <> operand scope fn
+          <> " "
+          <> closureEnv fn
+          <> " "
+          <> depth
+          <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
+          <> ")"
+      _ -> "(unreachable)"
+    -- The environment a closure holds. A block's own closure holds the one
+    -- the block was entered with, so a call of itself passes that on.
+    closureEnv = \case
+      OSelf -> "(local.get $env)"
+      fn -> "(struct.get $Closure $env (ref.cast (ref $Closure) " <> operand scope fn <> "))"
+    asResult result value = case result of
+      RInt -> intOperand scope value
+      RBool -> boolOperand scope value
+      _ -> operand scope value
     argument callee ty given = case rawParam program callee ty of
       Just RInt -> intOperand scope given
       Just _ -> boolOperand scope given
