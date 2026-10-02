@@ -1,0 +1,17 @@
+-- Two handlers of one effect, each holding its own value. The inner one
+-- serves every perform the body makes. Its clause performs the same
+-- operation again, which runs outside the inner handler and so reaches the
+-- outer one, holding a value of its own.
+effect log { note : int -> unit }
+
+handle
+  (
+    handle (let u = perform note 3; let v = perform note 4; 0) with log(total = 0) {
+      return x -> total,
+      note n k -> let w = perform note n; k () (total + n)
+    }
+  )
+with log(seen = 0) {
+  return x -> x * 100 + seen,
+  note n k -> k () (seen + 1)
+}

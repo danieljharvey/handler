@@ -56,10 +56,14 @@ ofAtom :: Atom -> S.Set Name
 ofAtom (ALit _) = mempty
 ofAtom (AVar name) = S.singleton name
 
+-- | What a handler holds first is read outside it. The name it holds it
+-- under is bound in every clause.
 ofHandler :: CoreHandler (Core a) -> S.Set Name
 ofHandler handler =
-  ofReturn (chReturn handler) <> foldMap ofClause (chClauses handler)
+  foldMap (ofAtom . snd) (chState handler)
+    <> held (ofReturn (chReturn handler) <> foldMap ofClause (chClauses handler))
   where
+    held names = maybe names (\(name, _) -> S.delete name names) (chState handler)
     ofReturn (name, body) = S.delete name (freeVars body)
     ofClause clause =
       S.delete (ccParam clause) $

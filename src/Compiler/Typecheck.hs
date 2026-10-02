@@ -654,6 +654,17 @@ inferHandle ops env ann handler handleBody = do
   (assign, args) <-
     freshArgs (M.findWithDefault [] (hEffect handler) (declEffects ops))
   unifyRow (exprAnn handleBody) bodyRow (RowExtend (hEffect handler) args residual)
+  -- What the handler holds first is worked out outside it, so it runs in
+  -- the row the whole handle runs in. Its type is what every clause and the
+  -- return clause see, under the name it gives.
+  held <- case hState handler of
+    Nothing -> pure Nothing
+    Just (name, initial) -> do
+      (initial', initialRow) <- infer ops env initial
+      unifyRow (exprAnn initial) initialRow residual
+      pure (Just (name, initial'))
+  let heldType = typeOf . snd <$> held
+      inner = maybe env (\(name, initial') -> M.insert name (mono (typeOf initial')) env) held
   answer <- freshType
   returned <- case hReturn handler of
     -- No return clause means the implicit @return x -> x@.
@@ -661,34 +672,47 @@ inferHandle ops env ann handler handleBody = do
       unify (exprAnn handleBody) bodyType answer
       pure Nothing
     Just (identifier, returnBody) -> do
-      (returnBody', returnRow) <- infer ops (M.insert identifier (mono bodyType) env) returnBody
+      (returnBody', returnRow) <- infer ops (M.insert identifier (mono bodyType) inner) returnBody
       unify (exprAnn returnBody) answer (typeOf returnBody')
       unifyRow (exprAnn returnBody) returnRow residual
       pure (Just (identifier, returnBody'))
-  clauses <- traverse (inferClause ops env assign residual answer) (hClauses handler)
-  let handler' = handler {hReturn = returned, hClauses = map fst clauses}
+  clauses <- traverse (inferClause ops inner assign residual answer heldType) (hClauses handler)
+  let handler' = handler {hState = held, hReturn = returned, hClauses = map fst clauses}
   pure
-    ( node ann answer (bodyType : concatMap snd clauses) (Handle handleBody' handler'),
+    ( node
+        ann
+        answer
+        (bodyType : concatMap snd clauses <> maybe [] pure heldType)
+        (Handle handleBody' handler'),
       residual
     )
 
 -- | One clause, and the types of the parameter and the continuation it
 -- binds, in that order.
+--
+-- A handler that holds a value resumes with the next one as well, so its
+-- continuation takes two arguments. Giving it the first only waits for the
+-- second, so that arrow performs nothing.
 inferClause ::
   Decls ->
   TypeEnv ->
   M.Map TyVar Type ->
   Row ->
   Type ->
+  Maybe Type ->
   Clause (Expr Span) ->
   Infer (Clause (Expr Typed), [Type])
-inferClause ops env assign residual answer clause =
+inferClause ops env assign residual answer heldType clause =
   case M.lookup (cOperation clause) (declOps ops) of
     Nothing -> throwType (UnknownOperation ann (cOperation clause))
     Just info -> do
       (param, result) <- instantiateOp assign info
-      let continuation = TypeFun result residual answer
-          bound =
+      continuation <- case heldType of
+        Nothing -> pure (TypeFun result residual answer)
+        Just held -> do
+          waits <- freshRow
+          pure (TypeFun result waits (TypeFun held residual answer))
+      let bound =
             M.insert (cParam clause) (mono param)
               . M.insert (cContinuation clause) (mono continuation)
               $ env

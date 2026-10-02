@@ -38,6 +38,9 @@ data MValue
   | MRecord [(Label, MValue)]
   | MVariant Label MValue
   | MCont MKont
+  | -- | A continuation of a handler that holds a value, given what to
+    -- resume with and waiting for the value to hold next.
+    MResume MKont MValue
   deriving (Eq, Ord)
 
 instance Show MValue where
@@ -47,13 +50,16 @@ instance Show MValue where
   show (MRecord fields) =
     "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (MCont _) = "MCont"
+  show MResume {} = "MResume"
 
 -- | A handler, with its captures already taken.
 data MRuntimeHandler = MRuntimeHandler
   { rhEffect :: Effect,
     rhReturn :: (BlockId, Seq MValue),
     rhClauses :: [(Operation, BlockId, Seq MValue)],
-    rhInPlace :: [Operation]
+    rhInPlace :: [Operation],
+    -- | What the handler holds now, if it holds anything.
+    rhState :: Maybe MValue
   }
   deriving (Eq, Ord, Show)
 
@@ -178,7 +184,7 @@ machineStep program (MExec body act k) = case body of
       -- In place, the clause answers to the whole continuation.
       Just (captured, blockId, env, rest)
         | operation `elem` inPlace captured ->
-            enter program blockId (MActivation value Nothing Nothing env mempty mempty Nothing) k
+            enter program blockId (MActivation value (stateOf captured) Nothing env mempty mempty Nothing) k
         | otherwise ->
             enter program blockId (clauseActivation value captured env) rest
     where
@@ -209,7 +215,7 @@ machineStep program (MRet value (MFReturn blockId env : k)) =
 -- block runs. Core made that block total, so there is always one.
 machineStep program (MRet value (MFMark handler : k)) =
   let (blockId, env) = rhReturn handler
-   in enter program blockId (MActivation value Nothing Nothing env mempty mempty Nothing) k
+   in enter program blockId (MActivation value (rhState handler) Nothing env mempty mempty Nothing) k
 
 enter :: MachineProgram -> BlockId -> MActivation -> MKont -> MStep
 enter program blockId act k = case M.lookup blockId (mpBlocks program) of
@@ -220,12 +226,32 @@ applyValue :: MachineProgram -> MValue -> MValue -> MKont -> MStep
 applyValue program fnValue argValue k = case fnValue of
   MClosure blockId env ->
     enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty mempty Nothing) k
-  MCont captured -> MMore (MRet argValue (captured <> k))
+  -- A handler that holds a value resumes with the next one too, so the
+  -- first argument waits for the second.
+  MCont captured
+    | Just _ <- stateOf captured -> MMore (MRet (MResume captured argValue) k)
+    | otherwise -> MMore (MRet argValue (captured <> k))
+  MResume captured value -> MMore (MRet value (holding argValue captured <> k))
   other -> MStuck ("cannot apply " <> show other <> ", it is not a function")
 
+-- | A clause and a return clause are no closure, so what they would read as
+-- themselves is free. What the handler holds goes there, as 'OState'.
 clauseActivation :: MValue -> MKont -> Seq MValue -> MActivation
 clauseActivation value captured env =
-  MActivation value Nothing (Just (MCont captured)) env mempty mempty Nothing
+  MActivation value (stateOf captured) (Just (MCont captured)) env mempty mempty Nothing
+
+-- | What the mark a captured continuation ends at holds.
+stateOf :: MKont -> Maybe MValue
+stateOf captured = case reverse captured of
+  MFMark handler : _ -> rhState handler
+  _ -> Nothing
+
+-- | The captured continuation with its mark holding the next value. The old
+-- one is left as it was, so resuming it again starts from there.
+holding :: MValue -> MKont -> MKont
+holding next captured = case reverse captured of
+  MFMark handler : above -> reverse (MFMark handler {rhState = Just next} : above)
+  _ -> captured
 
 -------------------------------------------------------------------------------
 -- operands
@@ -246,6 +272,8 @@ resolve act = \case
   OEnv index -> at "env" index (acEnv act)
   OLocal index -> at "local" index (acLocals act)
   OArg index -> at "argument" index (acArgs act)
+  -- See 'clauseActivation'.
+  OState -> note "state read outside a handler that holds one" (acSelf act)
   where
     note message = maybe (Left message) Right
     at what index values = case Seq.lookup index values of
@@ -259,12 +287,14 @@ runtimeHandler :: MActivation -> MHandler -> Either String MRuntimeHandler
 runtimeHandler act handler = do
   rhReturn <- target (mhReturn handler)
   rhClauses <- traverse clause (mhClauses handler)
+  rhState <- traverse (resolve act) (mhState handler)
   pure
     MRuntimeHandler
       { rhEffect = mhEffect handler,
         rhReturn,
         rhClauses,
-        rhInPlace = mhInPlace handler
+        rhInPlace = mhInPlace handler,
+        rhState
       }
   where
     target (blockId, captures) =

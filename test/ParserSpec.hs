@@ -107,6 +107,7 @@ parserTests =
                 (e (Perform (Effect "reader") (Operation "read") (e (Lit LUnit))))
                 Handler
                   { hEffect = Effect "reader",
+                    hState = Nothing,
                     hReturn = Nothing,
                     hClauses =
                       [ Clause
@@ -144,6 +145,7 @@ parserTests =
                 (e (Lit (LInt 1)))
                 Handler
                   { hEffect = Effect "reader",
+                    hState = Nothing,
                     hReturn = Just (Identifier "r", e (Var (Identifier "r"))),
                     hClauses =
                       [ Clause

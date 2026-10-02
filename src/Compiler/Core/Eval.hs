@@ -32,6 +32,9 @@ data CoreValue a
   | CVRecord [(Label, CoreValue a)]
   | CVVariant Label (CoreValue a)
   | CVCont (CoreKont a)
+  | -- | A continuation of a handler that holds a value, given what to
+    -- resume with and waiting for the value to hold next.
+    CVResume (CoreKont a) (CoreValue a)
   deriving (Eq, Ord)
 
 instance Show (CoreValue a) where
@@ -42,6 +45,7 @@ instance Show (CoreValue a) where
   show (CVRecord fields) =
     "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (CVCont _) = "CVCont"
+  show CVResume {} = "CVResume"
 
 newtype CoreEnv a = CoreEnv (M.Map Name (CoreValue a))
   deriving newtype (Eq, Ord, Show)
@@ -49,7 +53,9 @@ newtype CoreEnv a = CoreEnv (M.Map Name (CoreValue a))
 -- | The two frames that survive A-normal form.
 data CoreFrame a
   = CFLet Name (CoreEnv a) (Core a)
-  | CFMark (CoreHandler (Core a)) (CoreEnv a)
+  | -- | A handler, its environment, and what it holds now if it holds
+    -- anything.
+    CFMark (CoreHandler (Core a)) (CoreEnv a) (Maybe (CoreValue a))
   deriving (Eq, Ord, Show)
 
 type CoreKont a = [CoreFrame a]
@@ -141,21 +147,23 @@ coreStep (CoreEval (Core _ body) env k) = case body of
       Nothing -> CoreBlocked effect operation value k
       -- A clause that runs in place answers to the perform's continuation,
       -- all of it, so nothing is split off.
-      Just (_, clause, henv, _)
+      Just (captured, clause, henv, _)
         | ccInPlace clause ->
-            CoreMore (CoreEval (ccBody clause) (bind (ccParam clause) value henv) k)
+            CoreMore (CoreEval (ccBody clause) (bind (ccParam clause) value (heldIn captured henv)) k)
       Just (captured, clause, henv, rest) ->
         let bound =
               bind (ccParam clause) value $
-                bind (ccContinuation clause) (CVCont captured) henv
+                bind (ccContinuation clause) (CVCont captured) (heldIn captured henv)
          in CoreMore (CoreEval (ccBody clause) bound rest)
-  CHandle handleBody handler ->
-    CoreMore (CoreEval handleBody env (CFMark handler env : k))
+  CHandle handleBody handler -> case chState handler of
+    Nothing -> CoreMore (CoreEval handleBody env (CFMark handler env Nothing : k))
+    Just (_, initial) -> withAtom env initial $ \held ->
+      CoreMore (CoreEval handleBody env (CFMark handler env (Just held) : k))
 -- The body finished without performing, so the mark pops. The return clause
 -- is always there in Core, and it runs in the handler's own environment.
-coreStep (CoreApply value (CFMark handler henv : k)) =
+coreStep (CoreApply value (CFMark handler henv held : k)) =
   let (name, returnBody) = chReturn handler
-   in CoreMore (CoreEval returnBody (bind name value henv) k)
+   in CoreMore (CoreEval returnBody (bind name value (holdingIn handler held henv)) k)
 coreStep (CoreApply value (CFLet name env letBody : k)) =
   CoreMore (CoreEval letBody (bind name value env) k)
 
@@ -180,7 +188,12 @@ applyValue fnValue argValue k = case fnValue of
   -- The name is bound first, so a parameter of the same name shadows it.
   CVRecClosure cenv name param body ->
     CoreMore (CoreEval body (bind param argValue (bind name fnValue cenv)) k)
-  CVCont captured -> CoreMore (CoreApply argValue (captured <> k))
+  -- A handler that holds a value resumes with the next one too, so the
+  -- first argument waits for the second.
+  CVCont captured
+    | holdsValue captured -> CoreMore (CoreApply (CVResume captured argValue) k)
+    | otherwise -> CoreMore (CoreApply argValue (captured <> k))
+  CVResume captured value -> CoreMore (CoreApply value (holding argValue captured <> k))
   other -> CoreStuck ("cannot apply " <> show other <> ", it is not a function")
 
 -- | Apply a function to every argument it takes. Its body is that many
@@ -214,6 +227,30 @@ primStep env op atoms k =
 wrongOperand :: CoreValue a -> String
 wrongOperand value = "cannot use " <> show value <> " as an operand"
 
+-- | The name a handler holds its value under, bound to that value.
+holdingIn :: CoreHandler e -> Maybe (CoreValue a) -> CoreEnv a -> CoreEnv a
+holdingIn handler held env = case (chState handler, held) of
+  (Just (name, _), Just value) -> bind name value env
+  _ -> env
+
+-- | The same, for the mark a captured continuation ends at.
+heldIn :: CoreKont a -> CoreEnv a -> CoreEnv a
+heldIn captured env = case reverse captured of
+  CFMark handler _ held : _ -> holdingIn handler held env
+  _ -> env
+
+holdsValue :: CoreKont a -> Bool
+holdsValue captured = case reverse captured of
+  CFMark _ _ (Just _) : _ -> True
+  _ -> False
+
+-- | The captured continuation with its handler holding the next value. The
+-- old one is left as it was, so resuming it again starts from there.
+holding :: CoreValue a -> CoreKont a -> CoreKont a
+holding next captured = case reverse captured of
+  CFMark handler henv (Just _) : above -> reverse (CFMark handler henv (Just next) : above)
+  _ -> captured
+
 bind :: Name -> CoreValue a -> CoreEnv a -> CoreEnv a
 bind name value (CoreEnv env) = CoreEnv (M.insert name value env)
 
@@ -227,8 +264,8 @@ splitAtHandler ::
 splitAtHandler effect operation = go []
   where
     go _ [] = Nothing
-    go acc (CFMark handler henv : rest)
+    go acc (CFMark handler henv held : rest)
       | chEffect handler == effect,
         Just clause <- find ((== operation) . ccOperation) (chClauses handler) =
-          Just (reverse (CFMark handler henv : acc), clause, henv, rest)
+          Just (reverse (CFMark handler henv held : acc), clause, henv, rest)
     go acc (frame : rest) = go (frame : acc) rest

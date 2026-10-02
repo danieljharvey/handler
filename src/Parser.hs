@@ -728,14 +728,20 @@ handleParser = spanned $ do
   keyword "with"
   Handle body <$> handlerParser
 
+-- | @state(s = 0) { .. }@ holds a value, and @console { .. }@ does not.
 handlerParser :: Parser (Handler (Expr Span))
 handlerParser = do
   hEffect <- effect
+  hState <- optional held
   parts <- braces (clausePartParser `sepEndBy1` symbol ",")
   let hReturn = listToMaybeOne [r | ReturnPart r <- parts]
       hClauses = [c | ClausePart c <- parts]
-  pure Handler {hEffect, hReturn, hClauses}
+  pure Handler {hEffect, hState, hReturn, hClauses}
   where
+    held = between (symbol "(") (symbol ")") $ do
+      holder <- identifier
+      _ <- symbol "="
+      (,) holder <$> exprParser
     listToMaybeOne [x] = Just x
     listToMaybeOne _ = Nothing
 

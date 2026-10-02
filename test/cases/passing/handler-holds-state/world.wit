@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-state-value { state: s32, value: s32 }
+  export run: func() -> rec-state-value;
+}

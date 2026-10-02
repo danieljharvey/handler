@@ -167,6 +167,7 @@ uses name core@(Core _ body) = here + sum (map (uses name) (children core))
       CMatch subject _ -> atom' subject
       CIf condition _ _ -> atom' condition
       CPerform _ _ arg -> atom' arg
+      CHandle _ handler -> maybe 0 (atom' . snd) (chState handler)
       _ -> 0
     atom' (AVar other) | other == name = 1
     atom' _ = 0

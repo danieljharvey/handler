@@ -31,6 +31,9 @@ data Value a
   | VRecord [(Label, Value a)]
   | VVariant Label (Value a)
   | VCont (Kont a)
+  | -- | A continuation of a handler that holds a value, given what to
+    -- resume with but not yet the value to hold next.
+    VResume (Kont a) (Value a)
   deriving (Eq, Ord)
 
 instance Show (Value a) where
@@ -41,6 +44,7 @@ instance Show (Value a) where
   show (VRecord fields) =
     "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (VCont _) = "VCont"
+  show VResume {} = "VResume"
 
 newtype Env a = Env (M.Map Identifier (Value a))
   deriving newtype (Eq, Ord, Show)
@@ -50,7 +54,12 @@ data Frame a
   | FFun (Value a)
   | FLet Identifier (Env a) (Expr a)
   | FPerform Effect Operation
-  | FMark (Handler (Expr a)) (Env a)
+  | -- | A handler, its environment, and the value it holds now if it holds
+    -- one.
+    FMark (Handler (Expr a)) (Env a) (Maybe (Value a))
+  | -- | The first value of a handler that holds one is evaluating. The body
+    -- runs once it is known.
+    FState (Handler (Expr a)) (Env a) (Expr a)
   | -- | One operand is evaluating. Hold the operands already done, in
     -- reverse, and the ones still to run. The same shape 'FRecord' has.
     FPrim PrimOp [Value a] (Env a) [Expr a]
@@ -113,18 +122,26 @@ step (Eval (Expr _ (Var v)) (Env env) k) =
   case M.lookup v env of
     Just val -> More (Apply val k)
     Nothing -> Stuck (VarNotFound v)
-step (Eval (Expr _ (Handle expr handler)) env k) =
-  More (Eval expr env (FMark handler env : k))
+step (Eval (Expr _ (Handle expr handler)) env k) = case hState handler of
+  Nothing -> More (Eval expr env (FMark handler env Nothing : k))
+  Just (_, initial) -> More (Eval initial env (FState handler env expr : k))
+step (Apply held (FState handler env expr : k)) =
+  More (Eval expr env (FMark handler env (Just held) : k))
 -- The body finished without performing, so the mark pops. A return clause
 -- runs in the handler's own environment. No return clause means the implicit
 -- @return x -> x@, so the value passes straight through.
-step (Apply val (FMark handler henv : k)) =
+step (Apply val (FMark handler henv held : k)) =
   case hReturn handler of
     Nothing -> More (Apply val k)
     Just (identifier, body) ->
-      More (Eval body (envWithBinding identifier val henv) k)
-step (Apply val (FFun (VCont captured) : k)) =
-  More (Apply val (captured <> k))
+      More (Eval body (envWithBinding identifier val (withHeld handler held henv)) k)
+-- A handler that holds a value resumes with the next one too, so the first
+-- argument only waits for the second.
+step (Apply val (FFun (VCont captured) : k))
+  | holdsValue captured = More (Apply (VResume captured val) k)
+  | otherwise = More (Apply val (captured <> k))
+step (Apply next (FFun (VResume captured val) : k)) =
+  More (Apply val (holding next captured <> k))
 step (Eval (Expr _ (Perform effect operation arg)) env k) =
   More (Eval arg env (FPerform effect operation : k))
 step (Apply val (FPerform effect operation : k)) =
@@ -135,7 +152,7 @@ step (Apply val (FPerform effect operation : k)) =
             envWithBinding
               (cParam clause)
               val
-              (envWithBinding (cContinuation clause) (VCont captured) henv)
+              (envWithBinding (cContinuation clause) (VCont captured) (withHeld' captured henv))
        in More (Eval (cBody clause) env rest)
 step (Eval (Expr _ (Lambda identifier body)) env k) =
   More (Apply (VClosure env identifier body) k)
@@ -209,6 +226,32 @@ step (Apply val (FIf env this that : k)) =
     VLit (LBool False) -> More (Eval that env k)
     other -> Stuck (ExpectedBoolValue other)
 
+-- | The name a handler holds its value under, bound to that value.
+withHeld :: Handler e -> Maybe (Value a) -> Env a -> Env a
+withHeld handler held env = case (hState handler, held) of
+  (Just (name, _), Just value) -> envWithBinding name value env
+  _ -> env
+
+-- | The same, for the mark that ends a captured continuation.
+withHeld' :: Kont a -> Env a -> Env a
+withHeld' captured env = case reverse captured of
+  FMark handler _ held : _ -> withHeld handler held env
+  _ -> env
+
+-- | Whether a captured continuation ends at a handler that holds a value.
+holdsValue :: Kont a -> Bool
+holdsValue captured = case reverse captured of
+  FMark _ _ (Just _) : _ -> True
+  _ -> False
+
+-- | The captured continuation, with its handler holding the next value.
+-- Nothing is changed in place: the old continuation still holds the old one,
+-- so resuming it again starts from where it was.
+holding :: Value a -> Kont a -> Kont a
+holding next captured = case reverse captured of
+  FMark handler henv (Just _) : above -> reverse (FMark handler henv (Just next) : above)
+  _ -> captured
+
 envWithBinding :: Identifier -> Value a -> Env a -> Env a
 envWithBinding identifier val (Env env) =
   Env $ M.insert identifier val env
@@ -227,10 +270,10 @@ splitAtHandler ::
 splitAtHandler effect operation = go []
   where
     go _ [] = Nothing
-    go acc (FMark h henv : rest)
+    go acc (FMark h henv held : rest)
       | hEffect h == effect,
         Just clause <- findClause operation h =
-          Just (reverse (FMark h henv : acc), clause, henv, rest)
+          Just (reverse (FMark h henv held : acc), clause, henv, rest)
     go acc (f : rest) = go (f : acc) rest
 
 findClause :: Operation -> Handler e -> Maybe (Clause e)

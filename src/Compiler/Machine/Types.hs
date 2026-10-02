@@ -59,12 +59,17 @@ data Operand
   | -- | One of the arguments after the first, in a block that takes several.
     -- The first is still 'OParam'.
     OArg Int
+  | -- | What the handler holds now, in one of its clauses or its return
+    -- clause.
+    OState
   deriving (Eq, Ord, Show)
 
 -- | A handler as the compiler laid it out. The blocks are top level; each
 -- operand list says what to capture when the mark is pushed.
 data MHandler = MHandler
   { mhEffect :: Effect,
+    -- | What the handler holds first, if it holds anything.
+    mhState :: Maybe Operand,
     mhReturn :: (BlockId, [Operand]),
     mhClauses :: [(Operation, BlockId, [Operand])],
     -- | The operations whose clause runs where the perform is, with the
@@ -263,7 +268,11 @@ renderBody indent body = case body of
 
 renderHandler :: MHandler -> String
 renderHandler handler =
-  "return=" <> renderTarget (mhReturn handler) <> " " <> unwords clauses
+  maybe "" (\held -> "holding " <> renderOperand held <> " ") (mhState handler)
+    <> "return="
+    <> renderTarget (mhReturn handler)
+    <> " "
+    <> unwords clauses
   where
     clauses =
       [ operation <> "=" <> renderTarget (blockId, captures)
@@ -283,3 +292,4 @@ renderOperand = \case
   OEnv index -> "env" <> show index
   OLocal index -> "local" <> show index
   OArg index -> "arg" <> show index
+  OState -> "state"

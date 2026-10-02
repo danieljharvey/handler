@@ -1,0 +1,20 @@
+-- A handler that holds state, outside one that resumes twice. The second
+-- resume runs with the state the clause started with, because the first
+-- one's puts went to a continuation of its own.
+effect state { get : unit -> int; put : int -> unit }
+effect choose { flip : unit -> bool }
+
+let body u =
+  (
+    let s = perform get ();
+    let b = perform flip ();
+    let v = perform put (if b then s + 1 else s + 10);
+    perform get ()
+  );
+handle
+  (handle body () with choose { flip x k -> k true + k false })
+with state(s = 1) {
+  return x -> x,
+  get u k -> k s s,
+  put v k -> k () v
+}

@@ -243,13 +243,27 @@ makeFrame ctx name rest = do
   where
     captured = S.toList (S.delete name (freeVars rest))
 
+-- | What a handler holds is read as 'OState' in its clauses and its return
+-- clause, so none of them captures it.
 lowerHandler :: Ctx -> CoreHandler (Core Ann) -> Lower MHandler
 lowerHandler ctx handler = do
-  mhReturn <- uncurry (makeFrame ctx) (chReturn handler)
-  mhClauses <- traverse (lowerClause ctx) (chClauses handler)
+  mhState <- traverse (atomOperand ctx . snd) (chState handler)
+  mhReturn <- case chState handler of
+    Nothing -> uncurry (makeFrame ctx) (chReturn handler)
+    Just (held, _) ->
+      let (name, rest) = chReturn handler
+       in buildBlock
+            ctx
+            ("k_" <> nameHint name)
+            name
+            (S.toList (S.delete held (S.delete name (freeVars rest))))
+            (M.fromList [(name, OParam), (held, OState)])
+            rest
+  mhClauses <- traverse (lowerClause ctx (fst <$> chState handler)) (chClauses handler)
   pure
     MHandler
       { mhEffect = chEffect handler,
+        mhState,
         mhReturn,
         mhClauses,
         mhInPlace = [ccOperation clause | clause <- chClauses handler, ccInPlace clause]
@@ -258,8 +272,8 @@ lowerHandler ctx handler = do
 -- | A clause is entered with two values, so its continuation is 'OCont' and
 -- neither of the two is in its environment.
 lowerClause ::
-  Ctx -> CoreClause (Core Ann) -> Lower (Operation, BlockId, [Operand])
-lowerClause ctx clause = do
+  Ctx -> Maybe Name -> CoreClause (Core Ann) -> Lower (Operation, BlockId, [Operand])
+lowerClause ctx held clause = do
   (blockId, captures) <-
     buildBlock
       ctx
@@ -271,10 +285,11 @@ lowerClause ctx clause = do
   pure (ccOperation clause, blockId, captures)
   where
     free =
-      S.delete (ccParam clause) $
-        S.delete (ccContinuation clause) (freeVars (ccBody clause))
+      maybe id S.delete held $
+        S.delete (ccParam clause) $
+          S.delete (ccContinuation clause) (freeVars (ccBody clause))
     extra =
-      M.fromList [(ccParam clause, OParam), (ccContinuation clause, OCont)]
+      M.fromList ([(ccParam clause, OParam), (ccContinuation clause, OCont)] <> [(name, OState) | Just name <- [held]])
 
 -------------------------------------------------------------------------------
 -- bodies

@@ -300,9 +300,19 @@ module.exports = grammar({
       field('body', $._expression),
       'with',
       field('effect', alias($.name, $.effect_name)),
+      optional($.handler_state),
       '{',
       sepEnd1(',', $._clause),
       '}',
+    ),
+
+    // state(s = 0): what the handler holds, and what it holds first.
+    handler_state: $ => seq(
+      '(',
+      field('name', $.name),
+      '=',
+      field('initial', $._expression),
+      ')',
     ),
 
     _clause: $ => choice($.return_clause, $.operation_clause),

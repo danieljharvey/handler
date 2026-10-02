@@ -66,6 +66,10 @@ types =
       -- anyway, and nothing has to count the frames on the way.
       "    (type $Cont (sub $Value (struct (field $head (ref null $Frame))",
       "                                    (field $mark (ref $Mark)))))",
+      -- The continuation of a handler that holds a value, given what to
+      -- resume with and waiting for the value to hold next.
+      "    (type $Resume (sub $Value (struct (field $cont (ref $Cont))",
+      "                                      (field $value (ref eq)))))",
       -- A clause that runs in place answers to the perform's continuation
       -- and is given no captured one. See "Compiler.Core.Resume".
       "    (type $Clause (struct (field $op i32)",
@@ -92,7 +96,10 @@ types =
       "                                    (field $effect i32)",
       "                                    (field $rcode (ref $Code))",
       "                                    (field $renv (ref $Env))",
-      "                                    (field $clauses (ref $Clauses))))))"
+      "                                    (field $clauses (ref $Clauses))",
+      -- What the handler holds now. Null when it holds nothing. A mark is
+      -- never changed: a resume that holds something else builds a new one.
+      "                                    (field $state (ref null eq))))))"
     ]
 
 -- | The steps that are not per-block.
@@ -126,9 +133,11 @@ helpers =
       "          (struct.get $Frame $next (local.get $f))",
       "          (struct.get $Return $code (local.get $r)))))",
       "    (local.set $m (ref.cast (ref $Mark) (local.get $f)))",
+      -- A return clause is no closure, so what it holds goes where its self
+      -- would. See 'OState'.
       "    (return_call_ref $Code",
       "      (local.get $v)",
-      "      (ref.null eq)",
+      "      (struct.get $Mark $state (local.get $m))",
       "      (ref.null eq)",
       "      (struct.get $Mark $renv (local.get $m))",
       "      (struct.get $Frame $next (local.get $f))",
@@ -355,12 +364,24 @@ helpers =
       "        (param $k (ref null $Frame)) (result (ref eq))",
       "    (local $c (ref $Closure))",
       "    (local $t (ref $Cont))",
+      "    (local $resume (ref $Resume))",
       "    (if (ref.test (ref $Cont) (local.get $fn))",
       "      (then",
       "        (local.set $t (ref.cast (ref $Cont) (local.get $fn)))",
+      -- A handler that holds a value resumes with the next one too, so the
+      -- first argument waits for the second.
+      "        (if (i32.eqz (ref.is_null (struct.get $Mark $state (struct.get $Cont $mark (local.get $t)))))",
+      "          (then (return_call $ret (struct.new $Resume (local.get $t) (local.get $arg)) (local.get $k))))",
       "        (return_call $ret",
       "          (local.get $arg)",
-      "          (call $relink (local.get $t) (local.get $k)))))",
+      "          (call $relink (local.get $t) (local.get $k) (i32.const 0) (ref.null eq)))))",
+      "    (if (ref.test (ref $Resume) (local.get $fn))",
+      "      (then",
+      "        (local.set $resume (ref.cast (ref $Resume) (local.get $fn)))",
+      "        (return_call $ret",
+      "          (struct.get $Resume $value (local.get $resume))",
+      "          (call $relink (struct.get $Resume $cont (local.get $resume)) (local.get $k)",
+      "            (i32.const 1) (local.get $arg)))))",
       "    (local.set $c (ref.cast (ref $Closure) (local.get $fn)))",
       "    (return_call_ref $Code",
       "      (local.get $arg)",
@@ -389,13 +410,19 @@ helpers =
       -- Otherwise the frames are copied onto @tail@. The copy is built from
       -- the bottom, so each new frame can record the nearest mark below it,
       -- and it is a loop, so a deep continuation does not need a deep stack.
+      --
+      -- With @$replace@ set the mark holds @$state@ in the copy, so nothing
+      -- is shared: the old frames still hold the old value, and resuming
+      -- them again starts from there.
       "  (func $relink (param $t (ref $Cont)) (param $tail (ref null $Frame))",
+      "        (param $replace i32) (param $state (ref null eq))",
       "        (result (ref null $Frame))",
       "    (local $mark (ref $Mark)) (local $f (ref null $Frame))",
       "    (local $frames (ref $Frames)) (local $n i32) (local $i i32)",
       "    (local $out (ref null $Frame))",
       "    (local.set $mark (struct.get $Cont $mark (local.get $t)))",
-      "    (if (ref.eq (local.get $tail) (struct.get $Frame $next (local.get $mark)))",
+      "    (if (i32.and (i32.eqz (local.get $replace))",
+      "                 (ref.eq (local.get $tail) (struct.get $Frame $next (local.get $mark))))",
       "      (then (return (struct.get $Cont $head (local.get $t)))))",
       "    (local.set $f (struct.get $Cont $head (local.get $t)))",
       "    (block $counted (loop $count",
@@ -415,13 +442,17 @@ helpers =
       "    (block $built (loop $build",
       "      (br_if $built (i32.eqz (local.get $n)))",
       "      (local.set $n (i32.sub (local.get $n) (i32.const 1)))",
+      -- The last frame counted is the mark itself, and it is copied first.
       "      (local.set $out (call $copy",
       "        (ref.as_non_null (array.get $Frames (local.get $frames) (local.get $n)))",
-      "        (local.get $out)))",
+      "        (local.get $out)",
+      "        (local.get $replace) (local.get $state)))",
+      "      (local.set $replace (i32.const 0))",
       "      (br $build)))",
       "    (local.get $out))",
       "",
       "  (func $copy (param $f (ref $Frame)) (param $next (ref null $Frame))",
+      "        (param $replace i32) (param $state (ref null eq))",
       "        (result (ref null $Frame))",
       "    (local $r (ref $Return))",
       "    (local $m (ref $Mark))",
@@ -438,7 +469,10 @@ helpers =
       "      (struct.get $Mark $effect (local.get $m))",
       "      (struct.get $Mark $rcode (local.get $m))",
       "      (struct.get $Mark $renv (local.get $m))",
-      "      (struct.get $Mark $clauses (local.get $m))))",
+      "      (struct.get $Mark $clauses (local.get $m))",
+      "      (if (result (ref null eq)) (local.get $replace)",
+      "        (then (local.get $state))",
+      "        (else (struct.get $Mark $state (local.get $m))))))",
       "",
       -- Find the innermost mark for the effect that has a clause for the
       -- operation. The walk goes from mark to mark. The captured part keeps
@@ -470,14 +504,14 @@ helpers =
       "                      (then",
       "                        (return_call_ref $Code",
       "                          (local.get $arg)",
-      "                          (ref.null eq)",
+      "                          (struct.get $Mark $state (ref.as_non_null (local.get $m)))",
       "                          (ref.null eq)",
       "                          (struct.get $Clause $env (local.get $c))",
       "                          (local.get $k)",
       "                          (struct.get $Clause $code (local.get $c)))))",
       "                    (return_call_ref $Code",
       "                      (local.get $arg)",
-      "                      (ref.null eq)",
+      "                      (struct.get $Mark $state (ref.as_non_null (local.get $m)))",
       "                      (struct.new $Cont (local.get $k) (ref.as_non_null (local.get $m)))",
       "                      (struct.get $Clause $env (local.get $c))",
       "                      (struct.get $Frame $next (ref.as_non_null (local.get $m)))",

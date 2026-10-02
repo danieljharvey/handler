@@ -27,7 +27,7 @@ imports.
 | Continuations | **Multi-shot**. `VCont` holds a persistent `[Frame]`. Nothing invalidates it. |
 | Host effects | `Blocked` already models them. `stepsPrintWriter` resumes once and returns once. |
 | Types | Inferred. Hindley-Milner with scoped-label effect rows. |
-| Handlers | A clause list plus an optional return clause. |
+| Handlers | A clause list plus an optional return clause. A handler may hold a value: `state(s = 0)`, and `k v s` resumes with the next. |
 | Arithmetic | `+ - *` and `< >`, plus `if` and a `bool` type. No division. |
 | Equality | `==` walks a record and a variant too. Not a function, and not an open one. |
 | Names | `Env` is a runtime `Map`. No free-variable analysis exists. |
@@ -673,11 +673,21 @@ marks it, and the perform runs it with its own continuation. The search for
 the handler still runs. Koka passes the handler down instead, when the
 handler is known, which would remove that too.
 
-`state` is not helped by any of it. Its clauses are `get u k -> \s -> k s s`:
+`state` was not helped by any of it. Its clauses are `get u k -> \s -> k s s`:
 they answer a function that resumes later, so they do not resume last, and
 every get and put still captures. What `state` wants is a handler that holds
 a value of its own, which is a change to the language: a parameter on the
 handler, threaded by the runtime instead of by a closure per operation.
+
+That is in the language now. `handle e with state(s = 0) { get u k -> k s s,
+put v k -> k () v, return x -> { value = x, state = s } }` is `runState`:
+the first value is worked out outside the handler, every clause and the
+return clause see what it holds now as `s`, and a resume gives the answer
+and the next value. Nothing changes in place, so a resume twice gives each
+its own: the old continuation still holds what it held when it was caught.
+So far every resume still captures and copies the frames up to the mark,
+which costs about what the closures did. A clause that resumes last could
+instead run in place and write the mark, whenever no capture shares it.
 
 ## What the boundary really costs
 

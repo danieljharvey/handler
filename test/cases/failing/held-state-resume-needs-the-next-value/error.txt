@@ -1,0 +1,6 @@
+[error]: cannot match int with int -{e}-> int
+     ╭──▶ input@6:14-6:17
+     │
+   6 │   get u k -> k s + 1,
+     •              ┬──
+─────╯

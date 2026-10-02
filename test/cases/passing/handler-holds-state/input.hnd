@@ -1,0 +1,24 @@
+-- A handler can hold a value: here, the state. The clauses see it as s, and
+-- resume with what to answer and what to hold next. The return clause sees
+-- the last one, so this is runState: the answer and the state together. The
+-- first value is worked out before the body, outside the handler, so it may
+-- perform what a handler further out serves.
+effect state { get : unit -> int; put : int -> unit }
+effect reader { read : unit -> int }
+
+let rec count n =
+  if n == 0 then
+    perform get ()
+  else
+    (let s = perform get (); let u = perform put (s + 1); count (n - 1));
+handle
+  (
+    handle count 10 with state(s = perform read ()) {
+      return x -> { value = x, state = s },
+      get u k -> k s s,
+      put v k -> k () v
+    }
+  )
+with reader {
+  read u k -> k 5
+}

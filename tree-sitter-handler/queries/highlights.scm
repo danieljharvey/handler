@@ -93,6 +93,7 @@
   continuation: (name) @variable.parameter)
 
 (return_clause name: (name) @variable.parameter)
+(handler_state name: (name) @variable.parameter)
 
 (operation_signature name: (operation_name) @function)
 

@@ -32,6 +32,7 @@ import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
+import Data.Foldable (toList)
 import Data.List (elemIndex, nub, sort)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
@@ -459,7 +460,8 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
         ofBody bound <> concatMap ofOperand captures <> ofBody rest
       BJump value -> ofOperand value
     ofHandler handler =
-      concatMap ofOperand (snd (mhReturn handler))
+      concatMap ofOperand (toList (mhState handler))
+        <> concatMap ofOperand (snd (mhReturn handler))
         <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
     ofOperand = pure
 
@@ -727,6 +729,7 @@ operandType scope = \case
   OEnv index -> listToMaybe (drop index (bEnv (scBlock scope)))
   OLocal index -> fst <$> listToMaybe (drop index (scLocals scope))
   OArg index -> listToMaybe (drop index (bArgs (scBlock scope)))
+  OState -> Nothing
   OSelf -> Nothing
   OCont -> Nothing
   where
@@ -1123,7 +1126,9 @@ bodyOperands body = here <> concatMap bodyOperands (bodies body)
       BPerform _ _ arg -> [arg]
       BPush _ captures _ -> captures
       BMark handler _ ->
-        snd (mhReturn handler) <> concat [captures | (_, _, captures) <- mhClauses handler]
+        toList (mhState handler)
+          <> snd (mhReturn handler)
+          <> concat [captures | (_, _, captures) <- mhClauses handler]
       BPureCall _ fn args _ (_, captures) _ -> fn : args <> captures
       BJoin _ _ (_, captures) _ -> captures
       BJump value -> [value]
@@ -1289,6 +1294,9 @@ operand scope = \case
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> show index <> "))"
   OLocal index -> "(ref.as_non_null (local.get $l" <> show index <> "))"
   OArg index -> "(local.get $a" <> show index <> ")"
+  -- A clause and a return clause are no closure, so what the handler holds
+  -- comes where their self would. See '$ret' and '$perform'.
+  OState -> "(ref.as_non_null (local.get $self))"
 
 -- | Every scalar is one @i32@. false is 0 and unit is 0, because the
 -- typechecker already proved which of the three a value is.
@@ -1368,7 +1376,9 @@ mark scope handler =
     <> " (array.new_fixed $Clauses "
     <> show (length (mhClauses handler))
     <> concatMap clause (mhClauses handler)
-    <> "))"
+    <> ") "
+    <> maybe "(ref.null eq)" (operand scope) (mhState handler)
+    <> ")"
   where
     (returnBlock, returnCaptures) = mhReturn handler
     clause (operation, blockId, captures) =

@@ -528,7 +528,12 @@ handleShape :: Env -> Int -> Int -> Expr Span -> Handler (Expr Span) -> Bool -> 
 handleShape env home col body handler inner =
   braced inner home start (returns <> map clause (hClauses handler))
   where
-    Effect name = hEffect handler
+    Effect effectName = hEffect handler
+    -- A handler that holds a value says so after its effect.
+    name =
+      effectName <> case hState handler of
+        Just (held, initial) -> "(" <> spell env held <> " = " <> expr env True home home 0 initial <> ")"
+        Nothing -> ""
     -- The body of a handle is often the whole program, so it may take lines
     -- of its own. The clauses stay where they were.
     start
@@ -831,6 +836,7 @@ innerStops e = case exprBody e of
     exprStops subject <> concatMap (blockStops . armBody) arms
   Handle body handler ->
     exprStops body
+      <> concatMap (exprStops . snd) (toList (hState handler))
       <> concatMap (blockStops . snd) (toList (hReturn handler))
       <> concatMap (blockStops . cBody) (hClauses handler)
   other -> concatMap exprStops (toList other)
@@ -868,6 +874,7 @@ namesOf e = here <> foldMap namesOf (toList (exprBody e))
       Handle _ handler ->
         S.fromList
           ( [name | (Identifier name, _) <- toList (hReturn handler)]
+              <> [name | (Identifier name, _) <- toList (hState handler)]
               <> concat
                 [ [param, continuation]
                 | Clause

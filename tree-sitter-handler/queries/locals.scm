@@ -18,5 +18,9 @@
 (operation_clause parameter: (name) @local.definition.parameter)
 (operation_clause continuation: (name) @local.definition.parameter)
 (return_clause name: (name) @local.definition.parameter)
+; What a handler holds is in scope in all of its clauses, so the handle is
+; the scope it belongs to.
+(handle) @local.scope
+(handler_state name: (name) @local.definition.parameter)
 
 (name) @local.reference

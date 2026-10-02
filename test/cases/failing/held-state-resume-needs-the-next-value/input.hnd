@@ -1,0 +1,8 @@
+-- A handler that holds a value resumes with the next one as well. Resuming
+-- with only the answer leaves a function where an int was wanted.
+effect state { get : unit -> int; put : int -> unit }
+
+handle perform get () + 1 with state(s = 0) {
+  get u k -> k s + 1,
+  put v k -> k () v
+}

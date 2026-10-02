@@ -143,6 +143,7 @@ faults program =
           <> inBody block (bound + 1) rest
       BMark handler rest ->
         uncurry target (mhReturn handler)
+          <> concatMap (operand block bound) (maybe [] pure (mhState handler))
           <> concatMap (operand block bound) (snd (mhReturn handler))
           <> concatMap clause (mhClauses handler)
           <> inBody block bound rest
@@ -258,6 +259,7 @@ typeFaults program =
       OEnv index -> listToMaybe (drop index (bEnv block))
       OLocal index -> listToMaybe (drop index locals)
       OArg index -> listToMaybe (drop index (bArgs block))
+      OState -> Nothing
       OSelf -> Nothing
       OCont -> Nothing
 

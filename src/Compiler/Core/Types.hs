@@ -104,6 +104,9 @@ data Core a = Core
 -- jobs Core exists for.
 data CoreHandler e = CoreHandler
   { chEffect :: Effect,
+    -- | What the handler holds first, already worked out, and the name every
+    -- clause and the return clause see it under.
+    chState :: Maybe (Name, Atom),
     chReturn :: (Name, e),
     chClauses :: [CoreClause e]
   }

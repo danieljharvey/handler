@@ -31,8 +31,11 @@ resumeInPlace program = program {cpBody = go (cpBody program)}
       CHandle handleBody handler ->
         Core ann (CHandle (go handleBody) (handler' handler))
       _ -> Core ann (go <$> term)
-    handler' handler =
-      (go <$> handler) {chClauses = map (clause . fmap go) (chClauses handler)}
+    -- A handler that holds a value resumes with two arguments, so none of
+    -- its clauses has the shape this looks for.
+    handler' handler
+      | Just _ <- chState handler = go <$> handler
+      | otherwise = (go <$> handler) {chClauses = map (clause . fmap go) (chClauses handler)}
     clause one = case tailResume (ccContinuation one) (ccBody one) of
       Just rewritten -> one {ccBody = rewritten, ccInPlace = True}
       Nothing -> one

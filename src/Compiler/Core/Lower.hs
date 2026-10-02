@@ -148,9 +148,18 @@ lower scope (Expr typed body) = case body of
   Perform effect operation arg -> do
     (argAtom, wrapArg) <- atomise scope arg
     pure (wrapArg (Core ann (CPerform effect operation argAtom)))
+  -- What the handler holds first is an operand like any other, worked out
+  -- before the body runs. Its name is for the clauses, not for the body.
   Handle handleBody handler -> do
     handleBody' <- lower scope handleBody
-    Core ann . CHandle handleBody' <$> lowerHandler typed scope handler
+    case hState handler of
+      Nothing -> Core ann . CHandle handleBody' <$> lowerHandler typed scope Nothing handler
+      Just (identifier, initial) -> do
+        (initialAtom, wrapInitial) <- atomise scope initial
+        heldType <- binder typed (1 + 2 * length (hClauses handler))
+        (name, inner) <- bind scope identifier heldType
+        wrapInitial . Core ann . CHandle handleBody'
+          <$> lowerHandler typed inner (Just (name, initialAtom)) handler
   where
     span' = typedSpan typed
     ann = Ann span' (typedType typed)
@@ -195,8 +204,8 @@ atomise scope expr = do
 -- when it pops a mark with no clause. The made-up binder takes the span of
 -- the whole @handle@, because it comes from no input.
 lowerHandler ::
-  Typed -> Scope -> Handler (Expr Typed) -> Lower (CoreHandler (Core Ann))
-lowerHandler typed scope handler = do
+  Typed -> Scope -> Maybe (Name, Atom) -> Handler (Expr Typed) -> Lower (CoreHandler (Core Ann))
+lowerHandler typed scope chState handler = do
   returnType <- binder typed 0
   chReturn <- case hReturn handler of
     Just (identifier, returnBody) -> do
@@ -213,7 +222,7 @@ lowerHandler typed scope handler = do
           lowerClause scope clause param continuation
       )
       (zip [0 ..] (hClauses handler))
-  pure CoreHandler {chEffect = hEffect handler, chReturn, chClauses}
+  pure CoreHandler {chEffect = hEffect handler, chState, chReturn, chClauses}
 
 -- | The parameter is bound after the continuation, so a parameter of the
 -- same name shadows it. That is what the machine does.

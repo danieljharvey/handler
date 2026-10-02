@@ -130,8 +130,15 @@ data Expr a = Expr
 
 -- | One handler serves a whole effect. It supplies a clause for every
 -- operation the effect declares, and an optional return clause.
+--
+-- A handler may hold a value: @handle e with state(s = 0) { .. }@. The
+-- expression is its first value, worked out before the body runs and
+-- outside the handler. The name is in scope in every clause and in the
+-- return clause, as the value the handler holds now. A clause of such a
+-- handler resumes with the next one as well: @k v s@.
 data Handler e = Handler
   { hEffect :: Effect,
+    hState :: Maybe (Identifier, e),
     hReturn :: Maybe (Identifier, e),
     hClauses :: [Clause e]
   }
