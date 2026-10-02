@@ -6,6 +6,11 @@
 -- function it is calling, and gives it every argument it takes, the closure
 -- is not needed: this pass turns the two applications into one 'CCall'.
 --
+-- A function of one argument is called the same way. There is no closure to
+-- save, but the call names its code, so it is direct and its argument can be
+-- a plain number, rather than a call through '$apply' to whatever a value
+-- turns out to hold.
+--
 -- A function's arity is how many lambdas its definition starts with, one
 -- straight inside the other. A @let@ between two of them stops the count,
 -- because then the first application does work of its own.
@@ -41,17 +46,17 @@ arity (Core _ body) = case body of
   CLam _ inner -> 1 + arity inner
   _ -> 0
 
--- | Every function of more than one argument, by name. Names are unique, so
--- one map serves the whole program.
+-- | Every function, by name, with how many arguments it takes. Names are
+-- unique, so one map serves the whole program.
 arities :: Core a -> M.Map Name Int
 arities core@(Core _ body) = here <> foldMap arities (children core)
   where
     here = case body of
-      CLetRec name _ lambdaBody _ -> atLeastTwo name (1 + arity lambdaBody)
-      CLet name bound _ -> atLeastTwo name (arity bound)
+      CLetRec name _ lambdaBody _ -> function name (1 + arity lambdaBody)
+      CLet name bound _ -> function name (arity bound)
       _ -> mempty
-    atLeastTwo name n
-      | n >= 2 = M.singleton name n
+    function name n
+      | n >= 1 = M.singleton name n
       | otherwise = mempty
 
 rewrite :: M.Map Name Int -> Core a -> Core a
@@ -61,9 +66,13 @@ rewrite known = go
       CLet t bound rest
         | CApp (AVar fn) first <- coreBody bound,
           Just n <- M.lookup fn known,
+          n >= 2,
           uses t rest == 1,
           Just rest' <- chase fn n [first] t rest ->
             go rest'
+      -- One argument is every argument.
+      CApp (AVar fn) arg
+        | M.lookup fn known == Just 1 -> Core ann (CCall fn [arg])
       _ -> Core ann (go <$> coreBody core)
 
     -- Follow the one place @t@ is used. @args@ is what has been supplied so

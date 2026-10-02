@@ -119,6 +119,10 @@ data Block = Block
     -- | What each 'OArg' holds. Only a block that takes every argument of a
     -- function at once has any.
     bArgs :: [Type],
+    -- | Whether this is such a block. It is only ever entered by a 'BCall',
+    -- never through a closure or a frame, so its signature is its own. A
+    -- function of one argument has one with no 'OArg' at all.
+    bDirect :: Bool,
     -- | What each 'OEnv' slot holds, in order.
     bEnv :: [Type],
     bBody :: Body

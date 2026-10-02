@@ -94,7 +94,7 @@ lowerMachine original =
 emit :: String -> Type -> [Type] -> Body -> Lower BlockId
 emit name param env body = do
   blockId <- reserve
-  store blockId Block {bName = name, bParam = param, bArgs = [], bEnv = env, bBody = body}
+  store blockId Block {bName = name, bParam = param, bArgs = [], bDirect = False, bEnv = env, bBody = body}
   pure blockId
 
 -- | A name for a block that is not built yet.
@@ -146,6 +146,7 @@ buildDirect self fn param lambdaBody blockId = do
       { bName = "all_" <> nameHint fn,
         bParam = nameType param,
         bArgs = map nameType rest,
+        bDirect = True,
         bEnv = map nameType captured,
         bBody = body
       }

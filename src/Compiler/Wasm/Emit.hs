@@ -553,7 +553,7 @@ emitBlock program (blockId, block) =
     -- a function's arguments is only ever called by name, so its type is
     -- whatever its parameters make it.
     typeUse
-      | null (bArgs block) = " (type $Code)"
+      | not (bDirect block) = " (type $Code)"
       | otherwise = ""
     -- The worker half of worker/wrapper: an entry that takes every argument
     -- takes a number as a number. The closure's own entry is the wrapper.
@@ -624,7 +624,7 @@ rawAt scope = \case
 -- entered through '$apply' or '$ret', which hand it a value.
 rawParam :: MachineProgram -> Block -> Type -> Maybe Rep
 rawParam program block ty
-  | null (bArgs block) = Nothing
+  | not (bDirect block) = Nothing
   | otherwise = case repOf (mpTypes program) ty of
       RInt -> Just RInt
       RBool -> Just RBool
