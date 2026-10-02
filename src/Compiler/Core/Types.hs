@@ -113,7 +113,12 @@ data CoreClause e = CoreClause
   { ccOperation :: Operation,
     ccParam :: Name,
     ccContinuation :: Name,
-    ccBody :: e
+    ccBody :: e,
+    -- | The clause runs where the perform is, with the perform's own
+    -- continuation, and nothing is captured. Its body no longer names the
+    -- continuation: where it resumed, it now answers.
+    -- "Compiler.Core.Resume" sets this; lowering never does.
+    ccInPlace :: Bool
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 

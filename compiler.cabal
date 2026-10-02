@@ -67,6 +67,7 @@ library
                     , Compiler.Core.Free
                     , Compiler.Core.Arity
                     , Compiler.Core.Optimise
+                    , Compiler.Core.Resume
                     , Compiler.Machine.Types
                     , Compiler.Machine.Rep
                     , Compiler.Machine.Lower

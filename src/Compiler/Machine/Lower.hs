@@ -247,7 +247,13 @@ lowerHandler :: Ctx -> CoreHandler (Core Ann) -> Lower MHandler
 lowerHandler ctx handler = do
   mhReturn <- uncurry (makeFrame ctx) (chReturn handler)
   mhClauses <- traverse (lowerClause ctx) (chClauses handler)
-  pure MHandler {mhEffect = chEffect handler, mhReturn, mhClauses}
+  pure
+    MHandler
+      { mhEffect = chEffect handler,
+        mhReturn,
+        mhClauses,
+        mhInPlace = [ccOperation clause | clause <- chClauses handler, ccInPlace clause]
+      }
 
 -- | A clause is entered with two values, so its continuation is 'OCont' and
 -- neither of the two is in its environment.

@@ -619,6 +619,7 @@ What is done, and what it bought against where it started:
 | One argument is every argument | A known function of one argument is called directly too, so `fib` and `recurse-deep` skip `$apply` and pass a number. |
 | A pure call runs on the Wasm stack | A call of a function that can perform nothing has nothing to capture across it, so it is a plain `call` that comes straight back, and the rest of the block runs in place. A byte budget sends it to the heap frame once the Wasm stack might run out. `fib` 0.39x under V8, 0.18x under wasmtime. |
 | A direct-style worker | A pure function whose body never needs a continuation gets a third entry with none. It returns an int or a bool as an `i32`, and its stack budget is a parameter, not a global. `fib` 28 is 1.4ms under V8, against 1.0ms for `fib` written by hand in plain Wasm. |
+| A clause that resumes last runs in place | `read u k -> k 1` captures nothing: it runs at the perform, with the perform's continuation, and answers where it resumed. Only when nothing before the resume can perform. `perform-shallow` 0.64x under V8. |
 
 The last two together, against the commit before them: `loop` 0.15x under V8
 and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
@@ -664,11 +665,17 @@ is strict. What is left, against this pipeline:
 | Rewrite rules, the static argument transformation | Rules need a library to write them in. The transformation helps a recursion that passes one argument unchanged. | No. |
 
 One thing GHC has no reason to do matters here: **a clause that resumes as
-the last thing it does**. That is a function call, not a capture. The frame
-sharing above already avoids the copy, but the clause still allocates a
-`$Cont` and the search still runs. Koka passes the handler down instead, when
-the handler is known, and compiles such a clause as a plain call. That is
-what `state` and `perform-shallow` are waiting for.
+the last thing it does**. That is a function call, not a capture. It is done
+for a clause whose body is pure up to the resume: `Compiler.Core.Resume`
+marks it, and the perform runs it with its own continuation. The search for
+the handler still runs. Koka passes the handler down instead, when the
+handler is known, which would remove that too.
+
+`state` is not helped by any of it. Its clauses are `get u k -> \s -> k s s`:
+they answer a function that resumes later, so they do not resume last, and
+every get and put still captures. What `state` wants is a handler that holds
+a value of its own, which is a change to the language: a parameter on the
+handler, threaded by the runtime instead of by a closure per operation.
 
 ## What the boundary really costs
 

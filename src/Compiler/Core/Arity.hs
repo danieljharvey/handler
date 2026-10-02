@@ -20,7 +20,7 @@
 -- first only builds a closure. It performs nothing and it cannot fail, so no
 -- program can tell when it happened. The arguments are atoms, and every name
 -- is unique, so each one means the same thing at the later place.
-module Compiler.Core.Arity (saturate, arity, called, pureFunctions) where
+module Compiler.Core.Arity (saturate, arity, arities, called, pureFunctions, pureUnder) where
 
 import Compiler.Core.Types
 import Data.Map qualified as M
@@ -59,17 +59,25 @@ pureFunctions program = go (M.keysSet bodies)
     known = arities program
     bodies = M.fromList (definitions program)
     go candidates =
-      let kept = M.keysSet (M.filter (pureIn candidates) (M.restrictKeys bodies candidates))
+      let kept = M.keysSet (M.filter (pureUnder known candidates) (M.restrictKeys bodies candidates))
        in if kept == candidates then candidates else go kept
-    pureIn candidates (Core _ body) = case body of
+
+-- | Whether running a term can perform nothing, given the arity of every
+-- known function and which of them are pure. See 'pureFunctions'.
+pureUnder :: M.Map Name Int -> S.Set Name -> Core a -> Bool
+pureUnder known candidates = go
+  where
+    go (Core _ body) = case body of
       CPerform {} -> False
       CHandle {} -> False
+      -- Applying a function of more than one argument to its first only
+      -- builds a closure.
       CApp (AVar fn) _ -> maybe False (> 1) (M.lookup fn known)
       CApp _ _ -> False
       CCall fn _ -> fn `S.member` candidates
       CLam {} -> True
-      CLetRec _ _ _ rest -> pureIn candidates rest
-      other -> all (pureIn candidates) (foldr (:) [] other)
+      CLetRec _ _ _ rest -> go rest
+      other -> all go (foldr (:) [] other)
 
 -- | Every function's body once all its arguments are in, by name.
 definitions :: Core a -> [(Name, Core a)]

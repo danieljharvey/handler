@@ -1202,6 +1202,7 @@ mark scope handler =
         <> blockName blockId
         <> ") "
         <> envOf captures
+        <> (if operation `elem` mhInPlace handler then " (i32.const 1)" else " (i32.const 0)")
         <> ")"
     program = scProgram scope
     envOf = valueArray scope

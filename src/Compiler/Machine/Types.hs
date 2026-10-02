@@ -66,7 +66,11 @@ data Operand
 data MHandler = MHandler
   { mhEffect :: Effect,
     mhReturn :: (BlockId, [Operand]),
-    mhClauses :: [(Operation, BlockId, [Operand])]
+    mhClauses :: [(Operation, BlockId, [Operand])],
+    -- | The operations whose clause runs where the perform is, with the
+    -- perform's own continuation and nothing captured. See
+    -- "Compiler.Core.Resume".
+    mhInPlace :: [Operation]
   }
   deriving (Eq, Ord, Show)
 

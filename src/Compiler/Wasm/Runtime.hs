@@ -60,9 +60,12 @@ types =
       -- anyway, and nothing has to count the frames on the way.
       "    (type $Cont (sub $Value (struct (field $head (ref null $Frame))",
       "                                    (field $mark (ref $Mark)))))",
+      -- A clause that runs in place answers to the perform's continuation
+      -- and is given no captured one. See "Compiler.Core.Resume".
       "    (type $Clause (struct (field $op i32)",
       "                          (field $code (ref $Code))",
-      "                          (field $env (ref $Env))))",
+      "                          (field $env (ref $Env))",
+      "                          (field $inplace i32)))",
       "    (type $Clauses (array (ref $Clause)))",
       "    (type $Frames (array (mut (ref null $Frame))))",
       -- Every frame knows the nearest mark below it, so a perform visits
@@ -449,6 +452,16 @@ helpers =
       "                (local.set $c (array.get $Clauses (local.get $cs) (local.get $i)))",
       "                (if (i32.eq (struct.get $Clause $op (local.get $c)) (local.get $op))",
       "                  (then",
+      -- In place: no capture, and the clause answers to all of @$k@.
+      "                    (if (struct.get $Clause $inplace (local.get $c))",
+      "                      (then",
+      "                        (return_call_ref $Code",
+      "                          (local.get $arg)",
+      "                          (ref.null eq)",
+      "                          (ref.null eq)",
+      "                          (struct.get $Clause $env (local.get $c))",
+      "                          (local.get $k)",
+      "                          (struct.get $Clause $code (local.get $c)))))",
       "                    (return_call_ref $Code",
       "                      (local.get $arg)",
       "                      (ref.null eq)",

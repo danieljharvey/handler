@@ -139,6 +139,11 @@ coreStep (CoreEval (Core _ body) env k) = case body of
   CPerform effect operation arg ->
     withAtom env arg $ \value -> case splitAtHandler effect operation k of
       Nothing -> CoreBlocked effect operation value k
+      -- A clause that runs in place answers to the perform's continuation,
+      -- all of it, so nothing is split off.
+      Just (_, clause, henv, _)
+        | ccInPlace clause ->
+            CoreMore (CoreEval (ccBody clause) (bind (ccParam clause) value henv) k)
       Just (captured, clause, henv, rest) ->
         let bound =
               bind (ccParam clause) value $

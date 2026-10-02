@@ -223,7 +223,14 @@ lowerClause scope clause paramType continuationType = do
   (ccContinuation, withK) <- bind scope (cContinuation clause) continuationType
   (ccParam, inner) <- bind withK (cParam clause) paramType
   ccBody <- lower inner (cBody clause)
-  pure CoreClause {ccOperation = cOperation clause, ccParam, ccContinuation, ccBody}
+  pure
+    CoreClause
+      { ccOperation = cOperation clause,
+        ccParam,
+        ccContinuation,
+        ccBody,
+        ccInPlace = False
+      }
 
 throwLower :: LowerError -> Lower a
 throwLower = Lower . throwError

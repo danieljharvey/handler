@@ -52,7 +52,8 @@ instance Show MValue where
 data MRuntimeHandler = MRuntimeHandler
   { rhEffect :: Effect,
     rhReturn :: (BlockId, Seq MValue),
-    rhClauses :: [(Operation, BlockId, Seq MValue)]
+    rhClauses :: [(Operation, BlockId, Seq MValue)],
+    rhInPlace :: [Operation]
   }
   deriving (Eq, Ord, Show)
 
@@ -171,8 +172,17 @@ machineStep program (MExec body act k) = case body of
   BPerform effect operation arg -> with act arg $ \value ->
     case splitAtHandler effect operation k of
       Nothing -> MBlocked effect operation value k
-      Just (captured, blockId, env, rest) ->
-        enter program blockId (clauseActivation value captured env) rest
+      -- In place, the clause answers to the whole continuation.
+      Just (captured, blockId, env, rest)
+        | operation `elem` inPlace captured ->
+            enter program blockId (MActivation value Nothing Nothing env mempty mempty) k
+        | otherwise ->
+            enter program blockId (clauseActivation value captured env) rest
+    where
+      -- The captured part ends with the mark that serves the operation.
+      inPlace captured = case reverse captured of
+        MFMark handler : _ -> rhInPlace handler
+        _ -> []
   BPush blockId captures rest -> withAll act captures $ \values ->
     MMore (MExec rest act (MFReturn blockId (Seq.fromList values) : k))
   -- The machine always takes the heap road. The Wasm one is the same
@@ -239,7 +249,13 @@ runtimeHandler :: MActivation -> MHandler -> Either String MRuntimeHandler
 runtimeHandler act handler = do
   rhReturn <- target (mhReturn handler)
   rhClauses <- traverse clause (mhClauses handler)
-  pure MRuntimeHandler {rhEffect = mhEffect handler, rhReturn, rhClauses}
+  pure
+    MRuntimeHandler
+      { rhEffect = mhEffect handler,
+        rhReturn,
+        rhClauses,
+        rhInPlace = mhInPlace handler
+      }
   where
     target (blockId, captures) =
       (,) blockId . Seq.fromList <$> traverse (resolve act) captures
