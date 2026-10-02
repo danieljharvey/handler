@@ -35,17 +35,23 @@ types =
       -- to a host means copying it byte by byte.
       "    (type $Bytes (array (mut i8)))",
       "    (type $Str (sub $Value (struct (field $bytes (ref $Bytes)))))",
-      -- A record carries its labels, as small integers, beside its values.
-      -- Nothing downstream of the typechecker knows a record's shape, so a
-      -- field is found by looking, not by an offset. Type-directed
-      -- compilation would turn that scan into one index.
-      -- A variant is which case it is, and what that case carries. The tag is
-      -- the same small integer a record uses for a field name.
-      "    (type $Variant (sub $Value (struct (field $tag i32)",
-      "                                       (field $payload (ref eq)))))",
+      -- A record is one array: its labels first, as small integers, then
+      -- its values in label order. A field of a closed record is read by
+      -- position; one of a record whose type is still open is found by
+      -- looking at the labels.
+      --
+      -- A variant is one array too: which case it is, as an i31, then what
+      -- it carries. When the case is declared to carry a closed record, the
+      -- record's values come straight after the tag and there is no record
+      -- at all. Every other case carries its payload as the one element
+      -- after the tag. Two variants with the same tag are laid out the same
+      -- way, so everything after the tag compares by position.
+      --
+      -- Neither is an $Env, though all three hold the same kind of element:
+      -- types declared apart in one group are different types.
+      "    (type $Variant (array (ref eq)))",
       "    (type $Labels (array i32))",
-      "    (type $Record (sub $Value (struct (field $labels (ref $Labels))",
-      "                                      (field $values (ref $Env)))))",
+      "    (type $Record (array (ref eq)))",
       "    (type $Env (array (ref eq)))",
       "    (type $Code (func (param (ref eq))         ;; param",
       "                      (param (ref null eq))    ;; self",
@@ -235,13 +241,13 @@ helpers =
       "        (result (ref eq))",
       "    (local $rec (ref $Record)) (local $labels (ref $Labels)) (local $i i32)",
       "    (local.set $rec (ref.cast (ref $Record) (local.get $r)))",
-      "    (local.set $labels (struct.get $Record $labels (local.get $rec)))",
+      "    (local.set $labels (ref.cast (ref $Labels) (array.get $Record (local.get $rec) (i32.const 0))))",
       "    (block $missing (loop $look",
       "      (br_if $missing (i32.ge_u (local.get $i) (array.len (local.get $labels))))",
       "      (if (i32.eq (array.get $Labels (local.get $labels) (local.get $i))",
       "                  (local.get $label))",
-      "        (then (return (array.get $Env",
-      "          (struct.get $Record $values (local.get $rec)) (local.get $i)))))",
+      "        (then (return (array.get $Record (local.get $rec)",
+      "          (i32.add (local.get $i) (i32.const 1))))))",
       "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
       "      (br $look)))",
       "    (unreachable))",
@@ -305,14 +311,13 @@ helpers =
       "      (then",
       "        (local.set $ra (ref.cast (ref $Record) (local.get $a)))",
       "        (local.set $rb (ref.cast (ref $Record) (local.get $b)))",
+      -- The labels are the first element, and they are the same.
+      "        (local.set $i (i32.const 1))",
       "        (block $done (loop $fields",
-      "          (br_if $done (i32.ge_u (local.get $i)",
-      "            (array.len (struct.get $Record $values (local.get $ra)))))",
+      "          (br_if $done (i32.ge_u (local.get $i) (array.len (local.get $ra))))",
       "          (if (i32.eqz (call $same",
-      "                (array.get $Env",
-      "                  (struct.get $Record $values (local.get $ra)) (local.get $i))",
-      "                (array.get $Env",
-      "                  (struct.get $Record $values (local.get $rb)) (local.get $i))))",
+      "                (array.get $Record (local.get $ra) (local.get $i))",
+      "                (array.get $Record (local.get $rb) (local.get $i))))",
       "            (then (return (i32.const 0))))",
       "          (local.set $i (i32.add (local.get $i) (i32.const 1)))",
       "          (br $fields)))",
@@ -321,12 +326,20 @@ helpers =
       "      (then",
       "        (local.set $va (ref.cast (ref $Variant) (local.get $a)))",
       "        (local.set $vb (ref.cast (ref $Variant) (local.get $b)))",
-      "        (if (i32.ne (struct.get $Variant $tag (local.get $va))",
-      "                    (struct.get $Variant $tag (local.get $vb)))",
+      -- Two tags are two i31s.
+      "        (if (i32.eqz (ref.eq (array.get $Variant (local.get $va) (i32.const 0))",
+      "                             (array.get $Variant (local.get $vb) (i32.const 0))))",
       "          (then (return (i32.const 0))))",
-      "        (return (call $same",
-      "          (struct.get $Variant $payload (local.get $va))",
-      "          (struct.get $Variant $payload (local.get $vb))))))",
+      "        (local.set $i (i32.const 1))",
+      "        (block $done (loop $carried",
+      "          (br_if $done (i32.ge_u (local.get $i) (array.len (local.get $va))))",
+      "          (if (i32.eqz (call $same",
+      "                (array.get $Variant (local.get $va) (local.get $i))",
+      "                (array.get $Variant (local.get $vb) (local.get $i))))",
+      "            (then (return (i32.const 0))))",
+      "          (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+      "          (br $carried)))",
+      "        (return (i32.const 1))))",
       -- A scalar. An int has one form, so a boxed one only equals a boxed
       -- one, and two i31s are equal exactly when ref.eq says so.
       "    (if (ref.test (ref $Num) (local.get $a))",

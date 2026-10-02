@@ -32,7 +32,7 @@ import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
 import Data.Char (isAscii, isPrint, ord)
-import Data.List (elemIndex, nub)
+import Data.List (elemIndex, nub, sort)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Numeric (showHex)
@@ -253,11 +253,38 @@ loadFrom program ty at = case ty of
   _ -> boxAs program ty ("(i32.load " <> at <> ")")
 
 tagOf :: String -> String
-tagOf value = "(struct.get $Variant $tag (ref.cast (ref $Variant) " <> value <> "))"
+tagOf value =
+  "(i31.get_u (ref.cast (ref i31) (array.get $Variant (ref.cast (ref $Variant) "
+    <> value
+    <> ") (i32.const 0))))"
 
+-- | What a case that is not laid out flat carries: the one element after
+-- the tag.
 payloadOf :: String -> String
 payloadOf value =
-  "(struct.get $Variant $payload (ref.cast (ref $Variant) " <> value <> "))"
+  "(array.get $Variant (ref.cast (ref $Variant) " <> value <> ") (i32.const 1))"
+
+-- | The cases declared to carry a closed record, with that record's labels
+-- in order. A variant of one of these holds the record's values straight
+-- after its tag, and there is no record.
+--
+-- It goes by the declaration, not by the type at hand: @Some x@ in code that
+-- does not know what @x@ is has to be laid out the same way as the @Some@ a
+-- match on an @option<{ x : int }>@ takes apart.
+flatCases :: MachineProgram -> M.Map Label [Label]
+flatCases program =
+  M.fromList
+    [ (label, sort (map fst fields))
+    | (_, body) <- M.elems table,
+      TVariant cases <- [shape body],
+      (label, payload) <- cases,
+      TRecord fields <- [shape payload]
+    ]
+  where
+    table = mpTypes program
+    shape = \case
+      TNamed name args | Just inner <- expand table name args -> shape inner
+      other -> other
 
 -- | One field of a record value.
 fieldOf :: MachineProgram -> Label -> String -> String
@@ -465,8 +492,12 @@ numberLiterals program =
     isString _ = False
 
 -- | The labels of every record a block builds, in a fixed order.
+--
+-- A flat case's labels are one too, because taking its payload out as a
+-- value builds a record of that shape.
 recordShapes :: MachineProgram -> [[Label]]
-recordShapes program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
+recordShapes program =
+  nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)) <> M.elems (flatCases program))
   where
     ofBody body = case body of
       BPrim _ _ _ rest -> ofBody rest
@@ -596,7 +627,7 @@ data Scope = Scope
     scBlock :: Block,
     -- | Every local laid down so far, in order: its type, and whether it is
     -- a plain number in @$r@ rather than a value in @$l@.
-    scLocals :: [(Type, Bool)],
+    scLocals :: [(Type, Held)],
     -- | 'Nothing' in a block of the machine, which hands its answer to a
     -- continuation. In a direct-style worker, what it returns instead: a
     -- plain number for 'RInt' and 'RBool', and a value for anything else.
@@ -664,8 +695,27 @@ fromValue = \case
 nextSlot :: Scope -> Int
 nextSlot = length . scLocals
 
+-- | How a local holds what it holds.
+data Held
+  = -- | A value, in @$l@.
+    HValue
+  | -- | A plain number, in @$r@.
+    HRaw
+  | -- | The payload of a flat case: @$l@ holds the whole variant, and the
+    -- record's values follow its tag, in the order of these labels.
+    HView [Label]
+  | -- | A record nothing has built, because all that reads it is the flat
+    -- variant it goes into. These are its fields.
+    HPending [(Label, Operand)]
+
 bindSlot :: Type -> Bool -> Scope -> Scope
-bindSlot ty raw scope = scope {scLocals = scLocals scope <> [(ty, raw)]}
+bindSlot ty raw = bindHeld ty (if raw then HRaw else HValue)
+
+bindHeld :: Type -> Held -> Scope -> Scope
+bindHeld ty held scope = scope {scLocals = scLocals scope <> [(ty, held)]}
+
+heldAt :: Scope -> Int -> Maybe Held
+heldAt scope index = snd <$> listToMaybe (drop index (scLocals scope))
 
 -- | What the typechecker said an operand holds. A block's continuation and
 -- the closure running it are not values anything compares, so they have no
@@ -698,7 +748,7 @@ operandRep scope =
 rawAt :: Scope -> Operand -> Maybe (Rep, String)
 rawAt scope = \case
   OLocal index -> case listToMaybe (drop index (scLocals scope)) of
-    Just (ty, True) -> Just (repOf (mpTypes program) ty, "$r" <> show index)
+    Just (ty, HRaw) -> Just (repOf (mpTypes program) ty, "$r" <> show index)
     _ -> Nothing
   OParam -> (\r -> (r, "$param")) <$> rawParam program block (bParam block)
   OArg index ->
@@ -760,9 +810,13 @@ emitBody scope indent body = case body of
   BClosure blockId captures ty rest ->
     line (setLocal (closure blockId captures))
       <> emitBody (bindSlot ty False scope) indent rest
-  BRecord fields ty rest ->
-    line (setLocal (sharedRecord program [(name, operand scope v) | (name, v) <- fields]))
-      <> emitBody (bindSlot ty False scope) indent rest
+  -- A record read only as the payload of a flat variant is never built:
+  -- its fields go straight into the variant.
+  BRecord fields ty rest
+    | onlyFlatPayload program slot rest -> emitBody (bindHeld ty (HPending fields) scope) indent rest
+    | otherwise ->
+        line (setLocal (sharedRecord program [(name, operand scope v) | (name, v) <- fields]))
+          <> emitBody (bindSlot ty False scope) indent rest
   -- A closed record's type says where the field is. An open one does not,
   -- so the labels are searched.
   BField source name ty rest ->
@@ -771,24 +825,35 @@ emitBody scope indent body = case body of
   BVariant name payload ty rest ->
     line
       ( setLocal
-          ( "(struct.new $Variant (i32.const "
+          ( "(array.new_fixed $Variant "
+              <> show (1 + length carried)
+              <> " (ref.i31 (i32.const "
               <> show (labelNumber program name)
-              <> ") "
-              <> operand scope payload
+              <> "))"
+              <> concatMap (" " <>) carried
               <> ")"
           )
       )
       <> emitBody (bindSlot ty False scope) indent rest
-  -- The payload is taken out once, before the arms, because every arm binds
-  -- it at the same place.
+    where
+      carried = case M.lookup name (flatCases program) of
+        Just names -> [fieldRead scope payload field | field <- names]
+        Nothing -> [operand scope payload]
+  -- A flat case's payload is the variant itself, read past its tag. Any
+  -- other case's is the one element after the tag.
   BMatch subject arms ->
-    line (setLocal (payloadOf (operand scope subject)))
-      <> concatMap (arm (tagOf (operand scope subject))) arms
+    concatMap (arm (tagOf (operand scope subject))) arms
       <> line "(unreachable)"
     where
       arm tag (name, ty, chosen) =
         line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber program name) <> ")) (then")
-          <> emitBody (bindSlot ty False scope) (indent + 2) chosen
+          <> case M.lookup name (flatCases program) of
+            Just names ->
+              line ("  " <> setLocal (operand scope subject))
+                <> emitBody (bindHeld ty (HView names) scope) (indent + 2) chosen
+            Nothing ->
+              line ("  " <> setLocal (payloadOf (operand scope subject)))
+                <> emitBody (bindSlot ty False scope) (indent + 2) chosen
           <> line "  (unreachable)))"
   BIf condition this that ->
     line ("(if " <> boolOperand scope condition)
@@ -997,19 +1062,87 @@ emitBody scope indent body = case body of
       Nothing -> operand scope given
 
 -- | One field of a record value.
+--
+-- A flat payload holds it in the variant, past the tag. A record nothing has
+-- built holds it as an operand. A closed record holds it at its place in
+-- label order, after the labels.
 fieldRead :: Scope -> Operand -> Label -> String
-fieldRead scope source name =
-  case operandType scope source >>= recordLabels (mpTypes program) >>= elemIndex name of
+fieldRead scope source name = case source of
+  OLocal index
+    | Just (HView names) <- heldAt scope index,
+      Just at <- elemIndex name names ->
+        "(array.get $Variant (ref.cast (ref $Variant) (local.get $l"
+          <> show index
+          <> ")) (i32.const "
+          <> show (at + 1)
+          <> "))"
+    | Just (HPending fields) <- heldAt scope index,
+      Just field <- lookup name fields ->
+        operand scope field
+  _ -> case operandType scope source >>= recordLabels (mpTypes program) >>= elemIndex name of
     Just index ->
-      "(array.get $Env (struct.get $Record $values (ref.cast (ref $Record) "
+      "(array.get $Record (ref.cast (ref $Record) "
         <> operand scope source
-        <> ")) (i32.const "
-        <> show index
+        <> ") (i32.const "
+        <> show (index + 1)
         <> "))"
     Nothing ->
       "(call $field " <> operand scope source <> " (i32.const " <> show (labelNumber program name) <> "))"
   where
     program = scProgram scope
+
+-- | Whether the record about to go into a slot is read once, and that once
+-- as the payload of a flat case. Then it does not have to exist.
+onlyFlatPayload :: MachineProgram -> Int -> Body -> Bool
+onlyFlatPayload program slot body =
+  length (filter (== OLocal slot) (bodyOperands body)) == 1
+    && flatPayloads body == 1
+  where
+    flat = flatCases program
+    flatPayloads :: Body -> Int
+    flatPayloads = \case
+      BVariant name (OLocal index) _ rest
+        | index == slot, M.member name flat -> 1 + flatPayloads rest
+      other -> sum (map flatPayloads (bodies other))
+
+-- | Every operand a body reads, its handlers', frames' and joins' included.
+bodyOperands :: Body -> [Operand]
+bodyOperands body = here <> concatMap bodyOperands (bodies body)
+  where
+    here = case body of
+      BPrim _ operands _ _ -> operands
+      BClosure _ captures _ _ -> captures
+      BRecord fields _ _ -> map snd fields
+      BField source _ _ _ -> [source]
+      BVariant _ payload _ _ -> [payload]
+      BMatch subject _ -> [subject]
+      BIf condition _ _ -> [condition]
+      BReturn value -> [value]
+      BTail fn arg -> [fn, arg]
+      BCall _ fn args -> fn : args
+      BPerform _ _ arg -> [arg]
+      BPush _ captures _ -> captures
+      BMark handler _ ->
+        snd (mhReturn handler) <> concat [captures | (_, _, captures) <- mhClauses handler]
+      BPureCall _ fn args _ (_, captures) _ -> fn : args <> captures
+      BJoin _ _ (_, captures) _ -> captures
+      BJump value -> [value]
+
+-- | The bodies directly inside one.
+bodies :: Body -> [Body]
+bodies = \case
+  BPrim _ _ _ rest -> [rest]
+  BClosure _ _ _ rest -> [rest]
+  BRecord _ _ rest -> [rest]
+  BField _ _ _ rest -> [rest]
+  BVariant _ _ _ rest -> [rest]
+  BMatch _ arms -> [arm | (_, _, arm) <- arms]
+  BIf _ this that -> [this, that]
+  BPush _ _ rest -> [rest]
+  BMark _ rest -> [rest]
+  BPureCall _ _ _ _ _ rest -> [rest]
+  BJoin _ bound _ rest -> [bound, rest]
+  _ -> []
 
 -- | How many bytes of Wasm stack pure calls may use before one takes the
 -- heap instead. The smallest stack an engine here gives is half a megabyte,
@@ -1032,8 +1165,7 @@ valueArray scope captures =
     <> concatMap ((" " <>) . operand scope) captures
     <> ")"
 
--- | A record is two arrays side by side: its labels, as numbers, and its
--- values.
+-- | A record is one array: its labels, as numbers, and then its values.
 --
 -- This one makes its own labels. It is for a record that arrives from the
 -- host, whose shape comes from a signature and not from a block.
@@ -1050,12 +1182,12 @@ sharedRecord program fields =
 
 recordWith :: String -> [(Label, String)] -> String
 recordWith labelsValue fields =
-  "(struct.new $Record "
+  "(array.new_fixed $Record "
+    <> show (1 + length fields)
+    <> " "
     <> labelsValue
-    <> " (array.new_fixed $Env "
-    <> show (length fields)
     <> concatMap ((" " <>) . snd) fields
-    <> "))"
+    <> ")"
 
 labelArray :: MachineProgram -> [Label] -> String
 labelArray program names =
@@ -1144,6 +1276,13 @@ operand scope = \case
   other | Just (r, name) <- rawAt scope other -> case r of
     RInt -> "(call $boxInt (local.get " <> name <> "))"
     _ -> "(ref.i31 (local.get " <> name <> "))"
+  -- A flat payload or a record nothing built, wanted as a value after all:
+  -- it is built here.
+  OLocal index
+    | Just (HView names) <- heldAt scope index ->
+        sharedRecord (scProgram scope) [(name, fieldRead scope (OLocal index) name) | name <- names]
+    | Just (HPending fields) <- heldAt scope index ->
+        sharedRecord (scProgram scope) [(name, operand scope field) | (name, field) <- fields]
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
   OCont -> "(ref.as_non_null (local.get $cont))"

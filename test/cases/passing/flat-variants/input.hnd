@@ -1,0 +1,18 @@
+-- A case declared to carry a closed record holds the record's fields right
+-- after its tag, so a Cons is one allocation. The record exists only when
+-- something wants it as a value: then it is built from the fields. A case
+-- that carries a type variable is never flat, whatever the variable turns
+-- out to be, because code that does not know builds it the same way.
+type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+type option<a> = < None : unit, Some : a >
+
+let r = { head = 1, tail = Nil () };
+let shared = Cons r;
+let fused = Cons { head = 1, tail = Nil () };
+let first xs = match xs with { Nil -> { head = 0, tail = Nil () }, Cons c -> c };
+let some = Some { x = 5 };
+let x = match some with { None -> 0, Some p -> p.x };
+let same = if shared == fused then 1 else 0;
+let whole = if first fused == r then 10 else 0;
+let differ = if Cons { head = 2, tail = fused } == fused then 0 else 100;
+r.head + x + same + whole + differ + (first shared).head

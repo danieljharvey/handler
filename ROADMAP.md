@@ -621,6 +621,7 @@ What is done, and what it bought against where it started:
 | A direct-style worker | A pure function whose body never needs a continuation gets a third entry with none. It returns an int or a bool as an `i32`, and its stack budget is a parameter, not a global. `fib` 28 is 1.4ms under V8, against 1.0ms for `fib` written by hand in plain Wasm. |
 | A clause that resumes last runs in place | `read u k -> k 1` captures nothing: it runs at the perform, with the perform's continuation, and answers where it resumed. Only when nothing before the resume can perform. `perform-shallow` 0.64x under V8. |
 | Join points | `let x = if c then a else b; rest` pushed a frame for `rest`. A branch that answers now branches to `rest`, written in place, and only a branch that calls or performs pushes the frame. A loop with a branch in it can then have a direct-style worker. `join` 0.11x under V8, 0.03x under wasmtime. |
+| Flat data | A record is one array, labels first. A case declared to carry a closed record holds the record's fields after its tag, so `Cons` is one allocation, not three, and a record only read as that payload is never built. `list` at a million 0.06x under V8, 0.38x under wasmtime. |
 
 The last two together, against the commit before them: `loop` 0.15x under V8
 and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
