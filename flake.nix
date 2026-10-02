@@ -15,6 +15,27 @@
         };
 	ghc910 = pkgs.haskell.compiler.ghc910;
 
+        # jco turns a component into JavaScript. nixpkgs does not package
+        # it, so nix/jco pins one version from npm and its lock file pins
+        # everything under it. Change the version there, run
+        # `npm install --package-lock-only` in that directory, and put the
+        # hash the build asks for here.
+        jco = pkgs.buildNpmPackage {
+          pname = "jco";
+          version = "1.35.0";
+          src = ./nix/jco;
+          npmDepsHash = "sha256-vOuJLCWKHD7qBZKF4H9MP5i6IxZy49Hx2vssAVajZsY=";
+          nodejs = pkgs.nodejs_24;
+          dontNpmBuild = true;
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          installPhase = ''
+            mkdir -p $out/lib $out/bin
+            cp -r node_modules $out/lib/
+            makeWrapper ${pkgs.nodejs_24}/bin/node $out/bin/jco \
+              --add-flags $out/lib/node_modules/@bytecodealliance/jco/dist/jco.js
+          '';
+        };
+
       in
       {
         devShells.default = pkgs.mkShell {
@@ -31,6 +52,12 @@
             # on whatever is on PATH.
             pkgs.wasmtime
             pkgs.wasm-tools
+            # jco turns a component into JavaScript, and Node runs it. Node
+            # 22 is the first that runs WasmGC with no flag, and 20 refuses
+            # it, so the major version is named here rather than left to
+            # whatever nodejs means this year.
+            pkgs.nodejs_24
+            jco
             # The editor grammar. tree-sitter generates src/parser.c from
             # grammar.js, and a C compiler turns that into the parser Neovim
             # loads. See tree-sitter-handler.
