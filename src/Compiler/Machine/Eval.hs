@@ -175,6 +175,10 @@ machineStep program (MExec body act k) = case body of
         enter program blockId (clauseActivation value captured env) rest
   BPush blockId captures rest -> withAll act captures $ \values ->
     MMore (MExec rest act (MFReturn blockId (Seq.fromList values) : k))
+  -- The machine always takes the heap road. The Wasm one is the same
+  -- computation with the frame left on the Wasm stack.
+  BPureCall blockId fn args _ (frame, captures) _ -> withAll act captures $ \values ->
+    machineStep program (MExec (BCall blockId fn args) act (MFReturn frame (Seq.fromList values) : k))
   BMark handler rest -> case runtimeHandler act handler of
     Left message -> MStuck message
     Right runtime -> MMore (MExec rest act (MFMark runtime : k))

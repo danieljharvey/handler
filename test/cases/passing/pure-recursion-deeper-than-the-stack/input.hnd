@@ -1,0 +1,7 @@
+-- A call that cannot perform runs on the Wasm stack, which is small. Past a
+-- limit the same call pushes a heap frame instead, so this recursion, far
+-- deeper than the stack, still gets to the bottom and back. Both roads add
+-- the same numbers in the same order.
+let rec total n = if n == 0 then 0 else n + total (n - 1);
+let rec deep n = if n == 0 then 0 else 1 + deep (n - 1);
+deep 100000 + total 1000

@@ -130,6 +130,11 @@ faults program =
         target blockId captures
           <> concatMap (operand block bound) captures
           <> inBody block bound rest
+      BPureCall blockId fn args _ (frame, captures) rest ->
+        inBody block bound (BCall blockId fn args)
+          <> target frame captures
+          <> concatMap (operand block bound) captures
+          <> inBody block (bound + 1) rest
       BMark handler rest ->
         uncurry target (mhReturn handler)
           <> concatMap (operand block bound) (snd (mhReturn handler))
@@ -200,6 +205,7 @@ typeFaults program =
           <> inBody block locals that
       BPush _ _ rest -> inBody block locals rest
       BMark _ rest -> inBody block locals rest
+      BPureCall _ _ _ ty _ rest -> inBody block (locals <> [ty]) rest
       _ -> []
 
     agrees what label@(Label name) look whole ty = case whole of

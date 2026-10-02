@@ -426,6 +426,8 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
       BPerform _ _ arg -> ofOperand arg
       BPush _ captures rest -> concatMap ofOperand captures <> ofBody rest
       BMark handler rest -> ofHandler handler <> ofBody rest
+      BPureCall _ fn args _ (_, captures) rest ->
+        concatMap ofOperand (fn : args <> captures) <> ofBody rest
     ofHandler handler =
       concatMap ofOperand (snd (mhReturn handler))
         <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
@@ -473,6 +475,7 @@ recordShapes program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks progra
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
+      BPureCall _ _ _ _ _ rest -> ofBody rest
       _ -> []
 
 -- | A number the program mentions, as a value. One too big for an i31 is in
@@ -645,6 +648,7 @@ localCount = go 0
       BIf _ this that -> max (go n this) (go n that)
       BPush _ _ rest -> go n rest
       BMark _ rest -> go n rest
+      BPureCall _ _ _ _ _ rest -> go (n + 1) rest
       _ -> n
 
 -- | Both arms of a branch start from the same scope, because only one of
@@ -717,28 +721,7 @@ emitBody scope indent body = case body of
   -- The callee is known, so this is a direct call and not one through
   -- '$apply'. It reads its environment from the closure, which is also its
   -- self.
-  BCall blockId fn args -> case (args, M.lookup blockId (mpBlocks program)) of
-    (first : rest, Just callee) ->
-      line
-        ( "(return_call "
-            <> blockName blockId
-            <> " "
-            <> argument callee (bParam callee) first
-            <> " "
-            <> operand scope fn
-            <> " (ref.null eq) (struct.get $Closure $env (ref.cast (ref $Closure) "
-            <> operand scope fn
-            <> ")) (local.get $k)"
-            <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
-            <> ")"
-        )
-    _ -> line "(unreachable)"
-    where
-      -- The callee says which of its parameters are numbers.
-      argument callee ty given = case rawParam program callee ty of
-        Just RInt -> intOperand scope given
-        Just _ -> boolOperand scope given
-        Nothing -> operand scope given
+  BCall blockId fn args -> line (directCall blockId fn args "(return_call" "(local.get $k)")
   BPerform effect operation arg ->
     line
       ( "(return_call $perform (i32.const "
@@ -763,6 +746,32 @@ emitBody scope indent body = case body of
   BMark handler rest ->
     line ("(local.set $k " <> mark scope handler <> ")")
       <> emitBody scope indent rest
+  -- On the Wasm stack while there is room, which is nearly always: the call
+  -- comes straight back with the answer and the rest runs here. A callee
+  -- that cannot perform cannot be captured across, so an empty continuation
+  -- is all it needs, and '$ret' on an empty one returns. Past the limit the
+  -- frame block runs the rest instead, and the call goes in tail position
+  -- the way any other does, so a deep recursion is as deep as the heap.
+  BPureCall blockId fn args ty (frame, captures) rest ->
+    line ("(if (i32.lt_u (global.get $depth) (i32.const " <> show (stackBudget - cost) <> "))")
+      <> line "  (then"
+      <> line ("    (global.set $depth (i32.add (global.get $depth) (i32.const " <> show cost <> ")))")
+      <> line ("    (local.set $l" <> show slot <> " " <> directCall blockId fn args "(call" "(ref.null $Frame)" <> ")")
+      <> line ("    (global.set $depth (i32.sub (global.get $depth) (i32.const " <> show cost <> ")))")
+      <> emitBody (bindSlot ty False scope) (indent + 4) rest
+      <> line "    (unreachable))"
+      <> line "  (else"
+      <> line
+        ( "    (local.set $k (struct.new $Return (i32.const 0) (local.get $k) (call $nearest (local.get $k)) (ref.func "
+            <> blockName frame
+            <> ") "
+            <> env captures
+            <> "))"
+        )
+      <> line ("    " <> directCall blockId fn args "(return_call" "(local.get $k)")
+      <> line "    (unreachable)))"
+    where
+      cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
   where
     program = scProgram scope
     slot = nextSlot scope
@@ -771,6 +780,28 @@ emitBody scope indent body = case body of
     closure blockId captures =
       "(struct.new $Closure (ref.func " <> blockName blockId <> ") " <> env captures <> ")"
     env = valueArray scope
+    -- A call of an entry that takes every argument. The callee says which
+    -- of its parameters are numbers.
+    directCall blockId fn args how continuation = case (args, M.lookup blockId (mpBlocks program)) of
+      (first : rest, Just callee) ->
+        how
+          <> " "
+          <> blockName blockId
+          <> " "
+          <> argument callee (bParam callee) first
+          <> " "
+          <> operand scope fn
+          <> " (ref.null eq) (struct.get $Closure $env (ref.cast (ref $Closure) "
+          <> operand scope fn
+          <> ")) "
+          <> continuation
+          <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
+          <> ")"
+      _ -> "(unreachable)"
+    argument callee ty given = case rawParam program callee ty of
+      Just RInt -> intOperand scope given
+      Just _ -> boolOperand scope given
+      Nothing -> operand scope given
 
 -- | One field of a record value.
 fieldRead :: Scope -> Operand -> Label -> String
@@ -786,6 +817,19 @@ fieldRead scope source name =
       "(call $field " <> operand scope source <> " (i32.const " <> show (labelNumber program name) <> "))"
   where
     program = scProgram scope
+
+-- | How many bytes of Wasm stack pure calls may use before one takes the
+-- heap instead. The smallest stack an engine here gives is half a megabyte,
+-- and this is half of that.
+stackBudget :: Int
+stackBudget = 256 * 1024
+
+-- | What one activation of a block costs on the Wasm stack, at most. An
+-- engine keeps every local and parameter in a slot of its own, and more
+-- than one slot when it spills, so this is generous on purpose: running out
+-- of stack ends the program, and taking the heap early only costs time.
+frameCost :: Block -> Int
+frameCost block = 64 + 16 * (2 * localCount (bBody block) + 5 + length (bArgs block))
 
 -- | The values an environment holds, as one fixed array.
 valueArray :: Scope -> [Operand] -> String
@@ -845,6 +889,7 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
+      BPureCall _ _ _ _ _ rest -> ofBody rest
       _ -> []
 
 -- | Whether a primitive answers a plain number: an int or a bool.

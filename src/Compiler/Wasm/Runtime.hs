@@ -93,7 +93,11 @@ types =
 helpers :: String
 helpers =
   unlines
-    [ -- Hand a value to the continuation. An empty one ends the program; a
+    [ -- How many bytes of Wasm stack the pure calls under way may be using.
+      -- See 'BPureCall'.
+      "  (global $depth (mut i32) (i32.const 0))",
+      "",
+      -- Hand a value to the continuation. An empty one ends the program; a
       -- return frame runs its block; a mark pops and runs the return clause.
       "  (func $ret (param $v (ref eq)) (param $k (ref null $Frame))",
       "        (result (ref eq))",

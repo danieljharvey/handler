@@ -20,7 +20,7 @@
 -- first only builds a closure. It performs nothing and it cannot fail, so no
 -- program can tell when it happened. The arguments are atoms, and every name
 -- is unique, so each one means the same thing at the later place.
-module Compiler.Core.Arity (saturate, arity, called) where
+module Compiler.Core.Arity (saturate, arity, called, pureFunctions) where
 
 import Compiler.Core.Types
 import Data.Map qualified as M
@@ -39,6 +39,48 @@ called core@(Core _ body) = here <> foldMap called (children core)
     here = case body of
       CCall fn _ -> S.singleton fn
       _ -> mempty
+
+-- | The functions that, given every argument, can never perform anything a
+-- handler outside them would serve.
+--
+-- Such a call has nothing to capture across it, so it can run on the Wasm
+-- stack and hand its answer straight back, instead of pushing a frame.
+--
+-- The test is on what the body does once every argument is in: no
+-- @perform@, no @handle@, no call of a value whose code is not known, and no
+-- direct call of a function that is not on this list. Building a closure is
+-- not running it, so a lambda's body does not count. It is a fixpoint, so a
+-- function that calls itself starts on the list and stays if nothing else
+-- takes it off. It is conservative: a function with a handler inside it is
+-- left off even when nothing escapes.
+pureFunctions :: Core a -> S.Set Name
+pureFunctions program = go (M.keysSet bodies)
+  where
+    known = arities program
+    bodies = M.fromList (definitions program)
+    go candidates =
+      let kept = M.keysSet (M.filter (pureIn candidates) (M.restrictKeys bodies candidates))
+       in if kept == candidates then candidates else go kept
+    pureIn candidates (Core _ body) = case body of
+      CPerform {} -> False
+      CHandle {} -> False
+      CApp (AVar fn) _ -> maybe False (> 1) (M.lookup fn known)
+      CApp _ _ -> False
+      CCall fn _ -> fn `S.member` candidates
+      CLam {} -> True
+      CLetRec _ _ _ rest -> pureIn candidates rest
+      other -> all (pureIn candidates) (foldr (:) [] other)
+
+-- | Every function's body once all its arguments are in, by name.
+definitions :: Core a -> [(Name, Core a)]
+definitions core@(Core _ body) = here <> concatMap definitions (children core)
+  where
+    here = case body of
+      CLetRec name _ lambdaBody _ -> [(name, innermost lambdaBody)]
+      CLet name bound _ | arity bound >= 1 -> [(name, innermost bound)]
+      _ -> []
+    innermost (Core _ (CLam _ inner)) = innermost inner
+    innermost other = other
 
 -- | How many lambdas a term starts with.
 arity :: Core a -> Int

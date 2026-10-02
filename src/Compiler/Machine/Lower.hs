@@ -24,7 +24,7 @@ module Compiler.Machine.Lower
   )
 where
 
-import Compiler.Core.Arity (called)
+import Compiler.Core.Arity (called, pureFunctions)
 import Compiler.Core.Free (freeVars, freeVarsOfLambda, freeVarsOfRecursive)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types
@@ -65,7 +65,15 @@ data Build = Build
     -- | The entry that takes every argument, of each function that has one.
     buildEntries :: M.Map Name BlockId,
     -- | The functions that need one. Read only.
-    buildCalled :: S.Set Name
+    buildCalled :: S.Set Name,
+    -- | The functions a call may run on the Wasm stack. Read only.
+    buildPure :: S.Set Name,
+    -- | The frame block that runs the rest after each let, by the let's
+    -- name. A pure call writes its rest twice, once in place and once as
+    -- this block, and every copy shares it, so the copies do not multiply.
+    buildFrames :: M.Map Name BlockId,
+    -- | The same for a closure's block, by its parameter.
+    buildClosures :: M.Map Name BlockId
   }
 
 newtype Lower a = Lower (ExceptT MachineError (State Build) a)
@@ -88,7 +96,9 @@ lowerMachine original =
   where
     program = optimise original
     run (Lower action) =
-      runState (runExceptT action) (Build 0 mempty mempty (called (cpBody program)))
+      runState
+        (runExceptT action)
+        (Build 0 mempty mempty (called (cpBody program)) (pureFunctions (cpBody program)) mempty mempty)
 
 -- | Store a finished block and hand back its name.
 emit :: String -> Type -> [Type] -> Body -> Lower BlockId
@@ -115,10 +125,14 @@ store blockId block =
 -- | Give a function an entry for every argument, if anything calls it that
 -- way. The name is fixed now, before the function's own body is lowered,
 -- because a recursive call inside it needs to name it.
+--
+-- A second copy of the same definition finds its entry already there, and
+-- builds nothing.
 reserveDirect :: Name -> Lower (Maybe BlockId)
 reserveDirect fn = do
   needed <- Lower (gets (S.member fn . buildCalled))
-  if needed
+  already <- Lower (gets (M.member fn . buildEntries))
+  if needed && not already
     then do
       blockId <- reserve
       Lower (modify' (\build -> build {buildEntries = M.insert fn blockId (buildEntries build)}))
@@ -185,9 +199,18 @@ buildBlock ctx name param captured extra body = do
 
 -- | The block of a function. A recursive one reaches itself through 'OSelf',
 -- so it never captures itself.
+--
+-- Like a frame block, it is built once however many copies of the code that
+-- makes the closure there are.
 makeClosure :: Ctx -> Maybe Name -> Name -> Core Ann -> Lower (BlockId, [Operand])
-makeClosure ctx self param lambdaBody =
-  buildBlock ctx (hintOf self param) param (S.toList free) extra lambdaBody
+makeClosure ctx self param lambdaBody = do
+  existing <- Lower (gets (M.lookup param . buildClosures))
+  case existing of
+    Just blockId -> (,) blockId <$> traverse (nameOperand ctx) (S.toList free)
+    Nothing -> do
+      made@(blockId, _) <- buildBlock ctx (hintOf self param) param (S.toList free) extra lambdaBody
+      Lower (modify' (\build -> build {buildClosures = M.insert param blockId (buildClosures build)}))
+      pure made
   where
     free = case self of
       Nothing -> freeVarsOfLambda param lambdaBody
@@ -201,15 +224,23 @@ makeClosure ctx self param lambdaBody =
 -- | The block that runs after a call comes back. Its parameter is the value
 -- the call produced, and its environment is what the rest of the code still
 -- needs.
+--
+-- One rest can be reached from more than one place, once a pure call writes
+-- it in place as well. The block is built the first time and only the
+-- captures are worked out after that: the block's layout depends on the
+-- names it reads, not on where they come from.
 makeFrame :: Ctx -> Name -> Core Ann -> Lower (BlockId, [Operand])
-makeFrame ctx name rest =
-  buildBlock
-    ctx
-    ("k_" <> nameHint name)
-    name
-    (S.toList (S.delete name (freeVars rest)))
-    (M.singleton name OParam)
-    rest
+makeFrame ctx name rest = do
+  existing <- Lower (gets (M.lookup name . buildFrames))
+  case existing of
+    Just blockId -> (,) blockId <$> traverse (nameOperand ctx) captured
+    Nothing -> do
+      made@(blockId, _) <-
+        buildBlock ctx ("k_" <> nameHint name) name captured (M.singleton name OParam) rest
+      Lower (modify' (\build -> build {buildFrames = M.insert name blockId (buildFrames build)}))
+      pure made
+  where
+    captured = S.toList (S.delete name (freeVars rest))
 
 lowerHandler :: Ctx -> CoreHandler (Core Ann) -> Lower MHandler
 lowerHandler ctx handler = do
@@ -324,11 +355,28 @@ lowerLet ctx name bound rest = case coreBody bound of
     (blockId, captures) <- makeClosure ctx Nothing param lambdaBody
     traverse_ (buildDirect Nothing name param lambdaBody) direct
     BClosure blockId captures (nameType name) <$> lowerBody (bindLocal name ctx) rest
+  -- A call that cannot perform may come straight back, so the rest is
+  -- written in place as well as in its own block.
+  CCall fn args -> do
+    isPure <- Lower (gets (S.member fn . buildPure))
+    direct <- Lower (gets (M.lookup fn . buildEntries))
+    case (isPure, direct) of
+      (True, Just blockId) -> do
+        frame <- makeFrame ctx name rest
+        fnOperand <- nameOperand ctx fn
+        operands <- traverse (atomOperand ctx) args
+        BPureCall blockId fnOperand operands (nameType name) frame
+          <$> lowerBody (bindLocal name ctx) rest
+      _ -> pushFrame ctx name bound rest
   -- The rest becomes a block of its own, and the call runs in tail position
   -- with that block waiting for it.
-  _ -> do
-    (blockId, captures) <- makeFrame ctx name rest
-    BPush blockId captures <$> lowerBody ctx bound
+  _ -> pushFrame ctx name bound rest
+
+-- | Push a frame for the rest, then run the bound half in tail position.
+pushFrame :: Ctx -> Name -> Core Ann -> Core Ann -> Lower Body
+pushFrame ctx name bound rest = do
+  (blockId, captures) <- makeFrame ctx name rest
+  BPush blockId captures <$> lowerBody ctx bound
 
 -------------------------------------------------------------------------------
 -- operands

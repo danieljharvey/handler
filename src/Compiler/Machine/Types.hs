@@ -104,6 +104,15 @@ data Body
     BCall BlockId Operand [Operand]
   | -- | A perform in tail position.
     BPerform Effect Operation Operand
+  | -- | Bind the next local to what a direct call answers, when the callee can
+    -- perform nothing a handler outside it would serve. Nothing can capture
+    -- across such a call, so it may run on the Wasm stack and come straight
+    -- back, and the rest carries on in this block.
+    --
+    -- The Wasm stack is small and a heap frame is not, so a backend may take
+    -- the other road instead: push the frame block with its captures, and
+    -- make the call in tail position. That block runs the same rest.
+    BPureCall BlockId Operand [Operand] Type (BlockId, [Operand]) Body
   | -- | Push a frame, then carry on. The frame's block will be entered with
     -- whatever the rest produces.
     BPush BlockId [Operand] Body
@@ -199,6 +208,20 @@ renderBody indent body = case body of
   BTail fn arg -> line ("tail " <> renderOperand fn <> " " <> renderOperand arg)
   BCall blockId fn args ->
     line ("call " <> show blockId <> " " <> renderOperand fn <> " " <> unwords (map renderOperand args))
+  BPureCall blockId fn args _ (frame, captures) rest ->
+    line
+      ( "pure call "
+          <> show blockId
+          <> " "
+          <> renderOperand fn
+          <> " "
+          <> unwords (map renderOperand args)
+          <> " or push "
+          <> show frame
+          <> " "
+          <> renderCaptures captures
+      )
+      <> next rest
   BPerform (Effect effect) (Operation operation) arg ->
     line ("perform " <> effect <> "." <> operation <> " " <> renderOperand arg)
   BPush blockId captures rest ->
