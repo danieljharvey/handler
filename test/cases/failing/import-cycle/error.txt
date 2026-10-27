@@ -1,0 +1,6 @@
+[error]: these files import each other: a.hnd -> b.hnd -> a.hnd
+     ╭──▶ b.hnd@1:8-1:17
+     │
+   1 │ import "./a.hnd" (one);
+     •        ┬────────
+─────╯

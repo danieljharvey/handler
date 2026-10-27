@@ -1,0 +1,4 @@
+-- A library is checked on its own, so its error points into it.
+import "./broken.hnd" (broken);
+
+broken 1

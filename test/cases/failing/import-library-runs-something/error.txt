@@ -1,0 +1,7 @@
+[error]: a file that is imported binds values and runs nothing, so it ends with its last binding
+     ╭──▶ noisy.hnd@4:1-5:13
+     │
+   4 │ ╭┤ perform print one;
+   5 │ ├┤ let two = 2;
+     • │
+─────╯

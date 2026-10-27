@@ -330,6 +330,10 @@ hostDispatch host program =
       <> concatMap (call host) (hostOperations program)
       <> [end host]
   where
+    -- Under WASI the host knows an operation by the name its file gave it,
+    -- so the part linking added is dropped first.
+    call Wasi (number, effect, Operation op)
+      | baseName op /= op = call Wasi (number, effect, Operation (baseName op))
     -- Under WASI the host knows one operation. Any other writes a marker
     -- line and traps, so the runner can name it.
     call Wasi (number, _, Operation "print") =

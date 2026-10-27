@@ -16,10 +16,11 @@
 module Main (main) where
 
 import Compiler.Core.Lower (lowerProgram)
+import Compiler.Load (link, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (render, run, runCached)
+import Compiler.Run (Input (..), entrySource, render, run, runCached)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -57,8 +58,6 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
 import Data.Map qualified as M
 import Data.Text (Text)
-import Data.Text.IO qualified as TIO
-import Parser (parseProgram, renderParseError)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die)
@@ -79,24 +78,31 @@ main = do
             die "this module cannot say what the answer was. Build a component."
           Nothing -> die "the program answers with something wasm cannot carry"
     ["--run", path] -> do
-      source <- TIO.readFile path
-      putStr (render source (run source))
+      input <- inputFor path
+      putStr (render (entrySource input) (run input))
     ["--watch", path] -> watch path
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
-      source <- TIO.readFile path
-      case parseProgram source of
-        Left err -> die (renderParseError source err)
+      input <- inputFor path
+      let source = entrySource input
+      case parseFile (inputFiles input) (inputEntry input) of
+        Left err -> die (renderLoadError source err)
         Right program -> putStr (printProgram source program)
+    -- What a library defines is shown under the name the whole program
+    -- knows it by.
     ["--units", path] -> do
-      source <- TIO.readFile path
-      case parseProgram source of
-        Left err -> die (renderParseError source err)
+      input <- inputFor path
+      case link (inputFiles input) (inputEntry input) of
+        Left err -> die (renderLoadError (entrySource input) err)
         Right program -> putStr (showUnits program)
     ["--component", dir, path] -> compile path (componentPieces dir)
     _ ->
       die
         "usage: compiler [--run | --watch | --format | --units | --component <dir>] <file.hnd>"
+
+-- | The file a build starts from, and every file it imports.
+inputFor :: FilePath -> IO Input
+inputFor path = Input (tidy path) <$> readFiles path
 
 -- | One line for each unit: the start of its hash, what it binds, and what
 -- it names. The entry point is last.
@@ -141,47 +147,40 @@ watch path = do
   clear <- clearer
   let step previous cache = do
         threadDelay 200_000
-        current <- readSource path
-        if current == previous
+        current <- inputFor path
+        if inputFiles current == inputFiles previous
           then step previous cache
           else do
             clear
             cache' <- report cache current
             step current cache'
       -- The typecheck cache goes from one run to the next, so a unit nothing
-      -- changed is not checked again.
-      report cache source = do
-        result <- case source of
-          Nothing -> do
+      -- changed is not checked again. Every file the program imports is
+      -- read each time, so an edit to any of them runs it again.
+      report cache input
+        | M.null (inputFiles input) = do
             putStrLn ("-- " <> path)
             putStrLn "there is no file to read there"
+            hFlush stdout
             pure cache
-          Just text -> do
+        | otherwise = do
             -- A bad edit must not end the loop, and neither must a
             -- compiler that gives up on one. Report it and wait.
-            let (outcome, cache', stats) = runCached cache text
+            let (outcome, cache', stats) = runCached cache input
             putStrLn ("-- " <> path <> maybe "" counted stats)
-            printed <- try' (putStr (render text outcome))
+            printed <- try' (putStr (render (entrySource input) outcome))
             either (putStrLn . show) pure printed
+            hFlush stdout
             pure (either (const cache) (const cache') printed)
-        hFlush stdout
-        pure result
       counted stats =
         "  ("
           <> show (cacheHits stats)
           <> " units from the cache, "
           <> show (cacheMisses stats)
           <> " checked)"
-  first <- readSource path
+  first <- inputFor path
   cache <- report emptyTypeCache first
   step first cache
-
--- | The text of the file, or 'Nothing' while there is nothing to read.
---
--- A missing file is one reason to read nothing. A file being written is
--- another, and 'watch' must survive both.
-readSource :: FilePath -> IO (Maybe Text)
-readSource path = either (const Nothing) Just <$> try' (TIO.readFile path)
 
 -- | 'try' at the one type both callers here need.
 try' :: IO a -> IO (Either SomeException a)
@@ -205,8 +204,9 @@ compile ::
   (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()) ->
   IO ()
 compile path use = do
-  source <- TIO.readFile path
-  program <- orDie (renderParseError source) (parseProgram source)
+  input <- inputFor path
+  let source = entrySource input
+  program <- orDie (renderLoadError source) (link (inputFiles input) (inputEntry input))
   (typed, answerType, imports) <-
     orDie (renderTypeError source) (typecheckTyped program)
   core <- orDie show (lowerProgram typed)

@@ -1,0 +1,6 @@
+[error]: numbers.hnd has nothing called triple
+     ╭──▶ input@1:33-1:39
+     │
+   1 │ import "./numbers.hnd" (double, triple);
+     •                                 ┬─────
+─────╯

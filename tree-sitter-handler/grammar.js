@@ -32,8 +32,30 @@ module.exports = grammar({
 
   rules: {
     source_file: $ => seq(
+      repeat($.import_declaration),
       repeat(choice($.type_declaration, $.effect_declaration)),
-      optional($.block),
+      optional(choice($.block, $.library)),
+    ),
+
+    // A file another imports binds values and runs nothing, so it has no
+    // expression at the end. The compiler says what is wrong with a
+    // statement here, so the grammar takes any.
+    library: $ => repeat1(seq($._statement, ';')),
+
+    // @import "./list.hnd" (list, Cons, size as count);@
+    import_declaration: $ => seq(
+      'import',
+      field('path', $.string),
+      '(',
+      sepEnd(',', $.import_item),
+      ')',
+      ';',
+    ),
+
+    // A name and what it is called here are the same kind of name.
+    import_item: $ => choice(
+      seq(field('name', $.name), optional(seq('as', field('alias', $.name)))),
+      seq(field('name', $.constructor), optional(seq('as', field('alias', $.constructor)))),
     ),
 
     comment: _ => token(choice(

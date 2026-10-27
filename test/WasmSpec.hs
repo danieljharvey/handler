@@ -15,13 +15,12 @@ module WasmSpec (runViaWasm, wasmTooOld) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Run (Outcome (..), RunError (..), frontEnd)
+import Compiler.Run (Input, Outcome (..), RunError (..), frontEnd)
 import Compiler.Types (Effect, Operation, Program, Ty (..), TypeTable, expand, pTypes, typeTable)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, hostOperations, wasiAnswers)
 import Control.Exception (SomeException, try)
 import Data.List (isPrefixOf)
 import Data.Map qualified as M
-import Data.Text (Text)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -62,8 +61,8 @@ table = typeTable . pTypes
 
 -- | 'Nothing' when wasm cannot answer for this program at all, because its
 -- answer is something the boundary cannot carry.
-runViaWasm :: Text -> IO (Maybe Outcome)
-runViaWasm source = case frontEnd source of
+runViaWasm :: Input -> IO (Maybe Outcome)
+runViaWasm input = case frontEnd input of
   Left outcome -> pure (Just outcome)
   Right (program, answerType, _) -> case answerOf (table program) answerType of
     Just answer | not (wasiAnswers (table program) answer) -> pure Nothing

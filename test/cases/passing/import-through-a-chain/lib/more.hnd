@@ -1,0 +1,4 @@
+-- A path is relative to the file it is written in.
+import "./numbers.hnd" (double);
+
+let quadruple x = double (double x);

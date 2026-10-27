@@ -7,6 +7,9 @@ module Compiler.Run
   ( Outcome (..),
     RunError (..),
     run,
+    Input (..),
+    single,
+    entrySource,
     runCached,
     runViaCore,
     runViaOptimisedCore,
@@ -38,6 +41,7 @@ import Compiler.Core.Eval
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
+import Compiler.Load (Files, LoadError (..), link, renderLoadError)
 import Compiler.Machine.Eval
   ( MState,
     MStep (..),
@@ -63,11 +67,13 @@ import Compiler.Types
     Operation (..),
     Program (..),
     Span,
+    baseName,
   )
 import Data.List (intercalate)
+import Data.Map qualified as M
 import Data.Text (Text)
 import Data.Text qualified as T
-import Parser (ParseError, parseProgram, renderParseError)
+import Parser (ParseError, renderParseError)
 
 -- | What running a source file produced.
 --
@@ -81,6 +87,8 @@ data Outcome
 -- | Every way a source file can fail to produce a value.
 data RunError
   = ParseFailed ParseError
+  | -- | An import was wrong, or a file it reads was.
+    LoadFailed LoadError
   | TypeFailed TypeError
   | LowerFailed LowerError
   | MachineFailed MachineError
@@ -92,17 +100,40 @@ data RunError
     -- it cannot, so this cannot happen. The case keeps the match total.
     Internal String
 
+-- | What a build reads: the path of the file it starts from, and the text
+-- of every file it may import.
+data Input = Input
+  { inputEntry :: FilePath,
+    inputFiles :: Files
+  }
+
+-- | One file that imports nothing, the way every program used to be.
+single :: Text -> Input
+single source = Input "input.hnd" (M.singleton "input.hnd" source)
+
+-- | The text of the file a build starts from. A message about it is
+-- rendered against this.
+entrySource :: Input -> Text
+entrySource input = M.findWithDefault mempty (inputEntry input) (inputFiles input)
+
+-- | Every file of the build as one program, or what is wrong with them.
+linked :: Input -> Either Outcome (Program Span)
+linked input = case link (inputFiles input) (inputEntry input) of
+  Left (EntryFailed err) -> Left (Failed (ParseFailed err))
+  Left err -> Left (Failed (LoadFailed err))
+  Right program -> Right program
+
 -- | Parse the source, typecheck it, then run it with the host print handler
 -- installed.
-run :: Text -> Outcome
+run :: Input -> Outcome
 run = checked evaluate
 
 -- | 'run', taking what it can of the typecheck from a cache, and giving the
 -- cache back for the next run. A program that does not parse leaves the
 -- cache as it was, so one bad keystroke does not empty it.
-runCached :: TypeCache -> Text -> (Outcome, TypeCache, Maybe CacheStats)
-runCached cache source = case parseProgram source of
-  Left err -> (Failed (ParseFailed err), cache, Nothing)
+runCached :: TypeCache -> Input -> (Outcome, TypeCache, Maybe CacheStats)
+runCached cache input = case linked input of
+  Left failed -> (failed, cache, Nothing)
   Right program ->
     let (result, cache', stats) = typecheckCached cache program
      in case result of
@@ -113,14 +144,14 @@ runCached cache source = case parseProgram source of
 --
 -- The two must agree on every program. @test/CoreSpec.hs@ checks that on the
 -- whole case corpus.
-runViaCore :: Text -> Outcome
+runViaCore :: Input -> Outcome
 runViaCore = checked $ \program -> case lowerProgram program of
   Left err -> Failed (LowerFailed err)
   Right core -> evaluateCore core
 
 -- | The same, after "Compiler.Core.Optimise". Its passes move work around,
 -- so the Core machine has to agree with itself across them.
-runViaOptimisedCore :: Text -> Outcome
+runViaOptimisedCore :: Input -> Outcome
 runViaOptimisedCore = checked $ \program -> case lowerProgram program of
   Left err -> Failed (LowerFailed err)
   Right core -> evaluateCore (optimise core)
@@ -128,7 +159,7 @@ runViaOptimisedCore = checked $ \program -> case lowerProgram program of
 -- | The same, but taken all the way to the defunctionalised machine.
 --
 -- All three must agree on every program. The case suite checks that.
-runViaMachine :: Text -> Outcome
+runViaMachine :: Input -> Outcome
 runViaMachine = checked $ \program -> case lowerProgram program of
   Left err -> Failed (LowerFailed err)
   Right core -> case lowerMachine core of
@@ -138,9 +169,9 @@ runViaMachine = checked $ \program -> case lowerProgram program of
       Right start -> evaluateMachine machine start
 
 -- | Everything before the machine, which they all share.
-checked :: (Program Typed -> Outcome) -> Text -> Outcome
-checked continue source =
-  either id (\(program, _, _) -> continue program) (frontEnd source)
+checked :: (Program Typed -> Outcome) -> Input -> Outcome
+checked continue input =
+  either id (\(program, _, _) -> continue program) (frontEnd input)
 
 -- | Parse and typecheck.
 --
@@ -149,10 +180,10 @@ checked continue source =
 --
 -- A back end needs the type when it can carry only an @i32@ across its
 -- boundary, and the effects when it has to declare them as imports.
-frontEnd :: Text -> Either Outcome (Program Typed, Type, [Import])
-frontEnd source = case parseProgram source of
-  Left err -> Left (Failed (ParseFailed err))
-  Right program -> case typecheckTyped program of
+frontEnd :: Input -> Either Outcome (Program Typed, Type, [Import])
+frontEnd input = do
+  program <- linked input
+  case typecheckTyped program of
     Left err -> Left (Failed (TypeFailed err))
     Right typed -> Right typed
 
@@ -201,7 +232,7 @@ renderValue :: Value a -> String
 renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
 renderValue VRecClosure {} = "<function>"
-renderValue (VVariant (Label name) payload) = name <> " " <> renderValue payload
+renderValue (VVariant (Label name) payload) = baseName name <> " " <> renderValue payload
 renderValue (VRecord fields) =
   "{" <> intercalate ", " [name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
 renderValue (VCont _) = "<continuation>"
@@ -214,7 +245,7 @@ renderCoreValue (CVLit lit) = show lit
 renderCoreValue CVClosure {} = "<function>"
 renderCoreValue CVRecClosure {} = "<function>"
 renderCoreValue (CVVariant (Label name) payload) =
-  name <> " " <> renderCoreValue payload
+  baseName name <> " " <> renderCoreValue payload
 renderCoreValue (CVRecord fields) =
   "{"
     <> intercalate ", " [name <> ": " <> renderCoreValue v | (Label name, v) <- fields]
@@ -226,7 +257,7 @@ renderMachineValue :: MValue -> String
 renderMachineValue (MLit lit) = show lit
 renderMachineValue MClosure {} = "<function>"
 renderMachineValue (MVariant (Label name) payload) =
-  name <> " " <> renderMachineValue payload
+  baseName name <> " " <> renderMachineValue payload
 renderMachineValue (MRecord fields) =
   "{"
     <> intercalate ", " [name <> ": " <> renderMachineValue v | (Label name, v) <- fields]
@@ -237,11 +268,12 @@ renderMachineValue MResume {} = "<continuation>"
 renderRunError :: Text -> RunError -> String
 renderRunError source = \case
   ParseFailed err -> renderParseError source err
+  LoadFailed err -> renderLoadError source err
   TypeFailed err -> renderTypeError source err
   LowerFailed err -> renderLowerError source err
   MachineFailed err -> renderMachineError err
   Unhandled (Effect effect) (Operation operation) ->
-    "no handler for " <> operation <> ", an operation of " <> effect
+    "no handler for " <> baseName operation <> ", an operation of " <> baseName effect
   EvalFailed (VarNotFound (Identifier identifier)) ->
     "the variable " <> identifier <> " is not in scope"
   EvalFailed (ExpectedFunctionValue value) ->

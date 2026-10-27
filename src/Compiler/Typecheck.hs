@@ -1226,7 +1226,7 @@ typeErrorMessage = \case
   OccursCheck {} -> "cannot build an infinite type"
   RowOccursCheck {} -> "cannot build an infinite effect row"
   RecursiveRow {} -> "cannot build an infinite effect row"
-  MissingLabel _ (Effect label) _ -> "the effect " <> label <> " is not available here"
+  MissingLabel _ (Effect label) _ -> "the effect " <> baseName label <> " is not available here"
   UnboundVariable _ (Identifier identifier) ->
     "the variable " <> identifier <> " is not in scope"
   NoSuchField _ (Label name) recordType ->
@@ -1319,12 +1319,14 @@ renderType names@(Names typeNames _) = \case
       <> "}"
   TypeVariant cases tailVar ->
     "<"
-      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- cases]
+      <> intercalate ", " [baseName name <> ": " <> renderType names ty | (Label name, ty) <- cases]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> ">"
-  TypeNamed (TyName name) [] -> name
+  -- A message names a type the way its file did, without what linking
+  -- added.
+  TypeNamed (TyName name) [] -> baseName name
   TypeNamed (TyName name) args ->
-    name <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
+    baseName name <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -1347,9 +1349,9 @@ renderRow names@(Names _ rowNames) row = case row of
   RowVar var -> M.findWithDefault "?" var rowNames
   RowExtend (Effect label) args rest ->
     let applied
-          | null args = label
+          | null args = baseName label
           | otherwise =
-              label
+              baseName label
                 <> "<"
                 <> intercalate ", " (map (renderType names) args)
                 <> ">"

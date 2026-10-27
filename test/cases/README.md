@@ -12,6 +12,10 @@ test/cases/failing/<name>/input.hnd    the program
 test/cases/failing/<name>/error.txt    the error it must give
 ```
 
+Any other `.hnd` file in a case's directory, or below it, is a file
+`input.hnd` may import, by a path relative to the file that imports it. A
+build starts from `input.hnd` and reads the others only through imports.
+
 `world.wit` is the effect row of the entry point, written as a world, plus
 what the program answers with. An effect the program handles itself does not
 appear in it. If the answer is something the boundary cannot carry, the file

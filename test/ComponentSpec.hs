@@ -19,7 +19,7 @@ module ComponentSpec (componentTests) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Run (Outcome (..), frontEnd, render, run)
+import Compiler.Run (Input, Outcome (..), entrySource, frontEnd, render, run)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
   ( Effect,
@@ -43,13 +43,11 @@ import Compiler.Wasm.Wit
     witInterfaces,
     witWorld,
   )
-import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Maybe (catMaybes)
-import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Golden (goldenCase)
+import Golden (goldenCase, readCase)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -83,27 +81,24 @@ one caseName = do
             caseName
             [ goldenCase "world" worldPath (Just . TE.encodeUtf8 . T.pack <$> world),
               testCase "runs" $ do
-                source <- readUtf8 inputPath
+                input <- readCase (passingDir </> caseName)
                 -- A program the boundary cannot carry has no component at
                 -- all. The recorded world says why, so it does not go quiet.
-                if buildable source
+                if buildable input
                   then do
-                    answer <- component source
-                    answer @?= reference source
+                    answer <- component input
+                    answer @?= reference input
                   else pure ()
             ]
       else Nothing
   where
     inputPath = passingDir </> caseName </> "input.hnd"
     worldPath = passingDir </> caseName </> "world.wit"
-    world = worldOf <$> readUtf8 inputPath
-
-readUtf8 :: FilePath -> IO Text
-readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
+    world = worldOf <$> readCase (passingDir </> caseName)
 
 -- | The world the compiler writes for this program.
-worldOf :: Text -> String
-worldOf source = case frontEnd source of
+worldOf :: Input -> String
+worldOf input = case frontEnd input of
   Left _ -> "the program does not typecheck\n"
   Right (program, resultType, imports) ->
     either (\err -> renderWitError (const "") err <> "\n") id $
@@ -117,8 +112,8 @@ worldOf source = case frontEnd source of
 -- | Whether there is a component to build at all.
 --
 -- The answer has to cross, and so does every payload the world mentions.
-buildable :: Text -> Bool
-buildable source = case frontEnd source of
+buildable :: Input -> Bool
+buildable input = case frontEnd input of
   Left _ -> False
   Right (program, ty, imports) ->
     case answerOf (typeTable (pTypes program)) ty of
@@ -134,18 +129,18 @@ buildable source = case frontEnd source of
           Right _ -> True
 
 -- | The reference machine's answer, without the printed lines.
-reference :: Text -> Either String String
-reference source = case run source of
+reference :: Input -> Either String String
+reference input = case run input of
   Succeeded _ value -> Right value
-  failed -> Left (render source failed)
+  failed -> Left (render (entrySource input) failed)
 
 -------------------------------------------------------------------------------
 -- building
 -------------------------------------------------------------------------------
 
-component :: Text -> IO (Either String String)
-component source = case frontEnd source of
-  Left outcome -> pure (Left (render source outcome))
+component :: Input -> IO (Either String String)
+component input = case frontEnd input of
+  Left outcome -> pure (Left (render (entrySource input) outcome))
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
            witWorld

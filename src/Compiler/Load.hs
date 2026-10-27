@@ -1,0 +1,688 @@
+-- | Files, and what one imports from another.
+--
+-- A build starts from one file and reads every file it imports. Each file is
+-- checked in its own scope: what it declares and binds, and what it imports,
+-- under the names it imports them as. Then the files become one program, and
+-- the rest of the compiler never knows there were several.
+--
+-- What a library defines is renamed for that program, after the hash of the
+-- unit that defines it: @list@ becomes @list#acc04cea@. The source cannot
+-- write a @#@, so the name never meets one another file wrote, and a binder
+-- in the importing file cannot capture it. Two files that declare the same
+-- thing give it the same hash, so it is one thing. See "Files, and what one
+-- may import" in the roadmap.
+module Compiler.Load
+  ( Files,
+    LoadError (..),
+    ImportError (..),
+    link,
+    parseFile,
+    readFiles,
+    renderLoadError,
+    tidy,
+  )
+where
+
+import Compiler.Report (Colour (Plain), reportAt)
+import Compiler.Typecheck (renderTypeError, typecheckTyped)
+import Compiler.Typecheck.Types (TypeError)
+import Compiler.Types
+import Compiler.Unit
+  ( Ref (..),
+    Unit (..),
+    UnitBody (..),
+    UnitId (..),
+    Units (..),
+    renderHash,
+    splitUnits,
+    unitDefines,
+    unitHashes,
+  )
+import Control.Exception (IOException, try)
+import Control.Monad (foldM, unless, when)
+import Data.List (isPrefixOf, nub)
+import Data.Map qualified as M
+import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text.IO qualified as TIO
+import Parser (ParseError (..), parseImports, parseSyntax, renderParseError, resolve)
+import System.FilePath (joinPath, splitDirectories, takeDirectory, (</>))
+
+-- | Every file a build may read, by its path. A path is relative to where
+-- the build is run, with no @.@ and no @..@ it does not need.
+type Files = M.Map FilePath Text
+
+data LoadError
+  = -- | The file the build starts from would not parse or resolve. This is
+    -- the same error a program with no imports gives.
+    EntryFailed ParseError
+  | -- | An import is wrong. What to call the file it is written in, and that
+    -- file's text.
+    ImportFailed String Text ImportError
+  | -- | A library would not parse, resolve or typecheck on its own.
+    LibraryParse FilePath Text ParseError
+  | LibraryType FilePath Text TypeError
+  deriving (Show)
+
+data ImportError
+  = NoSuchFile Span FilePath
+  | -- | The files, from the one that imports first, back round to it.
+    ImportCycle Span [FilePath]
+  | -- | The file has nothing by that name.
+    NotDefined Span String FilePath
+  | -- | Two things in one file's scope have one name.
+    NamedTwice Span String
+  | -- | A library runs something, where it should only bind.
+    LibraryRuns Span
+  | -- | The file a build starts from has no expression to run.
+    NoEntry Span
+  deriving (Eq, Show)
+
+-------------------------------------------------------------------------------
+-- reading
+-------------------------------------------------------------------------------
+
+-- | Read a file and every file it imports, however deep.
+--
+-- A file that is not there, or whose imports do not parse, is left out.
+-- 'link' says what is wrong with it, where the import is written.
+readFiles :: FilePath -> IO Files
+readFiles entry = go mempty [tidy entry]
+  where
+    go done [] = pure done
+    go done (path : more)
+      | M.member path done = go done more
+      | otherwise = do
+          read' <- try (TIO.readFile path) :: IO (Either IOException Text)
+          case read' of
+            Left _ -> go done more
+            Right source ->
+              let next = either (const []) (map (importPath path . idPath)) (parseImports source)
+               in go (M.insert path source done) (next <> more)
+
+-- | Where an import points, from the file it is written in.
+importPath :: FilePath -> String -> FilePath
+importPath from written = tidy (takeDirectory from </> written)
+
+-- | A path with no @.@, and a @..@ only where nothing before it can take it.
+tidy :: FilePath -> FilePath
+tidy path = case foldl step [] (splitDirectories path) of
+  [] -> "."
+  kept -> joinPath (reverse kept)
+  where
+    step kept "." = kept
+    step (previous : kept) ".."
+      | previous /= ".." = kept
+    step kept part = part : kept
+
+-------------------------------------------------------------------------------
+-- what a file gives the files that import it
+-------------------------------------------------------------------------------
+
+-- | One thing a file defines, under the name the whole program knows it by.
+data Export
+  = ExType TyName
+  | -- | A case, and whether it carries nothing, which the parser has to know.
+    ExCase Label Bool
+  | ExEffect Effect
+  | ExOperation Operation
+  | ExValue Identifier
+  deriving (Eq, Ord, Show)
+
+-- | The namespace a name is unique in.
+data Space = TypeSpace | CaseSpace | EffectSpace | OperationSpace | ValueSpace
+  deriving (Eq, Ord, Show)
+
+spaceOf :: Export -> Space
+spaceOf = \case
+  ExType _ -> TypeSpace
+  ExCase _ _ -> CaseSpace
+  ExEffect _ -> EffectSpace
+  ExOperation _ -> OperationSpace
+  ExValue _ -> ValueSpace
+
+-- | A top-level binding of a library, renamed for the whole program.
+data Value
+  = ValueLet Identifier (Maybe Ty) (Expr Span)
+  | ValueGroup [RecBinding (Expr Span)]
+
+valueNames :: Value -> [Identifier]
+valueNames = \case
+  ValueLet name _ _ -> [name]
+  ValueGroup group -> map rbName group
+
+wrapValue :: Value -> Expr Span -> Expr Span
+wrapValue value rest = Expr (exprAnn rest) $ case value of
+  ValueLet name said bound -> Let name said bound rest
+  ValueGroup group -> LetRec group rest
+
+-- | A library, checked, with everything it needs to be part of a program.
+data Module = Module
+  { -- | What it defines, by the names it wrote. A name can be in several
+    -- namespaces at once.
+    modExports :: M.Map String [Export],
+    -- | Its declarations and those of everything it imports, renamed.
+    modTypes :: [TypeDecl],
+    modEffects :: [EffectDecl],
+    -- | Its bindings and those of everything it imports, renamed, each
+    -- after everything it names.
+    modValues :: [Value]
+  }
+
+-------------------------------------------------------------------------------
+-- linking
+-------------------------------------------------------------------------------
+
+-- | The program a build starts from, with every file it imports made part
+-- of it.
+link :: Files -> FilePath -> Either LoadError (Program Span)
+link files entry = do
+  (_, program) <- visit files (tidy entry) [] mempty
+  pure (prune program)
+
+-- | A file's own tree, as it was written: the imports still imports, and
+-- nothing renamed. This is what the printer wants, and the parser has to
+-- know what the file imports to read it at all.
+parseFile :: Files -> FilePath -> Either LoadError (Program Span)
+--
+-- The file still has to resolve, with what it imports, the way a program
+-- with no imports had to before it could be printed. A case laid out on
+-- purpose to fail is then left as it is.
+parseFile files path = do
+  (_, _, written) <- visitAs Printed files (tidy path) [] mempty
+  pure written
+
+-- | What a file is being read for.
+data Role
+  = -- | The file a build starts from. It ends in what it runs.
+    Entry
+  | -- | A file another imports. It binds and runs nothing, and it has to
+    -- typecheck on its own.
+    Library
+  | -- | A file to print. It may be either, so neither is asked of it.
+    Printed
+  deriving (Eq)
+
+type Done = M.Map FilePath Module
+
+-- | Check one file, after every file it imports, and give back what it
+-- defines. The entry gives back its program instead.
+visit :: Files -> FilePath -> [FilePath] -> Done -> Either LoadError (Done, Program Span)
+visit files path stack done = do
+  (done', resolved, _) <- visitAs (if null stack then Entry else Library) files path stack done
+  pure (done', resolved)
+
+-- | The same, and the file as it was written as well.
+visitAs :: Role -> Files -> FilePath -> [FilePath] -> Done -> Either LoadError (Done, Program Span, Program Span)
+visitAs role files path stack done = do
+  let source = M.findWithDefault mempty path files
+      isEntry = role /= Library
+      parseFailed
+        | isEntry = EntryFailed
+        | otherwise = LibraryParse path source
+      importFailed = ImportFailed (labelOf isEntry path) source
+  imports <- either (Left . parseFailed) Right (parseImports source)
+  (scope, done') <- importScope files path (labelOf isEntry path) source imports (path : stack) done
+  program <- either (Left . parseFailed) Right (parseSyntax (nullaryIn scope) source)
+  -- A library binds and runs nothing, and the file a build starts from
+  -- ends in what it runs.
+  let units = splitUnits program
+  case role of
+    Printed -> pure ()
+    Entry -> unless (pEntry program) (Left (importFailed (NoEntry (exprAnn (pBody program)))))
+    Library -> do
+      when (pEntry program) (Left (importFailed (LibraryRuns (exprAnn (unitEntry units)))))
+      case exprBody (unitEntry units) of
+        Lit LUnit | emptySpan (exprAnn (unitEntry units)) -> pure ()
+        _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
+  checkScope importFailed program units scope
+  let used = map (done' M.!) (nub [from | (_, (_, from)) <- M.toList scope])
+      depTypes = dedupe tdName (concatMap modTypes used)
+      depEffects = dedupe edName (concatMap modEffects used)
+      depValues = dedupeValues (concatMap modValues used)
+      renamed = renameImported scope program
+      flat =
+        renamed
+          { pImports = [],
+            pTypes = depTypes <> pTypes renamed,
+            pDecls = depEffects <> pDecls renamed,
+            pBody = foldr wrapValue (pBody renamed) depValues
+          }
+  resolved <- either (Left . parseFailed . Resolve) Right (resolve flat)
+  if isEntry
+    then pure (done', resolved, program)
+    else do
+      either (Left . LibraryType path source) (const (Right ())) (typecheckTyped resolved)
+      pure (M.insert path (ownModule resolved (length depValues) depTypes depEffects depValues) done', resolved, program)
+
+-- | What a message calls a file. The one a build starts from is @input@,
+-- the way it always has been, wherever it is.
+labelOf :: Bool -> FilePath -> String
+labelOf isEntry path
+  | isEntry = "input"
+  | otherwise = path
+
+-- | The things a file imports, under the names it imports them as, each with
+-- the module it came from.
+importScope ::
+  Files ->
+  FilePath ->
+  String ->
+  Text ->
+  [ImportDecl] ->
+  [FilePath] ->
+  Done ->
+  Either LoadError (M.Map (Space, String) (Export, FilePath), Done)
+importScope files path label source imports stack done =
+  foldM one (mempty, done) imports
+  where
+    failed = ImportFailed label source
+    one (scope, seen) decl = do
+      let target = importPath path (idPath decl)
+      when (target `elem` stack) $
+        Left (failed (ImportCycle (idPathSpan decl) (target : reverse (takeWhile (/= target) stack) <> [target])))
+      unless (M.member target files) $
+        Left (failed (NoSuchFile (idPathSpan decl) target))
+      (seen', imported) <- case M.lookup target seen of
+        Just found -> pure (seen, found)
+        Nothing -> do
+          (after, _) <- visit files target stack seen
+          pure (after, after M.! target)
+      scope' <- foldM (item target imported) scope (idItems decl)
+      pure (scope', seen')
+    item target imported scope it = do
+      exports <- case M.lookup (iiName it) (modExports imported) of
+        Nothing -> Left (failed (NotDefined (iiSpan it) (iiName it) target))
+        Just found -> pure found
+      foldM
+        ( \acc export -> do
+            let key = (spaceOf export, importedAs it)
+            case M.lookup key acc of
+              Just (other, _) | other /= export -> Left (failed (NamedTwice (iiSpan it) (importedAs it)))
+              _ -> pure (M.insert key (export, target) acc)
+        )
+        scope
+        exports
+
+-- | The cases with no payload a file imports, under the names it uses.
+nullaryIn :: M.Map (Space, String) (Export, FilePath) -> S.Set Label
+nullaryIn scope = S.fromList [Label alias | ((CaseSpace, alias), (ExCase _ True, _)) <- M.toList scope]
+
+-- | Nothing the file defines may have a name it also imports, in the same
+-- namespace.
+checkScope ::
+  (ImportError -> LoadError) ->
+  Program Span ->
+  Units Span ->
+  M.Map (Space, String) (Export, FilePath) ->
+  Either LoadError ()
+checkScope failed program units scope =
+  case [(space, n) | (space, n) <- own, M.member (space, n) scope] of
+    [] -> pure ()
+    ((space, n) : _) -> Left (failed (NamedTwice (spanOfImport space n) n))
+  where
+    own =
+      [(TypeSpace, n) | TypeDecl {tdName = TyName n} <- pTypes program]
+        <> [(CaseSpace, c) | TypeDecl {tdType = TVariant cases} <- pTypes program, (Label c, _) <- cases]
+        <> [(EffectSpace, e) | EffectDecl {edName = Effect e} <- pDecls program]
+        <> [(OperationSpace, o) | decl <- pDecls program, OpSig {opName = Operation o} <- edOps decl]
+        <> [(ValueSpace, v) | unit <- unitList units, RefValue (Identifier v) <- unitDefines (unitBody unit)]
+    spanOfImport _ n =
+      case [iiSpan it | decl <- pImports program, it <- idItems decl, importedAs it == n] of
+        (found : _) -> found
+        [] -> Span 0 0
+
+emptySpan :: Span -> Bool
+emptySpan at = spanStart at == spanEnd at
+
+dedupe :: (Ord k) => (a -> k) -> [a] -> [a]
+dedupe key = go S.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | key x `S.member` seen = go seen xs
+      | otherwise = x : go (S.insert (key x) seen) xs
+
+dedupeValues :: [Value] -> [Value]
+dedupeValues = dedupe valueNames
+
+-------------------------------------------------------------------------------
+-- naming what a library defines
+-------------------------------------------------------------------------------
+
+-- | What a library gives the files that import it, once it is checked.
+--
+-- Its own things are everything without a @#@: what it imported was renamed
+-- already. Each gets its name and the start of its unit's hash. A case and
+-- an operation take the hash of the declaration that has them.
+ownModule :: Program Span -> Int -> [TypeDecl] -> [EffectDecl] -> [Value] -> Module
+ownModule resolved depCount depTypes depEffects depValues =
+  Module
+    { modExports = M.fromListWith (<>) [(n, [export]) | (n, export) <- exports],
+      modTypes = depTypes <> ownTypes,
+      modEffects = depEffects <> ownEffects,
+      modValues = depValues <> ownValues
+    }
+  where
+    units = splitUnits resolved
+    (hashes, _) = unitHashes units
+    hashOf = M.fromList (zip (map UnitId [0 ..]) hashes)
+    suffix unitId = "#" <> maybe "" (take 8 . renderHash) (M.lookup unitId hashOf)
+    numbered = zip (map UnitId [0 ..]) (unitList units)
+    isOwn n = not ('#' `elem` n)
+    -- Every name asked about is one this file declares, so a unit has it.
+    unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of
+      (unitId : _) -> unitId
+      [] -> UnitId (-1)
+
+    typeNames =
+      M.fromList
+        [ (TyName n, TyName (n <> suffix (unitOf (RefType (TyName n)))))
+        | TypeDecl {tdName = TyName n} <- pTypes resolved,
+          isOwn n
+        ]
+    caseNames =
+      M.fromList
+        [ (Label c, Label (c <> suffix (unitOf (RefType (TyName t)))))
+        | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- pTypes resolved,
+          isOwn t,
+          (Label c, _) <- cases
+        ]
+    effectNames =
+      M.fromList
+        [ (Effect e, Effect (e <> suffix (unitOf (RefEffect (Effect e)))))
+        | EffectDecl {edName = Effect e} <- pDecls resolved,
+          isOwn e
+        ]
+    operationNames =
+      M.fromList
+        [ (Operation o, Operation (o <> suffix (unitOf (RefEffect (Effect e)))))
+        | EffectDecl {edName = Effect e, edOps = ops} <- pDecls resolved,
+          isOwn e,
+          OpSig {opName = Operation o} <- ops
+        ]
+    globals = Renames typeNames caseNames effectNames operationNames
+
+    ownTypes = [renameTypeDecl globals d | d <- pTypes resolved, isOwn (unTyName (tdName d))]
+    ownEffects = [renameEffectDecl globals d | d <- pDecls resolved, isOwn (unEffect (edName d))]
+
+    -- The library's own bindings are the ones after what it imported. Every
+    -- binding of a library is a unit, in the order the block has them, so
+    -- the units after the declarations line up with the bindings.
+    ownBlock = drop depCount (headBindings (pBody resolved))
+    valueUnits = [unitId | (unitId, unit) <- numbered, isValueUnit (unitBody unit)]
+    ownValues = renameValues globals (zip ownBlock (map suffix (drop depCount valueUnits)))
+
+    -- A name bound twice is exported as the last binding of it, the one the
+    -- end of the file sees.
+    valueExports =
+      M.toList . M.fromList $
+        concat
+          [ zipWith (\(Identifier old) new -> (old, ExValue new)) (valueNames old') (valueNames new')
+          | (old', new') <- zip ownBlock ownValues
+          ]
+
+    exports =
+      [(n, ExType new) | (TyName n, new) <- M.toList typeNames]
+        <> [ (c, ExCase new (payload == TUnit))
+           | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- pTypes resolved,
+             isOwn t,
+             (Label c, payload) <- cases,
+             Just new <- [M.lookup (Label c) caseNames]
+           ]
+        <> [(e, ExEffect new) | (Effect e, new) <- M.toList effectNames]
+        <> [(o, ExOperation new) | (Operation o, new) <- M.toList operationNames]
+        <> valueExports
+
+    unTyName (TyName n) = n
+    unEffect (Effect e) = e
+
+isValueUnit :: UnitBody a -> Bool
+isValueUnit = \case
+  UnitValue {} -> True
+  UnitGroup _ -> True
+  _ -> False
+
+-- | The bindings at the head of a block, until the first thing that is not
+-- one.
+headBindings :: Expr Span -> [Value]
+headBindings (Expr _ body) = case body of
+  Let name said bound rest -> ValueLet name said bound : headBindings rest
+  LetRec group rest -> ValueGroup group : headBindings rest
+  _ -> []
+
+-- | Rename a library's own bindings, and every use of them after them.
+--
+-- A use is renamed only where the name is free, so a binder inside a body
+-- that has the same name keeps what it binds.
+renameValues :: Renames -> [(Value, String)] -> [Value]
+renameValues globals = go mempty
+  where
+    go _ [] = []
+    go env ((value, suffix) : more) = case value of
+      ValueLet (Identifier n) said bound ->
+        let new = Identifier (n <> suffix)
+            env' = M.insert (Identifier n) new env
+         in ValueLet new (renameTy globals mempty <$> said) (renameFree env (renameExpr globals bound))
+              : go env' more
+      ValueGroup group ->
+        let env' = foldr (\b -> M.insert (rbName b) (suffixed (rbName b))) env group
+            suffixed (Identifier n) = Identifier (n <> suffix)
+         in ValueGroup
+              [ b
+                  { rbName = suffixed (rbName b),
+                    rbSignature = renameTy globals mempty <$> rbSignature b,
+                    rbBody = renameFree (M.delete (rbParam b) env') (renameExpr globals (rbBody b))
+                  }
+              | b <- group
+              ]
+              : go env' more
+
+-------------------------------------------------------------------------------
+-- renaming what a file imports
+-------------------------------------------------------------------------------
+
+-- | Every use of an imported name becomes the name the whole program knows
+-- it by.
+renameImported :: M.Map (Space, String) (Export, FilePath) -> Program Span -> Program Span
+renameImported scope program =
+  program
+    { pTypes = map (renameTypeDecl globals) (pTypes program),
+      pDecls = map (renameEffectDecl globals) (pDecls program),
+      pBody = renameFree values (renameExpr globals (pBody program))
+    }
+  where
+    pick :: (Ord k) => Space -> (String -> k) -> M.Map k Export
+    pick space build = M.fromList [(build alias, export) | ((s, alias), (export, _)) <- M.toList scope, s == space]
+    globals =
+      Renames
+        (M.mapMaybe (\case ExType t -> Just t; _ -> Nothing) (pick TypeSpace TyName))
+        (M.mapMaybe (\case ExCase c _ -> Just c; _ -> Nothing) (pick CaseSpace Label))
+        (M.mapMaybe (\case ExEffect e -> Just e; _ -> Nothing) (pick EffectSpace Effect))
+        (M.mapMaybe (\case ExOperation o -> Just o; _ -> Nothing) (pick OperationSpace Operation))
+    values = M.mapMaybe (\case ExValue v -> Just v; _ -> Nothing) (pick ValueSpace Identifier)
+
+-------------------------------------------------------------------------------
+-- renames
+-------------------------------------------------------------------------------
+
+-- | New names for the four namespaces that are not scoped. A name means the
+-- same thing everywhere in a file, so these rename every use.
+data Renames = Renames
+  { rTypes :: M.Map TyName TyName,
+    rCases :: M.Map Label Label,
+    rEffects :: M.Map Effect Effect,
+    rOperations :: M.Map Operation Operation
+  }
+
+look :: (Ord k) => M.Map k k -> k -> k
+look table k = M.findWithDefault k k table
+
+-- | A written type. A parameter in scope hides a declared type of its name.
+renameTy :: Renames -> S.Set TyVar -> Ty -> Ty
+renameTy r params = go
+  where
+    go = \case
+      TVar v@(TyVar n)
+        | not (S.member v params),
+          Just new <- M.lookup (TyName n) (rTypes r) ->
+            TNamed new []
+      TNamed n args -> TNamed (look (rTypes r) n) (map go args)
+      TRecord fields -> TRecord [(f, go t) | (f, t) <- fields]
+      TVariant cases -> TVariant [(look (rCases r) c, go t) | (c, t) <- cases]
+      TFun from to -> TFun (go from) (go to)
+      other -> other
+
+renameTypeDecl :: Renames -> TypeDecl -> TypeDecl
+renameTypeDecl r decl =
+  decl
+    { tdName = look (rTypes r) (tdName decl),
+      tdType = renameTy r (S.fromList (tdParams decl)) (tdType decl)
+    }
+
+renameEffectDecl :: Renames -> EffectDecl -> EffectDecl
+renameEffectDecl r decl =
+  decl
+    { edName = look (rEffects r) (edName decl),
+      edOps =
+        [ op
+            { opName = look (rOperations r) (opName op),
+              opParam = renameTy r params (opParam op),
+              opResult = renameTy r params (opResult op)
+            }
+        | op <- edOps decl
+        ]
+    }
+  where
+    params = S.fromList (edParams decl)
+
+-- | Cases, effects, operations and written types, everywhere in a tree.
+renameExpr :: Renames -> Expr a -> Expr a
+renameExpr r (Expr at body) = Expr at $ case fmap (renameExpr r) body of
+  Variant c payload -> Variant (look (rCases r) c) payload
+  Match subject arms -> Match subject [arm {armCase = look (rCases r) (armCase arm)} | arm <- arms]
+  Perform e o arg -> Perform (look (rEffects r) e) (look (rOperations r) o) arg
+  Handle handled handler ->
+    Handle
+      handled
+      handler
+        { hEffect = look (rEffects r) (hEffect handler),
+          hClauses = [c {cOperation = look (rOperations r) (cOperation c)} | c <- hClauses handler]
+        }
+  Let n said bound rest -> Let n (renameTy r mempty <$> said) bound rest
+  LetRec group rest ->
+    LetRec [b {rbSignature = renameTy r mempty <$> rbSignature b} | b <- group] rest
+  other -> other
+
+-- | Rename the names that are free, and leave alone any a binder inside has
+-- taken back.
+renameFree :: M.Map Identifier Identifier -> Expr a -> Expr a
+renameFree env e@(Expr at body)
+  | M.null env = e
+  | otherwise = Expr at $ case body of
+      Var n -> Var (look env n)
+      Lambda p inner -> Lambda p (renameFree (M.delete p env) inner)
+      Let n said bound rest -> Let n said (renameFree env bound) (renameFree (M.delete n env) rest)
+      LetRec group rest ->
+        let inner = foldr (M.delete . rbName) env group
+         in LetRec
+              [b {rbBody = renameFree (M.delete (rbParam b) inner) (rbBody b)} | b <- group]
+              (renameFree inner rest)
+      Match subject arms ->
+        Match
+          (renameFree env subject)
+          [arm {armBody = renameFree (M.delete (armBind arm) env) (armBody arm)} | arm <- arms]
+      Handle handled handler ->
+        let held = maybe env (\(n, _) -> M.delete n env) (hState handler)
+         in Handle
+              (renameFree env handled)
+              handler
+                { hState = (\(n, first) -> (n, renameFree env first)) <$> hState handler,
+                  hReturn = (\(n, returned) -> (n, renameFree (M.delete n held) returned)) <$> hReturn handler,
+                  hClauses =
+                    [ c {cBody = renameFree (M.delete (cParam c) (M.delete (cContinuation c) held)) (cBody c)}
+                    | c <- hClauses handler
+                    ]
+                }
+      other -> fmap (renameFree env) other
+
+-------------------------------------------------------------------------------
+-- what the entry point reaches
+-------------------------------------------------------------------------------
+
+-- | Leave out every binding a library made that nothing reaches. The entry
+-- file's own bindings all stay, used or not, the way they always have.
+prune :: Program Span -> Program Span
+prune program = program {pBody = go (pBody program)}
+  where
+    units = splitUnits program
+    numbered = zip (map UnitId [0 ..]) (unitList units)
+    library unit = any (\case RefValue (Identifier n) -> '#' `elem` n; _ -> False) (unitDefines (unitBody unit))
+    roots =
+      M.elems (unitEntryUses units)
+        <> concat [M.elems (unitUses unit) | (_, unit) <- numbered, not (library unit)]
+    edges = M.fromList [(unitId, M.elems (unitUses unit)) | (unitId, unit) <- numbered]
+    reached = closure S.empty roots
+    closure seen [] = seen
+    closure seen (x : xs)
+      | S.member x seen = closure seen xs
+      | otherwise = closure (S.insert x seen) (M.findWithDefault [] x edges <> xs)
+    dropped =
+      S.fromList
+        [ n
+        | (unitId, unit) <- numbered,
+          library unit,
+          not (S.member unitId reached),
+          RefValue n <- unitDefines (unitBody unit)
+        ]
+    go e@(Expr at body) = case body of
+      Let n _ _ rest | S.member n dropped -> go rest
+      LetRec group rest | all ((`S.member` dropped) . rbName) group -> go rest
+      Let n said bound rest -> Expr at (Let n said bound (go rest))
+      LetRec group rest -> Expr at (LetRec group (go rest))
+      _ -> e
+
+-------------------------------------------------------------------------------
+-- messages
+-------------------------------------------------------------------------------
+
+-- | Render an error. The file a build starts from is called @input@, the way
+-- it always has been. Any other is called by its path.
+renderLoadError :: Text -> LoadError -> String
+renderLoadError entrySource = \case
+  EntryFailed err -> renderParseError entrySource err
+  ImportFailed path source err -> relabel path (reportAt Plain source (importSpan err) (importMessage err))
+  LibraryParse path source err -> relabel path (renderParseError source err)
+  LibraryType path source err -> relabel path (renderTypeError source err)
+
+importSpan :: ImportError -> Span
+importSpan = \case
+  NoSuchFile s _ -> s
+  ImportCycle s _ -> s
+  NotDefined s _ _ -> s
+  NamedTwice s _ -> s
+  LibraryRuns s -> s
+  NoEntry s -> s
+
+importMessage :: ImportError -> String
+importMessage = \case
+  NoSuchFile _ path -> "there is no file " <> path <> " to import"
+  ImportCycle _ paths -> "these files import each other: " <> unwords (zipWith (<>) paths (replicate (length paths - 1) " ->" <> [""]))
+  NotDefined _ n path -> path <> " has nothing called " <> n
+  NamedTwice _ n -> "two things here are called " <> n
+  LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
+  NoEntry _ -> "the program has no expression at the end to run"
+
+-- | A report names its file @input@. Another file is named by its path.
+relabel :: FilePath -> String -> String
+relabel path = unlines . map one . lines
+  where
+    one line = case breakOn "input@" line of
+      Just (before, after) -> before <> path <> "@" <> after
+      Nothing -> line
+    breakOn needle = go ""
+      where
+        go _ [] = Nothing
+        go seen rest@(c : cs)
+          | needle `isPrefixOf` rest = Just (reverse seen, drop (length needle) rest)
+          | otherwise = go (c : seen) cs

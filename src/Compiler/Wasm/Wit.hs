@@ -284,5 +284,7 @@ interfaceName (Effect effect) = kebab effect
 functionName :: Operation -> String
 functionName (Operation operation) = kebab operation
 
+-- | A name as WIT writes it. A name linking made, @log#ab12cd34@, crosses
+-- under the name its file gave it.
 kebab :: String -> String
-kebab = map (\c -> if c == '_' then '-' else c)
+kebab = map (\c -> if c == '_' then '-' else c) . baseName

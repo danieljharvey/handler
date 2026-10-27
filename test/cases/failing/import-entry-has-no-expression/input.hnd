@@ -1,0 +1,2 @@
+-- The file a build starts from ends in what it runs.
+let double x = x * 2;

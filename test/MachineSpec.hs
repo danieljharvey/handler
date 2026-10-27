@@ -21,19 +21,18 @@
 module MachineSpec (machineTests) where
 
 import Compiler.Core.Lower (lowerProgram)
+import Compiler.Load (link)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Rep (Rep (..), caseType, fieldType, repOf)
 import Compiler.Machine.Types
+import Compiler.Run (Input (..))
 import Compiler.Typecheck (typecheckTyped)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Label (..), Lit (..), Ty (..), primOperandTypes, primResultType)
-import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Map qualified as M
 import Data.Maybe (catMaybes, listToMaybe)
-import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
-import Parser (parseProgram)
+import Golden (readCase)
 import System.Directory (doesFileExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty
@@ -54,14 +53,14 @@ one caseName = do
   pure $
     if present
       then Just . testCase caseName $ do
-        source <- TE.decodeUtf8 <$> BS.readFile inputPath
-        either assertFailure pure (checkSource source)
+        input <- readCase (passingDir </> caseName)
+        either assertFailure pure (checkSource input)
       else Nothing
   where
     inputPath = passingDir </> caseName </> "input.hnd"
 
-checkSource :: Text -> Either String ()
-checkSource source = case parseProgram source of
+checkSource :: Input -> Either String ()
+checkSource input = case link (inputFiles input) (inputEntry input) of
   Left err -> Left ("parse error: " <> show err)
   Right parsed -> case typecheckTyped parsed of
     Left err -> Left ("type error: " <> show err)

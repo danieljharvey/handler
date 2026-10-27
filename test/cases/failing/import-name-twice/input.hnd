@@ -1,0 +1,7 @@
+-- A name means one thing in a file, so a file cannot declare a case it
+-- also imports.
+import "./answer.hnd" (answer, Yes, No);
+
+type reply = < Yes, Later >
+
+Yes

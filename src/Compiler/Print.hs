@@ -29,6 +29,8 @@ import Compiler.Types
     ExprF (..),
     Handler (..),
     Identifier (..),
+    ImportDecl (..),
+    ImportItem (..),
     Label (..),
     Lit (..),
     OpSig (..),
@@ -74,8 +76,7 @@ data Env = Env
 printProgram :: Text -> Program Span -> String
 printProgram source program =
   concatMap declaration declared
-    <> block env False 0 body
-    <> "\n"
+    <> (if libraryEnd body then "" else block env False 0 body <> "\n")
     <> unlines trailing
   where
     body = pBody program
@@ -86,10 +87,29 @@ printProgram source program =
     declared =
       sortOn
         fst
-        ( [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
+        ( [(spanStart (idSpan d), importDecl d) | d <- pImports program]
+            <> [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
             <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program]
         )
     declaration (at, text) = lead env at <> text <> "\n"
+
+-- | Where a library file's block stops: the @()@ the parser put there, with
+-- nothing written under it. It is not printed.
+libraryEnd :: Expr Span -> Bool
+libraryEnd (Expr at body) = case body of
+  Lit LUnit -> spanStart at == spanEnd at
+  _ -> False
+
+-- | @import "./list.hnd" (list, Cons, length as size);@
+importDecl :: ImportDecl -> String
+importDecl decl =
+  "import "
+    <> show (idPath decl)
+    <> " ("
+    <> intercalate ", " (map item (idItems decl))
+    <> ");"
+  where
+    item one = iiName one <> maybe "" (" as " <>) (iiAlias one)
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String
@@ -242,6 +262,7 @@ block env flat home e = saidHere home (saidBefore env (offsetOf e)) <> laidOut
       _ -> expr env flat home home 0 e
 
     statement line rest
+      | libraryEnd rest = line <> ";"
       | flat = line <> "; " <> block env flat home rest
       | otherwise = line <> ";\n" <> pad home <> block env flat home rest
 
@@ -998,12 +1019,15 @@ blankBefore source at
 -- statement of any block.
 stops :: Program Span -> [Int]
 stops program =
-  map (spanStart . tdSpan) (pTypes program)
+  map (spanStart . idSpan) (pImports program)
+    <> map (spanStart . tdSpan) (pTypes program)
     <> map (spanStart . edSpan) (pDecls program)
     <> blockStops (pBody program)
 
 blockStops :: Expr Span -> [Int]
-blockStops e = spanStart (exprAnn e) : rest
+blockStops e
+  | libraryEnd e = []
+  | otherwise = spanStart (exprAnn e) : rest
   where
     rest = case exprBody e of
       Let _ _ bound body -> exprStops bound <> blockStops body

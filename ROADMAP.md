@@ -50,6 +50,7 @@ imports.
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out, comments and all. Every case file is in that layout. |
 | Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
+| Files | `import "./list.hnd" (list, Cons, size as count);`. A library binds and runs nothing. What it defines is renamed after its hash. |
 
 ## How the work is checked
 
@@ -1131,7 +1132,8 @@ in a project runs only the ones whose deep hash is new.
 3. Cache the typecheck of a unit by interface. Done, in memory. See "The
    typecheck, a unit at a time" below.
 4. `import`: the parser, the printer, the tree-sitter grammar, names unique
-   in a scope, `as`, and resolution to hashes.
+   in a scope, `as`, and resolution to hashes. Done. See "Files, as they were
+   built" below.
 5. Cache Core, the machine and each Wasm function. The world names an
    effect by its file.
 6. Cache a test's results by deep hash, once tests exist.
@@ -1856,3 +1858,65 @@ Optimisation has started; see "The code we generate".
 
 Source positions in diagnostics and an effect payload larger than an integer
 were on this list and are done.
+
+### Files, as they were built
+
+**`Compiler.Load` turns the files into one program.** Nothing after it knows
+there were several. It reads a file's imports first, checks each file it
+imports before it, then parses the file, checks its scope, renames what it
+imports, puts what those files define in front of it, and runs `resolve` on
+the whole. A cycle is found on the way down and reported in the file that
+closes it.
+
+**A library is checked on its own, with what it imports.** It is parsed,
+resolved and typechecked as a program whose block ends in nothing, so an
+error inside it is reported in it, under its own path. The file a build
+starts from is called `input` in a message wherever it is, as it always was.
+See `test/cases/failing/import-library-type-error`.
+
+**What a library defines is named after its unit's hash.** Once a library
+resolves, each unit of its own gets `name#` and the first eight hex digits
+of its hash. A case and an operation take the hash of the declaration that
+has them. A unit's hash takes in what it imports by the names those already
+have, and those names hold their hashes, so the hash covers everything
+below it. Two files that write the same declaration give it the same name,
+and it is one type. See `test/cases/passing/import-the-same-declaration-twice`.
+
+**A `#` cannot be written, so a renamed name cannot be captured.** An
+imported value is renamed only where it is free, and a binder in the
+importing file can never be called `size#49d627da`. That is why values are
+renamed always and not only on a clash.
+
+**Only what a file imports is in its scope.** A library's own `helper` is in
+the program, because `double` needs it, but the file that imported `double`
+cannot name it. See `test/cases/failing/import-private-name-not-visible`. A
+name in the import list that is also declared in the file, in the same
+namespace, is an error.
+
+**What nothing reaches is left out.** After linking, a library binding that
+no unit of the entry file reaches, however far down, is dropped. The entry
+file's own bindings all stay, used or not, as before.
+
+**People see the name the file wrote.** A message, a printed value, a WIT
+name and the host all use `baseName`, the part before the `#`. Only the
+component's host lookup still needs the whole name, because it finds the
+operation in the declarations by it.
+
+**A file is printed with what it imports.** The parser has to know which
+imported cases take no payload before it can read the body, so `parseFile`
+links what the file imports first. `PrintSpec` checks every `.hnd` file in a
+case, a library as much as the entry, and `just format-cases` formats them
+all.
+
+**What is not done.**
+
+| Gap | What it costs |
+| --- | --- |
+| Two imported effects or types with one base name, both at the boundary | WIT gets the same name twice. Nothing reports it yet. |
+| Importing an effect imports none of its operations | A file that handles an imported effect has to import every operation by name. |
+| No re-export | A file can only export what it defines itself. |
+| A name in several namespaces | An import of it brings in every one. |
+| Each library is typechecked again in each build, and its units again in every program that imports it | Nothing caches across files yet. That is step 5's work, and on disk. |
+| A run-time error inside a library | The reference machine renders it against the entry file's text, so the place it points at is wrong. Only a stuck machine reports a span, and a program that typechecks does not get stuck. |
+| Eight hex digits | 32 bits of hash in a name. A clash needs about 65,000 definitions in one program. |
+

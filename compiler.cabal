@@ -79,6 +79,7 @@ library
                     , Compiler.Wasm.Emit
                     , Compiler.Typecheck
                     , Compiler.Unit
+                    , Compiler.Load
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run
@@ -97,6 +98,7 @@ library
                     , bytestring
                     , containers
                     , cryptohash-sha256
+                    , filepath
                     , diagnose >= 2.2
                     , megaparsec
                     , mtl

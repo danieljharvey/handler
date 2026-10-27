@@ -1,0 +1,3 @@
+effect writer { print: int -> unit }
+
+let shout n = perform print (n * 10);

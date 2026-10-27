@@ -1,0 +1,6 @@
+[error]: the program has no expression at the end to run
+     ╭──▶ input@2:1-2:22
+     │
+   2 │ let double x = x * 2;
+     • ┬────────────────────
+─────╯

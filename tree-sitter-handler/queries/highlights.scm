@@ -20,6 +20,8 @@
 (comment) @comment
 
 [
+  "import"
+  "as"
   "type"
   "effect"
   "let"
