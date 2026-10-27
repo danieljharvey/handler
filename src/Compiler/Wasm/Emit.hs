@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | The defunctionalised machine, written as a WasmGC module.
 --
 -- This is a transcription. Every block of "Compiler.Machine.Types" becomes
@@ -14,6 +16,7 @@
 -- phase 6 turns into a WIT world.
 module Compiler.Wasm.Emit
   ( Host (..),
+    Wat,
     Answer,
     answerOf,
     wasiAnswers,
@@ -31,12 +34,31 @@ import Compiler.Wasm.Abi (crosses, fieldOffsets, flatWidth, sizeOf)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
+import Data.ByteString.Builder (Builder)
+import Data.ByteString.Builder qualified as B
 import Data.Char (isAscii, isPrint, ord)
 import Data.Foldable (toList)
 import Data.List (elemIndex, nub, sort)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Numeric (showHex)
+
+-- | A piece of the module's text.
+--
+-- The module is millions of characters for a program of a few hundred
+-- functions, so it is built without copying: a 'String' made with '<>' is
+-- copied again at every level it is joined at.
+type Wat = Builder
+
+int :: Int -> Wat
+int = B.intDec
+
+unlinesB :: [Wat] -> Wat
+unlinesB = foldMap (<> "\n")
+
+unwordsB :: [Wat] -> Wat
+unwordsB [] = mempty
+unwordsB (first : rest) = first <> foldMap (" " <>) rest
 
 -- | Every operation of every declared effect, in a fixed order.
 --
@@ -107,16 +129,16 @@ wasiAnswers table = go
       TString -> True
       _ -> False
 
-emitModule :: Host -> Answer -> MachineProgram -> String
+emitModule :: Host -> Answer -> MachineProgram -> Wat
 emitModule host answer program =
-  unlines $
+  unlinesB $
     ["(module"]
       <> [hostSection host program]
-      <> [types]
+      <> [B.stringUtf8 types]
       <> [literalGlobals program]
       <> [dataSegments program]
       <> [declareFuncs]
-      <> [helpers]
+      <> [B.stringUtf8 helpers]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
       <> [hostDispatch host program]
       <> [entry host answer program]
@@ -127,7 +149,7 @@ emitModule host answer program =
     -- ref.func needs the function declared, or the module does not validate.
     declareFuncs =
       "  (elem declare func "
-        <> unwords (map blockName (M.keys (mpBlocks program)))
+        <> unwordsB (map blockName (M.keys (mpBlocks program)))
         <> ")"
 
 -- | The entry point.
@@ -136,9 +158,9 @@ emitModule host answer program =
 -- can carry. A string leaves as a pointer to eight bytes holding where its
 -- own bytes start and how many there are, which is what the canonical ABI
 -- asks an export for.
-entry :: Host -> Answer -> MachineProgram -> String
+entry :: Host -> Answer -> MachineProgram -> Wat
 entry host answer program =
-  unlines $
+  unlinesB $
     [ "  (func (export \"run\")" <> result,
       "    (local $answer (ref eq))",
       "    (local $at i32) (local $len i32)",
@@ -163,14 +185,14 @@ entry host answer program =
       (Wasi, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
       (_, TUnit) -> []
       (_, TString) ->
-        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (mpTypes program) TString) <> ")))",
+        [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) TString) <> ")))",
           "    " <> storeInto program TString "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
       -- A record is wider than one word, so it goes through memory: write it
       -- down and hand back where.
       (_, TRecord fields) ->
-        [ "    (local.set $at (call $realloc (i32.const " <> show (sizeOf (mpTypes program) (TRecord fields)) <> ")))",
+        [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) (TRecord fields)) <> ")))",
           "    " <> storeInto program (TRecord fields) "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
@@ -184,21 +206,21 @@ entry host answer program =
 --
 -- A record becomes its fields, in order, and a string becomes a pointer and
 -- a length. Nothing here touches memory: this is the parameter side.
-flatten :: MachineProgram -> Ty -> String -> String
+flatten :: MachineProgram -> Ty -> Wat -> Wat
 flatten program ty value = case ty of
   TNamed name args ->
     maybe "" (\inner -> flatten program inner value) (expand (mpTypes program) name args)
   TUnit -> ""
   TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
   TRecord fields ->
-    concat
+    mconcat
       [ flatten program fieldType (fieldOf program name value)
       | (name, fieldType) <- fields
       ]
   _ -> " " <> unboxAs program ty value
 
 -- | Write a value into linear memory at an address. This is the result side.
-storeInto :: MachineProgram -> Ty -> String -> String -> String
+storeInto :: MachineProgram -> Ty -> Wat -> Wat -> Wat
 storeInto program ty value at = case ty of
   TNamed name args ->
     maybe
@@ -216,18 +238,18 @@ storeInto program ty value at = case ty of
       <> at
       <> " (i32.const 4)) (global.get $lastLen))"
   TRecord fields ->
-    concat
+    mconcat
       [ storeInto
           program
           fieldType
           (fieldOf program name value)
-          ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
+          ("(i32.add " <> at <> " (i32.const " <> int offset <> "))")
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> "(i32.store " <> at <> " " <> unboxAs program ty value <> ")"
 
 -- | Read a value back out of linear memory at an address.
-loadFrom :: MachineProgram -> Ty -> String -> String
+loadFrom :: MachineProgram -> Ty -> Wat -> Wat
 loadFrom program ty at = case ty of
   TNamed name args ->
     maybe
@@ -249,13 +271,13 @@ loadFrom program ty at = case ty of
           loadFrom
             program
             fieldType
-            ("(i32.add " <> at <> " (i32.const " <> show offset <> "))")
+            ("(i32.add " <> at <> " (i32.const " <> int offset <> "))")
         )
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> boxAs program ty ("(i32.load " <> at <> ")")
 
-tagOf :: String -> String
+tagOf :: Wat -> Wat
 tagOf value =
   "(i31.get_u (ref.cast (ref i31) (array.get $Variant (ref.cast (ref $Variant) "
     <> value
@@ -263,7 +285,7 @@ tagOf value =
 
 -- | What a case that is not laid out flat carries: the one element after
 -- the tag.
-payloadOf :: String -> String
+payloadOf :: Wat -> Wat
 payloadOf value =
   "(array.get $Variant (ref.cast (ref $Variant) " <> value <> ") (i32.const 1))"
 
@@ -319,46 +341,46 @@ tablesOf program =
     numbered keys = M.fromList (zip keys [0 ..])
 
 -- | One field of a record value.
-fieldOf :: MachineProgram -> Label -> String -> String
+fieldOf :: MachineProgram -> Label -> Wat -> Wat
 fieldOf program name value =
-  "(call $field " <> value <> " (i32.const " <> show (labelNumber (tablesOf program) name) <> "))"
+  "(call $field " <> value <> " (i32.const " <> int (labelNumber (tablesOf program) name) <> "))"
 
 -- | What the module needs from outside itself.
-hostSection :: Host -> MachineProgram -> String
+hostSection :: Host -> MachineProgram -> Wat
 -- An import has to come before a memory, so the order here is not free.
-hostSection Wasi _ = wasi <> memory
+hostSection Wasi _ = B.stringUtf8 (wasi <> memory)
 hostSection (Component imported) program =
-  unlines
+  unlinesB
     [ "  (import \""
-        <> packageName
+        <> B.stringUtf8 packageName
         <> "/"
-        <> interfaceName effect
+        <> B.stringUtf8 (interfaceName effect)
         <> "\" \""
-        <> functionName operation
+        <> B.stringUtf8 (functionName operation)
         <> "\" (func $imp"
-        <> show number
+        <> int number
         <> signature sig
         <> "))"
     | (number, effect, operation, sig) <- importedOperations imported program
     ]
-    <> memory
+    <> B.stringUtf8 memory
   where
     -- The canonical ABI carries a string as a pointer and a length, so one
     -- parameter becomes two. A result too wide for one value comes back
     -- through a pointer the caller supplies, so it is a parameter as well.
     signature sig =
-      concat (replicate (flatWidth (mpTypes program) (opParam sig)) " (param i32)")
+      mconcat (replicate (flatWidth (mpTypes program) (opParam sig)) " (param i32)")
         <> case flatWidth (mpTypes program) (opResult sig) of
           0 -> ""
           1 -> " (result i32)"
           _ -> " (param i32)"
 
 -- | Send an unhandled operation to the host, by its number.
-hostDispatch :: Host -> MachineProgram -> String
+hostDispatch :: Host -> MachineProgram -> Wat
 hostDispatch host program =
-  unlines $
+  unlinesB $
     ["  (func $host (param $op i32) (param $arg (ref eq)) (result (ref eq))"]
-      <> concatMap (call host) (hostOperations program)
+      <> foldMap (call host) (hostOperations program)
       <> [end host]
   where
     -- Under WASI the host knows an operation by the name its file gave it,
@@ -368,27 +390,27 @@ hostDispatch host program =
     -- Under WASI the host knows one operation. Any other writes a marker
     -- line and traps, so the runner can name it.
     call Wasi (number, _, Operation "print") =
-      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
         "      (call $print " <> unboxInt "(local.get $arg)" <> ")",
         "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi (number, _, Operation "print_string") =
-      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
         "      (call $printString (local.get $arg))",
         "      (return " <> boxed 0 <> ")))"
       ]
     -- The host reads nothing and says so, so an operation that answers with
     -- a string has somewhere to come from.
     call Wasi (number, _, Operation "discard") =
-      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
         "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi (number, _, Operation "read_string") =
-      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
         "      (return (call $fromMemory (i32.const 0) (i32.const 0)))))"
       ]
     call Wasi (number, _, Operation "read_int") =
-      [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+      [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
         "      (return " <> boxed 0 <> ")))"
       ]
     call Wasi _ = []
@@ -398,7 +420,7 @@ hostDispatch host program =
       case signatureOf imported program effect operation of
         Nothing -> []
         Just sig ->
-          [ "    (if (i32.eq (local.get $op) (i32.const " <> show number <> ")) (then",
+          [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
             "      (return " <> importCall number sig <> ")))"
           ]
     end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
@@ -420,16 +442,16 @@ hostDispatch host program =
         "(block (result (ref eq)) "
           <> callImport number sig
           <> " "
-          <> loadFrom program (opResult sig) ("(i32.const " <> show returnArea <> ")")
+          <> loadFrom program (opResult sig) ("(i32.const " <> int returnArea <> ")")
           <> ")"
     -- A string argument is copied out of the GC heap first. That copy is the
     -- whole cost of the boundary, and there is no instruction that skips it.
     callImport number sig =
       "(call $imp"
-        <> show number
+        <> int number
         <> argument (opParam sig)
-        <> concat
-          [" (i32.const " <> show returnArea <> ")" | flatWidth (mpTypes program) (opResult sig) > 1]
+        <> mconcat
+          [" (i32.const " <> int returnArea <> ")" | flatWidth (mpTypes program) (opResult sig) > 1]
         <> ")"
     argument ty = flatten program ty "(local.get $arg)"
 
@@ -455,8 +477,8 @@ signatureOf imported program effect operation =
     (sig : _) -> Just sig
     [] -> Nothing
 
-blockName :: BlockId -> String
-blockName (BlockId n) = "$b" <> show n
+blockName :: BlockId -> Wat
+blockName (BlockId n) = "$b" <> int n
 
 -------------------------------------------------------------------------------
 -- string literals
@@ -471,34 +493,34 @@ stringLiterals program = nub [text | OLit (LString text) <- allOperands program]
 
 -- | Every operand of every block, in a fixed order.
 allOperands :: MachineProgram -> [Operand]
-allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
+allOperands program = foldMap (ofBody . bBody) (M.elems (mpBlocks program))
   where
     ofBody body = case body of
-      BPrim _ given _ rest -> concatMap ofOperand given <> ofBody rest
-      BRecord fields _ rest -> concatMap (ofOperand . snd) fields <> ofBody rest
+      BPrim _ given _ rest -> foldMap ofOperand given <> ofBody rest
+      BRecord fields _ rest -> foldMap (ofOperand . snd) fields <> ofBody rest
       BField source _ _ rest -> ofOperand source <> ofBody rest
       BVariant _ payload _ rest -> ofOperand payload <> ofBody rest
       BMatch subject arms ->
-        ofOperand subject <> concatMap (\(_, _, chosen) -> ofBody chosen) arms
-      BClosure _ captures _ rest -> concatMap ofOperand captures <> ofBody rest
+        ofOperand subject <> foldMap (\(_, _, chosen) -> ofBody chosen) arms
+      BClosure _ captures _ rest -> foldMap ofOperand captures <> ofBody rest
       BIf condition this that ->
         ofOperand condition <> ofBody this <> ofBody that
       BReturn value -> ofOperand value
-      BTail fn arg -> concatMap ofOperand [fn, arg]
-      BCall _ fn args -> concatMap ofOperand (fn : args)
+      BTail fn arg -> foldMap ofOperand [fn, arg]
+      BCall _ fn args -> foldMap ofOperand (fn : args)
       BPerform _ _ arg -> ofOperand arg
-      BPush _ captures rest -> concatMap ofOperand captures <> ofBody rest
+      BPush _ captures rest -> foldMap ofOperand captures <> ofBody rest
       BMark handler rest -> ofHandler handler <> ofBody rest
       BPureCall _ fn args _ (_, captures) rest ->
-        concatMap ofOperand (fn : args <> captures) <> ofBody rest
+        foldMap ofOperand (fn : args <> captures) <> ofBody rest
       BJoin _ bound (_, captures) rest ->
-        ofBody bound <> concatMap ofOperand captures <> ofBody rest
+        ofBody bound <> foldMap ofOperand captures <> ofBody rest
       BJump value -> ofOperand value
-      BHold _ value next -> concatMap ofOperand [value, next]
+      BHold _ value next -> foldMap ofOperand [value, next]
     ofHandler handler =
-      concatMap ofOperand (toList (mhState handler))
-        <> concatMap ofOperand (snd (mhReturn handler))
-        <> concatMap (\(_, _, captures) -> concatMap ofOperand captures) (mhClauses handler)
+      foldMap ofOperand (toList (mhState handler))
+        <> foldMap ofOperand (snd (mhReturn handler))
+        <> foldMap (\(_, _, captures) -> foldMap ofOperand captures) (mhClauses handler)
     ofOperand = pure
 
 -- | One immutable global for every number the program mentions that is too
@@ -506,13 +528,13 @@ allOperands program = concatMap (ofBody . bBody) (M.elems (mpBlocks program))
 --
 -- Every record shape gets one too. A record's labels never change, so every
 -- record of one shape can share them.
-literalGlobals :: MachineProgram -> String
+literalGlobals :: MachineProgram -> Wat
 literalGlobals program =
-  unlines $
-    [ "  (global $n" <> show n <> " (ref $Num) (struct.new $Num (i32.const " <> show n <> ")))"
+  unlinesB $
+    [ "  (global $n" <> int n <> " (ref $Num) (struct.new $Num (i32.const " <> int n <> ")))"
     | n <- numberLiterals program
     ]
-      <> [ "  (global $shape" <> show index <> " (ref $Labels) " <> labelArray tables names <> ")"
+      <> [ "  (global $shape" <> int index <> " (ref $Labels) " <> labelArray tables names <> ")"
          | (index, names) <- zip [(0 :: Int) ..] (recordShapes program)
          ]
   where
@@ -537,7 +559,7 @@ numberLiterals program =
 -- value builds a record of that shape.
 recordShapes :: MachineProgram -> [[Label]]
 recordShapes program =
-  nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)) <> M.elems (flatCases program))
+  nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)) <> M.elems (flatCases program))
   where
     ofBody body = case body of
       BPrim _ _ _ rest -> ofBody rest
@@ -545,7 +567,7 @@ recordShapes program =
       BRecord fields _ rest -> map fst fields : ofBody rest
       BField _ _ _ rest -> ofBody rest
       BVariant _ _ _ rest -> ofBody rest
-      BMatch _ arms -> concatMap (\(_, _, chosen) -> ofBody chosen) arms
+      BMatch _ arms -> foldMap (\(_, _, chosen) -> ofBody chosen) arms
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
@@ -555,26 +577,26 @@ recordShapes program =
 
 -- | A number the program mentions, as a value. One too big for an i31 is in
 -- 'numberLiterals', so it has a global.
-boxed :: Int -> String
+boxed :: Int -> Wat
 boxed n
-  | fitsI31 n = "(ref.i31 (i32.const " <> show n <> "))"
-  | otherwise = "(global.get $n" <> show n <> ")"
+  | fitsI31 n = "(ref.i31 (i32.const " <> int n <> "))"
+  | otherwise = "(global.get $n" <> int n <> ")"
 
 -- | Whether a signed number fits in 31 bits. @$boxInt@ asks the same.
 fitsI31 :: Int -> Bool
 fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 
-dataSegments :: MachineProgram -> String
+dataSegments :: MachineProgram -> Wat
 dataSegments program =
-  unlines
-    [ "  (data $str" <> show index <> " " <> quoted text <> ")"
+  unlinesB
+    [ "  (data $str" <> int index <> " " <> quoted text <> ")"
     | (index, text) <- zip [(0 :: Int) ..] (stringLiterals program)
     ]
 
 -- | A WAT string. Anything but a plain printable ASCII character goes out as
 -- a hex escape, so the text is bytes and not guesswork.
-quoted :: String -> String
-quoted text = "\"" <> concatMap escape text <> "\""
+quoted :: String -> Wat
+quoted text = B.stringUtf8 ("\"" <> concatMap escape text <> "\"")
   where
     escape c
       | c == '"' = "\\\""
@@ -605,22 +627,22 @@ utf8 c
 -- blocks
 -------------------------------------------------------------------------------
 
-emitBlock :: Tables -> MachineProgram -> (BlockId, Block) -> String
+emitBlock :: Tables -> MachineProgram -> (BlockId, Block) -> Wat
 emitBlock tables program (blockId, block) =
-  unlines $
-    [ "  ;; " <> bName block,
+  unlinesB $
+    [ "  ;; " <> B.stringUtf8 (bName block),
       "  (func " <> blockName blockId <> typeUse,
       "    (param $param " <> paramType (bParam block) <> ") (param $self (ref null eq))",
       "    (param $cont (ref null eq)) (param $env (ref $Env))",
       "    (param $k (ref null $Frame))"
     ]
-      <> [ "    (param $a" <> show index <> " " <> paramType ty <> ")"
+      <> [ "    (param $a" <> int index <> " " <> paramType ty <> ")"
          | (index, ty) <- zip [0 :: Int ..] (bArgs block)
          ]
       <> ["    (result (ref eq))"]
       -- Every slot has room for a value and for a plain number. Only one of
       -- the two is used, and a local nothing uses costs nothing.
-      <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
+      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)"
          | index <- [0 .. localCount (bBody block) - 1]
          ]
       <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
@@ -631,7 +653,7 @@ emitBlock tables program (blockId, block) =
     -- same body with no continuation: an answer is returned, as a plain
     -- number when it is an int or a bool.
     native result =
-      [ "  ;; native " <> bName block,
+      [ "  ;; native " <> B.stringUtf8 (bName block),
         "  (func " <> nativeName blockId,
         "    (param $param " <> paramType (bParam block) <> ") (param $self (ref null eq))",
         -- How many bytes of Wasm stack the pure calls under way may be
@@ -639,11 +661,11 @@ emitBlock tables program (blockId, block) =
         -- the global would be a load and a store on every call.
         "    (param $env (ref $Env)) (param $depth i32)"
       ]
-        <> [ "    (param $a" <> show index <> " " <> paramType ty <> ")"
+        <> [ "    (param $a" <> int index <> " " <> paramType ty <> ")"
            | (index, ty) <- zip [0 :: Int ..] (bArgs block)
            ]
         <> ["    (result " <> wasmType result <> ")", "    (local $saved i32)"]
-        <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
+        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)"
            | index <- [0 .. localCount (bBody block) - 1]
            ]
         <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
@@ -676,7 +698,7 @@ data Scope = Scope
     scNative :: Maybe Rep,
     -- | The innermost join a 'BJump' goes to: its label, and whether it takes
     -- a plain number or a value.
-    scJoin :: Maybe (String, Rep)
+    scJoin :: Maybe (Wat, Rep)
   }
 
 -- | The direct-style worker of a function, and what it answers, when it can
@@ -718,17 +740,17 @@ nativeOf program blockId = do
       BPush {} -> False
       BMark {} -> False
 
-nativeName :: BlockId -> String
-nativeName (BlockId n) = "$n" <> show n
+nativeName :: BlockId -> Wat
+nativeName (BlockId n) = "$n" <> int n
 
-wasmType :: Rep -> String
+wasmType :: Rep -> Wat
 wasmType = \case
   RInt -> "i32"
   RBool -> "i32"
   _ -> "(ref eq)"
 
 -- | A value, as what a worker of this kind returns.
-fromValue :: Rep -> String -> String
+fromValue :: Rep -> Wat -> Wat
 fromValue = \case
   RInt -> unboxInt
   RBool -> unboxBool
@@ -790,15 +812,15 @@ operandRep scope =
 -- A local is one when a primitive made it. A parameter is one in an entry
 -- that takes every argument, when its type is an int or a bool: that entry
 -- is only ever called by name, so its caller knows to hand it a number.
-rawAt :: Scope -> Operand -> Maybe (Rep, String)
+rawAt :: Scope -> Operand -> Maybe (Rep, Wat)
 rawAt scope = \case
   OLocal index -> case listToMaybe (drop index (scLocals scope)) of
-    Just (ty, HRaw) -> Just (repOf (mpTypes program) ty, "$r" <> show index)
+    Just (ty, HRaw) -> Just (repOf (mpTypes program) ty, "$r" <> int index)
     _ -> Nothing
   OParam -> (\r -> (r, "$param")) <$> rawParam program block (bParam block)
   OArg index ->
     listToMaybe (drop index (bArgs block)) >>= \ty ->
-      (\r -> (r, "$a" <> show index)) <$> rawParam program block ty
+      (\r -> (r, "$a" <> int index)) <$> rawParam program block ty
   _ -> Nothing
   where
     program = scProgram scope
@@ -843,11 +865,11 @@ localCount = go 0
 -- the next primitive reads it with nothing to take apart. It becomes a value
 -- only where one is needed. A field or a payload arrives as a value, so it
 -- stays one.
-emitBody :: Scope -> Int -> Body -> String
+emitBody :: Scope -> Int -> Body -> Wat
 emitBody scope indent body = case body of
   BPrim op operands ty rest
     | answersNumber op ->
-        line ("(local.set $r" <> show slot <> " " <> numberPrim scope op operands <> ")")
+        line ("(local.set $r" <> int slot <> " " <> numberPrim scope op operands <> ")")
           <> emitBody (bindSlot ty True scope) indent rest
     | otherwise ->
         line (setLocal (valuePrim scope op operands))
@@ -871,11 +893,11 @@ emitBody scope indent body = case body of
     line
       ( setLocal
           ( "(array.new_fixed $Variant "
-              <> show (1 + length carried)
+              <> int (1 + length carried)
               <> " (ref.i31 (i32.const "
-              <> show (labelNumber tables name)
+              <> int (labelNumber tables name)
               <> "))"
-              <> concatMap (" " <>) carried
+              <> foldMap (" " <>) carried
               <> ")"
           )
       )
@@ -887,11 +909,11 @@ emitBody scope indent body = case body of
   -- A flat case's payload is the variant itself, read past its tag. Any
   -- other case's is the one element after the tag.
   BMatch subject arms ->
-    concatMap (arm (tagOf (operand scope subject))) arms
+    foldMap (arm (tagOf (operand scope subject))) arms
       <> line "(unreachable)"
     where
       arm tag (name, ty, chosen) =
-        line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber tables name) <> ")) (then")
+        line ("(if (i32.eq " <> tag <> " (i32.const " <> int (labelNumber tables name) <> ")) (then")
           <> case M.lookup name (tFlat tables) of
             Just names ->
               line ("  " <> setLocal (operand scope subject))
@@ -935,9 +957,9 @@ emitBody scope indent body = case body of
   BPerform effect operation arg ->
     line
       ( "(return_call $perform (i32.const "
-          <> show (effectNumber tables effect)
+          <> int (effectNumber tables effect)
           <> ") (i32.const "
-          <> show (operationNumber tables operation)
+          <> int (operationNumber tables operation)
           <> ") "
           <> operand scope arg
           <> " (local.get $k))"
@@ -966,17 +988,17 @@ emitBody scope indent body = case body of
       <> line "  (unreachable)))"
       <> emitBody (bindSlot ty raw scope) indent rest
     where
-      label = "$j" <> show slot
+      label = "$j" <> int slot
       joinRep = case repOf (mpTypes program) ty of
         RInt -> RInt
         RBool -> RBool
         _ -> RRef
       raw = joinRep /= RRef
-      target = (if raw then "$r" else "$l") <> show slot
+      target = (if raw then "$r" else "$l") <> int slot
   BHold effect value next ->
     line
       ( "(return_call $hold (i32.const "
-          <> show (effectNumber tables effect)
+          <> int (effectNumber tables effect)
           <> ") "
           <> operand scope value
           <> " "
@@ -1012,10 +1034,10 @@ emitBody scope indent body = case body of
     where
       calleeRep = fromMaybe RRef (nativeOf program blockId)
       raw = calleeRep /= RRef
-      target = (if raw then "$r" else "$l") <> show slot
+      target = (if raw then "$r" else "$l") <> int slot
       cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
-      deeper = "(i32.add (local.get $depth) (i32.const " <> show cost <> "))"
-      withinBudget = "(i32.lt_u (local.get $depth) (i32.const " <> show (stackBudget - cost) <> "))"
+      deeper = "(i32.add (local.get $depth) (i32.const " <> int cost <> "))"
+      withinBudget = "(i32.lt_u (local.get $depth) (i32.const " <> int (stackBudget - cost) <> "))"
       viaMachine =
         "(local.set $saved (global.get $depth)) (global.set $depth "
           <> deeper
@@ -1023,7 +1045,7 @@ emitBody scope indent body = case body of
           <> fromValue calleeRep (directCall blockId fn args "(call" "(ref.null $Frame)")
           <> " (global.set $depth (local.get $saved))"
   BPureCall blockId fn args ty (frame, captures) rest ->
-    line ("(if (i32.lt_u (global.get $depth) (i32.const " <> show (stackBudget - cost) <> "))")
+    line ("(if (i32.lt_u (global.get $depth) (i32.const " <> int (stackBudget - cost) <> "))")
       <> line "  (then"
       <> counted (line ("    (local.set " <> target <> " " <> callee <> ")"))
       <> emitBody (bindSlot ty raw scope) (indent + 4) rest
@@ -1040,27 +1062,27 @@ emitBody scope indent body = case body of
       <> line "    (unreachable)))"
     where
       cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
-      deeper = "(i32.add (global.get $depth) (i32.const " <> show cost <> "))"
+      deeper = "(i32.add (global.get $depth) (i32.const " <> int cost <> "))"
       -- A callee with a worker hands back a plain number when it can, and
       -- is told its depth. The machine's entry reads the global, so that is
       -- counted around it.
       (callee, raw, target) = case nativeOf program blockId of
         Just r
-          | r /= RRef -> (nativeCall blockId fn args "(call" deeper, True, "$r" <> show slot)
-          | otherwise -> (nativeCall blockId fn args "(call" deeper, False, "$l" <> show slot)
-        Nothing -> (directCall blockId fn args "(call" "(ref.null $Frame)", False, "$l" <> show slot)
+          | r /= RRef -> (nativeCall blockId fn args "(call" deeper, True, "$r" <> int slot)
+          | otherwise -> (nativeCall blockId fn args "(call" deeper, False, "$l" <> int slot)
+        Nothing -> (directCall blockId fn args "(call" "(ref.null $Frame)", False, "$l" <> int slot)
       counted inner = case nativeOf program blockId of
         Just _ -> inner
         Nothing ->
           line ("    (global.set $depth " <> deeper <> ")")
             <> inner
-            <> line ("    (global.set $depth (i32.sub (global.get $depth) (i32.const " <> show cost <> ")))")
+            <> line ("    (global.set $depth (i32.sub (global.get $depth) (i32.const " <> int cost <> ")))")
   where
     program = scProgram scope
     tables = scTables scope
     slot = nextSlot scope
-    line text = replicate indent ' ' <> text <> "\n"
-    setLocal value = "(local.set $l" <> show slot <> " " <> value <> ")"
+    line text = B.string7 (replicate indent ' ') <> text <> "\n"
+    setLocal value = "(local.set $l" <> int slot <> " " <> value <> ")"
     closure blockId captures =
       "(struct.new $Closure (ref.func " <> blockName blockId <> ") " <> env captures <> ")"
     env = valueArray scope
@@ -1079,7 +1101,7 @@ emitBody scope indent body = case body of
           <> closureEnv fn
           <> " "
           <> continuation
-          <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
+          <> mconcat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
           <> ")"
       _ -> "(unreachable)"
     -- A call of a direct-style worker: no continuation, and no cont.
@@ -1096,7 +1118,7 @@ emitBody scope indent body = case body of
           <> closureEnv fn
           <> " "
           <> depth
-          <> concat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
+          <> mconcat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
           <> ")"
       _ -> "(unreachable)"
     -- The environment a closure holds. A block's own closure holds the one
@@ -1124,15 +1146,15 @@ emitBody scope indent body = case body of
 -- A flat payload holds it in the variant, past the tag. A record nothing has
 -- built holds it as an operand. A closed record holds it at its place in
 -- label order, after the labels.
-fieldRead :: Scope -> Operand -> Label -> String
+fieldRead :: Scope -> Operand -> Label -> Wat
 fieldRead scope source name = case source of
   OLocal index
     | Just (HView names) <- heldAt scope index,
       Just at <- elemIndex name names ->
         "(array.get $Variant (ref.cast (ref $Variant) (local.get $l"
-          <> show index
+          <> int index
           <> ")) (i32.const "
-          <> show (at + 1)
+          <> int (at + 1)
           <> "))"
     | Just (HPending fields) <- heldAt scope index,
       Just field <- lookup name fields ->
@@ -1142,10 +1164,10 @@ fieldRead scope source name = case source of
       "(array.get $Record (ref.cast (ref $Record) "
         <> operand scope source
         <> ") (i32.const "
-        <> show (index + 1)
+        <> int (index + 1)
         <> "))"
     Nothing ->
-      "(call $field " <> operand scope source <> " (i32.const " <> show (labelNumber tables name) <> "))"
+      "(call $field " <> operand scope source <> " (i32.const " <> int (labelNumber tables name) <> "))"
   where
     program = scProgram scope
     tables = scTables scope
@@ -1166,7 +1188,7 @@ onlyFlatPayload tables slot body =
 
 -- | Every operand a body reads, its handlers', frames' and joins' included.
 bodyOperands :: Body -> [Operand]
-bodyOperands body = here <> concatMap bodyOperands (bodies body)
+bodyOperands body = here <> foldMap bodyOperands (bodies body)
   where
     here = case body of
       BPrim _ operands _ _ -> operands
@@ -1184,7 +1206,7 @@ bodyOperands body = here <> concatMap bodyOperands (bodies body)
       BMark handler _ ->
         toList (mhState handler)
           <> snd (mhReturn handler)
-          <> concat [captures | (_, _, captures) <- mhClauses handler]
+          <> mconcat [captures | (_, _, captures) <- mhClauses handler]
       BPureCall _ fn args _ (_, captures) _ -> fn : args <> captures
       BJoin _ _ (_, captures) _ -> captures
       BJump value -> [value]
@@ -1220,42 +1242,42 @@ frameCost :: Block -> Int
 frameCost block = 64 + 16 * (2 * localCount (bBody block) + 5 + length (bArgs block))
 
 -- | The values an environment holds, as one fixed array.
-valueArray :: Scope -> [Operand] -> String
+valueArray :: Scope -> [Operand] -> Wat
 valueArray scope captures =
   "(array.new_fixed $Env "
-    <> show (length captures)
-    <> concatMap ((" " <>) . operand scope) captures
+    <> int (length captures)
+    <> foldMap ((" " <>) . operand scope) captures
     <> ")"
 
 -- | A record is one array: its labels, as numbers, and then its values.
 --
 -- This one makes its own labels. It is for a record that arrives from the
 -- host, whose shape comes from a signature and not from a block.
-record :: Tables -> [(Label, String)] -> String
+record :: Tables -> [(Label, Wat)] -> Wat
 record tables fields = recordWith (labelArray tables (map fst fields)) fields
 
 -- | A record a block builds. Its shape is in 'recordShapes', so its labels
 -- are a global.
-sharedRecord :: Tables -> [(Label, String)] -> String
+sharedRecord :: Tables -> [(Label, Wat)] -> Wat
 sharedRecord tables fields =
   case M.lookup (map fst fields) (tShapes tables) of
-    Just index -> recordWith ("(global.get $shape" <> show index <> ")") fields
+    Just index -> recordWith ("(global.get $shape" <> int index <> ")") fields
     Nothing -> record tables fields
 
-recordWith :: String -> [(Label, String)] -> String
+recordWith :: Wat -> [(Label, Wat)] -> Wat
 recordWith labelsValue fields =
   "(array.new_fixed $Record "
-    <> show (1 + length fields)
+    <> int (1 + length fields)
     <> " "
     <> labelsValue
-    <> concatMap ((" " <>) . snd) fields
+    <> foldMap ((" " <>) . snd) fields
     <> ")"
 
-labelArray :: Tables -> [Label] -> String
+labelArray :: Tables -> [Label] -> Wat
 labelArray tables names =
   "(array.new_fixed $Labels "
-    <> show (length names)
-    <> concatMap (\name -> " (i32.const " <> show (labelNumber tables name) <> ")") names
+    <> int (length names)
+    <> foldMap (\name -> " (i32.const " <> int (labelNumber tables name) <> ")") names
     <> ")"
 
 -- | Every label the program mentions gets a number, so a lookup compares an
@@ -1264,7 +1286,7 @@ labelNumber :: Tables -> Label -> Int
 labelNumber tables name = M.findWithDefault (-1) name (tLabels tables)
 
 labels :: MachineProgram -> [Label]
-labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
+labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
   where
     ofBody body = case body of
       BPrim _ _ _ rest -> ofBody rest
@@ -1272,7 +1294,7 @@ labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
       BRecord fields _ rest -> map fst fields <> ofBody rest
       BField _ name _ rest -> name : ofBody rest
       BVariant name _ _ rest -> name : ofBody rest
-      BMatch _ arms -> concatMap (\(name, _, chosen) -> name : ofBody chosen) arms
+      BMatch _ arms -> foldMap (\(name, _, chosen) -> name : ofBody chosen) arms
       BIf _ this that -> ofBody this <> ofBody that
       BPush _ _ rest -> ofBody rest
       BMark _ rest -> ofBody rest
@@ -1293,7 +1315,7 @@ answersNumber = \case
 -- @==@ looks at the type of what it compares. Two numbers are one
 -- instruction and two strings are a byte walk. Only a record or a variant
 -- still needs '$same' to walk it. @!=@ is the same, the other way round.
-numberPrim :: Scope -> PrimOp -> [Operand] -> String
+numberPrim :: Scope -> PrimOp -> [Operand] -> Wat
 numberPrim scope op given = case (op, given) of
   (PEq, [left, right]) -> equal left right
   (PNotEq, [left, right]) -> "(i32.eqz " <> equal left right <> ")"
@@ -1320,7 +1342,7 @@ numberPrim scope op given = case (op, given) of
 
 -- | A primitive that answers a string. Each one is a call, because each one
 -- touches a GC array.
-valuePrim :: Scope -> PrimOp -> [Operand] -> String
+valuePrim :: Scope -> PrimOp -> [Operand] -> Wat
 valuePrim scope op given = case (op, given) of
   (PConcat, [left, right]) -> "(call $concat " <> operand scope left <> " " <> operand scope right <> ")"
   (PTake, [string, n]) -> "(call $takeChars " <> operand scope string <> " " <> intOperand scope n <> ")"
@@ -1332,15 +1354,15 @@ valuePrim scope op given = case (op, given) of
 -- A string literal needs the program, because it becomes a copy of a data
 -- segment and the segment is named by its position. A local that is a plain
 -- number becomes a value here, where a value is needed.
-operand :: Scope -> Operand -> String
+operand :: Scope -> Operand -> Wat
 operand scope = \case
   OLit (LString text) ->
     case M.lookup text (tStrings (scTables scope)) of
       Just index ->
         "(struct.new $Str (array.new_data $Bytes $str"
-          <> show index
+          <> int index
           <> " (i32.const 0) (i32.const "
-          <> show (length (concatMap utf8 text))
+          <> int (length (foldMap utf8 text))
           <> ")))"
       Nothing -> "(unreachable)"
   OLit lit -> boxed (scalar lit)
@@ -1363,9 +1385,9 @@ operand scope = \case
       <> blockName blockId
       <> ") (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
-  OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> show index <> "))"
-  OLocal index -> "(ref.as_non_null (local.get $l" <> show index <> "))"
-  OArg index -> "(local.get $a" <> show index <> ")"
+  OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> int index <> "))"
+  OLocal index -> "(ref.as_non_null (local.get $l" <> int index <> "))"
+  OArg index -> "(local.get $a" <> int index <> ")"
   -- A clause and a return clause are no closure, so what the handler holds
   -- comes where their self would. See '$ret' and '$perform'.
   OState -> "(ref.as_non_null (local.get $self))"
@@ -1382,36 +1404,36 @@ scalar = \case
 
 -- | An int operand as the @i32@ inside it. A literal is never boxed, and a
 -- local that is already a plain number is read as it is.
-intOperand :: Scope -> Operand -> String
+intOperand :: Scope -> Operand -> Wat
 intOperand scope = \case
-  OLit lit -> "(i32.const " <> show (scalar lit) <> ")"
+  OLit lit -> "(i32.const " <> int (scalar lit) <> ")"
   other | Just (_, name) <- rawAt scope other -> "(local.get " <> name <> ")"
   other -> unboxInt (operand scope other)
 
 -- | A bool operand as an @i32@ that is 0 or 1.
-boolOperand :: Scope -> Operand -> String
+boolOperand :: Scope -> Operand -> Wat
 boolOperand scope = \case
-  OLit lit -> "(i32.const " <> show (scalar lit) <> ")"
+  OLit lit -> "(i32.const " <> int (scalar lit) <> ")"
   other | Just (_, name) <- rawAt scope other -> "(local.get " <> name <> ")"
   other -> unboxBool (operand scope other)
 
 -- | An int is an i31 or a @$Num@, so taking one apart is a test.
-unboxInt :: String -> String
+unboxInt :: Wat -> Wat
 unboxInt value = "(call $unboxInt " <> value <> ")"
 
 -- | A bool and a unit are always an i31.
-unboxBool :: String -> String
+unboxBool :: Wat -> Wat
 unboxBool value = "(i31.get_u (ref.cast (ref i31) " <> value <> "))"
 
 -- | A scalar of a known surface type, as an @i32@. The boundary is where
 -- types are surface types, so this is what the boundary uses.
-unboxAs :: MachineProgram -> Ty -> String -> String
+unboxAs :: MachineProgram -> Ty -> Wat -> Wat
 unboxAs program ty value = case scalarOf program ty of
   TInt -> unboxInt value
   _ -> unboxBool value
 
 -- | The other direction: an @i32@ of a known surface type, as a value.
-boxAs :: MachineProgram -> Ty -> String -> String
+boxAs :: MachineProgram -> Ty -> Wat -> Wat
 boxAs program ty value = case scalarOf program ty of
   TInt -> "(call $boxInt " <> value <> ")"
   _ -> "(ref.i31 " <> value <> ")"
@@ -1423,7 +1445,7 @@ scalarOf program = \case
     | Just inner <- expand (mpTypes program) name args -> scalarOf program inner
   other -> other
 
-primInstruction :: PrimOp -> String
+primInstruction :: PrimOp -> Wat
 primInstruction = \case
   PAdd -> "i32.add"
   PSub -> "i32.sub"
@@ -1442,17 +1464,17 @@ primInstruction = \case
   PTake -> "unreachable"
   PDrop -> "unreachable"
 
-mark :: Scope -> MHandler -> String
+mark :: Scope -> MHandler -> Wat
 mark scope handler =
   "(struct.new $Mark (i32.const 1) (local.get $k) (call $nearest (local.get $k)) (i32.const "
-    <> show (effectNumber tables (mhEffect handler))
+    <> int (effectNumber tables (mhEffect handler))
     <> ") (ref.func "
     <> blockName returnBlock
     <> ") "
     <> envOf returnCaptures
     <> " (array.new_fixed $Clauses "
-    <> show (length (mhClauses handler))
-    <> concatMap clause (mhClauses handler)
+    <> int (length (mhClauses handler))
+    <> foldMap clause (mhClauses handler)
     <> ") "
     <> maybe "(ref.null eq)" (operand scope) (mhState handler)
     <> " (i32.const 0))"
@@ -1460,7 +1482,7 @@ mark scope handler =
     (returnBlock, returnCaptures) = mhReturn handler
     clause (operation, blockId, captures) =
       " (struct.new $Clause (i32.const "
-        <> show (operationNumber tables operation)
+        <> int (operationNumber tables operation)
         <> ") (ref.func "
         <> blockName blockId
         <> ") "

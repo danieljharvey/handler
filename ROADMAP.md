@@ -1954,7 +1954,15 @@ the top renumbers all of them, so every cached function would miss. Caching
 it needs those names to come from the unit, not from a position in the
 program, through Core, the machine and the emitter.
 
-**Writing the text faster is the other way.** A `Builder` in place of
-`String` concatenation would cut the 0.5 ms without any of that. It does not
-make a build skip work, but it is where the time is.
+**The text is written with a `Builder` now. Done.** A `String` made with
+`<>` is copied again at every level it is joined at, and a block's body is
+joined many levels deep. The emitter's pieces are `Wat`, a `Builder`, and the
+module goes to its file or to standard output without becoming a `String` at
+all. The text of every case and of the 400-function program is the same
+byte for byte.
+
+| Wasm text | Before | After |
+| --- | --- | --- |
+| 400 functions | 195 ms | 28 ms |
+| 800 functions | 400 ms | 60 ms |
 

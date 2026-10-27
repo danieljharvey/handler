@@ -43,6 +43,7 @@ import Compiler.Wasm.Wit
     witInterfaces,
     witWorld,
   )
+import Data.ByteString.Builder qualified as B
 import Data.List (sort)
 import Data.Maybe (catMaybes)
 import Data.Text qualified as T
@@ -161,7 +162,7 @@ component input = case frontEnd input of
           withSystemTempDirectory "component" $ \dir -> do
             createDirectoryIfMissing True (dir </> "wit")
             writeFile (dir </> "wit" </> "program.wit") world
-            writeFile
+            B.writeFile
               (dir </> "core.wat")
               (emitModule (Component imports) answer machine)
             let needed = witImports (pDecls program) imports

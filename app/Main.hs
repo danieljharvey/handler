@@ -56,6 +56,7 @@ import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
+import Data.ByteString.Builder qualified as B
 import Data.Map qualified as M
 import Data.Text (Text)
 import System.Directory (createDirectoryIfMissing)
@@ -73,7 +74,7 @@ main = do
         case answerOf (typeTable (pTypes program)) answerType of
           Just answer
             | wasiAnswers (typeTable (pTypes program)) answer ->
-                putStr (emitModule Wasi answer machine)
+                B.hPutBuilder stdout (emitModule Wasi answer machine)
           Just _ ->
             die "this module cannot say what the answer was. Build a component."
           Nothing -> die "the program answers with something wasm cannot carry"
@@ -232,4 +233,4 @@ componentPieces dir source (imports, answerType, program) machine = do
       answerOf (typeTable (pTypes program)) answerType
   createDirectoryIfMissing True (dir </> "wit")
   writeFile (dir </> "wit" </> "program.wit") world
-  writeFile (dir </> "core.wat") (emitModule (Component imports) answer machine)
+  B.writeFile (dir </> "core.wat") (emitModule (Component imports) answer machine)
