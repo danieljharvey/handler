@@ -202,7 +202,13 @@ data EffectDecl = EffectDecl
     -- A variable in a signature that is not one of these is fresh at every
     -- use instead, which is what @fail : unit -> a@ needs.
     edParams :: [TyVar],
-    edOps :: [OpSig]
+    edOps :: [OpSig],
+    -- | The file that declares it, when that is not the file a build starts
+    -- from, relative to that file's directory. A world names the effect by
+    -- it, so two files can each have a @log@. It is not part of the effect:
+    -- two files that declare the same effect declare one, under the name
+    -- the first gave it.
+    edFile :: Maybe FilePath
   }
   deriving (Eq, Ord, Show)
 

@@ -529,7 +529,7 @@ effectDeclParser = do
   edParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   edOps <- braces (opSigParser `sepEndBy1` symbol ",")
   end <- getOffset
-  pure EffectDecl {edSpan = Span start end, edName, edParams, edOps}
+  pure EffectDecl {edSpan = Span start end, edName, edParams, edOps, edFile = Nothing}
 
 opSigParser :: Parser OpSig
 opSigParser = do

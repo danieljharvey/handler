@@ -46,7 +46,7 @@ import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
 import Parser (ParseError (..), parseImports, parseSyntax, renderParseError, resolve)
-import System.FilePath (joinPath, splitDirectories, takeDirectory, (</>))
+import System.FilePath (joinPath, makeRelative, splitDirectories, takeDirectory, (</>))
 
 -- | Every file a build may read, by its path. A path is relative to where
 -- the build is run, with no @.@ and no @..@ it does not need.
@@ -253,7 +253,10 @@ visitAs role files path stack done = do
     then pure (done', resolved, program)
     else do
       either (Left . LibraryType path source) (const (Right ())) (typecheckTyped resolved)
-      pure (M.insert path (ownModule resolved (length depValues) depTypes depEffects depValues) done', resolved, program)
+      -- The stack ends at the file the build starts from, and a world names
+      -- an imported effect by where its file is from there.
+      let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
+      pure (M.insert path (ownModule fromEntry resolved (length depValues) depTypes depEffects depValues) done', resolved, program)
 
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.
@@ -355,8 +358,8 @@ dedupeValues = dedupe valueNames
 -- Its own things are everything without a @#@: what it imported was renamed
 -- already. Each gets its name and the start of its unit's hash. A case and
 -- an operation take the hash of the declaration that has them.
-ownModule :: Program Span -> Int -> [TypeDecl] -> [EffectDecl] -> [Value] -> Module
-ownModule resolved depCount depTypes depEffects depValues =
+ownModule :: FilePath -> Program Span -> Int -> [TypeDecl] -> [EffectDecl] -> [Value] -> Module
+ownModule file resolved depCount depTypes depEffects depValues =
   Module
     { modExports = M.fromListWith (<>) [(n, [export]) | (n, export) <- exports],
       modTypes = depTypes <> ownTypes,
@@ -404,7 +407,11 @@ ownModule resolved depCount depTypes depEffects depValues =
     globals = Renames typeNames caseNames effectNames operationNames
 
     ownTypes = [renameTypeDecl globals d | d <- pTypes resolved, isOwn (unTyName (tdName d))]
-    ownEffects = [renameEffectDecl globals d | d <- pDecls resolved, isOwn (unEffect (edName d))]
+    ownEffects =
+      [ (renameEffectDecl globals d) {edFile = Just file}
+      | d <- pDecls resolved,
+        isOwn (unEffect (edName d))
+      ]
 
     -- The library's own bindings are the ones after what it imported. Every
     -- binding of a library is a unit, in the order the block has them, so

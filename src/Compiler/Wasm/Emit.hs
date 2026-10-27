@@ -354,7 +354,7 @@ hostSection (Component imported) program =
     [ "  (import \""
         <> B.stringUtf8 packageName
         <> "/"
-        <> B.stringUtf8 (interfaceName effect)
+        <> B.stringUtf8 (maybe "" interfaceName (declOf effect))
         <> "\" \""
         <> B.stringUtf8 (functionName operation)
         <> "\" (func $imp"
@@ -365,6 +365,7 @@ hostSection (Component imported) program =
     ]
     <> B.stringUtf8 memory
   where
+    declOf effect = listToMaybe [decl | decl <- mpDecls program, edName decl == effect]
     -- The canonical ABI carries a string as a pointer and a length, so one
     -- parameter becomes two. A result too wide for one value comes back
     -- through a pointer the caller supplies, so it is a parameter as well.

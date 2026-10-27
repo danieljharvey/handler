@@ -1135,8 +1135,9 @@ in a project runs only the ones whose deep hash is new.
    in a scope, `as`, and resolution to hashes. Done. See "Files, as they were
    built" below.
 5. Cache Core, the machine and each Wasm function. The world names an
-   effect by its file. Measured, and not built: see "What the back end
-   costs" below.
+   effect by its file. Measured, and the cache not built: see "What the back
+   end costs" below. The emitter writes a `Builder`, a whole build is kept
+   on disk, and the world names an effect by its file. Done.
 6. Cache a test's results by deep hash, once tests exist.
 
 The suite takes about eight seconds for 772 cases today, so the first gain
@@ -1913,7 +1914,7 @@ all.
 
 | Gap | What it costs |
 | --- | --- |
-| Two imported effects or types with one base name, both at the boundary | WIT gets the same name twice. Nothing reports it yet. |
+| Two imported types with one base name, both at the boundary | A WIT record is named by its type's name alone, so it gets the same name twice. Nothing reports it yet. An effect is named by its file: see "A world names an effect by its file". |
 | Importing an effect imports none of its operations | A file that handles an imported effect has to import every operation by name. |
 | No re-export | A file can only export what it defines itself. |
 | A name in several namespaces | An import of it brings in every one. |
@@ -1994,4 +1995,21 @@ every component came out the same.
 
 What is left on a hit is starting the process, parsing and linking. It is a
 whole build or nothing: one changed function builds everything again.
+
+### A world names an effect by its file
+
+**An imported effect's interface is named by the file that declares it.**
+`writer` from `./io.hnd` is `io-writer`, and from `./lib/io.hnd` it is
+`lib-io-writer`. The path is from the directory of the file the build starts
+from, and a `..` is `up`. The entry file's own effects keep their names. So
+two files can each declare a `log`, and both reach the host. See
+`test/cases/passing/import-two-effects-with-one-name`.
+
+**The file is beside the effect, not in it.** `EffectDecl` has `edFile`,
+which the loader sets and which no hash reads. Two files that write the same
+effect still declare one, under the name the first file gives it.
+
+**One name, used everywhere.** The world, the interface, the core module's
+imports and the test host all ask `interfaceName` for it. `witImports` hands
+the host each interface under that name, so the two cannot drift apart.
 

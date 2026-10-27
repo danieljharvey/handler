@@ -36,7 +36,6 @@ import Compiler.Wasm.Abi (flatWidth)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
   ( functionName,
-    interfaceName,
     packageName,
     renderWitError,
     witImports,
@@ -174,7 +173,7 @@ component input = case frontEnd input of
 build ::
   FilePath ->
   TypeTable ->
-  [(Effect, [OpSig])] ->
+  [(String, [OpSig])] ->
   String ->
   IO (Either String String)
 build dir table needed interfaces =
@@ -217,7 +216,7 @@ checkWorld dir =
 -- Nothing needs a body. An operation that gives a value gives zero, and the
 -- only imported operations in the corpus give unit.
 link ::
-  FilePath -> TypeTable -> [(Effect, [OpSig])] -> String -> IO (Either String ())
+  FilePath -> TypeTable -> [(String, [OpSig])] -> String -> IO (Either String ())
 link _ _ [] _ = pure (Right ())
 link dir table needed interfaces = do
   createDirectoryIfMissing True (dir </> "hostwit" </> "deps")
@@ -280,12 +279,12 @@ invoke dir = do
 -- the host that does nothing
 -------------------------------------------------------------------------------
 
-hostWorld :: [(Effect, [OpSig])] -> String
+hostWorld :: [(String, [OpSig])] -> String
 hostWorld needed =
   unlines $
     ["package handler:host;", "", "world host {"]
-      <> [ "  export " <> packageName <> "/" <> interfaceName effect <> ";"
-         | (effect, _) <- needed
+      <> [ "  export " <> packageName <> "/" <> interface <> ";"
+         | (interface, _) <- needed
          ]
       <> ["}"]
 
@@ -295,7 +294,7 @@ hostWorld needed =
 -- __receives__ a string has to find room for it. The side that sends one
 -- does not: our component writes the bytes into its own memory and hands
 -- over a pointer.
-hostModule :: TypeTable -> [(Effect, [OpSig])] -> String
+hostModule :: TypeTable -> [(String, [OpSig])] -> String
 hostModule table needed =
   unlines $
     [ "(module",
@@ -306,14 +305,14 @@ hostModule table needed =
       <> [ "  (func (export \""
              <> packageName
              <> "/"
-             <> interfaceName effect
+             <> interface
              <> "#"
              <> functionName (opName sig)
              <> "\")"
              <> concat (replicate (flatWidth table (opParam sig)) " (param i32)")
              <> answers table (opResult sig)
              <> ")"
-         | (effect, ops) <- needed,
+         | (interface, ops) <- needed,
            sig <- ops
          ]
       <> [")"]

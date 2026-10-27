@@ -26,8 +26,10 @@ import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
 import Compiler.Wasm.Abi (crosses)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
 import Data.List (intercalate)
 import Data.Set qualified as S
+import System.FilePath (dropExtension, splitDirectories)
 
 packageName :: String
 packageName = "handler:program"
@@ -211,9 +213,9 @@ sameShape table left right = erase mempty left == erase mempty right
 --
 -- A host has to implement exactly these, so a test that builds one needs the
 -- same list the world was written from.
-witImports :: [EffectDecl] -> [Import] -> [(Effect, [OpSig])]
+witImports :: [EffectDecl] -> [Import] -> [(String, [OpSig])]
 witImports decls imports =
-  [(edName decl, edOps decl) | decl <- importedDecls decls imports]
+  [(interfaceName decl, edOps decl) | decl <- importedDecls decls imports]
 
 -- | The world for one program.
 --
@@ -232,7 +234,7 @@ witWorld ann answerType types decls imports = do
       <> unlines
         ( ["world " <> worldName <> " {"]
             <> map ("  " <>) answerDeclarations
-            <> ["  import " <> interfaceName (edName decl) <> ";" | decl <- imported]
+            <> ["  import " <> interfaceName decl <> ";" | decl <- imported]
             <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
         )
   where
@@ -253,7 +255,7 @@ renderInterface :: [TypeDecl] -> EffectDecl -> Either WitError [String]
 renderInterface types decl = do
   functions <- traverse (renderFunction types (edName decl)) (edOps decl)
   pure $
-    ["interface " <> interfaceName (edName decl) <> " {"]
+    ["interface " <> interfaceName decl <> " {"]
       <> map (("  " <>) . renderDeclared types) (declarationsIn types (signatureTypes decl))
       <> map ("  " <>) functions
       <> ["}", ""]
@@ -278,8 +280,27 @@ renderFunction types effect sig = do
       | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | WIT names are kebab-case, so an underscore becomes a hyphen.
-interfaceName :: Effect -> String
-interfaceName (Effect effect) = kebab effect
+--
+-- An effect another file declares is named by that file as well:
+-- @writer@ from @./io.hnd@ is @io-writer@, and from @./lib/io.hnd@ it is
+-- @lib-io-writer@. So two files can each declare a @log@ and both reach the
+-- host. The file a build starts from names its own effects alone.
+interfaceName :: EffectDecl -> String
+interfaceName decl = case edFile decl of
+  Nothing -> kebab effect
+  Just path -> intercalate "-" (map fileWord (splitDirectories (dropExtension path))) <> "-" <> kebab effect
+  where
+    Effect effect = edName decl
+    -- A word of a WIT name is lower case letters and digits, and starts with
+    -- a letter.
+    fileWord ".." = "up"
+    fileWord part = case map tidyChar part of
+      first : rest | isAsciiLower first -> first : rest
+      word -> 'f' : word
+    tidyChar c
+      | isAsciiLower c || isDigit c = c
+      | isAsciiUpper c = toLower c
+      | otherwise = '-'
 
 functionName :: Operation -> String
 functionName (Operation operation) = kebab operation
