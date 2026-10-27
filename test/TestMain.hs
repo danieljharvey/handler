@@ -8,6 +8,7 @@
 -- which nothing calls yet.
 module TestMain (main) where
 
+import CacheSpec (cacheTests)
 import ComponentSpec (componentTests)
 import CoreSpec (freeVarTests)
 import GoldenSpec (goldenTests)
@@ -43,6 +44,7 @@ tests cases wellFormed components printing units =
       printing,
       units,
       freeVarTests,
+      cacheTests,
       parserTests,
       spanTests,
       declarationTests,

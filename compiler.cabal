@@ -80,6 +80,7 @@ library
                     , Compiler.Typecheck
                     , Compiler.Unit
                     , Compiler.Load
+                    , Compiler.Cache
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run
@@ -98,6 +99,7 @@ library
                     , bytestring
                     , containers
                     , cryptohash-sha256
+                    , directory
                     , filepath
                     , diagnose >= 2.2
                     , megaparsec
@@ -105,6 +107,7 @@ library
                     , prettyprinter
                     , prettyprinter-ansi-terminal
                     , text
+                    , time
 
     -- Directories containing source files.
     hs-source-dirs:   src
@@ -163,7 +166,8 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
-    other-modules:    ComponentSpec
+    other-modules:    CacheSpec
+                    , ComponentSpec
                     , CoreSpec
                     , Golden
                     , GoldenSpec

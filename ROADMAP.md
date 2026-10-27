@@ -1033,8 +1033,8 @@ rest are typed with the entry point, as now.
 
 ### Where results go
 
-Not yet: the typecheck cache is in memory. See "The typecheck, a unit at a
-time".
+A build is kept there now, whole: see "A build kept whole" below. The
+typecheck cache is still in memory. See "The typecheck, a unit at a time".
 
 A directory of files, each named by its key. Writing one is atomic: write
 it under a temporary name, then rename it. Two compilers then share a
@@ -1965,4 +1965,33 @@ byte for byte.
 | --- | --- | --- |
 | 400 functions | 195 ms | 28 ms |
 | 800 functions | 400 ms | 60 ms |
+
+### A build kept whole
+
+**`compiler <file>` and `--component` keep what they write, by a key.**
+`Compiler.Cache` keeps one file for each key in the XDG cache directory,
+`~/.cache/handler`. `HANDLER_CACHE` names another, and `HANDLER_CACHE=off`
+turns it off. A file is written under another name and renamed, so a
+half-written one is never read. The 500 used most recently are kept.
+
+**The key is the compiler, what was asked for, and every unit's hash.** The
+compiler is its path, its size and when it was built, which says what
+hashing the executable would and reads nothing. The units are the linked
+program's, so a library's are in it, and a key needs only parsing and
+linking: a build found under it skips the typechecker and everything after.
+
+**A comment or a blank line finds the last build.** That is only right
+because nothing a build writes depends on where anything is. Every passing
+case was built, moved down its file, and built again: every module and
+every component came out the same.
+
+| 400 functions | Time |
+| --- | --- |
+| Built | 182 ms |
+| Built again | 91 ms |
+| A comment added | 93 ms |
+| A function changed | 168 ms |
+
+What is left on a hit is starting the process, parsing and linking. It is a
+whole build or nothing: one changed function builds everything again.
 

@@ -15,6 +15,7 @@
 -- > wasm-tools component new embedded.wasm -o component.wasm
 module Main (main) where
 
+import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Load (link, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
@@ -46,6 +47,7 @@ import Compiler.Unit
   ( Ref (..),
     Unit (..),
     UnitBody (..),
+    UnitHash,
     Units (..),
     renderHash,
     splitUnits,
@@ -57,6 +59,8 @@ import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
 import Data.ByteString.Builder qualified as B
+import Data.ByteString.Lazy qualified as L
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map qualified as M
 import Data.Text (Text)
 import System.Directory (createDirectoryIfMissing)
@@ -69,15 +73,20 @@ main :: IO ()
 main = do
   args <- getArgs
   case args of
-    [path] ->
-      compile path $ \_ (_, answerType, program) machine ->
-        case answerOf (typeTable (pTypes program)) answerType of
-          Just answer
-            | wasiAnswers (typeTable (pTypes program)) answer ->
-                B.hPutBuilder stdout (emitModule Wasi answer machine)
-          Just _ ->
-            die "this module cannot say what the answer was. Build a component."
-          Nothing -> die "the program answers with something wasm cannot carry"
+    [path] -> do
+      (input, program) <- linkedFor path
+      key <- keyFor "wasi" program
+      cache <- openCache
+      module' <- cached cache key $
+        compile input program $ \_ (_, answerType, _) machine ->
+          case answerOf (typeTable (pTypes program)) answerType of
+            Just answer
+              | wasiAnswers (typeTable (pTypes program)) answer ->
+                  pure (B.toLazyByteString (emitModule Wasi answer machine))
+            Just _ ->
+              die "this module cannot say what the answer was. Build a component."
+            Nothing -> die "the program answers with something wasm cannot carry"
+      L.putStr module'
     ["--run", path] -> do
       input <- inputFor path
       putStr (render (entrySource input) (run input))
@@ -96,7 +105,18 @@ main = do
       case link (inputFiles input) (inputEntry input) of
         Left err -> die (renderLoadError (entrySource input) err)
         Right program -> putStr (showUnits program)
-    ["--component", dir, path] -> compile path (componentPieces dir)
+    ["--component", dir, path] -> do
+      (input, program) <- linkedFor path
+      cache <- openCache
+      coreKey <- keyFor "component core" program
+      worldKey <- keyFor "component world" program
+      -- The two come from one build. Whichever misses first makes both.
+      pieces <- once (compile input program componentPieces)
+      core <- cached cache coreKey (fst <$> pieces)
+      world <- cached cache worldKey (snd <$> pieces)
+      createDirectoryIfMissing True (dir </> "wit")
+      L.writeFile (dir </> "wit" </> "program.wit") world
+      L.writeFile (dir </> "core.wat") core
     _ ->
       die
         "usage: compiler [--run | --watch | --format | --units | --component <dir>] <file.hnd>"
@@ -201,13 +221,12 @@ clearer = do
 -- The effect row of the entry point is what the world is built from, so it
 -- travels with the program.
 compile ::
-  FilePath ->
-  (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()) ->
-  IO ()
-compile path use = do
-  input <- inputFor path
+  Input ->
+  Program Span ->
+  (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO a) ->
+  IO a
+compile input program use = do
   let source = entrySource input
-  program <- orDie (renderLoadError source) (link (inputFiles input) (inputEntry input))
   (typed, answerType, imports) <-
     orDie (renderTypeError source) (typecheckTyped program)
   core <- orDie show (lowerProgram typed)
@@ -216,10 +235,38 @@ compile path use = do
   where
     orDie report = either (die . report) pure
 
--- | Write the core module and the world beside each other.
+-- | The files of a build, and them linked into one program.
+linkedFor :: FilePath -> IO (Input, Program Span)
+linkedFor path = do
+  input <- inputFor path
+  either
+    (die . renderLoadError (entrySource input))
+    (pure . (,) input)
+    (link (inputFiles input) (inputEntry input))
+
+-- | The key a build of this program is kept under. Linking is all it needs,
+-- so a build found under it skips the typechecker and everything after.
+keyFor :: String -> Program Span -> IO UnitHash
+keyFor output program = do
+  compiler <- compilerIdentity
+  pure (buildKey compiler output program)
+
+-- | An action that runs at most once, however often it is asked for.
+once :: IO a -> IO (IO a)
+once action = do
+  done <- newIORef Nothing
+  pure $
+    readIORef done >>= \case
+      Just found -> pure found
+      Nothing -> do
+        made <- action
+        writeIORef done (Just made)
+        pure made
+
+-- | The core module and the world, ready to write beside each other.
 componentPieces ::
-  FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()
-componentPieces dir source (imports, answerType, program) machine = do
+  Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
+componentPieces source (imports, answerType, program) machine = do
   world <-
     either (die . renderWitError (renderPosition source)) pure $
       witWorld
@@ -231,6 +278,7 @@ componentPieces dir source (imports, answerType, program) machine = do
   answer <-
     maybe (die "the program answers with something wasm cannot carry") pure $
       answerOf (typeTable (pTypes program)) answerType
-  createDirectoryIfMissing True (dir </> "wit")
-  writeFile (dir </> "wit" </> "program.wit") world
-  B.writeFile (dir </> "core.wat") (emitModule (Component imports) answer machine)
+  pure
+    ( B.toLazyByteString (emitModule (Component imports) answer machine),
+      B.toLazyByteString (B.stringUtf8 world)
+    )
