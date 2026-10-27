@@ -7,6 +7,7 @@ module Compiler.Run
   ( Outcome (..),
     RunError (..),
     run,
+    runCached,
     runViaCore,
     runViaOptimisedCore,
     runViaMachine,
@@ -46,7 +47,13 @@ import Compiler.Machine.Eval
   )
 import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
-import Compiler.Typecheck (renderTypeError, typecheckTyped)
+import Compiler.Typecheck
+  ( CacheStats,
+    TypeCache,
+    renderTypeError,
+    typecheckCached,
+    typecheckTyped,
+  )
 import Compiler.Typecheck.Types (Type, TypeError, Typed (..))
 import Compiler.Types
   ( Effect (..),
@@ -89,6 +96,18 @@ data RunError
 -- installed.
 run :: Text -> Outcome
 run = checked evaluate
+
+-- | 'run', taking what it can of the typecheck from a cache, and giving the
+-- cache back for the next run. A program that does not parse leaves the
+-- cache as it was, so one bad keystroke does not empty it.
+runCached :: TypeCache -> Text -> (Outcome, TypeCache, Maybe CacheStats)
+runCached cache source = case parseProgram source of
+  Left err -> (Failed (ParseFailed err), cache, Nothing)
+  Right program ->
+    let (result, cache', stats) = typecheckCached cache program
+     in case result of
+          Left err -> (Failed (TypeFailed err), cache', Just stats)
+          Right (typed, _, _) -> (evaluate typed, cache', Just stats)
 
 -- | The same, but lowered to Core and run by the Core machine.
 --

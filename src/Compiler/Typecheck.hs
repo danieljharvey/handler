@@ -11,6 +11,10 @@
 module Compiler.Typecheck
   ( typecheck,
     typecheckTyped,
+    typecheckCached,
+    TypeCache,
+    emptyTypeCache,
+    CacheStats (..),
     toSurface,
     renderTypeError,
   )
@@ -20,7 +24,27 @@ import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
+import Compiler.Unit
+  ( Ref (..),
+    Unit (..),
+    UnitBody (..),
+    UnitHash,
+    UnitId (..),
+    Units (..),
+    encodeBody,
+    encodeRef,
+    hashBuilder,
+    hashText,
+    renameBinding,
+    renameExpr,
+    renderHash,
+    shiftMadeUp,
+    splitUnits,
+    unitDefines,
+    unitHashes,
+  )
 import Control.Monad (foldM_, unless)
+import Data.ByteString.Builder qualified as B
 import Data.Foldable (for_, traverse_)
 import Data.List (intercalate, nub, nubBy)
 import Data.Map qualified as M
@@ -267,39 +291,301 @@ typecheck program = (\(_, ty, imports) -> (ty, imports)) <$> typecheckTyped prog
 
 -- | The same, and the program again with what was learnt on every node.
 --
--- The final substitution is applied to the whole tree at the end, because a
--- node's type can be settled by something much later in the program.
+-- Every unit is checked on its own, with nothing cached. See
+-- 'typecheckCached'.
 typecheckTyped ::
   Program Span -> Either TypeError (Program Typed, Type, [(Effect, [Ty])])
-typecheckTyped program = runInfer (typeTable (pTypes program)) $ do
-  let ops =
-        Decls
-          { declOps = operationEnv (pDecls program),
-            declCases = caseEnv (pTypes program),
-            declEffects = effectEnv (pDecls program)
-          }
-      polymorphic = polymorphicEffects (pDecls program)
-      ann = exprAnn (pBody program)
-  (body, row) <- infer ops mempty (pBody program)
-  closeRow row
-  labels <- nubBy sameLabel . rowLabels <$> zonkRow row
-  imports <- traverse (boundaryCheck ann polymorphic) labels
-  subst <- currentSubst
-  pure
-    ( program {pBody = fmap (zonkTyped subst) body},
-      applyType subst (typeOf body),
-      imports
-    )
+typecheckTyped program = let (result, _, _) = typecheckCached emptyTypeCache program in result
+
+-------------------------------------------------------------------------------
+-- units, checked once
+-------------------------------------------------------------------------------
+
+-- | What checking a unit gave, kept by a key that says everything the check
+-- read. Spans and the parser's made-up names count from where the unit
+-- starts, so a unit that moves down the file still finds its entry.
+newtype TypeCache = TypeCache (M.Map UnitHash Entry)
+
+emptyTypeCache :: TypeCache
+emptyTypeCache = TypeCache mempty
+
+data Entry = Entry
+  { entryChecked :: Checked,
+    -- | The hash of what a unit that names this one can see of it.
+    entryInterface :: UnitHash
+  }
+
+-- | A value unit, checked. Everything in it is already zonked.
+data Checked
+  = CheckedLet (Expr Typed) Scheme
+  | CheckedGroup [RecBinding (Expr Typed)] [Type] [Scheme]
+
+-- | How many units came from the cache, and how many were checked.
+data CacheStats = CacheStats
+  { cacheHits :: Int,
+    cacheMisses :: Int
+  }
+  deriving (Eq, Show)
+
+-- | Typecheck a program a unit at a time, taking what it can from the cache.
+--
+-- A value unit is checked alone, in an environment that holds only the
+-- schemes of the units before it, with the counter starting at zero. That is
+-- the same work the block does when it reaches the unit, in the same order,
+-- so it fails exactly where the block would.
+--
+-- A unit can stand alone only when its scheme is closed. A binding that is
+-- not a value is not generalised, so a later use can still settle a variable
+-- in its type. The first unit like that, and everything after it, is checked
+-- with the entry point as one block, the way the whole program used to be.
+--
+-- The key of a unit is its text with spans counted from its start, and the
+-- interface of every unit it names. An interface is the scheme each name
+-- gets, with its variables numbered in order, and the hashes of the types and
+-- effects the scheme mentions. So an edit inside a body that changes no
+-- scheme changes no key after it.
+--
+-- The cache that comes back holds what this program used and nothing more.
+typecheckCached ::
+  TypeCache ->
+  Program Span ->
+  (Either TypeError (Program Typed, Type, [(Effect, [Ty])]), TypeCache, CacheStats)
+typecheckCached (TypeCache cache) program =
+  walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)
   where
-    sameLabel (a, _) (b, _) = a == b
-    -- An import needs a settled type for every argument, as well as a
-    -- signature with no variable of its own. A variable left in either one
-    -- is a value the host cannot make.
-    boundaryCheck ann polymorphic (label, args)
-      | S.member label polymorphic = throwType (PolymorphicBoundaryEffect ann label)
+    table = typeTable (pTypes program)
+    ops =
+      Decls
+        { declOps = operationEnv (pDecls program),
+          declCases = caseEnv (pTypes program),
+          declEffects = effectEnv (pDecls program)
+        }
+    polymorphic = polymorphicEffects (pDecls program)
+    units = splitUnits program
+    (hashes, _) = unitHashes units
+    numbered = zip3 (map UnitId [0 ..]) (unitList units) hashes
+    isDecl = \case
+      UnitTypes _ -> True
+      UnitEffect _ -> True
+      _ -> False
+    -- A type or an effect is its own interface.
+    declInterfaces = M.fromList [(unitId, hash) | (unitId, unit, hash) <- numbered, isDecl (unitBody unit)]
+    declHashes =
+      M.fromList
+        [ (ref, hash)
+        | (_, unit, hash) <- numbered,
+          isDecl (unitBody unit),
+          ref <- unitDefines (unitBody unit)
+        ]
+    values = [(unitId, unit) | (unitId, unit, _) <- numbered, not (isDecl (unitBody unit))]
+
+    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces wrappers used stats =
+      case M.lookup key cache of
+        Just entry ->
+          accept (shiftChecked start (entryChecked entry)) entry stats {cacheHits = cacheHits stats + 1}
+        Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
+          Left err -> (Left err, TypeCache used, stats)
+          Right Nothing -> rest
+          Right (Just checked) ->
+            let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
+             in accept checked entry stats {cacheMisses = cacheMisses stats + 1}
+      where
+        start = spanStart ann
+        key = typeKey start unit interfaces
+        -- Only what the unit names, so how it is numbered depends on its
+        -- key alone.
+        seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
+        rest = finish expr env wrappers used stats
+        accept checked entry stats' = case (checked, body) of
+          (CheckedLet bound' scheme, Let name said _ letBody) ->
+            next
+              letBody
+              (M.insert name (canonicalScheme scheme) env)
+              (\inner -> node ann (typeOf inner) [typeOf bound'] (Let name said bound' inner))
+          (CheckedGroup typed binders schemes, LetRec group letBody) ->
+            next
+              letBody
+              (foldr (\(b, scheme) -> M.insert (rbName b) (canonicalScheme scheme)) env (zip group schemes))
+              (\inner -> node ann (typeOf inner) binders (LetRec typed inner))
+          -- The units are the head of the block, in order, so this does not
+          -- happen. If it did, the block is still checked.
+          _ -> rest
+          where
+            next letBody env' wrap =
+              walk
+                more
+                letBody
+                env'
+                (M.insert unitId (entryInterface entry) interfaces)
+                (wrap : wrappers)
+                (M.insert key entry used)
+                stats'
+    walk _ expr env _ wrappers used stats = finish expr env wrappers used stats
+
+    finish expr env wrappers used stats =
+      ( fmap (\(inner, answer, imports) -> (program {pBody = foldl' (flip ($)) inner wrappers}, answer, imports)) $
+          runInferFrom (pastSchemes env) table $ do
+            (body, row) <- infer ops env expr
+            closeRow row
+            labels <- nubBy sameLabel . rowLabels <$> zonkRow row
+            imports <- traverse (boundaryCheck polymorphic) labels
+            subst <- currentSubst
+            pure (fmap (zonkTyped subst) body, applyType subst (typeOf body), imports),
+        TypeCache used,
+        stats
+      )
+
+    -- What a unit that names this one can see of it.
+    interfaceOf checked =
+      hashText . unlines $
+        "interface"
+          : concat
+            [ show (canonicalScheme scheme)
+                : [ show ref <> " " <> renderHash hash
+                  | ref <- schemeRefs scheme,
+                    Just hash <- [M.lookup ref declHashes]
+                  ]
+            | scheme <- schemesOf checked
+            ]
+
+    boundaryCheck polymorphic' (label, args)
+      | S.member label polymorphic' = throwType (PolymorphicBoundaryEffect bodyAnn label)
       | otherwise = case traverse toSurface args of
           Just surfaces -> pure (label, surfaces)
-          Nothing -> throwType (PolymorphicBoundaryEffect ann label)
+          Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
+    bodyAnn = exprAnn (pBody program)
+    sameLabel (a, _) (b, _) = a == b
+
+-- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
+-- it cannot stand alone.
+checkUnit :: Decls -> TypeEnv -> ExprF (Expr Span) -> Infer (Maybe Checked)
+checkUnit ops env = \case
+  Let _ said bound _ -> do
+    (bound', _, scheme) <- inferBinding ops env said bound
+    subst <- currentSubst
+    let scheme' = applyScheme subst scheme
+    pure $
+      if closedScheme scheme'
+        then Just (CheckedLet (fmap (zonkTyped subst) bound') scheme')
+        else Nothing
+  LetRec group _ -> do
+    (typed, binders, schemes) <- inferGroup ops env group
+    subst <- currentSubst
+    let schemes' = map (applyScheme subst) schemes
+    pure $
+      if all closedScheme schemes'
+        then
+          Just
+            ( CheckedGroup
+                [b {rbBody = fmap (zonkTyped subst) (rbBody b)} | b <- typed]
+                (map (applyType subst) binders)
+                schemes'
+            )
+        else Nothing
+  _ -> pure Nothing
+
+-- | A number past every variable the schemes quantify. They are closed, so
+-- that is every variable in them.
+pastSchemes :: TypeEnv -> Int
+pastSchemes env =
+  1
+    + maximum
+      ( 0
+          : concat
+            [ [n | TypeVarId n <- schemeTypeVars scheme] <> [n | RowVarId n <- schemeRowVars scheme]
+            | scheme <- M.elems env
+            ]
+      )
+
+-- | Nothing in it but what it quantifies.
+closedScheme :: Scheme -> Bool
+closedScheme scheme =
+  S.null (typeFree (schemeType scheme) `S.difference` S.fromList (schemeTypeVars scheme))
+    && S.null (rowFreeOfType (schemeType scheme) `S.difference` S.fromList (schemeRowVars scheme))
+
+schemesOf :: Checked -> [Scheme]
+schemesOf = \case
+  CheckedLet _ scheme -> [scheme]
+  CheckedGroup _ _ schemes -> schemes
+
+-- | The variables numbered in the order the type meets them, so two schemes
+-- that say the same thing are the same value however they were reached.
+--
+-- This is a rename, done once. 'applyType' would apply the substitution to
+-- what it had just put in, so @2 -> 0@ and then @0 -> 1@ would send 2 to 1.
+canonicalScheme :: Scheme -> Scheme
+canonicalScheme (Scheme _ _ ty) =
+  Scheme (M.elems typeVars) (M.elems rowVars) (renameType ty)
+  where
+    typeVars = M.fromList (zip (nub (typeVarsInOrder ty)) (map TypeVarId [0 ..]))
+    rowVars = M.fromList (zip (nub (rowVarsOfTypeInOrder ty)) (map RowVarId [0 ..]))
+    var old = M.findWithDefault old old typeVars
+    renameType = \case
+      TypeVar old -> TypeVar (var old)
+      TypeRecord fields tailVar -> TypeRecord (map (fmap renameType) fields) (var <$> tailVar)
+      TypeVariant cases tailVar -> TypeVariant (map (fmap renameType) cases) (var <$> tailVar)
+      TypeNamed name args -> TypeNamed name (map renameType args)
+      TypeFun from row to -> TypeFun (renameType from) (renameRow row) (renameType to)
+      other -> other
+    renameRow = \case
+      RowVar old -> RowVar (M.findWithDefault old old rowVars)
+      RowExtend label args rest -> RowExtend label (map renameType args) (renameRow rest)
+      RowEmpty -> RowEmpty
+
+-- | The declared types and effects a scheme mentions.
+schemeRefs :: Scheme -> [Ref]
+schemeRefs = S.toList . go . schemeType
+  where
+    go = \case
+      TypeNamed name args -> S.insert (RefType name) (foldMap go args)
+      TypeRecord fields _ -> foldMap (go . snd) fields
+      TypeVariant cases _ -> foldMap (go . snd) cases
+      TypeFun from row to -> go from <> goRow row <> go to
+      _ -> mempty
+    goRow = \case
+      RowExtend label args rest -> S.insert (RefEffect label) (foldMap go args <> goRow rest)
+      _ -> mempty
+
+-- | The key of a value unit: its tree, with spans and made-up names counted
+-- from where it starts, and the interface of every unit it names.
+typeKey :: Int -> Unit Span -> M.Map UnitId UnitHash -> UnitHash
+typeKey start unit interfaces =
+  hashBuilder $
+    B.char7 'k'
+      <> encodeBody span' (relative (unitBody unit))
+      <> foldMap
+        ( \(ref, unitId) ->
+            encodeRef (relativeRef ref) <> B.string7 (maybe "?" renderHash (M.lookup unitId interfaces))
+        )
+        (M.toList (unitUses unit))
+  where
+    by = negate start
+    span' (Span from to) = B.intDec (from + by) <> B.char7 ',' <> B.intDec (to + by) <> B.char7 ';'
+    relative = \case
+      UnitValue name said bound -> UnitValue (shiftMadeUp by name) said (renameExpr (shiftMadeUp by) bound)
+      UnitGroup group -> UnitGroup [renameBinding (shiftMadeUp by) b | b <- group]
+      other -> other
+    relativeRef = \case
+      RefValue name -> RefValue (shiftMadeUp by name)
+      other -> other
+
+shiftSpan :: Int -> Span -> Span
+shiftSpan by (Span from to) = Span (from + by) (to + by)
+
+-- | Move a checked unit by this many bytes: every span, and every name the
+-- parser made up from a position.
+shiftChecked :: Int -> Checked -> Checked
+shiftChecked by = \case
+  CheckedLet bound scheme -> CheckedLet (renameExpr (shiftMadeUp by) (shiftSpans bound)) scheme
+  -- 'renameBinding' renames the body as well as the names the binding
+  -- binds, so only the spans are moved first.
+  CheckedGroup group binders schemes ->
+    CheckedGroup
+      [renameBinding (shiftMadeUp by) (fmap shiftSpans b) | b <- group]
+      binders
+      schemes
+  where
+    shiftSpans = fmap (\t -> t {typedSpan = shiftSpan by (typedSpan t)})
 
 -- | Close the one open tail left at the top level. Every effect the program
 -- performs is then a label in the row, and nothing else is.
@@ -457,18 +743,7 @@ infer ops env (Expr ann body) = case body of
   -- A signature goes in before the body is read, so what it says about the
   -- parameters is known inside it.
   Let identifier said bound letBody -> do
-    (bound', boundRow) <- case said of
-      Nothing -> infer ops env bound
-      Just written -> do
-        (assign, declared) <- openSignature written
-        (bound', boundRow) <- inferAgainst ops env declared bound
-        closeSignature env (exprAnn bound) assign declared (typeOf bound')
-        pure (bound', boundRow)
-    -- Generalise values only. That is the syntactic value restriction.
-    scheme <-
-      if isValue bound
-        then generalise env (typeOf bound')
-        else pure (mono (typeOf bound'))
+    (bound', boundRow, scheme) <- inferBinding ops env said bound
     (letBody', row) <- infer ops (M.insert identifier scheme env) letBody
     unifyRow ann boundRow row
     pure
@@ -481,53 +756,14 @@ infer ops env (Expr ann body) = case body of
   -- The binders are each function and then its parameter, in the order the
   -- group was written.
   LetRec group letBody -> do
-    -- One arrow for each binding, and every name in scope in every body.
-    -- That is what makes the group mutual rather than a run of separate
-    -- bindings.
-    arrows <- traverse (const recArrow) group
-    let known =
-          foldr
-            (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
-            env
-            (zip group arrows)
-    typed <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
-      let at = exprAnn (rbBody b)
-      -- A signature goes in before the body is read, so the parameter and the
-      -- result are known inside it. The arrow is ours, so unifying is all it
-      -- takes; a plain @let@ has to peel the lambdas by hand instead.
-      said <- traverse openSignature (rbSignature b)
-      for_ said $ \(_, declared) -> unify at declared self
-      let inner = M.insert (rbParam b) (mono paramType) known
-      (body', bodyRow) <- case said of
-        Nothing -> infer ops inner (rbBody b)
-        Just _ -> inferAgainst ops inner resultType (rbBody b)
-      unify at resultType (typeOf body')
-      unifyRow at lambdaRow bodyRow
-      for_ said $ \(assign, declared) -> closeSignature env at assign declared self
-      pure b {rbBody = body'}
-    -- Recursion is monomorphic inside the group and general outside it, so
-    -- every binding is generalised only once every body has been read.
-    schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+    (typed, binders, schemes) <- inferGroup ops env group
     let outer =
           foldr
             (\(b, scheme) -> M.insert (rbName b) scheme)
             env
             (zip group schemes)
     (letBody', row) <- infer ops outer letBody
-    pure
-      ( node
-          ann
-          (typeOf letBody')
-          (concat [[self, paramType] | (paramType, _, _, self) <- arrows])
-          (LetRec typed letBody'),
-        row
-      )
-    where
-      recArrow = do
-        paramType <- freshType
-        resultType <- freshType
-        lambdaRow <- freshRow
-        pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
+    pure (node ann (typeOf letBody') binders (LetRec typed letBody'), row)
   Perform effect operation arg -> case M.lookup operation (declOps ops) of
     Nothing -> throwType (UnknownOperation ann operation)
     Just info -> do
@@ -687,6 +923,69 @@ closeSignature env ann assign declared inferred = do
             throwType (SignatureVariableTied ann wrote)
         | otherwise -> pure (S.insert var seen)
       other -> throwType (SignatureTooGeneral ann wrote other)
+
+-- | What a @let@ binds: the bound expression typed, the row binding it
+-- runs in, and the scheme the name gets.
+inferBinding ::
+  Decls -> TypeEnv -> Maybe Ty -> Expr Span -> Infer (Expr Typed, Row, Scheme)
+inferBinding ops env said bound = do
+  (bound', boundRow) <- case said of
+    Nothing -> infer ops env bound
+    Just written -> do
+      (assign, declared) <- openSignature written
+      (bound', boundRow) <- inferAgainst ops env declared bound
+      closeSignature env (exprAnn bound) assign declared (typeOf bound')
+      pure (bound', boundRow)
+  -- Generalise values only. That is the syntactic value restriction.
+  scheme <-
+    if isValue bound
+      then generalise env (typeOf bound')
+      else pure (mono (typeOf bound'))
+  pure (bound', boundRow, scheme)
+
+-- | What a @let rec@ group binds: the bindings typed, the types of the
+-- names they bind, each function and then its parameter, and the scheme
+-- each name gets outside the group.
+inferGroup ::
+  Decls ->
+  TypeEnv ->
+  [RecBinding (Expr Span)] ->
+  Infer ([RecBinding (Expr Typed)], [Type], [Scheme])
+inferGroup ops env group = do
+  -- One arrow for each binding, and every name in scope in every body.
+  -- That is what makes the group mutual rather than a run of separate
+  -- bindings.
+  arrows <- traverse (const recArrow) group
+  let known =
+        foldr
+          (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
+          env
+          (zip group arrows)
+  typed <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
+    let at = exprAnn (rbBody b)
+    -- A signature goes in before the body is read, so the parameter and the
+    -- result are known inside it. The arrow is ours, so unifying is all it
+    -- takes; a plain @let@ has to peel the lambdas by hand instead.
+    said <- traverse openSignature (rbSignature b)
+    for_ said $ \(_, declared) -> unify at declared self
+    let inner = M.insert (rbParam b) (mono paramType) known
+    (body', bodyRow) <- case said of
+      Nothing -> infer ops inner (rbBody b)
+      Just _ -> inferAgainst ops inner resultType (rbBody b)
+    unify at resultType (typeOf body')
+    unifyRow at lambdaRow bodyRow
+    for_ said $ \(assign, declared) -> closeSignature env at assign declared self
+    pure b {rbBody = body'}
+  -- Recursion is monomorphic inside the group and general outside it, so
+  -- every binding is generalised only once every body has been read.
+  schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+  pure (typed, concat [[self, paramType] | (paramType, _, _, self) <- arrows], schemes)
+  where
+    recArrow = do
+      paramType <- freshType
+      resultType <- freshType
+      lambdaRow <- freshRow
+      pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
 
 -- | Read a bound expression with what its binding said already in place.
 --

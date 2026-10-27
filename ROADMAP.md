@@ -1032,6 +1032,9 @@ rest are typed with the entry point, as now.
 
 ### Where results go
 
+Not yet: the typecheck cache is in memory. See "The typecheck, a unit at a
+time".
+
 A directory of files, each named by its key. Writing one is atomic: write
 it under a temporary name, then rename it. Two compilers then share a
 directory safely, and a half-written file is never read.
@@ -1121,10 +1124,12 @@ in a project runs only the ones whose deep hash is new.
    zero. The property test for stable hashes. Done: `Compiler.Unit`, and
    `compiler --units <file>` prints each unit, its hash and what it names.
 2. Hash the units without spans. Done, with SHA-256 from
-   `cryptohash-sha256`, which needs nothing but `bytestring`. A unit's hash
-   is of its tree as `show` writes it. That ties a hash to the derived `Show`
-   of the tree, which is fine while every key also holds the compiler's hash.
-3. Cache the typecheck of a unit by interface. Measure it on `--watch`.
+   `cryptohash-sha256`, which needs nothing but `bytestring`. What is hashed
+   is a compact encoding of the tree: a tag byte for each node, a count
+   before each list and a length before each name. It began as `show`, whose
+   record syntax made hashing cost twice what it does now.
+3. Cache the typecheck of a unit by interface. Done, in memory. See "The
+   typecheck, a unit at a time" below.
 4. `import`: the parser, the printer, the tree-sitter grammar, names unique
    in a scope, `as`, and resolution to hashes.
 5. Cache Core, the machine and each Wasm function. The world names an
@@ -1134,6 +1139,72 @@ in a project runs only the ones whose deep hash is new.
 The suite takes about eight seconds for 772 cases today, so the first gain
 is not the build. It is `--watch` and tests, and a cache that cannot be
 measured yet is not built yet.
+
+### The typecheck, a unit at a time
+
+**Every program is checked a unit at a time now.** `typecheckCached` walks
+the value units in order. Each one is checked alone, in an environment that
+holds only the schemes of the units it names, with a substitution of its own.
+That is the work the block did when it reached the binding, in the same
+order, so a program fails where it used to. `typecheckTyped` is the same
+walk with an empty cache, so every case file runs it.
+
+**The first unit whose scheme is not closed ends the walk.** It, the units
+after it and the entry point are checked as one block, the old way. A
+binding that is not a value is not generalised, so `let xs = Nil` leaves a
+variable that later code settles, and that unit cannot stand alone.
+
+**A key is the unit's tree with spans counted from its start, and the
+interface of every unit it names.** An interface is each scheme with its
+variables numbered in the order the type meets them, and the hashes of the
+types and effects the scheme mentions. A type or an effect is its own
+interface. An edit to a body that keeps its scheme checks that unit again
+and nothing after it.
+
+**What is kept is relative to the unit's start.** Every span and every name
+the parser made from a position is moved back by the unit's start before it
+is kept, and forward by the new start when it is used. A made-up name can be
+before the node that starts its unit, so a relative one can be below zero.
+
+**A check starts its counter past every variable it can read.** A scheme
+from another check keeps its own numbers. A fresh variable with the same
+number as a quantified one made `applyType` rename it to itself for ever.
+`runInferFrom` starts past them instead.
+
+**Renumbering a scheme is a rename, not a substitution.** `applyType`
+applies a substitution to what it has just put in, so `2 -> 0` and then
+`0 -> 1` sent 2 to 1. Two variables became one, and `let first a b = a`
+could no longer be used at two types.
+
+**The cache is in memory, and lives as long as the process.** `--watch` keeps
+it from one run to the next and says how many units came from it. A run keeps
+only what it used. On disk it needs the typed tree written out and read
+back, which nothing does yet, and every key then needs the compiler's hash
+too.
+
+**What it measured.** A program of 400 functions in a chain, compiled with
+`-O1`:
+
+| | Time |
+| --- | --- |
+| Parse | 24 ms |
+| Typecheck, the old way, before this | 3,270 ms |
+| Typecheck, a unit at a time, nothing cached | 27 ms |
+| The same, every unit from the cache | about 16 ms |
+
+The row that matters most is the second. The old check generalised each
+binding against the whole environment through one substitution that grew
+with the program, so it was quadratic. A unit at a time is linear before the
+cache does anything.
+
+The cache itself saves less than that. What is left on a hit is cutting the
+units, hashing each key, and moving the kept tree to where the unit is now.
+Parsing now costs more than all of it, and nothing caches a parse.
+
+**The typed tree's variable numbers are no longer unique across units.**
+Each unit numbers its own. Nothing after the typechecker unifies, and a
+variable means "any type" to `Compiler.Machine.Rep` whatever its number, so
+nothing notices.
 
 ## The code we generate
 

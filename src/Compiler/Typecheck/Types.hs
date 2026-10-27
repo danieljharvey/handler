@@ -31,6 +31,7 @@ module Compiler.Typecheck.Types
     Infer,
     InferState (..),
     runInfer,
+    runInferFrom,
     throwType,
     freshType,
     freshRow,
@@ -312,8 +313,15 @@ newtype Infer a = Infer (ExceptT TypeError (State InferState) a)
   deriving newtype (Functor, Applicative, Monad)
 
 runInfer :: TypeTable -> Infer a -> Either TypeError a
-runInfer table (Infer action) =
-  evalState (runExceptT action) (InferState 0 mempty table)
+runInfer = runInferFrom 0
+
+-- | The same, with the counter starting here. A scheme that comes from
+-- another run keeps its own numbers, so a run that reads one has to start
+-- past them: a fresh variable with a quantified one's number would be
+-- renamed to itself for ever.
+runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
+runInferFrom start table (Infer action) =
+  evalState (runExceptT action) (InferState start mempty table)
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))

@@ -8,6 +8,7 @@
 -- an unrelated unit at the head of the block changes none of the others.
 module UnitSpec (unitTests) where
 
+import Compiler.Typecheck (CacheStats (..), emptyTypeCache, typecheckCached)
 import Compiler.Types (Effect (..), Expr (..), Identifier (..), Program (..), Span (..))
 import Compiler.Unit
 import Data.ByteString qualified as BS
@@ -55,30 +56,72 @@ one dir caseName = do
             testGroup
               caseName
               [ testCase "moved down the file" (moved source program),
-                testCase "an unrelated unit added" (added source program)
+                testCase "an unrelated unit added" (added source program),
+                testGroup
+                  "typechecked from the cache"
+                  [ testCase "again" (cachedAgain program),
+                    testCase "moved down the file" (cachedMoved source program),
+                    testCase "an unrelated unit added" (cachedAdded source program)
+                  ]
               ]
+
+-- | The whole program, further down the file.
+movedDown :: Text -> Program Span
+movedDown source = parsed ("\n\n-- above everything\n" <> source)
+
+-- | A new unit where the block starts, so it is the first value unit and
+-- every unit after it moves one place along.
+withUnrelated :: Text -> Program Span -> Program Span
+withUnrelated source program =
+  let bytes = TE.encodeUtf8 source
+      at = spanStart (exprAnn (pBody program))
+      (front, back) = BS.splitAt at bytes
+   in parsed (TE.decodeUtf8 (front <> "let unrelated_to_this_test u = u;\n" <> back))
 
 moved :: Text -> Program Span -> Assertion
 moved source program =
   assertEqual
     "a hash changed when only the spans did"
     (hashesOf program)
-    (hashesOf (parsed ("\n\n-- above everything\n" <> source)))
+    (hashesOf (movedDown source))
 
--- | The new unit goes where the block starts, so it is the first value unit
--- and every unit after it moves one place along.
 added :: Text -> Program Span -> Assertion
 added source program = do
-  let bytes = TE.encodeUtf8 source
-      at = spanStart (exprAnn (pBody program))
-      (before, after) = BS.splitAt at bytes
-      edited =
-        TE.decodeUtf8 (before <> "let unrelated_to_this_test u = u;\n" <> after)
-      (oldUnits, oldEntry) = hashesOf program
-      (newUnits, newEntry) = hashesOf (parsed edited)
+  let (oldUnits, oldEntry) = hashesOf program
+      (newUnits, newEntry) = hashesOf (withUnrelated source program)
   assertEqual "the entry point's hash changed" oldEntry newEntry
   assertEqual "one more unit" (length oldUnits + 1) (length newUnits)
   assertEqual "another unit's hash changed" [] (oldUnits \\ newUnits)
+
+-- | Every unit the first run checked comes from the cache the second time,
+-- and the answer is the same in every detail.
+cachedAgain :: Program Span -> Assertion
+cachedAgain program = do
+  let (cold, cache, stats) = typecheckCached emptyTypeCache program
+      (warm, _, warmStats) = typecheckCached cache program
+  assertEqual "a different answer from the cache" cold warm
+  assertEqual "checked again" (CacheStats (cacheMisses stats) 0) warmStats
+
+-- | A cache made before the move serves every unit after it, and the answer
+-- is what checking the moved program from nothing gives.
+cachedMoved :: Text -> Program Span -> Assertion
+cachedMoved source program = do
+  let (_, cache, stats) = typecheckCached emptyTypeCache program
+      movedProgram = movedDown source
+      (fresh, _, _) = typecheckCached emptyTypeCache movedProgram
+      (warm, _, warmStats) = typecheckCached cache movedProgram
+  assertEqual "a different answer from the cache" fresh warm
+  assertEqual "checked again" (CacheStats (cacheMisses stats) 0) warmStats
+
+-- | Only the new unit is checked.
+cachedAdded :: Text -> Program Span -> Assertion
+cachedAdded source program = do
+  let (_, cache, stats) = typecheckCached emptyTypeCache program
+      edited = withUnrelated source program
+      (fresh, _, _) = typecheckCached emptyTypeCache edited
+      (warm, _, warmStats) = typecheckCached cache edited
+  assertEqual "a different answer from the cache" fresh warm
+  assertEqual "checked again" (CacheStats (cacheMisses stats) 1) warmStats
 
 -------------------------------------------------------------------------------
 -- written for this
@@ -93,19 +136,19 @@ examples =
               "let double x = "
                 <> body
                 <> ";\nlet quad x = double (double x);\nlet other x = x;\nquad 1"
-            (before, entryBefore) = hashesOf (parsed (program "x * 2"))
-            (after, entryAfter) = hashesOf (parsed (program "x + x"))
-        assertEqual "units" 3 (length before)
-        assertBool "double" (before !! 0 /= after !! 0)
-        assertBool "quad names double" (before !! 1 /= after !! 1)
-        assertEqual "other names nothing that changed" (before !! 2) (after !! 2)
+            (old, entryBefore) = hashesOf (parsed (program "x * 2"))
+            (new, entryAfter) = hashesOf (parsed (program "x + x"))
+        assertEqual "units" 3 (length old)
+        assertBool "double" (old !! 0 /= new !! 0)
+        assertBool "quad names double" (old !! 1 /= new !! 1)
+        assertEqual "other names nothing that changed" (old !! 2) (new !! 2)
         assertBool "the entry point names quad" (entryBefore /= entryAfter),
       testCase "a name reaches the binding in scope where it is used" $ do
         let program second =
               "let f x = 1;\nlet g x = f x;\nlet f x = " <> second <> ";\ng 0"
-            (before, _) = hashesOf (parsed (program "2"))
-            (after, _) = hashesOf (parsed (program "3"))
-        assertEqual "g names the first f" (before !! 1) (after !! 1),
+            (old, _) = hashesOf (parsed (program "2"))
+            (new, _) = hashesOf (parsed (program "3"))
+        assertEqual "g names the first f" (old !! 1) (new !! 1),
       testCase "types that mention each other are one unit" $ do
         let units =
               unitList . splitUnits . parsed $
@@ -139,7 +182,23 @@ examples =
         assertEqual
           "h names ask and not k"
           [RefEffect (Effect "ask")]
-          (concatMap (M.keys . unitUses) (drop 2 units))
+          (concatMap (M.keys . unitUses) (drop 2 units)),
+      testCase "an edit that keeps a scheme checks nothing that names it" $ do
+        let program body =
+              "let double x = "
+                <> body
+                <> ";\nlet quad x = double (double x);\nquad 1"
+            (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "x * 2"))
+            (_, _, stats) = typecheckCached cache (parsed (program "x + x"))
+        assertEqual "double again, quad from the cache" (CacheStats 1 1) stats,
+      testCase "an edit that changes a scheme checks what names it" $ do
+        let program body =
+              "let first a b = "
+                <> body
+                <> ";\nlet pick x = first x 1;\npick 2"
+            (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "a"))
+            (_, _, stats) = typecheckCached cache (parsed (program "b"))
+        assertEqual "both again" (CacheStats 0 2) stats
     ]
 
 parsed :: Text -> Program Span

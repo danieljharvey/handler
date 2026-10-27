@@ -16,6 +16,13 @@ module Compiler.Unit
     Units (..),
     UnitHash,
     renderHash,
+    hashText,
+    hashBuilder,
+    encodeBody,
+    encodeRef,
+    shiftMadeUp,
+    renameExpr,
+    renameBinding,
     splitUnits,
     unitHashes,
     unitDefines,
@@ -28,12 +35,14 @@ import Compiler.Types
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as B
 import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Numeric (showHex)
+import Text.Read (readMaybe)
 
 -- | Where a unit is in 'unitList'. Every unit a unit names comes before it.
 newtype UnitId = UnitId Int
@@ -272,6 +281,15 @@ newtype UnitHash = UnitHash ByteString
 instance Show UnitHash where
   show = renderHash
 
+-- | The hash of any text.
+hashText :: String -> UnitHash
+hashText = UnitHash . SHA256.hash . TE.encodeUtf8 . T.pack
+
+-- | The hash of an encoding. Every encoding here starts with a byte that
+-- says what kind of thing it is.
+hashBuilder :: B.Builder -> UnitHash
+hashBuilder = UnitHash . SHA256.hashlazy . B.toLazyByteString
+
 -- | The hash as lower-case hex.
 renderHash :: UnitHash -> String
 renderHash (UnitHash bytes) = concatMap byte (BS.unpack bytes)
@@ -280,36 +298,38 @@ renderHash (UnitHash bytes) = concatMap byte (BS.unpack bytes)
 
 -- | The hash of every unit, in order, and of the entry point.
 --
--- What is hashed is the unit's tree as 'show' writes it, with every span
--- removed, then each name it uses beside the hash of the unit that binds it.
--- The name is in there as well as the hash, because the tree reaches the
--- unit by that name. A unit only names units before it, so one pass in
--- order has every hash it needs.
+-- What is hashed is the unit's tree in the encoding below, with no spans,
+-- then each name it uses beside the hash of the unit that binds it. The name
+-- is in there as well as the hash, because the tree reaches the unit by that
+-- name. A unit only names units before it, so one pass in order has every
+-- hash it needs.
 unitHashes :: Units a -> ([UnitHash], UnitHash)
 unitHashes units =
   ( M.elems known,
-    let entry = () <$ unitEntry units
+    let entry = unitEntry units
         rename = numbered (exprIds entry)
-     in hashWith known "entry" (show (renameExpr rename entry)) rename (unitEntryUses units)
+     in hashWith known 'e' (encodeExpr none (renameExpr rename entry)) rename (unitEntryUses units)
   )
   where
+    none = const mempty
     known = foldl' add M.empty (zip [0 ..] (unitList units))
     add done (i, unit) =
       let body = stripBody (unitBody unit)
           rename = numbered (bodyIds body)
        in M.insert
             (UnitId i)
-            (hashWith done "unit" (show (renameBody rename body)) rename (unitUses unit))
+            (hashWith done 'u' (encodeBody none (renameBody rename body)) rename (unitUses unit))
             done
-    hashWith done kind text rename uses =
-      UnitHash . SHA256.hash . TE.encodeUtf8 . T.pack $
-        kind
-          <> "\n"
-          <> text
-          <> concat
-            [ "\n" <> show (renameRef rename ref) <> " " <> maybe "?" renderHash (M.lookup unitId done)
-            | (ref, unitId) <- M.toList uses
-            ]
+    hashWith done kind body rename uses =
+      hashBuilder $
+        B.char7 kind
+          <> body
+          <> encList
+            ( \(ref, unitId) ->
+                encodeRef (renameRef rename ref)
+                  <> maybe (B.char7 '?') (\(UnitHash h) -> B.byteString h) (M.lookup unitId done)
+            )
+            (M.toList uses)
     renameRef rename = \case
       RefValue name -> RefValue (rename name)
       other -> other
@@ -349,6 +369,18 @@ numbered seen = \name -> M.findWithDefault name name table
         go done (x : xs)
           | x `S.member` done = go done xs
           | otherwise = x : go (S.insert x done) xs
+
+-- | Move a name the parser made up by this many bytes, the way its pattern
+-- moved. A name the source wrote is left as it is.
+--
+-- A number counted from a unit's start can be below zero, because a
+-- pattern's position is not always after the node that starts the unit, so
+-- the sign is read too.
+shiftMadeUp :: Int -> Identifier -> Identifier
+shiftMadeUp by = \case
+  Identifier ('$' : number)
+    | Just at <- (readMaybe number :: Maybe Int) -> Identifier ('$' : show (at + by))
+  name -> name
 
 -- | Every name in a unit, binders and uses, in the order the tree meets them.
 bodyIds :: UnitBody a -> [Identifier]
@@ -402,3 +434,109 @@ renameExpr rename (Expr ann body) = Expr ann $ case fmap (renameExpr rename) bod
             ]
         }
   other -> other
+
+-------------------------------------------------------------------------------
+-- the encoding that is hashed
+-------------------------------------------------------------------------------
+
+-- $encoding
+--
+-- A tree as bytes, for a hash and nothing else: nothing reads it back. One
+-- tag byte for each node, a count before each list, and a length before each
+-- name, so two different trees never give the same bytes. 'show' would do
+-- the same job, but its record syntax is long, and SHA-256 has to read
+-- every byte of it.
+--
+-- The annotation has its own encoder. A unit's hash writes none, and a key
+-- that has to know where things are writes the spans.
+
+encodeBody :: (a -> B.Builder) -> UnitBody a -> B.Builder
+encodeBody ann = \case
+  UnitTypes decls -> B.char7 'T' <> encList typeDecl decls
+  UnitEffect decl -> B.char7 'E' <> effectDecl decl
+  UnitValue name said bound -> B.char7 'V' <> encIdent name <> encOptional encTy said <> encodeExpr ann bound
+  UnitGroup group -> B.char7 'G' <> encList (encBinding ann) group
+  where
+    typeDecl decl = tyName (tdName decl) <> encList encTyVar (tdParams decl) <> encTy (tdType decl)
+    effectDecl decl =
+      encEffect (edName decl)
+        <> encList encTyVar (edParams decl)
+        <> encList (\op -> encOperation (opName op) <> encTy (opParam op) <> encTy (opResult op)) (edOps decl)
+    tyName (TyName n) = encText n
+
+encodeRef :: Ref -> B.Builder
+encodeRef = \case
+  RefValue n -> B.char7 'v' <> encIdent n
+  RefType (TyName n) -> B.char7 't' <> encText n
+  RefEffect e -> B.char7 'e' <> encEffect e
+
+encodeExpr :: (a -> B.Builder) -> Expr a -> B.Builder
+encodeExpr ann (Expr at body) =
+  ann at <> case body of
+    Var n -> B.char7 'v' <> encIdent n
+    Lit l -> B.char7 'l' <> encText (show l)
+    Lambda param inner -> B.char7 'f' <> encIdent param <> go inner
+    App fn arg -> B.char7 'a' <> go fn <> go arg
+    Record fields -> B.char7 'r' <> encList (\(l, e) -> encLabel l <> go e) fields
+    Field e l -> B.char7 'd' <> go e <> encLabel l
+    Variant l e -> B.char7 'c' <> encLabel l <> go e
+    Match e arms ->
+      B.char7 'm' <> go e <> encList (\arm -> encLabel (armCase arm) <> encIdent (armBind arm) <> go (armBody arm)) arms
+    Let n said bound rest -> B.char7 'L' <> encIdent n <> encOptional encTy said <> go bound <> go rest
+    LetRec group rest -> B.char7 'R' <> encList (encBinding ann) group <> go rest
+    Prim op es -> B.char7 'p' <> encText (show op) <> encList go es
+    If c t e -> B.char7 'i' <> go c <> go t <> go e
+    Perform eff op e -> B.char7 'P' <> encEffect eff <> encOperation op <> go e
+    Handle e handler ->
+      B.char7 'H'
+        <> go e
+        <> encEffect (hEffect handler)
+        <> encOptional (\(n, held) -> encIdent n <> go held) (hState handler)
+        <> encOptional (\(n, returned) -> encIdent n <> go returned) (hReturn handler)
+        <> encList
+          ( \c ->
+              encOperation (cOperation c) <> encIdent (cParam c) <> encIdent (cContinuation c) <> go (cBody c)
+          )
+          (hClauses handler)
+  where
+    go = encodeExpr ann
+
+encBinding :: (a -> B.Builder) -> RecBinding (Expr a) -> B.Builder
+encBinding ann b =
+  encIdent (rbName b) <> encOptional encTy (rbSignature b) <> encIdent (rbParam b) <> encodeExpr ann (rbBody b)
+
+encTy :: Ty -> B.Builder
+encTy = \case
+  TInt -> B.char7 'I'
+  TBool -> B.char7 'B'
+  TString -> B.char7 'S'
+  TUnit -> B.char7 'U'
+  TRecord fields -> B.char7 'r' <> encList (\(l, t) -> encLabel l <> encTy t) fields
+  TVariant cases -> B.char7 'v' <> encList (\(l, t) -> encLabel l <> encTy t) cases
+  TNamed (TyName n) args -> B.char7 'n' <> encText n <> encList encTy args
+  TVar v -> B.char7 'a' <> encTyVar v
+  TFun from to -> B.char7 'f' <> encTy from <> encTy to
+
+encList :: (x -> B.Builder) -> [x] -> B.Builder
+encList one xs = B.intDec (length xs) <> B.char7 ':' <> foldMap one xs
+
+encOptional :: (x -> B.Builder) -> Maybe x -> B.Builder
+encOptional one = maybe (B.char7 '-') ((B.char7 '+' <>) . one)
+
+encText :: String -> B.Builder
+encText s = B.intDec (length s) <> B.char7 ':' <> B.stringUtf8 s
+
+encIdent :: Identifier -> B.Builder
+encIdent (Identifier n) = encText n
+
+encLabel :: Label -> B.Builder
+encLabel (Label n) = encText n
+
+encEffect :: Effect -> B.Builder
+encEffect (Effect n) = encText n
+
+encOperation :: Operation -> B.Builder
+encOperation (Operation n) = encText n
+
+encTyVar :: TyVar -> B.Builder
+encTyVar (TyVar n) = encText n

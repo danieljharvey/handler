@@ -19,8 +19,13 @@ import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (render, run)
-import Compiler.Typecheck (renderTypeError, typecheckTyped)
+import Compiler.Run (render, run, runCached)
+import Compiler.Typecheck
+  ( CacheStats (..),
+    emptyTypeCache,
+    renderTypeError,
+    typecheckTyped,
+  )
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
   ( Effect (..),
@@ -134,28 +139,42 @@ showUnits program =
 watch :: FilePath -> IO ()
 watch path = do
   clear <- clearer
-  let step previous = do
+  let step previous cache = do
         threadDelay 200_000
         current <- readSource path
         if current == previous
-          then step previous
+          then step previous cache
           else do
             clear
-            report current
-            step current
-      report source = do
-        putStrLn ("-- " <> path)
-        case source of
-          Nothing -> putStrLn "there is no file to read there"
+            cache' <- report cache current
+            step current cache'
+      -- The typecheck cache goes from one run to the next, so a unit nothing
+      -- changed is not checked again.
+      report cache source = do
+        result <- case source of
+          Nothing -> do
+            putStrLn ("-- " <> path)
+            putStrLn "there is no file to read there"
+            pure cache
           Just text -> do
             -- A bad edit must not end the loop, and neither must a
             -- compiler that gives up on one. Report it and wait.
-            printed <- try' (putStr (render text (run text)))
+            let (outcome, cache', stats) = runCached cache text
+            putStrLn ("-- " <> path <> maybe "" counted stats)
+            printed <- try' (putStr (render text outcome))
             either (putStrLn . show) pure printed
+            pure (either (const cache) (const cache') printed)
         hFlush stdout
+        pure result
+      counted stats =
+        "  ("
+          <> show (cacheHits stats)
+          <> " units from the cache, "
+          <> show (cacheMisses stats)
+          <> " checked)"
   first <- readSource path
-  report first
-  step first
+  cache <- report emptyTypeCache first
+  step first cache
 
 -- | The text of the file, or 'Nothing' while there is nothing to read.
 --
