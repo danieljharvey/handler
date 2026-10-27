@@ -19,7 +19,7 @@ module ComponentSpec (componentTests) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Run (Outcome (..), frontEnd, render, run)
+import Compiler.Run (Input, Outcome (..), entrySource, frontEnd, render, run)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
   ( Effect,
@@ -36,20 +36,18 @@ import Compiler.Wasm.Abi (flatWidth)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
   ( functionName,
-    interfaceName,
     packageName,
     renderWitError,
     witImports,
     witInterfaces,
     witWorld,
   )
-import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as B
 import Data.List (sort)
 import Data.Maybe (catMaybes)
-import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Golden (goldenCase)
+import Golden (goldenCase, readCase)
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -83,27 +81,24 @@ one caseName = do
             caseName
             [ goldenCase "world" worldPath (Just . TE.encodeUtf8 . T.pack <$> world),
               testCase "runs" $ do
-                source <- readUtf8 inputPath
+                input <- readCase (passingDir </> caseName)
                 -- A program the boundary cannot carry has no component at
                 -- all. The recorded world says why, so it does not go quiet.
-                if buildable source
+                if buildable input
                   then do
-                    answer <- component source
-                    answer @?= reference source
+                    answer <- component input
+                    answer @?= reference input
                   else pure ()
             ]
       else Nothing
   where
     inputPath = passingDir </> caseName </> "input.hnd"
     worldPath = passingDir </> caseName </> "world.wit"
-    world = worldOf <$> readUtf8 inputPath
-
-readUtf8 :: FilePath -> IO Text
-readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
+    world = worldOf <$> readCase (passingDir </> caseName)
 
 -- | The world the compiler writes for this program.
-worldOf :: Text -> String
-worldOf source = case frontEnd source of
+worldOf :: Input -> String
+worldOf input = case frontEnd input of
   Left _ -> "the program does not typecheck\n"
   Right (program, resultType, imports) ->
     either (\err -> renderWitError (const "") err <> "\n") id $
@@ -117,8 +112,8 @@ worldOf source = case frontEnd source of
 -- | Whether there is a component to build at all.
 --
 -- The answer has to cross, and so does every payload the world mentions.
-buildable :: Text -> Bool
-buildable source = case frontEnd source of
+buildable :: Input -> Bool
+buildable input = case frontEnd input of
   Left _ -> False
   Right (program, ty, imports) ->
     case answerOf (typeTable (pTypes program)) ty of
@@ -134,18 +129,18 @@ buildable source = case frontEnd source of
           Right _ -> True
 
 -- | The reference machine's answer, without the printed lines.
-reference :: Text -> Either String String
-reference source = case run source of
+reference :: Input -> Either String String
+reference input = case run input of
   Succeeded _ value -> Right value
-  failed -> Left (render source failed)
+  failed -> Left (render (entrySource input) failed)
 
 -------------------------------------------------------------------------------
 -- building
 -------------------------------------------------------------------------------
 
-component :: Text -> IO (Either String String)
-component source = case frontEnd source of
-  Left outcome -> pure (Left (render source outcome))
+component :: Input -> IO (Either String String)
+component input = case frontEnd input of
+  Left outcome -> pure (Left (render (entrySource input) outcome))
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
            witWorld
@@ -166,7 +161,7 @@ component source = case frontEnd source of
           withSystemTempDirectory "component" $ \dir -> do
             createDirectoryIfMissing True (dir </> "wit")
             writeFile (dir </> "wit" </> "program.wit") world
-            writeFile
+            B.writeFile
               (dir </> "core.wat")
               (emitModule (Component imports) answer machine)
             let needed = witImports (pDecls program) imports
@@ -178,7 +173,7 @@ component source = case frontEnd source of
 build ::
   FilePath ->
   TypeTable ->
-  [(Effect, [OpSig])] ->
+  [(String, [OpSig])] ->
   String ->
   IO (Either String String)
 build dir table needed interfaces =
@@ -221,7 +216,7 @@ checkWorld dir =
 -- Nothing needs a body. An operation that gives a value gives zero, and the
 -- only imported operations in the corpus give unit.
 link ::
-  FilePath -> TypeTable -> [(Effect, [OpSig])] -> String -> IO (Either String ())
+  FilePath -> TypeTable -> [(String, [OpSig])] -> String -> IO (Either String ())
 link _ _ [] _ = pure (Right ())
 link dir table needed interfaces = do
   createDirectoryIfMissing True (dir </> "hostwit" </> "deps")
@@ -284,12 +279,12 @@ invoke dir = do
 -- the host that does nothing
 -------------------------------------------------------------------------------
 
-hostWorld :: [(Effect, [OpSig])] -> String
+hostWorld :: [(String, [OpSig])] -> String
 hostWorld needed =
   unlines $
     ["package handler:host;", "", "world host {"]
-      <> [ "  export " <> packageName <> "/" <> interfaceName effect <> ";"
-         | (effect, _) <- needed
+      <> [ "  export " <> packageName <> "/" <> interface <> ";"
+         | (interface, _) <- needed
          ]
       <> ["}"]
 
@@ -299,7 +294,7 @@ hostWorld needed =
 -- __receives__ a string has to find room for it. The side that sends one
 -- does not: our component writes the bytes into its own memory and hands
 -- over a pointer.
-hostModule :: TypeTable -> [(Effect, [OpSig])] -> String
+hostModule :: TypeTable -> [(String, [OpSig])] -> String
 hostModule table needed =
   unlines $
     [ "(module",
@@ -310,14 +305,14 @@ hostModule table needed =
       <> [ "  (func (export \""
              <> packageName
              <> "/"
-             <> interfaceName effect
+             <> interface
              <> "#"
              <> functionName (opName sig)
              <> "\")"
              <> concat (replicate (flatWidth table (opParam sig)) " (param i32)")
              <> answers table (opResult sig)
              <> ")"
-         | (effect, ops) <- needed,
+         | (interface, ops) <- needed,
            sig <- ops
          ]
       <> [")"]

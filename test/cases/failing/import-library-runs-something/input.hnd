@@ -1,0 +1,5 @@
+-- Importing a file must not run anything, so a file that is imported only
+-- binds.
+import "./noisy.hnd" (two);
+
+two

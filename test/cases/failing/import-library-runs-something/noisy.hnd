@@ -1,0 +1,5 @@
+effect writer { print: int -> unit }
+
+let one = 1;
+perform print one;
+let two = 2;

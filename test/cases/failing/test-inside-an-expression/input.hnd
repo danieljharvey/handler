@@ -1,0 +1,4 @@
+-- A test sees only what is bound when the file is read. Inside a function
+-- it would see values that exist only while the program runs.
+let f x = (test "inside" = (); x);
+f 1

@@ -1,0 +1,4 @@
+-- quadruple uses double, which this file never imports and cannot name.
+import "./lib/more.hnd" (quadruple);
+
+quadruple 5

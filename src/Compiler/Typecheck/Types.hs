@@ -31,6 +31,7 @@ module Compiler.Typecheck.Types
     Infer,
     InferState (..),
     runInfer,
+    runInferFrom,
     throwType,
     freshType,
     freshRow,
@@ -66,6 +67,14 @@ newtype RowVarId = RowVarId Int
 
 data Type
   = TypeVar TypeVarId
+  | -- | A type nothing may choose. It equals itself and nothing else, so no
+    -- substitution reaches it and no scheme generalises it.
+    --
+    -- A handler clause sees an operation's own variable as one. In
+    -- @fail: unit -> a@ the perform picks @a@, so the clause has to work for
+    -- every @a@, and @k 5@ would choose one. The name is what the
+    -- declaration wrote, kept for messages; the id is what tells two apart.
+    TypeRigid TyVar TypeVarId
   | TypeInt
   | TypeBool
   | TypeString
@@ -188,6 +197,7 @@ applyType :: Subst -> Type -> Type
 applyType subst = go
   where
     go (TypeVar var) = maybe (TypeVar var) (applyType subst) (M.lookup var (substTypes subst))
+    go rigid@TypeRigid {} = rigid
     go TypeInt = TypeInt
     go TypeBool = TypeBool
     go TypeString = TypeString
@@ -263,6 +273,9 @@ data TypeError
     -- written. A record, a variant, a function and a type still unknown are
     -- all rejected here.
     NotComparable Span Type
+  | -- | The same for the test effect's @equal@, which compares its two
+    -- values the way @==@ does.
+    EqualNotComparable Span Type
   | -- | The parser's resolve pass rejects this already.
     UnknownCase Span Label
   | UnknownType Span TyName
@@ -280,6 +293,10 @@ data TypeError
     -- variable of the same signature, or to a type the scope around it
     -- already fixed. Either way the binding is not as general as it says.
     SignatureVariableTied Span TyVar
+  | -- | An operation's own variable left the clause that sees it as rigid:
+    -- in what the handle answers, in what it performs, or in a type from
+    -- outside. Out there it would be one type, and inside it is any type.
+    RigidEscapes Span TyVar
   deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------
@@ -299,8 +316,15 @@ newtype Infer a = Infer (ExceptT TypeError (State InferState) a)
   deriving newtype (Functor, Applicative, Monad)
 
 runInfer :: TypeTable -> Infer a -> Either TypeError a
-runInfer table (Infer action) =
-  evalState (runExceptT action) (InferState 0 mempty table)
+runInfer = runInferFrom 0
+
+-- | The same, with the counter starting here. A scheme that comes from
+-- another run keeps its own numbers, so a run that reads one has to start
+-- past them: a fresh variable with a quantified one's number would be
+-- renamed to itself for ever.
+runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
+runInferFrom start table (Infer action) =
+  evalState (runExceptT action) (InferState start mempty table)
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))

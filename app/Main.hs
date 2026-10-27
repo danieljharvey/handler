@@ -4,6 +4,8 @@
 -- > compiler --run <file.hnd>           run it on the reference machine
 -- > compiler --watch <file.hnd>         run it again every time it changes
 -- > compiler --format <file.hnd>        print the program as source again
+-- > compiler --units <file.hnd>         print each unit and its hash
+-- > compiler --test <file.hnd>          run the tests written in it
 -- > compiler --component <dir> <file>   write the pieces a component needs
 --
 -- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
@@ -14,17 +16,28 @@
 -- > wasm-tools component new embedded.wasm -o component.wasm
 module Main (main) where
 
+import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
+import Compiler.Load (link, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (render, run)
-import Compiler.Typecheck (renderTypeError, typecheckTyped)
+import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, render, run, runCached)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestCached)
+import Compiler.Typecheck
+  ( CacheStats (..),
+    emptyTypeCache,
+    renderTypeError,
+    typecheckTyped,
+  )
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
-  ( Import,
+  ( Effect (..),
+    Identifier (..),
+    Import,
     Program,
     Span,
+    TyName (..),
     exprAnn,
     pBody,
     pDecls,
@@ -32,46 +45,238 @@ import Compiler.Types
     renderPosition,
     typeTable,
   )
+import Compiler.Unit
+  ( Ref (..),
+    Unit (..),
+    UnitBody (..),
+    UnitHash,
+    Units (..),
+    renderHash,
+    splitUnits,
+    unitDefines,
+    unitHashes,
+  )
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
+import Control.Monad (forM, unless)
+import Data.ByteString.Builder qualified as B
+import Data.ByteString.Lazy qualified as L
+import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.List (sort)
+import Data.Map qualified as M
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
-import Parser (parseProgram, renderParseError)
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
-import System.Exit (die)
-import System.FilePath ((</>))
-import System.IO (hFlush, hIsTerminalDevice, stdout)
+import System.Exit (die, exitFailure)
+import System.FilePath (takeExtension, (</>))
+import System.IO (hFlush, hIsTerminalDevice, hPutStrLn, stderr, stdout)
 
 main :: IO ()
 main = do
   args <- getArgs
   case args of
-    [path] ->
-      compile path $ \_ (_, answerType, program) machine ->
-        case answerOf (typeTable (pTypes program)) answerType of
-          Just answer
-            | wasiAnswers (typeTable (pTypes program)) answer ->
-                putStr (emitModule Wasi answer machine)
-          Just _ ->
-            die "this module cannot say what the answer was. Build a component."
-          Nothing -> die "the program answers with something wasm cannot carry"
+    [path] -> do
+      (input, program) <- linkedFor path
+      key <- keyFor "wasi" program
+      cache <- openCache
+      module' <- cached cache key $
+        compile input program $ \_ (_, answerType, _) machine ->
+          case answerOf (typeTable (pTypes program)) answerType of
+            Just answer
+              | wasiAnswers (typeTable (pTypes program)) answer ->
+                  pure (B.toLazyByteString (emitModule Wasi answer machine))
+            Just _ ->
+              die "this module cannot say what the answer was. Build a component."
+            Nothing -> die "the program answers with something wasm cannot carry"
+      L.putStr module'
     ["--run", path] -> do
-      source <- TIO.readFile path
-      putStr (render source (run source))
-    ["--watch", path] -> watch path
+      input <- inputFor path
+      putStr (render (entrySource input) (run input))
+    -- A folder: the tests of every file in it, on every change to any.
+    ["--watch", path] -> do
+      folder <- doesDirectoryExist path
+      if folder then watchFolder path else watch path
+    -- A failed check, or a test that did not finish, fails the command, so
+    -- a script can run the tests.
+    --
+    -- A test whose result was kept, and nothing it runs has changed since,
+    -- is not run again. How many were is said on standard error, so what
+    -- comes out is the same either way.
+    --
+    -- A folder is every file in it, and below it, each tested on its own.
+    ["--test", path] -> do
+      folder <- doesDirectoryExist path
+      if folder
+        then do
+          ok <- testFolder path
+          unless ok exitFailure
+        else do
+          input <- inputFor path
+          let source = entrySource input
+          case preparedTests input of
+            Left outcome -> do
+              putStr (render source outcome)
+              exitFailure
+            Right prepared -> do
+              (runs, found) <- testsKept prepared
+              putStr (renderRuns source runs)
+              hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
+              unless (all passed runs) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
-      source <- TIO.readFile path
-      case parseProgram source of
-        Left err -> die (renderParseError source err)
+      input <- inputFor path
+      let source = entrySource input
+      case parseFile (inputFiles input) (inputEntry input) of
+        Left err -> die (renderLoadError source err)
         Right program -> putStr (printProgram source program)
-    ["--component", dir, path] -> compile path (componentPieces dir)
+    -- What a library defines is shown under the name the whole program
+    -- knows it by.
+    ["--units", path] -> do
+      input <- inputFor path
+      case link (inputFiles input) (inputEntry input) of
+        Left err -> die (renderLoadError (entrySource input) err)
+        Right program -> putStr (showUnits program)
+    ["--component", dir, path] -> do
+      (input, program) <- linkedFor path
+      cache <- openCache
+      coreKey <- keyFor "component core" program
+      worldKey <- keyFor "component world" program
+      -- The two come from one build. Whichever misses first makes both.
+      pieces <- once (compile input program componentPieces)
+      core <- cached cache coreKey (fst <$> pieces)
+      world <- cached cache worldKey (snd <$> pieces)
+      createDirectoryIfMissing True (dir </> "wit")
+      L.writeFile (dir </> "wit" </> "program.wit") world
+      L.writeFile (dir </> "core.wat") core
     _ ->
       die
-        "usage: compiler [--run | --watch | --format | --component <dir>] <file.hnd>"
+        "usage: compiler [--run | --watch | --test | --format | --units | --component <dir>] <file.hnd>"
+
+-- | Test every file under a folder, each on its own, and say whether all of
+-- it passed.
+--
+-- A file with no tests says nothing. A file that does not compile says
+-- why, because it cannot be tested, and that fails the folder. Each place
+-- is written with the file's path, since there is more than one file.
+testFolder :: FilePath -> IO Bool
+testFolder dir = do
+  paths <- filesUnder dir
+  results <- forM paths $ \path -> do
+    input <- inputFor path
+    let source = entrySource input
+    case preparedTests input of
+      Left outcome -> do
+        putStr ("-- " <> path <> "\n" <> relabel path (render source outcome))
+        pure (False, 0, 0)
+      Right [] -> pure (True, 0, 0)
+      Right prepared -> do
+        (runs, found) <- testsKept prepared
+        putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
+        pure (all passed runs, length runs - found, found)
+  let total f = sum [f r | r <- results]
+  hPutStrLn stderr $
+    "-- "
+      <> show (length paths)
+      <> " files, "
+      <> show (total (\(_, ran, _) -> ran))
+      <> " run, "
+      <> show (total (\(_, _, found) -> found))
+      <> " kept from before"
+  pure (and [ok | (ok, _, _) <- results])
+
+-- | Every @.hnd@ file under a folder, in order.
+filesUnder :: FilePath -> IO [FilePath]
+filesUnder dir = do
+  entries <- sort <$> listDirectory dir
+  concat
+    <$> forM
+      entries
+      ( \entry -> do
+          let path = dir </> entry
+          folder <- doesDirectoryExist path
+          if folder
+            then filesUnder path
+            else pure [path | takeExtension path == ".hnd"]
+      )
+
+-- | Test a folder again every time a file in it changes.
+--
+-- Every file is read each time and compared with what was tested last. The
+-- results kept in the cache are what make that cheap: a test that passed
+-- runs again only when something it runs has changed.
+watchFolder :: FilePath -> IO ()
+watchFolder dir = do
+  clear <- clearer
+  let snapshot = do
+        paths <- filesUnder dir
+        traverse (\path -> (,) path <$> try' (TIO.readFile path)) paths
+      report = do
+        clear
+        putStrLn ("-- " <> dir)
+        _ <- try' (testFolder dir)
+        hFlush stdout
+      step previous = do
+        threadDelay 200_000
+        current <- snapshot
+        if map (fmap (either (const Nothing) Just)) current == map (fmap (either (const Nothing) Just)) previous
+          then step previous
+          else report >> step current
+  first <- snapshot
+  report
+  step first
+
+-- | Run every test, taking what can be taken from the cache, and say how
+-- many were.
+testsKept :: [Prepared] -> IO ([TestRun], Int)
+testsKept prepared = do
+  cache <- openCache
+  compiler <- compilerIdentity
+  results <- traverse (runTestCached cache compiler) prepared
+  pure (map fst results, length (filter snd results))
+
+-- | Whether every check of a test passed and it ran to the end.
+passed :: TestRun -> Bool
+passed tested =
+  all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks tested)
+    && case runEnd tested of
+      Finished -> True
+      _ -> False
+
+-- | The file a build starts from, and every file it imports.
+inputFor :: FilePath -> IO Input
+inputFor path = Input (tidy path) <$> readFiles path
+
+-- | One line for each unit: the start of its hash, what it binds, and what
+-- it names. The entry point is last.
+showUnits :: Program a -> String
+showUnits program =
+  unlines $
+    zipWith line hashes (unitList units)
+      <> [short entryHash <> "  entry" <> names (unitEntryUses units)]
+  where
+    units = splitUnits program
+    (hashes, entryHash) = unitHashes units
+    short = take 12 . renderHash
+    line hash unit =
+      short hash
+        <> "  "
+        <> unwords (kind (unitBody unit) : map refName (unitDefines (unitBody unit)))
+        <> names (unitUses unit)
+    kind = \case
+      UnitTypes _ -> "type"
+      UnitEffect _ -> "effect"
+      UnitValue {} -> "let"
+      UnitGroup _ -> "let rec"
+    names uses
+      | M.null uses = ""
+      | otherwise = "  uses " <> unwords (map refName (M.keys uses))
+    refName = \case
+      RefValue (Identifier name) -> name
+      RefType (TyName name) -> name
+      RefEffect (Effect name) -> name
 
 -- | Run the file now, then run it again every time the text changes.
 --
@@ -85,35 +290,49 @@ main = do
 watch :: FilePath -> IO ()
 watch path = do
   clear <- clearer
-  let step previous = do
+  let step previous cache = do
         threadDelay 200_000
-        current <- readSource path
-        if current == previous
-          then step previous
+        current <- inputFor path
+        if inputFiles current == inputFiles previous
+          then step previous cache
           else do
             clear
-            report current
-            step current
-      report source = do
-        putStrLn ("-- " <> path)
-        case source of
-          Nothing -> putStrLn "there is no file to read there"
-          Just text -> do
+            cache' <- report cache current
+            step current cache'
+      -- The typecheck cache goes from one run to the next, so a unit nothing
+      -- changed is not checked again. Every file the program imports is
+      -- read each time, so an edit to any of them runs it again.
+      report cache input
+        | M.null (inputFiles input) = do
+            putStrLn ("-- " <> path)
+            putStrLn "there is no file to read there"
+            hFlush stdout
+            pure cache
+        | otherwise = do
             -- A bad edit must not end the loop, and neither must a
             -- compiler that gives up on one. Report it and wait.
-            printed <- try' (putStr (render text (run text)))
+            let (outcome, cache', stats) = runCached cache input
+            putStrLn ("-- " <> path <> maybe "" counted stats)
+            printed <- try' $ do
+              putStr (render (entrySource input) outcome)
+              -- The tests run on every change too, after the program.
+              case (outcome, preparedTests input) of
+                (Succeeded {}, Right prepared@(_ : _)) -> do
+                  (runs, _) <- testsKept prepared
+                  putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
+                _ -> pure ()
             either (putStrLn . show) pure printed
-        hFlush stdout
-  first <- readSource path
-  report first
-  step first
-
--- | The text of the file, or 'Nothing' while there is nothing to read.
---
--- A missing file is one reason to read nothing. A file being written is
--- another, and 'watch' must survive both.
-readSource :: FilePath -> IO (Maybe Text)
-readSource path = either (const Nothing) Just <$> try' (TIO.readFile path)
+            hFlush stdout
+            pure (either (const cache) (const cache') printed)
+      counted stats =
+        "  ("
+          <> show (cacheHits stats)
+          <> " units from the cache, "
+          <> show (cacheMisses stats)
+          <> " checked)"
+  first <- inputFor path
+  cache <- report emptyTypeCache first
+  step first cache
 
 -- | 'try' at the one type both callers here need.
 try' :: IO a -> IO (Either SomeException a)
@@ -133,24 +352,53 @@ clearer = do
 -- The effect row of the entry point is what the world is built from, so it
 -- travels with the program.
 compile ::
-  FilePath ->
-  (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()) ->
-  IO ()
-compile path use = do
-  source <- TIO.readFile path
-  program <- orDie (renderParseError source) (parseProgram source)
+  Input ->
+  Program Span ->
+  (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO a) ->
+  IO a
+compile input program use = do
+  let source = entrySource input
   (typed, answerType, imports) <-
     orDie (renderTypeError source) (typecheckTyped program)
+  _ <- orDie (renderTestError source) (prepareTests program)
   core <- orDie show (lowerProgram typed)
   machine <- orDie show (lowerMachine core)
   use source (imports, answerType, program) machine
   where
     orDie report = either (die . report) pure
 
--- | Write the core module and the world beside each other.
+-- | The files of a build, and them linked into one program.
+linkedFor :: FilePath -> IO (Input, Program Span)
+linkedFor path = do
+  input <- inputFor path
+  either
+    (die . renderLoadError (entrySource input))
+    (pure . (,) input)
+    (link (inputFiles input) (inputEntry input))
+
+-- | The key a build of this program is kept under. Linking is all it needs,
+-- so a build found under it skips the typechecker and everything after.
+keyFor :: String -> Program Span -> IO UnitHash
+keyFor output program = do
+  compiler <- compilerIdentity
+  pure (buildKey compiler output program)
+
+-- | An action that runs at most once, however often it is asked for.
+once :: IO a -> IO (IO a)
+once action = do
+  done <- newIORef Nothing
+  pure $
+    readIORef done >>= \case
+      Just found -> pure found
+      Nothing -> do
+        made <- action
+        writeIORef done (Just made)
+        pure made
+
+-- | The core module and the world, ready to write beside each other.
 componentPieces ::
-  FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO ()
-componentPieces dir source (imports, answerType, program) machine = do
+  Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
+componentPieces source (imports, answerType, program) machine = do
   world <-
     either (die . renderWitError (renderPosition source)) pure $
       witWorld
@@ -162,6 +410,7 @@ componentPieces dir source (imports, answerType, program) machine = do
   answer <-
     maybe (die "the program answers with something wasm cannot carry") pure $
       answerOf (typeTable (pTypes program)) answerType
-  createDirectoryIfMissing True (dir </> "wit")
-  writeFile (dir </> "wit" </> "program.wit") world
-  writeFile (dir </> "core.wat") (emitModule (Component imports) answer machine)
+  pure
+    ( B.toLazyByteString (emitModule (Component imports) answer machine),
+      B.toLazyByteString (B.stringUtf8 world)
+    )

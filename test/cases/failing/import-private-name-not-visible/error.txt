@@ -1,0 +1,6 @@
+[error]: the variable helper is not in scope
+     ╭──▶ input@4:1-4:7
+     │
+   4 │ helper (double 1)
+     • ┬─────
+─────╯

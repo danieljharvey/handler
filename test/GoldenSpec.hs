@@ -14,14 +14,17 @@
 -- Every case runs on all three machines. See 'everyMachine'.
 module GoldenSpec (goldenTests) where
 
-import Compiler.Run (Outcome (..), render, run, runViaCore, runViaMachine, runViaOptimisedCore)
+import Compiler.Load (link)
+import Compiler.Run (Input (..), Outcome (..), entrySource, render, run, runTests, runViaCore, runViaMachine, runViaOptimisedCore)
+import Compiler.Test (renderRuns)
+import Compiler.Types (Program (..))
 import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Maybe (catMaybes)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Golden (goldenCase, readRecorded)
+import Golden (goldenCase, readCase, readRecorded)
 import System.Directory (doesFileExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty
@@ -54,7 +57,7 @@ goldenTests = do
 -- | Build one group from one directory of cases. A directory with no
 -- @input.hnd@ is not a case, so it is skipped.
 group ::
-  [(String, Text -> IO (Maybe Outcome))] ->
+  [(String, Input -> IO (Maybe Outcome))] ->
   FilePath ->
   FilePath ->
   (Text -> Outcome -> String) ->
@@ -66,7 +69,7 @@ group running name recorded check = do
   pure (testGroup name (catMaybes cases))
 
 one ::
-  [(String, Text -> IO (Maybe Outcome))] ->
+  [(String, Input -> IO (Maybe Outcome))] ->
   FilePath ->
   FilePath ->
   (Text -> Outcome -> String) ->
@@ -75,21 +78,43 @@ one ::
 one running dir recorded check caseName = do
   hasInput <- doesFileExist inputPath
   isPending <- doesFileExist pendingPath
+  -- A passing case with tests records what running them says as well, in
+  -- tests.txt beside the answer.
+  hasTests <-
+    if hasInput && recorded == "output.txt"
+      then do
+        input <- readCase (dir </> caseName)
+        pure $ case link (inputFiles input) (inputEntry input) of
+          Right program -> not (null (pTests program))
+          Left _ -> False
+      else pure False
   pure $
     if hasInput
       then
         Just $
           if isPending
             then pendingCase (caseName <> " (pending)") recordedPath produce
-            else goldenCase caseName recordedPath produce
+            else
+              if hasTests
+                then
+                  testGroup
+                    caseName
+                    [goldenCase "answer" recordedPath produce, goldenCase "tests" testsPath produceTests]
+                else goldenCase caseName recordedPath produce
       else Nothing
   where
+    testsPath = dir </> caseName </> "tests.txt"
+    produceTests = do
+      input <- readCase (dir </> caseName)
+      let source = entrySource input
+      pure . Just . TE.encodeUtf8 . T.pack $
+        either (render source) (renderRuns source) (runTests input)
     inputPath = dir </> caseName </> "input.hnd"
     pendingPath = dir </> caseName </> "PENDING"
     recordedPath = dir </> caseName </> recorded
     produce = do
-      source <- readUtf8 inputPath
-      answer <- everyMachine running check source
+      input <- readCase (dir </> caseName)
+      answer <- everyMachine running check input
       pure (Just (TE.encodeUtf8 (T.pack answer)))
 
 -- | Run the case on every machine and compare.
@@ -106,24 +131,24 @@ one running dir recorded check caseName = do
 -- when the program answers with something the boundary cannot carry. The
 -- recorded @world.wit@ says so for those cases, so nothing goes quiet.
 everyMachine ::
-  [(String, Text -> IO (Maybe Outcome))] ->
+  [(String, Input -> IO (Maybe Outcome))] ->
   (Text -> Outcome -> String) ->
-  Text ->
+  Input ->
   IO String
-everyMachine running check source = do
+everyMachine running check input = do
   answers <- catMaybes <$> traverse ask running
   pure $ case answers of
     ((_, reference) : rest)
       | all ((== reference) . snd) rest -> reference
     _ -> "the machines disagree.\n" <> concatMap report answers
   where
-    ask (name, machine) = fmap ((,) name . check source) <$> machine source
+    ask (name, machine) = fmap ((,) name . check (entrySource input)) <$> machine input
     report (name, answer) = name <> ":\n" <> indent answer
     indent = unlines . map ("  " <>) . lines
 
 -- | The reference first. The rest are in the order the passes run, so the
 -- first one that differs names the pass at fault.
-machines :: [(String, Text -> IO (Maybe Outcome))]
+machines :: [(String, Input -> IO (Maybe Outcome))]
 machines =
   [ ("reference", pure . Just . run),
     ("core", pure . Just . runViaCore),
@@ -151,9 +176,6 @@ pendingCase name recordedPath produce =
             "this case now produces what "
               <> recordedPath
               <> " records. Delete the PENDING file beside it."
-
-readUtf8 :: FilePath -> IO Text
-readUtf8 path = TE.decodeUtf8 <$> BS.readFile path
 
 -- | A passing case must produce a value. An error is reported in full, so
 -- the report says what went wrong, not only that something did.

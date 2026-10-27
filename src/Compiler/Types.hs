@@ -9,6 +9,7 @@ module Compiler.Types
   ( Span (..),
     mergeSpan,
     renderPosition,
+    renderPositionIn,
     Expr (..),
     ExprF (..),
     Handler (..),
@@ -19,6 +20,12 @@ module Compiler.Types
     OpSig (..),
     TypeDecl (..),
     Program (..),
+    ImportDecl (..),
+    ImportItem (..),
+    TestDecl (..),
+    testEffect,
+    importedAs,
+    baseName,
     Ty (..),
     TyVar (..),
     TyName (..),
@@ -74,8 +81,12 @@ mergeSpan (Span start _) (Span _ end) = Span start end
 --
 -- Every error a user sees starts with this, so there is one of it.
 renderPosition :: Text -> Span -> String
-renderPosition source (Span start _) =
-  "input:" <> show line <> ":" <> show column
+renderPosition = renderPositionIn "input"
+
+-- | The same, in a file called something else.
+renderPositionIn :: String -> Text -> Span -> String
+renderPositionIn file source (Span start _) =
+  file <> ":" <> show line <> ":" <> show column
   where
     prefix = T.take start source
     line = T.count "\n" prefix + 1
@@ -198,7 +209,13 @@ data EffectDecl = EffectDecl
     -- A variable in a signature that is not one of these is fresh at every
     -- use instead, which is what @fail : unit -> a@ needs.
     edParams :: [TyVar],
-    edOps :: [OpSig]
+    edOps :: [OpSig],
+    -- | The file that declares it, when that is not the file a build starts
+    -- from, relative to that file's directory. A world names the effect by
+    -- it, so two files can each have a @log@. It is not part of the effect:
+    -- two files that declare the same effect declare one, under the name
+    -- the first gave it.
+    edFile :: Maybe FilePath
   }
   deriving (Eq, Ord, Show)
 
@@ -298,11 +315,88 @@ substituteTy assign = go
 
 -- | Declarations, then one expression to run.
 data Program a = Program
-  { pTypes :: [TypeDecl],
+  { pImports :: [ImportDecl],
+    pTypes :: [TypeDecl],
     pDecls :: [EffectDecl],
-    pBody :: Expr a
+    pBody :: Expr a,
+    -- | The tests the file's block holds, in order. They are not in the
+    -- tree: a test runs nothing when the program runs, so nothing that
+    -- compiles the program needs to step round one. Each sees the bindings
+    -- above where it is written.
+    pTests :: [TestDecl a],
+    -- | Whether the block ends in an expression. A library file has none:
+    -- its block is bindings and nothing else, and the parser puts a @()@
+    -- at the end so the tree has the same shape as any other.
+    pEntry :: Bool
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | @test "count adds one" = (let n = count 1; perform check { .. });@
+--
+-- A test is a statement of a file's own block. It may perform 'testEffect'
+-- and nothing else, and what it checks is reported when the file is tested.
+data TestDecl a = TestDecl
+  { testSpan :: Span,
+    testTitle :: String,
+    testBody :: Expr a
+  }
+  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | The effect every program has, so a test has something to perform.
+--
+-- @check@ says whether something held. @equal@ says what came and what was
+-- wanted, so a failure can show both. Its @a@ is its own, so one test can
+-- compare an int and then a string.
+testEffect :: EffectDecl
+testEffect =
+  EffectDecl
+    { edSpan = Span 0 0,
+      edName = Effect "test",
+      edParams = [],
+      edOps =
+        [ OpSig (Span 0 0) (Operation "check") (TRecord [(Label "ok", TBool), (Label "title", TString)]) TUnit,
+          OpSig
+            (Span 0 0)
+            (Operation "equal")
+            (TRecord [(Label "got", TVar (TyVar "a")), (Label "title", TString), (Label "want", TVar (TyVar "a"))])
+            TUnit
+        ],
+      edFile = Nothing
+    }
+
+-- | @import "./list.hnd" (list, Cons, Nil, length as size);@
+--
+-- The path is relative to the file the import is written in. Each item
+-- names something the other file declares or binds, in whichever namespace
+-- has it, and may give it another name here.
+data ImportDecl = ImportDecl
+  { idSpan :: Span,
+    idPath :: String,
+    -- | Where the path is written, for a message about the file.
+    idPathSpan :: Span,
+    idItems :: [ImportItem]
+  }
+  deriving (Eq, Ord, Show)
+
+data ImportItem = ImportItem
+  { iiSpan :: Span,
+    iiName :: String,
+    iiAlias :: Maybe String
+  }
+  deriving (Eq, Ord, Show)
+
+-- | The name an item has in the importing file.
+importedAs :: ImportItem -> String
+importedAs item = maybe (iiName item) id (iiAlias item)
+
+-- | A name without the part linking adds.
+--
+-- Linking files gives what one file defines a name the source cannot
+-- write, @list#acc04cea@, so it never meets a name another file wrote. What
+-- reaches a person, or a host that knows an operation by name, is the part
+-- before the @#@.
+baseName :: String -> String
+baseName = takeWhile (/= '#')
 
 -- | The type of an operation's parameter or result, as written in a
 -- signature. "Compiler.Typecheck" turns one of these into the type it infers
@@ -454,14 +548,14 @@ instance Show Lit where
 -- Everything else that goes unhandled is an error under the test host and an
 -- import in a component. One list, so all four machines agree.
 isHostPrint :: Operation -> Bool
-isHostPrint (Operation name) = name `elem` ["print", "print_string"]
+isHostPrint (Operation name) = baseName name `elem` ["print", "print_string"]
 
 -- | The host takes a value and does nothing with it.
 --
 -- It exists so a payload shape can be tested without inventing a use for it.
 -- A record argument has to go somewhere to be flattened, and this is where.
 isHostDiscard :: Operation -> Bool
-isHostDiscard (Operation name) = name == "discard"
+isHostDiscard (Operation name) = baseName name == "discard"
 
 -- | What the host answers a read with.
 --
@@ -469,7 +563,7 @@ isHostDiscard (Operation name) = name == "discard"
 -- exist so an operation that __answers__ with something has somewhere to
 -- come from. Every machine gives the same answer, so they still agree.
 hostReads :: Operation -> Maybe Lit
-hostReads (Operation name) = case name of
+hostReads (Operation name) = case baseName name of
   "read_string" -> Just (LString "")
   "read_int" -> Just (LInt 0)
   _ -> Nothing

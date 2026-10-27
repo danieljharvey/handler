@@ -1,0 +1,18 @@
+-- A failed check does not stop the ones after it. equal shows what came and
+-- what was wanted. A test that never ends is stopped and says so, and one
+-- that checks nothing says that.
+let double x = x * 2;
+
+test "some fail" =
+  (
+    perform check { title: "wrong", ok: double 2 == 5 };
+    perform equal {
+      title: "a record",
+      got: { a: double 1, b: "x" },
+      want: { a: 3, b: "x" }
+    };
+    perform equal { title: "a string", got: "s", want: "s" }
+  );
+test "never ends" = (let rec spin n = spin n; spin 0);
+test "checks nothing" = ();
+double 21

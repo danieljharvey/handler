@@ -1,0 +1,3 @@
+import "./numbers.hnd" (double, triple);
+
+double 1

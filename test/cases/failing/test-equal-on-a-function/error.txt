@@ -1,0 +1,6 @@
+[error]: equal cannot compare a -{e}-> a. It compares the way == does, and == cannot either
+     ╭──▶ input@2:20-2:78
+     │
+   2 │ test "functions" = perform equal { title: "id", got: \x -> x, want: \x -> x };
+     •                    ┬─────────────────────────────────────────────────────────
+─────╯

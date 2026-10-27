@@ -1,0 +1,3 @@
+import "./a.hnd" (one);
+
+let two x = one x;

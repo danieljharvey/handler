@@ -8,6 +8,7 @@
 -- which nothing calls yet.
 module TestMain (main) where
 
+import CacheSpec (cacheTests)
 import ComponentSpec (componentTests)
 import CoreSpec (freeVarTests)
 import GoldenSpec (goldenTests)
@@ -16,6 +17,7 @@ import ParserSpec (declarationTests, parserTests, spanTests)
 import PrintSpec (printTests)
 import Test.Tasty
 import UnifySpec (unifyTests)
+import UnitSpec (unitTests)
 
 main :: IO ()
 main = do
@@ -23,23 +25,26 @@ main = do
   wellFormed <- machineTests
   components <- componentTests
   printing <- printTests
+  units <- unitTests
   -- Recursion means a case can fail to stop. Five seconds is far more than
   -- any of them needs.
   defaultMain
     ( localOption
         (mkTimeout 5000000)
-        (tests cases wellFormed components printing)
+        (tests cases wellFormed components printing units)
     )
 
-tests :: TestTree -> TestTree -> TestTree -> TestTree -> TestTree
-tests cases wellFormed components printing =
+tests :: TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree
+tests cases wellFormed components printing units =
   testGroup
     "Tests"
     [ cases,
       wellFormed,
       components,
       printing,
+      units,
       freeVarTests,
+      cacheTests,
       parserTests,
       spanTests,
       declarationTests,

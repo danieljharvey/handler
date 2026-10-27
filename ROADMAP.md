@@ -50,6 +50,7 @@ imports.
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out, comments and all. Every case file is in that layout. |
 | Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
+| Files | `import "./list.hnd" (list, Cons, size as count);`. A library binds and runs nothing. What it defines is renamed after its hash. |
 
 ## How the work is checked
 
@@ -779,6 +780,483 @@ What follows is what writing
 | A pattern holds no case | `Add { left: Lit 0 }` is not an arm. A literal tests, but a case name in a pattern would need a match inside a match. |
 | No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
 
+## Tests written beside the code
+
+Done. A test sits in the program, next to what it tests, and the compiler
+runs it.
+
+```
+let rec count n = ..;
+
+test "count adds one per step" =
+  (
+    let total =
+      handle count 10 with state(s = 0) { return x -> x, get u k -> k s s, put v k -> k () v };
+    perform equal { title: "ten steps", got: total, want: 10 }
+  );
+
+handle .. -- the program, as now
+```
+
+**`test "title" = body;` is written the way a binding is.** A block goes in
+brackets everywhere else in the language, so it does in a test too. The
+roadmap first had braces, which would have been the one place a brace held
+a block. `test` is a keyword, so `interpreter-for-a-small-language` calls
+its field `condition` now.
+
+**A test may perform `test` and nothing else.** Its program is checked by
+`typecheckOpen`, which says what the program performs and asks nothing
+about a host. Anything but `test` in that row is an error that names the
+effect: `the test "reads" performs console, and nothing in it handles that`.
+So a test that needs `console` or `state` handles it itself, and the handler
+it writes is the mock. See `test/cases/passing/tests-handle-what-they-perform`.
+
+**The effect is the compiler's.** `testEffect` is in `Compiler.Types`, and
+`resolve` adds it to every program after what the file declares, so no
+declared operation's number moves:
+
+```
+effect test {
+  check: { ok: bool, title: string } -> unit,
+  equal: { got: a, title: string, want: a } -> unit
+}
+```
+
+A declaration that takes one of its names is an error where it is written:
+`check is part of the effect test, which every program has`. The loader
+never renames it, so every file means the same effect by it.
+
+**A test goes in the block a file is, and nowhere else.** Anywhere else it
+would see values that only exist while the program runs, and the parser
+says so. A library file may hold tests, because a test runs nothing when the
+file is read.
+
+**A test is not in the tree.** `Program` has `pTests` beside `pBody`, and
+the typed program has none, so tests are gone before Core by construction
+and nothing after the parser steps round one. The printer puts each back
+where it was written the way it puts back a comment. A comment inside a test
+stays inside it: comments are attached to statements in their own region, a
+test's or the file's, so a test is never attached to its own first line.
+
+**A test runs only the bindings it reaches.** `Compiler.Test` walks the
+file's block: each binding, where it starts, the names it binds and reads,
+and whether it and everything before it runs nothing. A name in the test
+reaches the last binding of it above the test, and that binding's names
+reach further. If one of them runs something, the test is refused:
+`the test "seed" uses seed, and binding seed runs something, so a test
+cannot have it`. What the file imports is above every test, because its
+bindings come first and their spans are another file's.
+
+**Every build checks the tests, and `--test` runs them.** `frontEnd`,
+`--watch` and both builds refuse a test that does not typecheck, so a broken
+test is found by the next build. The build cache's key holds each test's
+hash for that reason. Running them is `compiler --test <file>`, and `--watch`
+runs them after the program on every change.
+
+**The reference machine runs them, and `Compiler.Test` is their host.** It
+steps the machine itself, so it can count: a test that takes ten million
+steps is `did not finish`, which a tight loop reaches in a fifth of a
+second. A `check` or an `equal` is kept with the span of its `perform`, which
+`Blocked` now carries, and the machine resumes with `()`, so one failed check
+does not stop the ones after it.
+
+```
+fail: some fail / wrong   input:8:5
+fail: some fail / a record   input:9:5
+  got:  {a: 2, b: "x"}
+  want: {a: 3, b: "x"}
+pass: some fail / a string
+did not finish: never ends, after 10000000 steps
+nothing checked: checks nothing
+```
+
+`--test` exits with a failure when any check fails or any test does not
+finish.
+
+**A folder is every file in it.** `compiler --test <folder>` tests every
+`.hnd` file under it, each on its own, a library as much as a program: a
+file is linked for its tests whether or not it ends in an expression. A file
+with no tests says nothing, and one that does not compile says why and fails
+the folder. A place is written with the file's path, because there is more
+than one file. `compiler --watch <folder>` does it again whenever any of
+those files changes, and the kept results mean only the tests whose code
+changed run. A passing case with tests records this in `tests.txt`, beside
+`output.txt`, and `just accept` writes it like any other file.
+
+**A test that passed is not run again until what it runs changes.** See
+"A test's result, kept by its deep hash".
+
+### `equal`, and what it needs
+
+`equal` is what makes a failure say something. `check` only knows that a
+`bool` was `false`.
+
+**The operation is already polymorphic at each use.** `a` is not a parameter
+of `test`, so `instantiateOp` makes it fresh at every perform. One test can
+compare ints and then strings with no conflict, and the row says only
+`test`. Nothing about the declaration needs new machinery.
+
+**`a` must be comparable where the perform is written. Done.** That is the rule
+`==` has, for the same reasons: a function has no answer, and an unknown or
+open type does not say what to walk. The perform rule calls `comparable` on
+`a` after it unifies the argument, and refuses with the error `==` gives.
+That is one special case for one operation the compiler declares. There is
+no syntax for "a variable that `==` accepts", and one operation does not need
+one.
+
+**The harness compares, not the program.** It turns `got` and `want` into a
+`Compared`, the way `applyPrim` does, so `equal` means what `==` means.
+
+**The harness prints both values with `renderValue`.** The reference
+machine's values still say what they are: a literal knows if it is an int,
+a bool or a string, and a record and a case carry their labels. So no type
+has to reach the run, and no `show` has to exist in the language. Only the
+reference machine runs a test, so the WasmGC values, where an int and a bool
+are one `i31ref`, never have to be printed.
+
+**A clause cannot choose an operation's own variable. Done.** A clause used
+to get the same fresh variables a perform gets, so it could decide what `a`
+was. This typechecked and then stopped at run time with
+`cannot use "x" as an int`:
+
+```
+effect fail { fail: unit -> a }
+
+handle perform fail () ++ "x" with fail { fail u k -> k 5 }
+```
+
+A clause for `equal` written in the program could have done the same with
+`r.got + 1`. The harness is Haskell and cannot, but a user's own `test`
+handler is a thing the language allows.
+
+Now each of the operation's own variables is a `TypeRigid` in the clause: a
+type that unifies only with itself. `k 5` is `cannot match a with int`, and
+a clause for `fail` can only not resume. After the clause, a rigid variable
+in the answer, the residual row, what the handler holds, the effect's
+parameters or the scope is refused. See
+`test/cases/failing/clause-chooses-an-operation-type` and
+`test/cases/failing/operation-type-leaves-its-clause`.
+
+`r.got == r.want` in a clause for `equal` is refused too, because `a` is
+not comparable. Only the harness compares.
+
+`throw why k` keeps working when `e` is a parameter of the effect, because
+the row answers it. `effect-takes-a-parameter` had declared `error` with no
+`<e>`, so its clause had chosen `string` for every perform. It says `<e>`
+now, which is what its comment always said.
+
+### The order to build it
+
+1. Rigid variables in a clause. Done.
+2. The `test` statement in the parser, the printer and the tree-sitter
+   grammar, and the closed row in the typechecker. Done.
+3. Free variables of an `Expr`, and the rule that what a test uses performs
+   nothing. Done: `Compiler.Unit.freeVars` and `runsNothing`.
+4. The harness on the reference machine, a step budget, `--test`, and
+   `tests.txt`. Done.
+5. `equal`: `comparable` at its perform, and `renderValue` in the report.
+   Done. `renderValue` moved into "Compiler" so the harness can use it.
+
+## Work done once, by hash
+
+Not started. The compiler should never do the same work twice: not a
+typecheck, not a lowering, not a build, and later not a test. A piece of
+work is named by the hash of what it read, and a result found under that
+hash is used instead.
+
+`~/Git/actors` does this already, and its notes say what goes wrong. See
+`implementation-notes/ivm-and-memoisation.md` there. Its cache "never hit
+across queries" at first, because compiling one function twice gave two
+hashes: fresh names came out in a random order, and some hashes were of
+pointers. The work was making compilation deterministic, not the cache.
+
+### A unit is what gets a hash
+
+**A program is `pTypes`, `pDecls` and one `pBody`**, and a top-level function
+is a `let` inside that block. `Compiler.Unit.splitUnits` cuts it into units:
+
+- each group of types that mention each other, which is one type alone
+  unless two mention each other,
+- each effect declaration,
+- each `let` or `let rec` group at the head of the block that runs nothing
+  when it is bound,
+- and what is left: the entry point.
+
+**Runs nothing** means no call, no `perform` and no `handle` outside a
+lambda. The operators are in, because every one is total. A call is out even
+when the function performs nothing, because saying so needs the typechecker.
+Once a unit's typecheck is cached, a call whose row is empty can come in.
+
+**Only the head of the block.** The first statement that runs something ends
+the units, and everything after it is the entry point, bindings and all. A
+binding after it could still be a unit, but taking it out would mean
+rewriting the block around it.
+
+A unit that is a value performs nothing when it is bound. That is the same
+rule a test has for what it uses, and the same rule a library file has for
+everything in it. See "Files, and what one may import" below.
+
+**A unit is hashed without its spans.** A blank line above it must not change
+it. The hash is of the tree with every span removed, the way
+`fold-types/src/strip.rs` does it in `actors`, plus the hash of each unit it
+names.
+
+**Spans are kept relative to the start of the unit.** An error still points
+at the right place, because the unit's start in the file is added when the
+error is shown. A unit that moves down the file is still a hit.
+
+### Numbering must start again in each unit
+
+**The parser's names are numbered per unit. Done.** A pattern's binder gets
+a name the source did not write, and the parser makes it from where the
+pattern starts: `$123`. That is a position, so a blank line above changed
+every hash that held one. `Compiler.Unit` numbers them again from `$0` in
+each unit, in the order the tree meets them, before it hashes. The tree the
+machines run keeps the parser's names. Only the hashed text is renumbered.
+
+**The typechecker's and Core's counters are still global.** `nextVar`
+numbers type and row variables across the whole program, and `fresh` in
+`Compiler.Core.Lower` numbers Core names the same way. Nothing hashes what
+they make yet, so nothing misses because of them. The step that caches a
+unit's typecheck numbers from zero in each unit. A type variable that a
+scheme quantifies is already local to it. A Core name only has to be unique
+inside the function that holds it, so a unit can start again too.
+
+**A property test guards it.** `test/UnitSpec.hs` takes every case file,
+moves the whole program down the file, and checks that no hash changes. It
+also adds an unrelated unit at the head of the block, and checks that no
+other unit's hash changes, and nor does the entry point's. That is how the
+`$123` leak was found: fifty cases failed the first time.
+
+### Two kinds of key
+
+| Work | Its key | Why |
+| --- | --- | --- |
+| Typecheck, Core, Machine, a Wasm function | The unit, and the **interface** of each unit it names | A caller needs only what a callee looks like from outside. |
+| Running a test | The test, and the **deep hash** of each unit it uses | An answer depends on every body it runs. |
+
+**An interface is what a caller is allowed to depend on**: the scheme, the
+arity `Compiler.Core.Arity` found, and whether a call can perform. The last
+two are there because the passes that make direct calls look across
+functions. An edit inside a body that changes none of the three changes no
+interface, so no caller is done again. That is what GHC's `.hi` files buy.
+
+**A deep hash is the hash of a unit and of everything it reaches.** It is
+the key `actors` calls `deep_hash`, and it is the only sound key for an
+answer. A changed body anywhere below a test means the test runs again.
+
+**Every key includes a hash of the compiler.** Otherwise a fix to a pass
+would hand back what the broken pass made.
+
+**A unit whose type is settled by later code is not cached on its own.** A
+binding that is not a value is not generalised, so a later use can still
+decide its type. Only a unit whose scheme is closed gets its own entry. The
+rest are typed with the entry point, as now.
+
+### Where results go
+
+A build is kept there now, whole: see "A build kept whole" below. The
+typecheck cache is still in memory. See "The typecheck, a unit at a time".
+
+A directory of files, each named by its key. Writing one is atomic: write
+it under a temporary name, then rename it. Two compilers then share a
+directory safely, and a half-written file is never read.
+
+Nothing is ever wrong in it, only unused. A collection keeps what the last
+build and the one before it reached, and drops the rest. `actors` does the
+same and calls it generational.
+
+### Files, and what one may import
+
+**A file is a module, and every file is a set of units.** A library file is
+declarations and values only, with no expression at the end. The file a
+build starts from is the same, plus the entry point.
+
+```
+-- list.hnd
+type list<a> = < Cons: { head: a, tail: list<a> }, Nil >
+let rec length xs = ..;
+```
+
+```
+-- main.hnd
+import "./list.hnd" (list, Cons, Nil, length);
+
+length (Cons { head: 1, tail: Nil })
+```
+
+**An import says what it brings in.** A path is relative to the importing
+file, and the list names what comes into scope. Nothing comes in that the
+list does not name, so a reader finds every name in the file they are
+reading.
+
+**Names are unique in a scope, not in the world.** Today a case name and an
+operation name must be unique across the program, because a constructor and
+a `perform` say which declaration they mean by their name alone. Two
+libraries written apart will both have an `Ok`. So the rule becomes: unique
+among what one file can see, its own names and what it imports. An import
+that would clash renames:
+
+```
+import "./result.hnd" (result, Ok, Err);
+import "./parse.hnd" (Ok as Parsed, parse);
+```
+
+**After resolution, a name is a hash.** A case is the pair of its
+declaration's hash and its name, and so is an operation. Nothing after the
+resolve pass sees a file or a path. So two libraries with an `Ok` each are
+two cases, and two files that import one library share one type, because
+they name the same hash.
+
+**Two declarations written alike are one declaration.** Their units hash the
+same, so they are the same type. That is right for a record alias, which is
+structural already. For a variant it means two files that each write
+`type colour = < Red, Green >` share it. That is the opposite of what a
+nominal type usually means, and it is decided: they are one type. A variant
+is still nominal against a variant written differently. Unison also has a
+`unique` kind that mixes something more into its hash, so that two alike
+are two. Add it when a program needs it.
+
+**An import lists what it brings in, for now.** `import "./list.hnd"` with
+`list.Cons` at each use would read well too, but `.` already reads a field,
+so it changes more of the parser. It can come later beside the list.
+
+**Files may not import each other in a cycle.** A cycle would need one hash
+for the whole cycle, which Unison has and this does not need yet. A
+`let rec` group stays inside one file.
+
+**The world names an effect by where it is declared.** Today every effect is
+an interface of `handler:program`, by its own name. Two imported files may
+each declare an effect `log`, and a world cannot import both under that
+name. So an effect's interface name comes from its file: `log` from
+`./trace.hnd` is `trace-log`, or an interface of a package named by the
+file, whichever WIT reads better. The effect's identity is its hash either
+way. The name is for the person reading the world.
+
+**A build is everything the entry point reaches.** The units to lower are
+found by following hashes from the entry, so what is never used is never
+lowered and never emitted. Linking the Wasm functions of those units is the
+one pass over the whole program, and it is cheap.
+
+**`--test` takes any file.** A library file can hold tests. Running them all
+in a project runs only the ones whose deep hash is new.
+
+### The order to build it
+
+1. Cut a file into units, and number the parser's names in each unit from
+   zero. The property test for stable hashes. Done: `Compiler.Unit`, and
+   `compiler --units <file>` prints each unit, its hash and what it names.
+2. Hash the units without spans. Done, with SHA-256 from
+   `cryptohash-sha256`, which needs nothing but `bytestring`. What is hashed
+   is a compact encoding of the tree: a tag byte for each node, a count
+   before each list and a length before each name. It began as `show`, whose
+   record syntax made hashing cost twice what it does now.
+3. Cache the typecheck of a unit by interface. Done, in memory. See "The
+   typecheck, a unit at a time" below.
+4. `import`: the parser, the printer, the tree-sitter grammar, names unique
+   in a scope, `as`, and resolution to hashes. Done. See "Files, as they were
+   built" below.
+5. Cache Core, the machine and each Wasm function. The world names an
+   effect by its file. Measured, and the cache not built: see "What the back
+   end costs" below. The emitter writes a `Builder`, a whole build is kept
+   on disk, and the world names an effect by its file. Done.
+6. Cache a test's results by deep hash, once tests exist. Done: see "A
+   test's result, kept by its deep hash".
+
+The suite takes about eight seconds for 772 cases today, so the first gain
+is not the build. It is `--watch` and tests, and a cache that cannot be
+measured yet is not built yet.
+
+### The typecheck, a unit at a time
+
+**Every program is checked a unit at a time now.** `typecheckCached` walks
+the value units in order. Each one is checked alone, in an environment that
+holds only the schemes of the units it names, with a substitution of its own.
+That is the work the block did when it reached the binding, in the same
+order, so a program fails where it used to. `typecheckTyped` is the same
+walk with an empty cache, so every case file runs it.
+
+**The first unit whose scheme is not closed ends the walk.** It, the units
+after it and the entry point are checked as one block, the old way. A
+binding that is not a value is not generalised, so `let xs = Nil` leaves a
+variable that later code settles, and that unit cannot stand alone.
+
+**A key is the unit's tree with spans counted from its start, and the
+interface of every unit it names.** An interface is each scheme with its
+variables numbered in the order the type meets them, and the hashes of the
+types and effects the scheme mentions. A type or an effect is its own
+interface. An edit to a body that keeps its scheme checks that unit again
+and nothing after it.
+
+**What is kept is relative to the unit's start.** Every span and every name
+the parser made from a position is moved back by the unit's start before it
+is kept, and forward by the new start when it is used. A made-up name can be
+before the node that starts its unit, so a relative one can be below zero.
+
+**A check starts its counter past every variable it can read.** A scheme
+from another check keeps its own numbers. A fresh variable with the same
+number as a quantified one made `applyType` rename it to itself for ever.
+`runInferFrom` starts past them instead.
+
+**Renumbering a scheme is a rename, not a substitution.** `applyType`
+applies a substitution to what it has just put in, so `2 -> 0` and then
+`0 -> 1` sent 2 to 1. Two variables became one, and `let first a b = a`
+could no longer be used at two types.
+
+**The cache is in memory, and lives as long as the process.** `--watch` keeps
+it from one run to the next and says how many units came from it. A run keeps
+only what it used. On disk it needs the typed tree written out and read
+back, which nothing does yet, and every key then needs the compiler's hash
+too.
+
+**What it measured.** A program of 400 functions in a chain, compiled with
+`-O1`:
+
+| | Time |
+| --- | --- |
+| Parse | 24 ms |
+| Typecheck, the old way, before this | 3,270 ms |
+| Typecheck, a unit at a time, nothing cached | 27 ms |
+| The same, every unit from the cache | about 16 ms |
+
+The row that matters most is the second. The old check generalised each
+binding against the whole environment through one substitution that grew
+with the program, so it was quadratic. A unit at a time is linear before the
+cache does anything.
+
+The cache itself saves less than that. What is left on a hit is cutting the
+units, hashing each key, and moving the kept tree to where the unit is now.
+Parsing now costs more than all of it, and nothing caches a parse.
+
+**The typed tree's variable numbers are no longer unique across units.**
+Each unit numbers its own. Nothing after the typechecker unifies, and a
+variable means "any type" to `Compiler.Machine.Rep` whatever its number, so
+nothing notices.
+
+## Don't use `String`
+
+Not started. `String` is a linked list of characters, so it costs a cell for
+each one and `<>` copies its whole left side. The emitter showed what that
+costs: writing the Wasm text went from 195 ms to 28 ms for 400 functions
+when it became a `Builder`, and the text did not change at all. See "What the
+back end costs".
+
+What still uses it, worst first:
+
+| Where | What | What instead |
+| --- | --- | --- |
+| `Compiler.Types` | `Identifier`, `Label`, `Effect`, `Operation`, `TyName` and `TyVar` are each a `newtype` over `String`, and every map in the compiler is keyed by them | `Text`, or a number from an interning table, so a comparison is not a walk |
+| `Lit` | `LString String` | `Text` |
+| `Compiler.Print` | builds the whole file as a `String` | a `Builder`, or the `prettyprinter` it already depends on |
+| `Compiler.Wasm.Wit`, `Compiler.Wasm.Runtime`, `Compiler.Wasm.Host` | build their text as a `String`, which the emitter then copies into its `Builder` | `Builder` throughout |
+| `Compiler.Report`, the renderers in `Compiler.Run` | messages and answers | Leave these. They are short, and only one is made at a time. |
+| `Compiler.Unit` | hashes `show` of a literal and of an operator | fine: they are short |
+
+**Measure first.** Parsing is 24 ms of a build of 400 functions now, and
+the names are compared in every map lookup the typechecker makes, so the
+names are the likely next cost. A change that does not move a number is not
+worth its diff.
+
 ## The code we generate
 
 `just bench` runs `bench/programs` at three sizes each and checks every
@@ -1429,3 +1907,187 @@ Optimisation has started; see "The code we generate".
 
 Source positions in diagnostics and an effect payload larger than an integer
 were on this list and are done.
+
+### Files, as they were built
+
+**`Compiler.Load` turns the files into one program.** Nothing after it knows
+there were several. It reads a file's imports first, checks each file it
+imports before it, then parses the file, checks its scope, renames what it
+imports, puts what those files define in front of it, and runs `resolve` on
+the whole. A cycle is found on the way down and reported in the file that
+closes it.
+
+**A library is checked on its own, with what it imports.** It is parsed,
+resolved and typechecked as a program whose block ends in nothing, so an
+error inside it is reported in it, under its own path. The file a build
+starts from is called `input` in a message wherever it is, as it always was.
+See `test/cases/failing/import-library-type-error`.
+
+**What a library defines is named after its unit's hash.** Once a library
+resolves, each unit of its own gets `name#` and the first eight hex digits
+of its hash. A case and an operation take the hash of the declaration that
+has them. A unit's hash takes in what it imports by the names those already
+have, and those names hold their hashes, so the hash covers everything
+below it. Two files that write the same declaration give it the same name,
+and it is one type. See `test/cases/passing/import-the-same-declaration-twice`.
+
+**A `#` cannot be written, so a renamed name cannot be captured.** An
+imported value is renamed only where it is free, and a binder in the
+importing file can never be called `size#49d627da`. That is why values are
+renamed always and not only on a clash.
+
+**Only what a file imports is in its scope.** A library's own `helper` is in
+the program, because `double` needs it, but the file that imported `double`
+cannot name it. See `test/cases/failing/import-private-name-not-visible`. A
+name in the import list that is also declared in the file, in the same
+namespace, is an error.
+
+**What nothing reaches is left out.** After linking, a library binding that
+no unit of the entry file reaches, however far down, is dropped. The entry
+file's own bindings all stay, used or not, as before.
+
+**People see the name the file wrote.** A message, a printed value, a WIT
+name and the host all use `baseName`, the part before the `#`. Only the
+component's host lookup still needs the whole name, because it finds the
+operation in the declarations by it.
+
+**A file is printed with what it imports.** The parser has to know which
+imported cases take no payload before it can read the body, so `parseFile`
+links what the file imports first. `PrintSpec` checks every `.hnd` file in a
+case, a library as much as the entry, and `just format-cases` formats them
+all.
+
+**What is not done.**
+
+| Gap | What it costs |
+| --- | --- |
+| Two imported types with one base name, both at the boundary | A WIT record is named by its type's name alone, so it gets the same name twice. Nothing reports it yet. An effect is named by its file: see "A world names an effect by its file". |
+| Importing an effect imports none of its operations | A file that handles an imported effect has to import every operation by name. |
+| No re-export | A file can only export what it defines itself. |
+| A name in several namespaces | An import of it brings in every one. |
+| Each library is typechecked again in each build, and its units again in every program that imports it | Nothing caches across files yet. That is step 5's work, and on disk. |
+| A run-time error inside a library | The reference machine renders it against the entry file's text, so the place it points at is wrong. Only a stuck machine reports a span, and a program that typechecks does not get stuck. |
+| Eight hex digits | 32 bits of hash in a name. A clash needs about 65,000 definitions in one program. |
+
+### What the back end costs
+
+Measured before building step 5, on the program of 400 functions in a
+chain, and on 800, compiled with `-O1`. Each time includes a `show` that
+forces the result, so the small ones are smaller than they look.
+
+| Stage | 400 | 800 |
+| --- | --- | --- |
+| Parse, resolve, link | 38 ms | 67 ms |
+| Typecheck | 26 ms | 60 ms |
+| Core | 8 ms | 17 ms |
+| Machine, with the optimiser | 20 ms | 39 ms |
+| Wasm text | 195 ms | 400 ms |
+
+**The Wasm text is the cost, and it is the volume.** 400 small functions
+become 2,036 Wasm functions and 4.5 million characters: about 170 lines for
+each source function, as a wrapper, a direct-style worker and the frames of
+its continuations. Writing that much as a Haskell `String` takes 0.5 ms a
+function. It grows in a straight line.
+
+**The emitter looked up program-wide tables by walking the program.**
+`labelNumber` ran `nub` over every block on each field read, and a string
+literal and a shared record did the same. They are now `Tables`, built once
+for the module. That changed nothing measurable here, because this program
+reads few fields, but it was work done again for every use.
+
+**A function's text cannot be cached as it is.** It holds numbers the whole
+program hands out: block names like `$b801` and `$n797`, label numbers, data
+segment indices, shape globals and operation numbers. One new function near
+the top renumbers all of them, so every cached function would miss. Caching
+it needs those names to come from the unit, not from a position in the
+program, through Core, the machine and the emitter.
+
+**The text is written with a `Builder` now. Done.** A `String` made with
+`<>` is copied again at every level it is joined at, and a block's body is
+joined many levels deep. The emitter's pieces are `Wat`, a `Builder`, and the
+module goes to its file or to standard output without becoming a `String` at
+all. The text of every case and of the 400-function program is the same
+byte for byte.
+
+| Wasm text | Before | After |
+| --- | --- | --- |
+| 400 functions | 195 ms | 28 ms |
+| 800 functions | 400 ms | 60 ms |
+
+### A build kept whole
+
+**`compiler <file>` and `--component` keep what they write, by a key.**
+`Compiler.Cache` keeps one file for each key in the XDG cache directory,
+`~/.cache/handler`. `HANDLER_CACHE` names another, and `HANDLER_CACHE=off`
+turns it off. A file is written under another name and renamed, so a
+half-written one is never read. The 500 used most recently are kept.
+
+**The key is the compiler, what was asked for, and every unit's hash.** The
+compiler is its path, its size and when it was built, which says what
+hashing the executable would and reads nothing. The units are the linked
+program's, so a library's are in it, and a key needs only parsing and
+linking: a build found under it skips the typechecker and everything after.
+
+**A comment or a blank line finds the last build.** That is only right
+because nothing a build writes depends on where anything is. Every passing
+case was built, moved down its file, and built again: every module and
+every component came out the same.
+
+| 400 functions | Time |
+| --- | --- |
+| Built | 182 ms |
+| Built again | 91 ms |
+| A comment added | 93 ms |
+| A function changed | 168 ms |
+
+What is left on a hit is starting the process, parsing and linking. It is a
+whole build or nothing: one changed function builds everything again.
+
+### A world names an effect by its file
+
+**An imported effect's interface is named by the file that declares it.**
+`writer` from `./io.hnd` is `io-writer`, and from `./lib/io.hnd` it is
+`lib-io-writer`. The path is from the directory of the file the build starts
+from, and a `..` is `up`. The entry file's own effects keep their names. So
+two files can each declare a `log`, and both reach the host. See
+`test/cases/passing/import-two-effects-with-one-name`.
+
+**The file is beside the effect, not in it.** `EffectDecl` has `edFile`,
+which the loader sets and which no hash reads. Two files that write the same
+effect still declare one, under the name the first file gives it.
+
+**One name, used everywhere.** The world, the interface, the core module's
+imports and the test host all ask `interfaceName` for it. `witImports` hands
+the host each interface under that name, so the two cannot drift apart.
+
+### A test's result, kept by its deep hash
+
+**A test's program is already its deep hash.** The block a test runs is the
+bindings it reaches around its body, so the entry hash of that block covers
+the body, everything it reaches however far down, and every declaration any
+of it names, the test effect included. The key is that hash, the test's
+title and the compiler. Nothing else is in a test's answer: the reference
+machine does not number anything, and the step budget is the compiler's.
+
+**Only a pass is kept.** A pass is reported without a place, so nothing
+kept needs a span, and a key without spans finds it after an edit that
+moved the test or anything above it. A failure is reported with where its
+check is written, which such an edit changes, so a failed or unfinished test
+runs every time. That is the test being worked on, so it would anyway.
+
+Storing a failure's place relative to something would not have been enough.
+A binding's span covers the rest of the block, so it contains the test, and
+a check inside an imported helper has a span in another file.
+
+| `--test` after | Run | Kept |
+| --- | --- | --- |
+| Nothing changed | 0 | 2 |
+| A binding only one test reaches changed | 1 | 1 |
+| A line added above everything | 0 | 2 |
+| What a test reaches changed, so it fails | 1, and it says why | 1 |
+
+`--test` says how many ran and how many were kept on standard error, so what
+it prints is the same either way. `--watch` uses the same results. The cache
+is the build cache, which keeps 5,000 entries now, because each test's result
+is a file of its own.
+

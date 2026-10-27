@@ -1,0 +1,6 @@
+[error]: there is no file missing.hnd to import
+     ╭──▶ input@2:8-2:23
+     │
+   2 │ import "./missing.hnd" (thing);
+     •        ┬──────────────
+─────╯

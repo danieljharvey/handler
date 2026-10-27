@@ -1,0 +1,10 @@
+package handler:program;
+
+interface io-writer {
+  print: func(v: s32);
+}
+
+world program {
+  import io-writer;
+  export run: func();
+}

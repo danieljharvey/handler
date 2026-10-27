@@ -2,6 +2,9 @@
 
 module Parser
   ( parseProgram,
+    parseSyntax,
+    parseImports,
+    resolve,
     parseExpr,
     ParseError (..),
     ResolveError (..),
@@ -20,6 +23,8 @@ import Compiler.Types
     ExprF (..),
     Handler (..),
     Identifier (..),
+    ImportDecl (..),
+    ImportItem (..),
     Label (..),
     Lit (..),
     OpSig (..),
@@ -28,13 +33,16 @@ import Compiler.Types
     Program (..),
     RecBinding (..),
     Span (..),
+    TestDecl (..),
     Ty (..),
     TyName (..),
     TyVar (..),
     TypeDecl (..),
     TypeTable,
+    baseName,
     expand,
     mergeSpan,
+    testEffect,
   )
 import Control.Monad.State (State, evalState, get, put)
 import Data.Either (lefts, rights)
@@ -114,6 +122,10 @@ data ResolveError
   | -- | @list<int, string>@ where @list@ takes one parameter. The numbers
     -- are how many it takes and how many were written.
     TypeArity Span TyName Int Int
+  | -- | A file with imports was parsed on its own, with no files to read.
+    ImportsNeedFiles Span
+  | -- | A name the test effect has. Every program has that effect.
+    ReservedName Span String
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -136,35 +148,39 @@ resolveSpan = \case
   UninhabitedType s _ -> s
   UnknownTypeName s _ -> s
   TypeArity s _ _ _ -> s
+  ImportsNeedFiles s -> s
+  ReservedName s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
-  DuplicateEffect _ (Effect e) -> "the effect " <> e <> " is declared twice"
-  DuplicateOperation _ (Operation o) -> "the operation " <> o <> " is declared twice"
-  UnknownOperation _ (Operation o) -> "no effect declares the operation " <> o
-  UnknownEffect _ (Effect e) -> "no effect named " <> e <> " is declared"
+  DuplicateEffect _ (Effect e) -> "the effect " <> baseName e <> " is declared twice"
+  DuplicateOperation _ (Operation o) -> "the operation " <> baseName o <> " is declared twice"
+  UnknownOperation _ (Operation o) -> "no effect declares the operation " <> baseName o
+  UnknownEffect _ (Effect e) -> "no effect named " <> baseName e <> " is declared"
   MissingClause _ (Effect e) (Operation o) ->
-    "the handler for " <> e <> " has no clause for " <> o
+    "the handler for " <> baseName e <> " has no clause for " <> baseName o
   ClauseNotInEffect _ (Effect e) (Operation o) ->
-    "the effect " <> e <> " has no operation " <> o
+    "the effect " <> baseName e <> " has no operation " <> baseName o
   DuplicateClause _ (Effect e) (Operation o) ->
-    "the handler for " <> e <> " has two clauses for " <> o
-  DuplicateType _ (TyName t) -> "the type " <> t <> " is declared twice"
-  DuplicateCase _ (Label c) -> "the case " <> c <> " is declared twice"
-  UnknownCase _ (Label c) -> "no variant declares the case " <> c
-  MissingArm _ (Label c) -> "the match has no arm for " <> c
-  ArmNotInVariant _ (Label c) -> "the variant has no case " <> c
-  DuplicateArm _ (Label c) -> "the match has two arms for " <> c
-  RecursiveType _ (TyName t) -> "the type " <> t <> " stands for itself"
+    "the handler for " <> baseName e <> " has two clauses for " <> baseName o
+  DuplicateType _ (TyName t) -> "the type " <> baseName t <> " is declared twice"
+  DuplicateCase _ (Label c) -> "the case " <> baseName c <> " is declared twice"
+  UnknownCase _ (Label c) -> "no variant declares the case " <> baseName c
+  MissingArm _ (Label c) -> "the match has no arm for " <> baseName c
+  ArmNotInVariant _ (Label c) -> "the variant has no case " <> baseName c
+  DuplicateArm _ (Label c) -> "the match has two arms for " <> baseName c
+  RecursiveType _ (TyName t) -> "the type " <> baseName t <> " stands for itself"
   UninhabitedType _ (TyName t) ->
     "nothing can be a "
-      <> t
+      <> baseName t
       <> ". Every way of building one needs another first."
       <> " A variant with a case that stops, or a field behind a function,"
       <> " gives it somewhere to end"
-  UnknownTypeName _ (TyName t) -> "no type named " <> t <> " is declared"
+  UnknownTypeName _ (TyName t) -> "no type named " <> baseName t <> " is declared"
+  ImportsNeedFiles _ -> "this file imports another, so it has to be read with the files it imports"
+  ReservedName _ n -> n <> " is part of the effect test, which every program has"
   TypeArity _ (TyName t) wanted given ->
-    t
+    baseName t
       <> " takes "
       <> howMany wanted "type argument"
       <> ", not "
@@ -210,10 +226,30 @@ syntaxError bundle = Syntax (Span at (at + width)) message notes
 -- operation, and checks the names. See 'resolve'. Move that into its own
 -- pass when the typechecker arrives.
 parseProgram :: Text -> Either ParseError (Program Span)
-parseProgram input =
-  case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) mempty of
+parseProgram input = do
+  program <- parseSyntax mempty input
+  case pImports program of
+    (first : _) -> Left (Resolve (ImportsNeedFiles (idSpan first)))
+    [] -> either (Left . Resolve) Right (resolve program)
+
+-- | Parse a file and check nothing about its names.
+--
+-- The set is the cases with no payload that the file imports, under the
+-- names it imports them as. A constructor in it takes no argument, the way
+-- one the file declares does, so the parser has to know before it reads the
+-- body. "Compiler.Load" reads the imports first to find out.
+parseSyntax :: S.Set Label -> Text -> Either ParseError (Program Span)
+parseSyntax nullary input =
+  case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) nullary of
     Left err -> Left (syntaxError err)
-    Right program -> either (Left . Resolve) Right (resolve program)
+    Right program -> Right program
+
+-- | The imports at the top of a file, and nothing after them.
+parseImports :: Text -> Either ParseError [ImportDecl]
+parseImports input =
+  case evalState (runParserT (spaceConsumer *> many importParser) "input" input) mempty of
+    Left err -> Left (syntaxError err)
+    Right imports -> Right imports
 
 -- | Parse a block with no declarations. A @perform@ cannot resolve without
 -- a declaration, so this rejects one.
@@ -238,6 +274,8 @@ symbol = L.symbol spaceConsumer
 keywords :: [Text]
 keywords =
   [ "let",
+    "import",
+    "test",
     "in",
     "handle",
     "with",
@@ -397,10 +435,58 @@ fieldSeparator = () <$ symbol ":"
 -- them, and 'Compiler.Print' puts them back where they were.
 programParser :: Parser (Program Span)
 programParser = do
+  imports <- many importParser
   declared <- many (Left <$> typeDeclParser <|> Right <$> effectDeclParser)
   let types = lefts declared
-  put (nullaryCases types)
-  Program types (rights declared) <$> blockParser
+  imported <- get
+  put (imported <> nullaryCases types)
+  (body, tests) <- topBlockParser
+  pure
+    Program
+      { pImports = imports,
+        pTypes = types,
+        pDecls = rights declared,
+        pBody = body,
+        pTests = tests,
+        pEntry = not (endsEmpty body)
+      }
+  where
+    -- The @()@ 'topBlockParser' puts where a library has no expression is
+    -- the only one with nothing written under it.
+    endsEmpty (Expr at body) = case body of
+      Let _ _ _ rest -> endsEmpty rest
+      LetRec _ rest -> endsEmpty rest
+      Lit LUnit -> spanStart at == spanEnd at
+      _ -> False
+
+-- | @import "./list.hnd" (list, Cons, Nil, length as size);@
+--
+-- @as@ is a word only here, so a program can still bind a name @as@. A name
+-- and what it is called here are the same kind of name: a constructor
+-- stays a constructor.
+importParser :: Parser ImportDecl
+importParser = do
+  start <- getOffset
+  keyword "import"
+  pathStart <- getOffset
+  path <- stringLiteral
+  pathEnd <- getOffset
+  items <- parensList itemParser
+  _ <- symbol ";"
+  end <- getOffset
+  pure (ImportDecl (Span start end) path (Span pathStart pathEnd) items)
+  where
+    parensList item = between (symbol "(") (symbol ")") (item `sepEndBy` symbol ",")
+    itemParser = do
+      start <- getOffset
+      (written, same) <-
+        choice
+          [ (\(Label l) -> (l, (\(Label a) -> a) <$> constructor)) <$> constructor,
+            (\n -> (T.unpack n, T.unpack <$> name)) <$> name
+          ]
+      alias <- optional (keyword "as" *> same)
+      end <- getOffset
+      pure (ImportItem (Span start end) written alias)
 
 -- | The cases a declaration gives a unit payload.
 --
@@ -451,7 +537,7 @@ effectDeclParser = do
   edParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   edOps <- braces (opSigParser `sepEndBy1` symbol ",")
   end <- getOffset
-  pure EffectDecl {edSpan = Span start end, edName, edParams, edOps}
+  pure EffectDecl {edSpan = Span start end, edName, edParams, edOps, edFile = Nothing}
 
 opSigParser :: Parser OpSig
 opSigParser = do
@@ -871,28 +957,77 @@ lambdaParser = spanned $ do
 -- arm or a handler clause. It is nowhere else, so @let f x = e; rest@ reads
 -- one way only: @rest@ is not part of @e@.
 blockParser :: Parser (Expr Span)
-blockParser = do
+blockParser = fst <$> blockParserWith False
+
+-- | The block a file is. A library file has no expression at the end, so
+-- this one may stop after a @;@, or before anything at all, where the file
+-- does. What it stops with is a @()@ with nothing written under it.
+--
+-- It is also the one block a test may be in, and the tests come back beside
+-- it rather than in it.
+topBlockParser :: Parser (Expr Span, [TestDecl Span])
+topBlockParser = ((,[]) <$> libraryEnd) <|> blockParserWith True
+
+libraryEnd :: Parser (Expr Span)
+libraryEnd = do
+  at <- getOffset
+  eof
+  pure (Expr (Span at at) (Lit LUnit))
+
+blockParserWith :: Bool -> Parser (Expr Span, [TestDecl Span])
+blockParserWith top = do
   start <- getOffset
-  choice [binding start, plain start]
+  choice ([test | top] <> [testNotHere | not top] <> [binding start, plain start])
   where
+    rest
+      | top = ((,[]) <$> libraryEnd) <|> blockParserWith top
+      | otherwise = blockParserWith top
+
+    test = do
+      decl <- testParser
+      _ <- symbol ";"
+      (body, tests) <- rest
+      pure (body, decl : tests)
+
+    -- A test anywhere else would see values that only exist while the
+    -- program runs.
+    testNotHere = do
+      at <- getOffset
+      keyword "test"
+      failAt at "a test goes in the block a file is, where it sees only the bindings above it"
+
     -- A @let@ commits as soon as its keyword is read, so a missing @;@ is
     -- reported where it is missing.
     binding start = do
       build <- letBindingParser
       _ <- symbol ";"
-      wrap start build <$> blockParser
+      (body, tests) <- rest
+      pure (wrap start build body, tests)
 
     -- An expression before a @;@ binds a name nothing reads. That is what
     -- makes @perform print 1; 2@ a block of two statements.
     plain start = do
       first <- exprParser
-      option first $ do
+      option (first, []) $ do
         _ <- symbol ";"
-        wrap start (Let (Identifier "_") Nothing first) <$> blockParser
+        (body, tests) <- rest
+        pure (wrap start (Let (Identifier "_") Nothing first) body, tests)
 
     -- A binding covers itself and everything after it.
     wrap start build body =
       Expr (Span start (spanEnd (exprAnn body))) (build body)
+
+-- | @test "title" = body@. The body is one expression, so one that binds
+-- needs brackets, the way a binding's does.
+testParser :: Parser (TestDecl Span)
+testParser = do
+  start <- getOffset
+  keyword "test"
+  title <- stringLiteral
+  _ <- symbol "="
+  body <- exprParser
+  end <- getOffset
+  pure (TestDecl (Span start end) title body)
 
 -- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
 -- what it binds: @let f x : int -> int = e@.
@@ -1197,7 +1332,15 @@ parensParser = do
 -- at the whole @handle@ expression, and a clause error points at the clause
 -- body.
 resolve :: Program Span -> Either ResolveError (Program Span)
-resolve (Program types decls body) = do
+resolve program = do
+  -- The test effect is every program's, and nothing the program declares
+  -- may take a name it has.
+  traverse_
+    (\d -> Left (ReservedName (edSpan d) (unEffect (edName d))))
+    [d | d <- written, edName d == edName testEffect]
+  traverse_
+    (\o -> Left (ReservedName (opSpan o) (unOperation (opName o))))
+    [o | d <- written, o <- edOps d, opName o `elem` map opName (edOps testEffect)]
   table <- declaredTypes types
   let named =
         [ t {tdType = maybe (tdType t) snd (M.lookup (tdName t) table)}
@@ -1214,8 +1357,18 @@ resolve (Program types decls body) = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
-  Program named referred <$> go table cases effects operations body
+  body' <- go table cases effects operations body
+  tests <- traverse (\t -> (\b -> t {testBody = b}) <$> go table cases effects operations (testBody t)) (pTests program)
+  pure program {pTypes = named, pDecls = referred, pBody = body', pTests = tests}
   where
+    types = pTypes program
+    body = pBody program
+    -- What the file declares, and the effect every program has after it.
+    -- After, so the numbers the declared operations get do not move.
+    written = filter (/= testEffect) (pDecls program)
+    decls = written <> [testEffect]
+    unEffect (Effect e) = e
+    unOperation (Operation o) = o
     -- A signature that mentions a declared type refers to it by name.
     referDecl table decl =
       decl

@@ -1,0 +1,7 @@
+-- A list, and how long one is. helper is this file's own: nothing imports
+-- it, so the program that imports size never has it.
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+
+let helper x = x;
+let rec size xs =
+  match xs with { Nil -> 0, Cons { head, tail } -> 1 + helper (size tail) };

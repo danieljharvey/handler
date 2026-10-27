@@ -1,0 +1,25 @@
+-- A test may perform test and nothing else, so it handles what the code it
+-- tests performs. The handler it writes is the mock.
+effect state { get: unit -> int, put: int -> unit }
+
+let rec count n =
+  if n == 0 then
+    perform get ()
+  else
+    (let s = perform get (); perform put (s + 1); count (n - 1));
+
+test "count adds one per step" =
+  (
+    let total =
+      handle count 10 with state(s = 0) {
+        return x -> x,
+        get u k -> k s s,
+        put v k -> k () v
+      };
+    perform equal { title: "ten steps", got: total, want: 10 }
+  );
+handle count 3 with state(s = 100) {
+  return x -> x,
+  get u k -> k s s,
+  put v k -> k () v
+}

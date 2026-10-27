@@ -7,14 +7,14 @@
 -- Run @just format@ when this fails. It rewrites the files.
 module PrintSpec (printTests) where
 
+import Compiler.Load (Files, parseFile)
 import Compiler.Print (printProgram)
-import Data.ByteString qualified as BS
+import Compiler.Run (Input (..))
 import Data.List (sort)
+import Data.Map qualified as M
 import Data.Maybe (catMaybes)
-import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Parser (parseProgram)
+import Golden (readCase)
 import System.Directory (doesFileExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty
@@ -39,27 +39,32 @@ one :: FilePath -> FilePath -> IO (Maybe TestTree)
 one dir caseName = do
   let path = dir </> caseName </> "input.hnd"
   hasInput <- doesFileExist path
-  pure $
-    if hasInput
-      then Just (testCase caseName (check path))
-      else Nothing
+  if hasInput
+    then do
+      input <- readCase (dir </> caseName)
+      let files = inputFiles input
+      pure . Just $
+        testGroup caseName [testCase file (check (dir </> caseName) files file) | file <- M.keys files]
+    else pure Nothing
 
--- | A case that does not parse has no tree to print, so it is left alone.
-check :: FilePath -> Assertion
-check path = do
-  source <- readUtf8 path
-  case parseProgram source of
+-- | Every file of a case, a library as much as the file a build starts from.
+-- A file is read with the files it imports, because what it imports says
+-- how its body parses.
+--
+-- A case that does not parse has no tree to print, so it is left alone.
+check :: FilePath -> Files -> FilePath -> Assertion
+check dir files file = do
+  let source = M.findWithDefault mempty file files
+      path = dir </> file
+  case parseFile files file of
     Left _ -> pure ()
     Right program -> do
       let printed = printProgram source program
       assertEqual (path <> " is not formatted. Run `just format`.") (T.unpack source) printed
-      case parseProgram (T.pack printed) of
+      case parseFile (M.insert file (T.pack printed) files) file of
         Left _ -> assertFailure (path <> ": what the printer wrote does not parse")
         Right again ->
           assertEqual
             (path <> ": printing twice gives something else")
             printed
             (printProgram (T.pack printed) again)
-
-readUtf8 :: FilePath -> IO Text
-readUtf8 path = TE.decodeUtf8 <$> BS.readFile path

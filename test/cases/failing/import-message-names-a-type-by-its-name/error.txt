@@ -1,0 +1,6 @@
+[error]: cannot match int with <No: unit, Yes: unit>
+     ╭──▶ input@4:1-4:6
+     │
+   4 │ agree + 1
+     • ┬────
+─────╯

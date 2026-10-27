@@ -1,0 +1,5 @@
+-- An effect a file imports reaches the host under the name its file gave it.
+import "./io.hnd" (writer, print, shout);
+
+shout 4;
+perform print 2

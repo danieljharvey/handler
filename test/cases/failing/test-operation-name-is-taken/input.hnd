@@ -1,0 +1,4 @@
+-- check is an operation of the effect test, which every program has.
+effect audit { check: int -> unit }
+
+perform check 1

@@ -1,0 +1,6 @@
+[error]: cannot match a with int. The operation says a is any type, so the clause cannot choose one
+     ╭──▶ input@7:57-7:58
+     │
+   7 │ handle perform fail () ++ "x" with fail { fail u k -> k 5 }
+     •                                                         ┬
+─────╯

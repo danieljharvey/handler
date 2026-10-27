@@ -1,0 +1,4 @@
+-- The path is relative to this file, and nothing is there.
+import "./missing.hnd" (thing);
+
+thing

@@ -1,0 +1,7 @@
+-- Two files each declare an effect called log. A world names an imported
+-- effect by its file as well, so both reach the host.
+import "./numbers.hnd" (log, print);
+import "./words.hnd" (log as words, print_string);
+
+perform print 1;
+perform print_string "two"

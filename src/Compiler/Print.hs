@@ -29,6 +29,8 @@ import Compiler.Types
     ExprF (..),
     Handler (..),
     Identifier (..),
+    ImportDecl (..),
+    ImportItem (..),
     Label (..),
     Lit (..),
     OpSig (..),
@@ -37,10 +39,12 @@ import Compiler.Types
     Program (..),
     RecBinding (..),
     Span (..),
+    TestDecl (..),
     Ty (..),
     TyName (..),
     TyVar (..),
     TypeDecl (..),
+    testEffect,
   )
 import Data.Char (isSpace)
 import Data.Foldable (toList)
@@ -74,22 +78,67 @@ data Env = Env
 printProgram :: Text -> Program Span -> String
 printProgram source program =
   concatMap declaration declared
-    <> block env False 0 body
-    <> "\n"
+    <> (if libraryEnd body then "" else block env False 0 body <> "\n")
     <> unlines trailing
   where
     body = pBody program
-    (before, trailing) = attach source (comments source) (stops program)
-    env = Env before (nameTable body)
+    -- A test is not in the tree, so it goes back where it was written the
+    -- way a comment does: in front of the statement after it. A test is
+    -- only ever in the file's own block, so it is never indented.
+    --
+    -- A comment inside a test belongs to a statement inside it, and
+    -- anything outside every test to a statement outside them all. Without
+    -- that, a test would belong to its own first statement, which is only
+    -- printed when the test is.
+    allComments = comments source
+    within (Span from to) at = at > from && at < to
+    insideAny at = any (\t -> within (testSpan t) at) (pTests program)
+    inner =
+      [ attach source [c | c <- allComments, within (testSpan t) (fst c)] (exprStops (testBody t))
+      | t <- pTests program
+      ]
+    outerSaid =
+      sortOn fst $
+        [c | c <- allComments, not (insideAny (fst c))]
+          <> concatMap snd inner
+          <> [(spanStart (testSpan t), testDecl env t) | t <- pTests program]
+    (outerBefore, orphans) = attach source outerSaid (stops program)
+    before = M.unions (outerBefore : map fst inner)
+    trailing = map snd orphans
+    env = Env before (M.unions (nameTable body : map (nameTable . testBody) (pTests program)))
     -- The parser takes a type and an effect in any order, and keeps each in
     -- its own list. Sorting by offset gives the order the source had.
     declared =
       sortOn
         fst
-        ( [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
-            <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program]
+        ( [(spanStart (idSpan d), importDecl d) | d <- pImports program]
+            <> [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
+            <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program, d /= testEffect]
         )
     declaration (at, text) = lead env at <> text <> "\n"
+
+-- | Where a library file's block stops: the @()@ the parser put there, with
+-- nothing written under it. It is not printed.
+libraryEnd :: Expr Span -> Bool
+libraryEnd (Expr at body) = case body of
+  Lit LUnit -> spanStart at == spanEnd at
+  _ -> False
+
+-- | @test "title" = body;@, laid out the way a binding is.
+testDecl :: Env -> TestDecl Span -> String
+testDecl env t =
+  header env "test" (literalText (LString (testTitle t))) Nothing False 0 (testBody t) <> ";"
+
+-- | @import "./list.hnd" (list, Cons, length as size);@
+importDecl :: ImportDecl -> String
+importDecl decl =
+  "import "
+    <> show (idPath decl)
+    <> " ("
+    <> intercalate ", " (map item (idItems decl))
+    <> ");"
+  where
+    item one = iiName one <> maybe "" (" as " <>) (iiAlias one)
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String
@@ -242,6 +291,7 @@ block env flat home e = saidHere home (saidBefore env (offsetOf e)) <> laidOut
       _ -> expr env flat home home 0 e
 
     statement line rest
+      | libraryEnd rest = line <> ";"
       | flat = line <> "; " <> block env flat home rest
       | otherwise = line <> ";\n" <> pad home <> block env flat home rest
 
@@ -966,8 +1016,8 @@ comments source = go 0 (T.unpack source)
 --
 -- A blank line in front of a comment, or in front of the thing itself, is
 -- kept as a blank line. Nothing else about the old layout survives.
-attach :: Text -> [(Int, String)] -> [Int] -> (M.Map Int [String], [String])
-attach source said offsets = (M.fromList entries, map snd orphans)
+attach :: Text -> [(Int, String)] -> [Int] -> (M.Map Int [String], [(Int, String)])
+attach source said offsets = (M.fromList entries, orphans)
   where
     stopList = sort offsets
     owner at = case [stop | stop <- stopList, stop > at] of
@@ -998,12 +1048,15 @@ blankBefore source at
 -- statement of any block.
 stops :: Program Span -> [Int]
 stops program =
-  map (spanStart . tdSpan) (pTypes program)
+  map (spanStart . idSpan) (pImports program)
+    <> map (spanStart . tdSpan) (pTypes program)
     <> map (spanStart . edSpan) (pDecls program)
     <> blockStops (pBody program)
 
 blockStops :: Expr Span -> [Int]
-blockStops e = spanStart (exprAnn e) : rest
+blockStops e
+  | libraryEnd e = []
+  | otherwise = spanStart (exprAnn e) : rest
   where
     rest = case exprBody e of
       Let _ _ bound body -> exprStops bound <> blockStops body

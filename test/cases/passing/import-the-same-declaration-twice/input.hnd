@@ -1,0 +1,6 @@
+-- Two files that write the same declaration declare one type, so a value
+-- made by one is a value the other takes.
+import "./a.hnd" (red);
+import "./b.hnd" (name);
+
+name red

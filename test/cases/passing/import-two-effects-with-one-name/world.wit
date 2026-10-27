@@ -1,0 +1,15 @@
+package handler:program;
+
+interface words-log {
+  print-string: func(v: string);
+}
+
+interface numbers-log {
+  print: func(v: s32);
+}
+
+world program {
+  import words-log;
+  import numbers-log;
+  export run: func();
+}

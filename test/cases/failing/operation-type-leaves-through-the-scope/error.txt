@@ -1,0 +1,6 @@
+[error]: the operation says a is any type, so it cannot leave the clause that handles it
+     ╭──▶ input@8:17-8:52
+     │
+   8 │     leak x k -> let z = if true then x else y; k ()
+     •                 ┬──────────────────────────────────
+─────╯

@@ -78,6 +78,10 @@ library
                     , Compiler.Wasm.Abi
                     , Compiler.Wasm.Emit
                     , Compiler.Typecheck
+                    , Compiler.Unit
+                    , Compiler.Load
+                    , Compiler.Cache
+                    , Compiler.Test
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run
@@ -93,13 +97,18 @@ library
 
     -- Other library packages from which modules are imported.
     build-depends:    base ^>=4.20.2.0
+                    , bytestring
                     , containers
+                    , cryptohash-sha256
+                    , directory
+                    , filepath
                     , diagnose >= 2.2
                     , megaparsec
                     , mtl
                     , prettyprinter
                     , prettyprinter-ansi-terminal
                     , text
+                    , time
 
     -- Directories containing source files.
     hs-source-dirs:   src
@@ -123,7 +132,9 @@ executable compiler
     -- Other library packages from which modules are imported.
     build-depends:
         base ^>=4.20.2.0,
+        bytestring,
         compiler,
+        containers,
         directory,
         filepath,
         text
@@ -156,7 +167,8 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
-    other-modules:    ComponentSpec
+    other-modules:    CacheSpec
+                    , ComponentSpec
                     , CoreSpec
                     , Golden
                     , GoldenSpec
@@ -165,6 +177,7 @@ test-suite compiler-test
                     , ParserSpec
                     , PrintSpec
                     , UnifySpec
+                    , UnitSpec
     ghc-options:      -main-is TestMain
 
     -- Test dependencies.

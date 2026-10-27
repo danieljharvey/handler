@@ -11,6 +11,11 @@
 module Compiler.Typecheck
   ( typecheck,
     typecheckTyped,
+    typecheckCached,
+    typecheckOpen,
+    TypeCache,
+    emptyTypeCache,
+    CacheStats (..),
     toSurface,
     renderTypeError,
   )
@@ -20,7 +25,27 @@ import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
-import Control.Monad (foldM_, unless)
+import Compiler.Unit
+  ( Ref (..),
+    Unit (..),
+    UnitBody (..),
+    UnitHash,
+    UnitId (..),
+    Units (..),
+    encodeBody,
+    encodeRef,
+    hashBuilder,
+    hashText,
+    renameBinding,
+    renameExpr,
+    renderHash,
+    shiftMadeUp,
+    splitUnits,
+    unitDefines,
+    unitHashes,
+  )
+import Control.Monad (foldM_, unless, when)
+import Data.ByteString.Builder qualified as B
 import Data.Foldable (for_, traverse_)
 import Data.List (intercalate, nub, nubBy)
 import Data.Map qualified as M
@@ -157,6 +182,7 @@ generalise env ty = do
 typeFree :: Type -> S.Set TypeVarId
 typeFree = \case
   TypeVar var -> S.singleton var
+  TypeRigid {} -> mempty
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
@@ -180,6 +206,7 @@ typeFreeOfRow = \case
 rowFreeOfType :: Type -> S.Set RowVarId
 rowFreeOfType = \case
   TypeVar _ -> mempty
+  TypeRigid {} -> mempty
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
@@ -217,13 +244,21 @@ rowFree = \case
 -- carried in the row. Every other variable is fresh here, which is the
 -- difference between @throw : e -> a@ answering with anything and taking
 -- whatever the row says.
-instantiateOp :: M.Map TyVar Type -> OpInfo -> Infer (Type, Type)
-instantiateOp given info = do
+--
+-- @own@ makes each of those other variables. A perform gives a fresh one,
+-- because the perform is where the type is chosen. A clause gives a rigid
+-- one, because the clause has to serve every choice. They come back first,
+-- so a clause can check none of them got out.
+instantiateOp ::
+  (TyVar -> Infer Type) -> M.Map TyVar Type -> OpInfo -> Infer ([Type], Type, Type)
+instantiateOp own given info = do
   let free = surfaceVars (oiParam info) <> surfaceVars (oiResult info)
       names = S.toList (free `S.difference` M.keysSet given)
-  pairs <- traverse (\name -> (,) name <$> freshType) names
+  pairs <- traverse (\name -> (,) name <$> own name) names
   let assign = given <> M.fromList pairs
-  (,) <$> fromSurface assign (oiParam info) <*> fromSurface assign (oiResult info)
+  (,,) (map snd pairs)
+    <$> fromSurface assign (oiParam info)
+    <*> fromSurface assign (oiResult info)
 
 -- | The other direction, for the types a boundary can name.
 --
@@ -257,39 +292,317 @@ typecheck program = (\(_, ty, imports) -> (ty, imports)) <$> typecheckTyped prog
 
 -- | The same, and the program again with what was learnt on every node.
 --
--- The final substitution is applied to the whole tree at the end, because a
--- node's type can be settled by something much later in the program.
+-- Every unit is checked on its own, with nothing cached. See
+-- 'typecheckCached'.
 typecheckTyped ::
   Program Span -> Either TypeError (Program Typed, Type, [(Effect, [Ty])])
-typecheckTyped program = runInfer (typeTable (pTypes program)) $ do
-  let ops =
-        Decls
-          { declOps = operationEnv (pDecls program),
-            declCases = caseEnv (pTypes program),
-            declEffects = effectEnv (pDecls program)
-          }
-      polymorphic = polymorphicEffects (pDecls program)
-      ann = exprAnn (pBody program)
-  (body, row) <- infer ops mempty (pBody program)
-  closeRow row
-  labels <- nubBy sameLabel . rowLabels <$> zonkRow row
-  imports <- traverse (boundaryCheck ann polymorphic) labels
-  subst <- currentSubst
-  pure
-    ( program {pBody = fmap (zonkTyped subst) body},
-      applyType subst (typeOf body),
-      imports
-    )
+typecheckTyped program = let (result, _, _) = typecheckCached emptyTypeCache program in result
+
+-------------------------------------------------------------------------------
+-- units, checked once
+-------------------------------------------------------------------------------
+
+-- | What checking a unit gave, kept by a key that says everything the check
+-- read. Spans and the parser's made-up names count from where the unit
+-- starts, so a unit that moves down the file still finds its entry.
+newtype TypeCache = TypeCache (M.Map UnitHash Entry)
+
+emptyTypeCache :: TypeCache
+emptyTypeCache = TypeCache mempty
+
+data Entry = Entry
+  { entryChecked :: Checked,
+    -- | The hash of what a unit that names this one can see of it.
+    entryInterface :: UnitHash
+  }
+
+-- | A value unit, checked. Everything in it is already zonked.
+data Checked
+  = CheckedLet (Expr Typed) Scheme
+  | CheckedGroup [RecBinding (Expr Typed)] [Type] [Scheme]
+
+-- | How many units came from the cache, and how many were checked.
+data CacheStats = CacheStats
+  { cacheHits :: Int,
+    cacheMisses :: Int
+  }
+  deriving (Eq, Show)
+
+-- | Typecheck a program a unit at a time, taking what it can from the cache.
+--
+-- A value unit is checked alone, in an environment that holds only the
+-- schemes of the units before it, with the counter starting at zero. That is
+-- the same work the block does when it reaches the unit, in the same order,
+-- so it fails exactly where the block would.
+--
+-- A unit can stand alone only when its scheme is closed. A binding that is
+-- not a value is not generalised, so a later use can still settle a variable
+-- in its type. The first unit like that, and everything after it, is checked
+-- with the entry point as one block, the way the whole program used to be.
+--
+-- The key of a unit is its text with spans counted from its start, and the
+-- interface of every unit it names. An interface is the scheme each name
+-- gets, with its variables numbered in order, and the hashes of the types and
+-- effects the scheme mentions. So an edit inside a body that changes no
+-- scheme changes no key after it.
+--
+-- The cache that comes back holds what this program used and nothing more.
+typecheckCached ::
+  TypeCache ->
+  Program Span ->
+  (Either TypeError (Program Typed, Type, [(Effect, [Ty])]), TypeCache, CacheStats)
+typecheckCached (TypeCache cache) program =
+  walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)
   where
-    sameLabel (a, _) (b, _) = a == b
-    -- An import needs a settled type for every argument, as well as a
-    -- signature with no variable of its own. A variable left in either one
-    -- is a value the host cannot make.
-    boundaryCheck ann polymorphic (label, args)
-      | S.member label polymorphic = throwType (PolymorphicBoundaryEffect ann label)
+    table = typeTable (pTypes program)
+    ops = declsOf program
+    polymorphic = polymorphicEffects (pDecls program)
+    units = splitUnits program
+    (hashes, _) = unitHashes units
+    numbered = zip3 (map UnitId [0 ..]) (unitList units) hashes
+    isDecl = \case
+      UnitTypes _ -> True
+      UnitEffect _ -> True
+      _ -> False
+    -- A type or an effect is its own interface.
+    declInterfaces = M.fromList [(unitId, hash) | (unitId, unit, hash) <- numbered, isDecl (unitBody unit)]
+    declHashes =
+      M.fromList
+        [ (ref, hash)
+        | (_, unit, hash) <- numbered,
+          isDecl (unitBody unit),
+          ref <- unitDefines (unitBody unit)
+        ]
+    values = [(unitId, unit) | (unitId, unit, _) <- numbered, not (isDecl (unitBody unit))]
+
+    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces wrappers used stats =
+      case M.lookup key cache of
+        Just entry ->
+          accept (shiftChecked start (entryChecked entry)) entry stats {cacheHits = cacheHits stats + 1}
+        Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
+          Left err -> (Left err, TypeCache used, stats)
+          Right Nothing -> rest
+          Right (Just checked) ->
+            let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
+             in accept checked entry stats {cacheMisses = cacheMisses stats + 1}
+      where
+        start = spanStart ann
+        key = typeKey start unit interfaces
+        -- Only what the unit names, so how it is numbered depends on its
+        -- key alone.
+        seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
+        rest = finish expr env wrappers used stats
+        accept checked entry stats' = case (checked, body) of
+          (CheckedLet bound' scheme, Let name said _ letBody) ->
+            next
+              letBody
+              (M.insert name (canonicalScheme scheme) env)
+              (\inner -> node ann (typeOf inner) [typeOf bound'] (Let name said bound' inner))
+          (CheckedGroup typed binders schemes, LetRec group letBody) ->
+            next
+              letBody
+              (foldr (\(b, scheme) -> M.insert (rbName b) (canonicalScheme scheme)) env (zip group schemes))
+              (\inner -> node ann (typeOf inner) binders (LetRec typed inner))
+          -- The units are the head of the block, in order, so this does not
+          -- happen. If it did, the block is still checked.
+          _ -> rest
+          where
+            next letBody env' wrap =
+              walk
+                more
+                letBody
+                env'
+                (M.insert unitId (entryInterface entry) interfaces)
+                (wrap : wrappers)
+                (M.insert key entry used)
+                stats'
+    walk _ expr env _ wrappers used stats = finish expr env wrappers used stats
+
+    finish expr env wrappers used stats =
+      ( fmap (\(inner, answer, imports) -> (program {pBody = foldl' (flip ($)) inner wrappers, pTests = []}, answer, imports)) $
+          runInferFrom (pastSchemes env) table $ do
+            (body, row) <- infer ops env expr
+            closeRow row
+            labels <- nubBy sameLabel . rowLabels <$> zonkRow row
+            imports <- traverse (boundaryCheck polymorphic) labels
+            subst <- currentSubst
+            pure (fmap (zonkTyped subst) body, applyType subst (typeOf body), imports),
+        TypeCache used,
+        stats
+      )
+
+    -- What a unit that names this one can see of it.
+    interfaceOf checked =
+      hashText . unlines $
+        "interface"
+          : concat
+            [ show (canonicalScheme scheme)
+                : [ show ref <> " " <> renderHash hash
+                  | ref <- schemeRefs scheme,
+                    Just hash <- [M.lookup ref declHashes]
+                  ]
+            | scheme <- schemesOf checked
+            ]
+
+    boundaryCheck polymorphic' (label, args)
+      | S.member label polymorphic' = throwType (PolymorphicBoundaryEffect bodyAnn label)
       | otherwise = case traverse toSurface args of
           Just surfaces -> pure (label, surfaces)
-          Nothing -> throwType (PolymorphicBoundaryEffect ann label)
+          Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
+    bodyAnn = exprAnn (pBody program)
+    sameLabel (a, _) (b, _) = a == b
+
+-- | Everything a program's declarations say.
+declsOf :: Program a -> Decls
+declsOf program =
+  Decls
+    { declOps = operationEnv (pDecls program),
+      declCases = caseEnv (pTypes program),
+      declEffects = effectEnv (pDecls program)
+    }
+
+-- | Typecheck a program's block, and say which effects it performs.
+--
+-- Nothing here asks what a host could serve. A test's block is checked
+-- against what a test may perform instead, and a test never reaches a host.
+typecheckOpen :: Program Span -> Either TypeError (Expr Typed, [Effect])
+typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
+  (body, row) <- infer (declsOf program) mempty (pBody program)
+  closeRow row
+  labels <- rowLabels <$> zonkRow row
+  subst <- currentSubst
+  pure (fmap (zonkTyped subst) body, nub (map fst labels))
+
+-- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
+-- it cannot stand alone.
+checkUnit :: Decls -> TypeEnv -> ExprF (Expr Span) -> Infer (Maybe Checked)
+checkUnit ops env = \case
+  Let _ said bound _ -> do
+    (bound', _, scheme) <- inferBinding ops env said bound
+    subst <- currentSubst
+    let scheme' = applyScheme subst scheme
+    pure $
+      if closedScheme scheme'
+        then Just (CheckedLet (fmap (zonkTyped subst) bound') scheme')
+        else Nothing
+  LetRec group _ -> do
+    (typed, binders, schemes) <- inferGroup ops env group
+    subst <- currentSubst
+    let schemes' = map (applyScheme subst) schemes
+    pure $
+      if all closedScheme schemes'
+        then
+          Just
+            ( CheckedGroup
+                [b {rbBody = fmap (zonkTyped subst) (rbBody b)} | b <- typed]
+                (map (applyType subst) binders)
+                schemes'
+            )
+        else Nothing
+  _ -> pure Nothing
+
+-- | A number past every variable the schemes quantify. They are closed, so
+-- that is every variable in them.
+pastSchemes :: TypeEnv -> Int
+pastSchemes env =
+  1
+    + maximum
+      ( 0
+          : concat
+            [ [n | TypeVarId n <- schemeTypeVars scheme] <> [n | RowVarId n <- schemeRowVars scheme]
+            | scheme <- M.elems env
+            ]
+      )
+
+-- | Nothing in it but what it quantifies.
+closedScheme :: Scheme -> Bool
+closedScheme scheme =
+  S.null (typeFree (schemeType scheme) `S.difference` S.fromList (schemeTypeVars scheme))
+    && S.null (rowFreeOfType (schemeType scheme) `S.difference` S.fromList (schemeRowVars scheme))
+
+schemesOf :: Checked -> [Scheme]
+schemesOf = \case
+  CheckedLet _ scheme -> [scheme]
+  CheckedGroup _ _ schemes -> schemes
+
+-- | The variables numbered in the order the type meets them, so two schemes
+-- that say the same thing are the same value however they were reached.
+--
+-- This is a rename, done once. 'applyType' would apply the substitution to
+-- what it had just put in, so @2 -> 0@ and then @0 -> 1@ would send 2 to 1.
+canonicalScheme :: Scheme -> Scheme
+canonicalScheme (Scheme _ _ ty) =
+  Scheme (M.elems typeVars) (M.elems rowVars) (renameType ty)
+  where
+    typeVars = M.fromList (zip (nub (typeVarsInOrder ty)) (map TypeVarId [0 ..]))
+    rowVars = M.fromList (zip (nub (rowVarsOfTypeInOrder ty)) (map RowVarId [0 ..]))
+    var old = M.findWithDefault old old typeVars
+    renameType = \case
+      TypeVar old -> TypeVar (var old)
+      TypeRecord fields tailVar -> TypeRecord (map (fmap renameType) fields) (var <$> tailVar)
+      TypeVariant cases tailVar -> TypeVariant (map (fmap renameType) cases) (var <$> tailVar)
+      TypeNamed name args -> TypeNamed name (map renameType args)
+      TypeFun from row to -> TypeFun (renameType from) (renameRow row) (renameType to)
+      other -> other
+    renameRow = \case
+      RowVar old -> RowVar (M.findWithDefault old old rowVars)
+      RowExtend label args rest -> RowExtend label (map renameType args) (renameRow rest)
+      RowEmpty -> RowEmpty
+
+-- | The declared types and effects a scheme mentions.
+schemeRefs :: Scheme -> [Ref]
+schemeRefs = S.toList . go . schemeType
+  where
+    go = \case
+      TypeNamed name args -> S.insert (RefType name) (foldMap go args)
+      TypeRecord fields _ -> foldMap (go . snd) fields
+      TypeVariant cases _ -> foldMap (go . snd) cases
+      TypeFun from row to -> go from <> goRow row <> go to
+      _ -> mempty
+    goRow = \case
+      RowExtend label args rest -> S.insert (RefEffect label) (foldMap go args <> goRow rest)
+      _ -> mempty
+
+-- | The key of a value unit: its tree, with spans and made-up names counted
+-- from where it starts, and the interface of every unit it names.
+typeKey :: Int -> Unit Span -> M.Map UnitId UnitHash -> UnitHash
+typeKey start unit interfaces =
+  hashBuilder $
+    B.char7 'k'
+      <> encodeBody span' (relative (unitBody unit))
+      <> foldMap
+        ( \(ref, unitId) ->
+            encodeRef (relativeRef ref) <> B.string7 (maybe "?" renderHash (M.lookup unitId interfaces))
+        )
+        (M.toList (unitUses unit))
+  where
+    by = negate start
+    span' (Span from to) = B.intDec (from + by) <> B.char7 ',' <> B.intDec (to + by) <> B.char7 ';'
+    relative = \case
+      UnitValue name said bound -> UnitValue (shiftMadeUp by name) said (renameExpr (shiftMadeUp by) bound)
+      UnitGroup group -> UnitGroup [renameBinding (shiftMadeUp by) b | b <- group]
+      other -> other
+    relativeRef = \case
+      RefValue name -> RefValue (shiftMadeUp by name)
+      other -> other
+
+shiftSpan :: Int -> Span -> Span
+shiftSpan by (Span from to) = Span (from + by) (to + by)
+
+-- | Move a checked unit by this many bytes: every span, and every name the
+-- parser made up from a position.
+shiftChecked :: Int -> Checked -> Checked
+shiftChecked by = \case
+  CheckedLet bound scheme -> CheckedLet (renameExpr (shiftMadeUp by) (shiftSpans bound)) scheme
+  -- 'renameBinding' renames the body as well as the names the binding
+  -- binds, so only the spans are moved first.
+  CheckedGroup group binders schemes ->
+    CheckedGroup
+      [renameBinding (shiftMadeUp by) (fmap shiftSpans b) | b <- group]
+      binders
+      schemes
+  where
+    shiftSpans = fmap (\t -> t {typedSpan = shiftSpan by (typedSpan t)})
 
 -- | Close the one open tail left at the top level. Every effect the program
 -- performs is then a label in the row, and nothing else is.
@@ -447,18 +760,7 @@ infer ops env (Expr ann body) = case body of
   -- A signature goes in before the body is read, so what it says about the
   -- parameters is known inside it.
   Let identifier said bound letBody -> do
-    (bound', boundRow) <- case said of
-      Nothing -> infer ops env bound
-      Just written -> do
-        (assign, declared) <- openSignature written
-        (bound', boundRow) <- inferAgainst ops env declared bound
-        closeSignature env (exprAnn bound) assign declared (typeOf bound')
-        pure (bound', boundRow)
-    -- Generalise values only. That is the syntactic value restriction.
-    scheme <-
-      if isValue bound
-        then generalise env (typeOf bound')
-        else pure (mono (typeOf bound'))
+    (bound', boundRow, scheme) <- inferBinding ops env said bound
     (letBody', row) <- infer ops (M.insert identifier scheme env) letBody
     unifyRow ann boundRow row
     pure
@@ -471,53 +773,14 @@ infer ops env (Expr ann body) = case body of
   -- The binders are each function and then its parameter, in the order the
   -- group was written.
   LetRec group letBody -> do
-    -- One arrow for each binding, and every name in scope in every body.
-    -- That is what makes the group mutual rather than a run of separate
-    -- bindings.
-    arrows <- traverse (const recArrow) group
-    let known =
-          foldr
-            (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
-            env
-            (zip group arrows)
-    typed <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
-      let at = exprAnn (rbBody b)
-      -- A signature goes in before the body is read, so the parameter and the
-      -- result are known inside it. The arrow is ours, so unifying is all it
-      -- takes; a plain @let@ has to peel the lambdas by hand instead.
-      said <- traverse openSignature (rbSignature b)
-      for_ said $ \(_, declared) -> unify at declared self
-      let inner = M.insert (rbParam b) (mono paramType) known
-      (body', bodyRow) <- case said of
-        Nothing -> infer ops inner (rbBody b)
-        Just _ -> inferAgainst ops inner resultType (rbBody b)
-      unify at resultType (typeOf body')
-      unifyRow at lambdaRow bodyRow
-      for_ said $ \(assign, declared) -> closeSignature env at assign declared self
-      pure b {rbBody = body'}
-    -- Recursion is monomorphic inside the group and general outside it, so
-    -- every binding is generalised only once every body has been read.
-    schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+    (typed, binders, schemes) <- inferGroup ops env group
     let outer =
           foldr
             (\(b, scheme) -> M.insert (rbName b) scheme)
             env
             (zip group schemes)
     (letBody', row) <- infer ops outer letBody
-    pure
-      ( node
-          ann
-          (typeOf letBody')
-          (concat [[self, paramType] | (paramType, _, _, self) <- arrows])
-          (LetRec typed letBody'),
-        row
-      )
-    where
-      recArrow = do
-        paramType <- freshType
-        resultType <- freshType
-        lambdaRow <- freshRow
-        pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
+    pure (node ann (typeOf letBody') binders (LetRec typed letBody'), row)
   Perform effect operation arg -> case M.lookup operation (declOps ops) of
     Nothing -> throwType (UnknownOperation ann operation)
     Just info -> do
@@ -525,9 +788,18 @@ infer ops env (Expr ann body) = case body of
       -- row beside the label, so two performs of one effect in one row have
       -- to agree on them and the handler sees what they settled on.
       (assign, args) <- freshArgs (oiParams info)
-      (param, result) <- instantiateOp assign info
+      (own, param, result) <- instantiateOp (const freshType) assign info
       (arg', argRow) <- infer ops env arg
       unify (exprAnn arg) param (typeOf arg')
+      -- equal compares what it is given, so it has to know what that is
+      -- where it is written, the way == does. Only the test harness
+      -- compares, but it can only compare what == can.
+      when (oiEffect info == edName testEffect && operation == Operation "equal") $
+        for_ own $ \compared -> do
+          ok <- comparable ann compared
+          unless ok $ do
+            shape <- shapeOf ann compared
+            throwType (EqualNotComparable ann shape)
       row <- freshRow
       unifyRow ann argRow row
       -- The row must carry the effect's label. An open tail grows to take it.
@@ -678,6 +950,69 @@ closeSignature env ann assign declared inferred = do
         | otherwise -> pure (S.insert var seen)
       other -> throwType (SignatureTooGeneral ann wrote other)
 
+-- | What a @let@ binds: the bound expression typed, the row binding it
+-- runs in, and the scheme the name gets.
+inferBinding ::
+  Decls -> TypeEnv -> Maybe Ty -> Expr Span -> Infer (Expr Typed, Row, Scheme)
+inferBinding ops env said bound = do
+  (bound', boundRow) <- case said of
+    Nothing -> infer ops env bound
+    Just written -> do
+      (assign, declared) <- openSignature written
+      (bound', boundRow) <- inferAgainst ops env declared bound
+      closeSignature env (exprAnn bound) assign declared (typeOf bound')
+      pure (bound', boundRow)
+  -- Generalise values only. That is the syntactic value restriction.
+  scheme <-
+    if isValue bound
+      then generalise env (typeOf bound')
+      else pure (mono (typeOf bound'))
+  pure (bound', boundRow, scheme)
+
+-- | What a @let rec@ group binds: the bindings typed, the types of the
+-- names they bind, each function and then its parameter, and the scheme
+-- each name gets outside the group.
+inferGroup ::
+  Decls ->
+  TypeEnv ->
+  [RecBinding (Expr Span)] ->
+  Infer ([RecBinding (Expr Typed)], [Type], [Scheme])
+inferGroup ops env group = do
+  -- One arrow for each binding, and every name in scope in every body.
+  -- That is what makes the group mutual rather than a run of separate
+  -- bindings.
+  arrows <- traverse (const recArrow) group
+  let known =
+        foldr
+          (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
+          env
+          (zip group arrows)
+  typed <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
+    let at = exprAnn (rbBody b)
+    -- A signature goes in before the body is read, so the parameter and the
+    -- result are known inside it. The arrow is ours, so unifying is all it
+    -- takes; a plain @let@ has to peel the lambdas by hand instead.
+    said <- traverse openSignature (rbSignature b)
+    for_ said $ \(_, declared) -> unify at declared self
+    let inner = M.insert (rbParam b) (mono paramType) known
+    (body', bodyRow) <- case said of
+      Nothing -> infer ops inner (rbBody b)
+      Just _ -> inferAgainst ops inner resultType (rbBody b)
+    unify at resultType (typeOf body')
+    unifyRow at lambdaRow bodyRow
+    for_ said $ \(assign, declared) -> closeSignature env at assign declared self
+    pure b {rbBody = body'}
+  -- Recursion is monomorphic inside the group and general outside it, so
+  -- every binding is generalised only once every body has been read.
+  schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+  pure (typed, concat [[self, paramType] | (paramType, _, _, self) <- arrows], schemes)
+  where
+    recArrow = do
+      paramType <- freshType
+      resultType <- freshType
+      lambdaRow <- freshRow
+      pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
+
 -- | Read a bound expression with what its binding said already in place.
 --
 -- A lambda the signature covers takes its parameter's type from the
@@ -816,6 +1151,12 @@ inferHandle ops env ann handler handleBody = do
 -- A handler that holds a value resumes with the next one as well, so its
 -- continuation takes two arguments. Giving it the first only waits for the
 -- second, so that arrow performs nothing.
+--
+-- The operation's own variables are rigid here. Each perform chooses them,
+-- so the clause has to work whatever was chosen, and none of them may leave
+-- it. Nothing outside the clause can name one except through what it shares
+-- with the clause: the answer, the row, what the handler holds, the effect's
+-- parameters and the scope.
 inferClause ::
   Decls ->
   TypeEnv ->
@@ -829,7 +1170,8 @@ inferClause ops env assign residual answer heldType clause =
   case M.lookup (cOperation clause) (declOps ops) of
     Nothing -> throwType (UnknownOperation ann (cOperation clause))
     Just info -> do
-      (param, result) <- instantiateOp assign info
+      (own, param, result) <-
+        instantiateOp (\name -> TypeRigid name <$> freshTypeVar) assign info
       continuation <- case heldType of
         Nothing -> pure (TypeFun result residual answer)
         Just held -> do
@@ -842,9 +1184,33 @@ inferClause ops env assign residual answer heldType clause =
       (clauseBody', clauseRow) <- infer ops bound (cBody clause)
       unify ann answer (typeOf clauseBody')
       unifyRow ann clauseRow residual
+      unless (null own) $ do
+        subst <- currentSubst
+        let shared =
+              foldMap
+                (rigidsOf . applyType subst)
+                (answer : maybe [] pure heldType <> M.elems assign)
+                <> rigidsOfRow (applyRow subst residual)
+                <> foldMap (rigidsOf . schemeType . applyScheme subst) (M.elems env)
+        for_ [name | TypeRigid name var <- own, var `S.member` shared] $
+          throwType . RigidEscapes ann
       pure (clause {cBody = clauseBody'}, [param, continuation])
   where
     ann = exprAnn (cBody clause)
+    rigidsOf ty = case ty of
+      TypeRigid _ var -> S.singleton var
+      TypeVar _ -> mempty
+      TypeInt -> mempty
+      TypeBool -> mempty
+      TypeString -> mempty
+      TypeUnit -> mempty
+      TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
+      TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
+      TypeNamed _ args -> foldMap rigidsOf args
+      TypeFun from row to -> rigidsOf from <> rigidsOfRow row <> rigidsOf to
+    rigidsOfRow row = case row of
+      RowExtend _ args rest -> foldMap rigidsOf args <> rigidsOfRow rest
+      _ -> mempty
 
 -------------------------------------------------------------------------------
 -- rendering
@@ -867,24 +1233,27 @@ typeErrorSpan = \case
   NotARecord s _ _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
+  EqualNotComparable s _ -> s
   UnknownCase s _ -> s
   UnknownType s _ -> s
   UnknownOperation s _ -> s
   PolymorphicBoundaryEffect s _ -> s
   SignatureTooGeneral s _ _ -> s
   SignatureVariableTied s _ -> s
+  RigidEscapes s _ -> s
 
 typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
   TypeMismatch _ left right ->
-    let (a, b) = renderBoth left right in "cannot match " <> a <> " with " <> b
+    let (a, b) = renderBoth left right
+     in "cannot match " <> a <> " with " <> b <> rigidNote (rigidIn left <> rigidIn right)
   RowMismatch _ left right ->
     let (a, b) = renderBothRows left right
      in "cannot match the effects " <> a <> " with " <> b
   OccursCheck {} -> "cannot build an infinite type"
   RowOccursCheck {} -> "cannot build an infinite effect row"
   RecursiveRow {} -> "cannot build an infinite effect row"
-  MissingLabel _ (Effect label) _ -> "the effect " <> label <> " is not available here"
+  MissingLabel _ (Effect label) _ -> "the effect " <> baseName label <> " is not available here"
   UnboundVariable _ (Identifier identifier) ->
     "the variable " <> identifier <> " is not in scope"
   NoSuchField _ (Label name) recordType ->
@@ -892,8 +1261,16 @@ typeErrorMessage = \case
   NotARecord _ (Label name) other ->
     "cannot read the field " <> name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
+  EqualNotComparable _ (TypeVar _) ->
+    "equal has to know what it compares, and the type is not known here"
+  EqualNotComparable _ other ->
+    "equal cannot compare "
+      <> renderOne other
+      <> ". It compares the way == does, and == cannot either"
   NotComparable _ (TypeVar _) ->
     "== has to know what it compares, and the type is not known here"
+  NotComparable _ (TypeRigid (TyVar name) _) ->
+    "== cannot compare " <> name <> ", because the operation says it is any type"
   NotComparable _ other ->
     "== cannot compare "
       <> renderOne other
@@ -915,6 +1292,20 @@ typeErrorMessage = \case
     "the signature says "
       <> wrote
       <> " is any type, but the body ties it to one the signature already has"
+  RigidEscapes _ (TyVar name) ->
+    "the operation says "
+      <> name
+      <> " is any type, so it cannot leave the clause that handles it"
+  where
+    rigidIn = \case
+      TypeRigid (TyVar name) _ -> [name]
+      _ -> []
+    rigidNote = \case
+      [] -> ""
+      (name : _) ->
+        ". The operation says "
+          <> name
+          <> " is any type, so the clause cannot choose one"
 
 -- | One type on its own.
 renderOne :: Type -> String
@@ -950,6 +1341,7 @@ nameVars typeVars rowVars =
 renderType :: Names -> Type -> String
 renderType names@(Names typeNames _) = \case
   TypeVar var -> M.findWithDefault "?" var typeNames
+  TypeRigid (TyVar name) _ -> name
   TypeInt -> "int"
   TypeBool -> "bool"
   TypeString -> "string"
@@ -960,12 +1352,14 @@ renderType names@(Names typeNames _) = \case
       <> "}"
   TypeVariant cases tailVar ->
     "<"
-      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- cases]
+      <> intercalate ", " [baseName name <> ": " <> renderType names ty | (Label name, ty) <- cases]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> ">"
-  TypeNamed (TyName name) [] -> name
+  -- A message names a type the way its file did, without what linking
+  -- added.
+  TypeNamed (TyName name) [] -> baseName name
   TypeNamed (TyName name) args ->
-    name <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
+    baseName name <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -988,9 +1382,9 @@ renderRow names@(Names _ rowNames) row = case row of
   RowVar var -> M.findWithDefault "?" var rowNames
   RowExtend (Effect label) args rest ->
     let applied
-          | null args = label
+          | null args = baseName label
           | otherwise =
-              label
+              baseName label
                 <> "<"
                 <> intercalate ", " (map (renderType names) args)
                 <> ">"
@@ -1001,6 +1395,7 @@ renderRow names@(Names _ rowNames) row = case row of
 typeVarsInOrder :: Type -> [TypeVarId]
 typeVarsInOrder = \case
   TypeVar var -> [var]
+  TypeRigid {} -> []
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
@@ -1023,6 +1418,7 @@ typeVarsOfRowInOrder = \case
 rowVarsOfTypeInOrder :: Type -> [RowVarId]
 rowVarsOfTypeInOrder = \case
   TypeVar _ -> []
+  TypeRigid {} -> []
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
