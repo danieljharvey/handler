@@ -22,8 +22,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Input, Outcome (..), entrySource, frontEnd, render, run)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
-  ( Effect,
-    OpSig (..),
+  ( OpSig (..),
     Ty (..),
     TypeTable,
     exprAnn,

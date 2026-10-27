@@ -31,6 +31,7 @@ import Data.List (find, intercalate)
 import Data.Map qualified as M
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
+import Data.Text qualified as T
 
 data MValue
   = MLit Lit
@@ -46,9 +47,9 @@ data MValue
 instance Show MValue where
   show (MLit lit) = show lit
   show MClosure {} = "MClosure"
-  show (MVariant (Label name) payload) = name <> " " <> show payload
+  show (MVariant (Label name) payload) = T.unpack name <> " " <> show payload
   show (MRecord fields) =
-    "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
+    "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (MCont _) = "MCont"
   show MResume {} = "MResume"
 

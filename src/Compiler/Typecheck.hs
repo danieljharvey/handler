@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | Hindley-Milner inference with an effect row on every arrow.
 --
 -- The row half follows Leijen's scoped labels. A row carries effect
@@ -51,6 +53,7 @@ import Data.List (intercalate, nub, nubBy)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Traversable (for)
 
 -------------------------------------------------------------------------------
@@ -1253,13 +1256,13 @@ typeErrorMessage = \case
   OccursCheck {} -> "cannot build an infinite type"
   RowOccursCheck {} -> "cannot build an infinite effect row"
   RecursiveRow {} -> "cannot build an infinite effect row"
-  MissingLabel _ (Effect label) _ -> "the effect " <> baseName label <> " is not available here"
+  MissingLabel _ (Effect label) _ -> "the effect " <> T.unpack (baseName label) <> " is not available here"
   UnboundVariable _ (Identifier identifier) ->
-    "the variable " <> identifier <> " is not in scope"
+    "the variable " <> T.unpack identifier <> " is not in scope"
   NoSuchField _ (Label name) recordType ->
-    "there is no field " <> name <> " in " <> renderOne recordType
+    "there is no field " <> T.unpack name <> " in " <> renderOne recordType
   NotARecord _ (Label name) other ->
-    "cannot read the field " <> name <> " of " <> renderOne other
+    "cannot read the field " <> T.unpack name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
   EqualNotComparable _ (TypeVar _) ->
     "equal has to know what it compares, and the type is not known here"
@@ -1270,31 +1273,31 @@ typeErrorMessage = \case
   NotComparable _ (TypeVar _) ->
     "== has to know what it compares, and the type is not known here"
   NotComparable _ (TypeRigid (TyVar name) _) ->
-    "== cannot compare " <> name <> ", because the operation says it is any type"
+    "== cannot compare " <> T.unpack name <> ", because the operation says it is any type"
   NotComparable _ other ->
     "== cannot compare "
       <> renderOne other
       <> ". It walks a record and a variant, but a function has no answer"
       <> " and an open one does not say what it holds"
-  UnknownCase _ (Label name) -> "no variant declares the case " <> name
-  UnknownType _ (TyName name) -> "no type named " <> name <> " is declared"
+  UnknownCase _ (Label name) -> "no variant declares the case " <> T.unpack name
+  UnknownType _ (TyName name) -> "no type named " <> T.unpack name <> " is declared"
   UnknownOperation _ (Operation operation) ->
-    "no effect declares the operation " <> operation
+    "no effect declares the operation " <> T.unpack operation
   PolymorphicBoundaryEffect _ (Effect label) ->
-    "the effect " <> label <> " is polymorphic, so it cannot be an import"
+    "the effect " <> T.unpack label <> " is polymorphic, so it cannot be an import"
   SignatureTooGeneral _ (TyVar wrote) got ->
     "the signature says "
-      <> wrote
+      <> T.unpack wrote
       <> ", which is any type, but the body needs "
       <> renderOne got
       <> " there"
   SignatureVariableTied _ (TyVar wrote) ->
     "the signature says "
-      <> wrote
+      <> T.unpack wrote
       <> " is any type, but the body ties it to one the signature already has"
   RigidEscapes _ (TyVar name) ->
     "the operation says "
-      <> name
+      <> T.unpack name
       <> " is any type, so it cannot leave the clause that handles it"
   where
     rigidIn = \case
@@ -1304,7 +1307,7 @@ typeErrorMessage = \case
       [] -> ""
       (name : _) ->
         ". The operation says "
-          <> name
+          <> T.unpack name
           <> " is any type, so the clause cannot choose one"
 
 -- | One type on its own.
@@ -1341,25 +1344,25 @@ nameVars typeVars rowVars =
 renderType :: Names -> Type -> String
 renderType names@(Names typeNames _) = \case
   TypeVar var -> M.findWithDefault "?" var typeNames
-  TypeRigid (TyVar name) _ -> name
+  TypeRigid (TyVar name) _ -> T.unpack name
   TypeInt -> "int"
   TypeBool -> "bool"
   TypeString -> "string"
   TypeRecord fields tailVar ->
     "{"
-      <> intercalate ", " [name <> ": " <> renderType names ty | (Label name, ty) <- fields]
+      <> intercalate ", " [T.unpack name <> ": " <> renderType names ty | (Label name, ty) <- fields]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> "}"
   TypeVariant cases tailVar ->
     "<"
-      <> intercalate ", " [baseName name <> ": " <> renderType names ty | (Label name, ty) <- cases]
+      <> intercalate ", " [T.unpack (baseName name) <> ": " <> renderType names ty | (Label name, ty) <- cases]
       <> maybe "" (\var -> " | " <> M.findWithDefault "?" var typeNames) tailVar
       <> ">"
   -- A message names a type the way its file did, without what linking
   -- added.
-  TypeNamed (TyName name) [] -> baseName name
+  TypeNamed (TyName name) [] -> T.unpack (baseName name)
   TypeNamed (TyName name) args ->
-    baseName name <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
+    T.unpack (baseName name) <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -1382,9 +1385,9 @@ renderRow names@(Names _ rowNames) row = case row of
   RowVar var -> M.findWithDefault "?" var rowNames
   RowExtend (Effect label) args rest ->
     let applied
-          | null args = baseName label
+          | null args = T.unpack (baseName label)
           | otherwise =
-              baseName label
+              T.unpack (baseName label)
                 <> "<"
                 <> intercalate ", " (map (renderType names) args)
                 <> ">"

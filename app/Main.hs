@@ -67,6 +67,7 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.Map qualified as M
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
@@ -274,9 +275,9 @@ showUnits program =
       | M.null uses = ""
       | otherwise = "  uses " <> unwords (map refName (M.keys uses))
     refName = \case
-      RefValue (Identifier name) -> name
-      RefType (TyName name) -> name
-      RefEffect (Effect name) -> name
+      RefValue (Identifier name) -> T.unpack name
+      RefType (TyName name) -> T.unpack name
+      RefEffect (Effect name) -> T.unpack name
 
 -- | Run the file now, then run it again every time the text changes.
 --

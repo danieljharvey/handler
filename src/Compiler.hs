@@ -18,6 +18,7 @@ where
 import Compiler.Types
 import Data.List (find, intercalate)
 import Data.Map qualified as M
+import Data.Text qualified as T
 
 -------------------------------------------------------------------------------
 -- machine
@@ -46,9 +47,9 @@ instance Show (Value a) where
   show (VLit l) = show l
   show (VClosure _ _ _) = "VClosure"
   show VRecClosure {} = "VRecClosure"
-  show (VVariant (Label name) payload) = name <> " " <> show payload
+  show (VVariant (Label name) payload) = T.unpack name <> " " <> show payload
   show (VRecord fields) =
-    "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
+    "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (VCont _) = "VCont"
   show VResume {} = "VResume"
 
@@ -125,9 +126,9 @@ renderValue :: Value a -> String
 renderValue (VLit lit) = show lit
 renderValue VClosure {} = "<function>"
 renderValue VRecClosure {} = "<function>"
-renderValue (VVariant (Label name) payload) = baseName name <> " " <> renderValue payload
+renderValue (VVariant (Label name) payload) = T.unpack (baseName name) <> " " <> renderValue payload
 renderValue (VRecord fields) =
-  "{" <> intercalate ", " [name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
+  "{" <> intercalate ", " [T.unpack name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
 renderValue (VCont _) = "<continuation>"
 renderValue VResume {} = "<continuation>"
 

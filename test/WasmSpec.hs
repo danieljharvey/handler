@@ -21,7 +21,6 @@ import Compiler.Wasm.Emit (Host (..), Wat, answerOf, emitModule, hostOperations,
 import Control.Exception (SomeException, try)
 import Data.ByteString.Builder qualified as B
 import Data.List (isPrefixOf)
-import Data.Map qualified as M
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)

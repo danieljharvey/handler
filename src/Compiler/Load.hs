@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | Files, and what one imports from another.
 --
 -- A build starts from one file and reads every file it imports. Each file is
@@ -47,6 +49,7 @@ import Data.List (isPrefixOf, nub)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Parser (ParseError (..), parseImports, parseSyntax, renderParseError, resolve)
 import System.FilePath (joinPath, makeRelative, splitDirectories, takeDirectory, (</>))
@@ -72,9 +75,9 @@ data ImportError
   | -- | The files, from the one that imports first, back round to it.
     ImportCycle Span [FilePath]
   | -- | The file has nothing by that name.
-    NotDefined Span String FilePath
+    NotDefined Span Text FilePath
   | -- | Two things in one file's scope have one name.
-    NamedTwice Span String
+    NamedTwice Span Text
   | -- | A library runs something, where it should only bind.
     LibraryRuns Span
   | -- | The file a build starts from has no expression to run.
@@ -163,7 +166,7 @@ wrapValue value rest = Expr (exprAnn rest) $ case value of
 data Module = Module
   { -- | What it defines, by the names it wrote. A name can be in several
     -- namespaces at once.
-    modExports :: M.Map String [Export],
+    modExports :: M.Map Text [Export],
     -- | Its declarations and those of everything it imports, renamed.
     modTypes :: [TypeDecl],
     modEffects :: [EffectDecl],
@@ -285,7 +288,7 @@ importScope ::
   [ImportDecl] ->
   [FilePath] ->
   Done ->
-  Either LoadError (M.Map (Space, String) (Export, FilePath), Done)
+  Either LoadError (M.Map (Space, Text) (Export, FilePath), Done)
 importScope files path label source imports stack done =
   foldM one (mempty, done) imports
   where
@@ -318,7 +321,7 @@ importScope files path label source imports stack done =
         exports
 
 -- | The cases with no payload a file imports, under the names it uses.
-nullaryIn :: M.Map (Space, String) (Export, FilePath) -> S.Set Label
+nullaryIn :: M.Map (Space, Text) (Export, FilePath) -> S.Set Label
 nullaryIn scope = S.fromList [Label alias | ((CaseSpace, alias), (ExCase _ True, _)) <- M.toList scope]
 
 -- | Nothing the file defines may have a name it also imports, in the same
@@ -327,7 +330,7 @@ checkScope ::
   (ImportError -> LoadError) ->
   Program Span ->
   Units Span ->
-  M.Map (Space, String) (Export, FilePath) ->
+  M.Map (Space, Text) (Export, FilePath) ->
   Either LoadError ()
 checkScope failed program units scope =
   case [(space, n) | (space, n) <- own, M.member (space, n) scope] of
@@ -380,9 +383,9 @@ ownModule file resolved depCount depTypes depEffects depValues =
     units = splitUnits resolved
     (hashes, _) = unitHashes units
     hashOf = M.fromList (zip (map UnitId [0 ..]) hashes)
-    suffix unitId = "#" <> maybe "" (take 8 . renderHash) (M.lookup unitId hashOf)
+    suffix unitId = "#" <> maybe "" (T.pack . take 8 . renderHash) (M.lookup unitId hashOf)
     numbered = zip (map UnitId [0 ..]) (unitList units)
-    isOwn n = not ('#' `elem` n)
+    isOwn n = not (T.elem '#' n)
     -- Every name asked about is one this file declares, so a unit has it.
     unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of
       (unitId : _) -> unitId
@@ -473,7 +476,7 @@ headBindings (Expr _ body) = case body of
 --
 -- A use is renamed only where the name is free, so a binder inside a body
 -- that has the same name keeps what it binds.
-renameValues :: Renames -> [(Value, String)] -> [Value]
+renameValues :: Renames -> [(Value, Text)] -> [Value]
 renameValues globals = go mempty
   where
     go _ [] = []
@@ -502,7 +505,7 @@ renameValues globals = go mempty
 
 -- | Every use of an imported name becomes the name the whole program knows
 -- it by.
-renameImported :: M.Map (Space, String) (Export, FilePath) -> Program Span -> Program Span
+renameImported :: M.Map (Space, Text) (Export, FilePath) -> Program Span -> Program Span
 renameImported scope program =
   program
     { pTypes = map (renameTypeDecl globals) (pTypes program),
@@ -511,7 +514,7 @@ renameImported scope program =
       pTests = [t {testBody = renameFree values (renameExpr globals (testBody t))} | t <- pTests program]
     }
   where
-    pick :: (Ord k) => Space -> (String -> k) -> M.Map k Export
+    pick :: (Ord k) => Space -> (Text -> k) -> M.Map k Export
     pick space build = M.fromList [(build alias, export) | ((s, alias), (export, _)) <- M.toList scope, s == space]
     globals =
       Renames
@@ -636,7 +639,7 @@ prune program = program {pBody = go (pBody program)}
   where
     units = splitUnits program
     numbered = zip (map UnitId [0 ..]) (unitList units)
-    library unit = any (\case RefValue (Identifier n) -> '#' `elem` n; _ -> False) (unitDefines (unitBody unit))
+    library unit = any (\case RefValue (Identifier n) -> T.elem '#' n; _ -> False) (unitDefines (unitBody unit))
     -- What a test names is reached as well, so a test can call what its
     -- file imports even when nothing else does.
     tested = foldMap (freeVars . testBody) (pTests program)
@@ -695,8 +698,8 @@ importMessage :: ImportError -> String
 importMessage = \case
   NoSuchFile _ path -> "there is no file " <> path <> " to import"
   ImportCycle _ paths -> "these files import each other: " <> unwords (zipWith (<>) paths (replicate (length paths - 1) " ->" <> [""]))
-  NotDefined _ n path -> path <> " has nothing called " <> n
-  NamedTwice _ n -> "two things here are called " <> n
+  NotDefined _ n path -> path <> " has nothing called " <> T.unpack n
+  NamedTwice _ n -> "two things here are called " <> T.unpack n
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
   NoEntry _ -> "the program has no expression at the end to run"
 

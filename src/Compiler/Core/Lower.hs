@@ -26,6 +26,7 @@ import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
 import Data.Text (Text)
+import Data.Text qualified as T
 
 -- | What a surface name has been renamed to.
 type Scope = M.Map Identifier Name
@@ -44,7 +45,7 @@ renderLowerError source = \case
   UnboundInLowering ann (Identifier identifier) ->
     renderPosition source ann
       <> ": internal error: "
-      <> identifier
+      <> T.unpack identifier
       <> " reached lowering without a binder"
   MissingBinderType ann ->
     renderPosition source ann
@@ -64,7 +65,7 @@ fresh hint ty = Lower $ do
   pure Name {nameUnique = unique, nameHint = hint, nameType = ty}
 
 freshFor :: Identifier -> Type -> Lower Name
-freshFor (Identifier hint) = fresh hint
+freshFor (Identifier hint) = fresh (T.unpack hint)
 
 -- | Rename a binder and hand back the scope its body sees.
 bind :: Scope -> Identifier -> Type -> Lower (Name, Scope)

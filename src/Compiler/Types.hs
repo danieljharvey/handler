@@ -245,7 +245,7 @@ data TypeDecl = TypeDecl
   deriving (Eq, Ord, Show)
 
 -- | The name of a type alias.
-newtype TyName = TyName String
+newtype TyName = TyName Text
   deriving newtype (Eq, Ord, Show)
 
 -- | What every declared name stands for: its parameters and its body.
@@ -380,13 +380,13 @@ data ImportDecl = ImportDecl
 
 data ImportItem = ImportItem
   { iiSpan :: Span,
-    iiName :: String,
-    iiAlias :: Maybe String
+    iiName :: Text,
+    iiAlias :: Maybe Text
   }
   deriving (Eq, Ord, Show)
 
 -- | The name an item has in the importing file.
-importedAs :: ImportItem -> String
+importedAs :: ImportItem -> Text
 importedAs item = maybe (iiName item) id (iiAlias item)
 
 -- | A name without the part linking adds.
@@ -395,8 +395,8 @@ importedAs item = maybe (iiName item) id (iiAlias item)
 -- write, @list#acc04cea@, so it never meets a name another file wrote. What
 -- reaches a person, or a host that knows an operation by name, is the part
 -- before the @#@.
-baseName :: String -> String
-baseName = takeWhile (/= '#')
+baseName :: Text -> Text
+baseName = T.takeWhile (/= '#')
 
 -- | The type of an operation's parameter or result, as written in a
 -- signature. "Compiler.Typecheck" turns one of these into the type it infers
@@ -504,15 +504,15 @@ primResultType = \case
   PDrop -> TString
 
 -- | The effect label. Handlers match on this.
-newtype Effect = Effect String
+newtype Effect = Effect Text
   deriving newtype (Eq, Ord, Show)
 
 -- | One operation within an effect. @perform@ names this.
-newtype Operation = Operation String
+newtype Operation = Operation Text
   deriving newtype (Eq, Ord, Show)
 
 -- | The name of one field of a record.
-newtype Label = Label String
+newtype Label = Label Text
   deriving newtype (Eq, Ord, Show)
 
 -- | Fields in label order.
@@ -523,16 +523,16 @@ sortFields :: [(Label, a)] -> [(Label, a)]
 sortFields = sortOn fst
 
 -- | The name of a type variable in a signature.
-newtype TyVar = TyVar String
+newtype TyVar = TyVar Text
   deriving newtype (Eq, Ord, Show)
 
-newtype Identifier = Identifier String
+newtype Identifier = Identifier Text
   deriving newtype (Eq, Ord, Show)
 
 data Lit
   = LInt Int
   | LBool Bool
-  | LString String
+  | LString Text
   | LUnit
   deriving (Eq, Ord)
 
@@ -573,7 +573,7 @@ hostReads (Operation name) = case baseName name of
 -- A string prints as its own text. Everything else prints as it is written
 -- in the source, which is what 'Show' already gives.
 printedForm :: Lit -> String
-printedForm (LString text) = text
+printedForm (LString text) = T.unpack text
 printedForm other = show other
 
 -- | The shape an operator's operand takes, whichever machine produced it.
@@ -612,10 +612,10 @@ applyPrim op operands = case operands of
   [ComparedLit (LString a), ComparedLit (LString b)]
     | PConcat <- op -> Just (LString (a <> b))
   [ComparedLit (LString a)]
-    | PLength <- op -> Just (LInt (length a))
+    | PLength <- op -> Just (LInt (T.length a))
   [ComparedLit (LString a), ComparedLit (LInt n)] -> case op of
-    PTake -> Just (LString (take n a))
-    PDrop -> Just (LString (drop n a))
+    PTake -> Just (LString (T.take n a))
+    PDrop -> Just (LString (T.drop n a))
     _ -> Nothing
   [ComparedLit (LInt a), ComparedLit (LInt b)] -> case op of
     PAdd -> Just (LInt (a + b))

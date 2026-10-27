@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | The syntax tree, back as source.
 --
 -- One line when it fits inside 'width', and a broken form when it does not.
@@ -67,7 +69,7 @@ width = 80
 -- looking for them.
 data Env = Env
   { envBefore :: M.Map Int [String],
-    envNames :: M.Map String String
+    envNames :: M.Map Text String
   }
 
 -------------------------------------------------------------------------------
@@ -127,7 +129,7 @@ libraryEnd (Expr at body) = case body of
 -- | @test "title" = body;@, laid out the way a binding is.
 testDecl :: Env -> TestDecl Span -> String
 testDecl env t =
-  header env "test" (literalText (LString (testTitle t))) Nothing False 0 (testBody t) <> ";"
+  header env "test" (literalText (LString (T.pack (testTitle t)))) Nothing False 0 (testBody t) <> ";"
 
 -- | @import "./list.hnd" (list, Cons, length as size);@
 importDecl :: ImportDecl -> String
@@ -138,7 +140,7 @@ importDecl decl =
     <> intercalate ", " (map item (idItems decl))
     <> ");"
   where
-    item one = iiName one <> maybe "" (" as " <>) (iiAlias one)
+    item one = T.unpack (iiName one <> maybe "" (" as " <>) (iiAlias one))
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String
@@ -151,11 +153,11 @@ spell env (Identifier name) = case M.lookup name (envNames env) of
   Just replacement -> replacement
   Nothing
     | made name -> "_"
-    | otherwise -> name
+    | otherwise -> T.unpack name
 
 -- | A name no source can spell, so the parser made it up.
-made :: String -> Bool
-made name = take 1 name == "$"
+made :: Text -> Bool
+made = T.isPrefixOf "$"
 
 -- | Whatever goes in front of the thing at this offset: its comments, and a
 -- blank line where the source had one.
@@ -175,7 +177,7 @@ typeDecl :: TypeDecl -> String
 typeDecl decl = group 0 shape
   where
     TyName spelled = tdName decl
-    name = spelled <> typeParams (tdParams decl)
+    name = T.unpack spelled <> typeParams (tdParams decl)
     start = "type " <> name <> " = "
     shape inner
       | inner = start <> printType (length start) 0 (tdType decl)
@@ -187,13 +189,13 @@ typeDecl decl = group 0 shape
 typeParams :: [TyVar] -> String
 typeParams params
   | null params = ""
-  | otherwise = "<" <> intercalate ", " [name | TyVar name <- params] <> ">"
+  | otherwise = "<" <> intercalate ", " [T.unpack name | TyVar name <- params] <> ">"
 
 effectSignature :: EffectDecl -> String
 effectSignature decl = group 0 shape
   where
     Effect spelled = edName decl
-    name = spelled <> typeParams (edParams decl)
+    name = T.unpack spelled <> typeParams (edParams decl)
     shape flat
       | flat = "effect " <> name <> " { " <> intercalate ", " signatures <> " }"
       | otherwise =
@@ -205,7 +207,7 @@ effectSignature decl = group 0 shape
     signatures = map signature (edOps decl)
     signature sig =
       let Operation operation = opName sig
-       in operation
+       in T.unpack operation
             <> ": "
             <> printType 2 1 (opParam sig)
             <> " -> "
@@ -223,10 +225,10 @@ printType col level ty = case ty of
   TBool -> "bool"
   TString -> "string"
   TUnit -> "unit"
-  TVar (TyVar name) -> name
-  TNamed (TyName name) [] -> name
+  TVar (TyVar name) -> T.unpack name
+  TNamed (TyName name) [] -> T.unpack name
   TNamed (TyName name) args ->
-    name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
+    T.unpack name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
   TRecord [] -> "{}"
   TVariant [] -> "<>"
   TRecord fields -> group col (listShape fieldText col "{" "}" fields)
@@ -260,12 +262,12 @@ listShape one col open close fields inner
 
 -- | @x : int@. A field always says what it holds, even when that is a unit.
 fieldText :: Int -> (Label, Ty) -> String
-fieldText at (Label name, held) = name <> ": " <> printType at 0 held
+fieldText at (Label name, held) = T.unpack name <> ": " <> printType at 0 held
 
 -- | @Ok : int@, or @Nil@ for a case that carries a unit. That is the form
 -- the parser reads back, and the arm for it needs no pattern either.
 caseText :: Int -> (Label, Ty) -> String
-caseText _ (Label name, TUnit) = name
+caseText _ (Label name, TUnit) = T.unpack name
 caseText at pair = fieldText at pair
 
 -------------------------------------------------------------------------------
@@ -385,18 +387,18 @@ expr :: Env -> Bool -> Int -> Int -> Int -> Expr Span -> String
 expr env flat home col level e = case exprBody e of
   Var held -> spell env held
   Lit literal -> literalText literal
-  Field record (Label name) -> expr env flat home col 7 record <> "." <> name
+  Field record (Label name) -> expr env flat home col 7 record <> "." <> T.unpack name
   -- A case that carries a unit writes its name alone, the way it is
   -- declared and the way an arm reads it.
-  Variant (Label name) (Expr _ (Lit LUnit)) -> name
+  Variant (Label name) (Expr _ (Lit LUnit)) -> T.unpack name
   Variant (Label name) payload ->
-    let opening = name <> " "
+    let opening = T.unpack name <> " "
      in wrap
           (level > 6)
           home
           (opening <> expr env flat home (indented col level opening) 7 payload)
   Perform _ (Operation operation) argument ->
-    let opening = "perform " <> operation <> " "
+    let opening = "perform " <> T.unpack operation <> " "
      in wrap
           (level > 6)
           home
@@ -588,7 +590,7 @@ recordShape env flat home col fields inner
         <> "}"
   where
     field one (Label name, held) =
-      let opening = name <> ": "
+      let opening = T.unpack name <> ": "
           at = if one then col + 2 + length opening else home + 2
        in opening <> expr env (one || flat) at (at + length opening) 0 held
 
@@ -646,7 +648,7 @@ matchShape env home col subject arms inner =
 -- 'Arm' by the time this sees them, so this takes the group apart again.
 caseArms :: Env -> [Arm (Expr Span)] -> [(String, Expr Span)]
 caseArms env arms =
-  [ (name <> pattern, body)
+  [ (T.unpack name <> pattern, body)
   | arm <- arms,
     let Label name = armCase arm,
     (pattern, body) <- ofCase (armBind arm) (armBody arm)
@@ -697,7 +699,7 @@ asTestedArm env held body = do
 --
 -- Every test is a name against a literal, and they are joined the way @&&@
 -- joins them. Anything else is not a pattern that tests.
-literalsOf :: Expr Span -> Maybe (M.Map String String)
+literalsOf :: Expr Span -> Maybe (M.Map Text String)
 literalsOf e = case exprBody e of
   Prim PEq [left, right]
     | Var (Identifier name) <- exprBody left,
@@ -718,7 +720,7 @@ handleShape env home col body handler inner =
     Effect effectName = hEffect handler
     -- A handler that holds a value says so after its effect.
     name =
-      effectName <> case hState handler of
+      T.unpack effectName <> case hState handler of
         Just (held, initial) -> "(" <> spell env held <> " = " <> expr env True home home 0 initial <> ")"
         Nothing -> ""
     -- The body of a handle is often the whole program, so it may take lines
@@ -747,7 +749,7 @@ handleShape env home col body handler inner =
             env
             inner
             home
-            (unwords [operation, spell env (cParam c), spell env (cContinuation c)])
+            (unwords [T.unpack operation, spell env (cParam c), spell env (cContinuation c)])
             (cBody c)
 
 -- | @Ok x -> body@. The body is a block, so it needs no brackets.
@@ -847,10 +849,10 @@ fieldsOf env (Identifier name) = run
       _ -> ([], e)
 
 -- | The label, when this expression reads a field of that record.
-fieldOf :: String -> Expr Span -> Maybe String
+fieldOf :: Text -> Expr Span -> Maybe String
 fieldOf name value = case exprBody value of
   Field record (Label label)
-    | Var (Identifier held) <- exprBody record, held == name -> Just label
+    | Var (Identifier held) <- exprBody record, held == name -> Just (T.unpack label)
   _ -> Nothing
 
 -- | A match on a value, from the @if@ chain the parser turns one into.
@@ -972,7 +974,7 @@ literalText = \case
   LBool True -> "true"
   LBool False -> "false"
   LUnit -> "()"
-  LString text -> "\"" <> concatMap escape text <> "\""
+  LString text -> "\"" <> concatMap escape (T.unpack text) <> "\""
   where
     escape '"' = "\\\""
     escape '\\' = "\\\\"
@@ -1103,16 +1105,16 @@ innerStops e = case exprBody e of
 --
 -- Most of them are gone before this matters: a record pattern and a match on
 -- a value both put their made-up name back where it came from.
-nameTable :: Expr a -> M.Map String String
-nameTable e = M.fromList (zip wanted (fresh (S.union taken (S.fromList wanted))))
+nameTable :: Expr a -> M.Map Text String
+nameTable e = M.fromList (zip wanted (map T.unpack (fresh (S.union taken (S.fromList wanted)))))
   where
     taken = namesOf e
     wanted = [name | name <- S.toList (S.filter made (namesOf e)), occurs name e]
     fresh used = take (length wanted) [name | name <- supply, not (S.member name used)]
-    supply = "p" : ["p" <> show (n :: Int) | n <- [1 ..]]
+    supply = "p" : ["p" <> T.pack (show (n :: Int)) | n <- [1 ..]]
 
 -- | Every name the tree mentions, bound or read.
-namesOf :: Expr a -> S.Set String
+namesOf :: Expr a -> S.Set Text
 namesOf e = here <> foldMap namesOf (toList (exprBody e))
   where
     here = case exprBody e of
@@ -1148,7 +1150,7 @@ namesOf e = here <> foldMap namesOf (toList (exprBody e))
 
 -- | Whether anything reads this name. Shadowing is ignored, which can only
 -- keep a binder that could have gone.
-occurs :: String -> Expr a -> Bool
+occurs :: Text -> Expr a -> Bool
 occurs wanted e = case exprBody e of
   Var (Identifier name) -> name == wanted
   _ -> any (occurs wanted) (toList (exprBody e))
