@@ -22,8 +22,8 @@ import Compiler.Load (link, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), entrySource, render, run, runCached, runTests)
-import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), prepareTests, renderRuns, renderTestError)
+import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, render, run, runCached)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderTestError, runTestCached)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -70,7 +70,7 @@ import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die, exitFailure)
 import System.FilePath ((</>))
-import System.IO (hFlush, hIsTerminalDevice, stdout)
+import System.IO (hFlush, hIsTerminalDevice, hPutStrLn, stderr, stdout)
 
 main :: IO ()
 main = do
@@ -96,15 +96,21 @@ main = do
     ["--watch", path] -> watch path
     -- A failed check, or a test that did not finish, fails the command, so
     -- a script can run the tests.
+    --
+    -- A test whose result was kept, and nothing it runs has changed since,
+    -- is not run again. How many were is said on standard error, so what
+    -- comes out is the same either way.
     ["--test", path] -> do
       input <- inputFor path
       let source = entrySource input
-      case runTests input of
+      case preparedTests input of
         Left outcome -> do
           putStr (render source outcome)
           exitFailure
-        Right runs -> do
+        Right prepared -> do
+          (runs, found) <- testsKept prepared
           putStr (renderRuns source runs)
+          hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
           unless (all passed runs) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
@@ -135,6 +141,15 @@ main = do
     _ ->
       die
         "usage: compiler [--run | --watch | --test | --format | --units | --component <dir>] <file.hnd>"
+
+-- | Run every test, taking what can be taken from the cache, and say how
+-- many were.
+testsKept :: [Prepared] -> IO ([TestRun], Int)
+testsKept prepared = do
+  cache <- openCache
+  compiler <- compilerIdentity
+  results <- traverse (runTestCached cache compiler) prepared
+  pure (map fst results, length (filter snd results))
 
 -- | Whether every check of a test passed and it ran to the end.
 passed :: TestRun -> Bool
@@ -215,8 +230,10 @@ watch path = do
             printed <- try' $ do
               putStr (render (entrySource input) outcome)
               -- The tests run on every change too, after the program.
-              case (outcome, runTests input) of
-                (Succeeded {}, Right runs@(_ : _)) -> putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
+              case (outcome, preparedTests input) of
+                (Succeeded {}, Right prepared@(_ : _)) -> do
+                  (runs, _) <- testsKept prepared
+                  putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
                 _ -> pure ()
             either (putStrLn . show) pure printed
             hFlush stdout

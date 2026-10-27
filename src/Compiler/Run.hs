@@ -12,6 +12,7 @@ module Compiler.Run
     entrySource,
     runCached,
     runTests,
+    preparedTests,
     runViaCore,
     runViaOptimisedCore,
     runViaMachine,
@@ -52,7 +53,7 @@ import Compiler.Machine.Eval
   )
 import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
-import Compiler.Test (TestError, TestRun, prepareTests, renderTestError, runTest)
+import Compiler.Test (Prepared, TestError, TestRun, prepareTests, renderTestError, runTest)
 import Compiler.Typecheck
   ( CacheStats,
     TypeCache,
@@ -199,13 +200,17 @@ frontEnd input = do
 
 -- | Check the tests and run every one, in the order the file has them.
 runTests :: Input -> Either Outcome [TestRun]
-runTests input = do
+runTests input = map runTest <$> preparedTests input
+
+-- | Check the tests, and make each ready to run.
+preparedTests :: Input -> Either Outcome [Prepared]
+preparedTests input = do
   program <- linked input
   case typecheckTyped program of
     Left err -> Left (Failed (TypeFailed err))
     Right _ -> case prepareTests program of
       Left err -> Left (Failed (TestFailed err))
-      Right prepared -> Right (map runTest prepared)
+      Right prepared -> Right prepared
 
 -- | The reference machine reads the tree as the parser made it, so it sees
 -- only the spans.

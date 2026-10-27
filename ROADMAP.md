@@ -874,9 +874,8 @@ nothing checked: checks nothing
 finish. A passing case with tests records this in `tests.txt`, beside
 `output.txt`, and `just accept` writes it like any other file.
 
-**Not done: a test's result is not cached.** Its hash exists, `testHash`,
-and so does the deep hash of what it reaches. Keeping its result by the two
-is step 6 of "Work done once, by hash".
+**A test that passed is not run again until what it runs changes.** See
+"A test's result, kept by its deep hash".
 
 ### `equal`, and what it needs
 
@@ -1152,7 +1151,8 @@ in a project runs only the ones whose deep hash is new.
    effect by its file. Measured, and the cache not built: see "What the back
    end costs" below. The emitter writes a `Builder`, a whole build is kept
    on disk, and the world names an effect by its file. Done.
-6. Cache a test's results by deep hash, once tests exist.
+6. Cache a test's results by deep hash, once tests exist. Done: see "A
+   test's result, kept by its deep hash".
 
 The suite takes about eight seconds for 772 cases today, so the first gain
 is not the build. It is `--watch` and tests, and a cache that cannot be
@@ -2050,4 +2050,35 @@ effect still declare one, under the name the first file gives it.
 **One name, used everywhere.** The world, the interface, the core module's
 imports and the test host all ask `interfaceName` for it. `witImports` hands
 the host each interface under that name, so the two cannot drift apart.
+
+### A test's result, kept by its deep hash
+
+**A test's program is already its deep hash.** The block a test runs is the
+bindings it reaches around its body, so the entry hash of that block covers
+the body, everything it reaches however far down, and every declaration any
+of it names, the test effect included. The key is that hash, the test's
+title and the compiler. Nothing else is in a test's answer: the reference
+machine does not number anything, and the step budget is the compiler's.
+
+**Only a pass is kept.** A pass is reported without a place, so nothing
+kept needs a span, and a key without spans finds it after an edit that
+moved the test or anything above it. A failure is reported with where its
+check is written, which such an edit changes, so a failed or unfinished test
+runs every time. That is the test being worked on, so it would anyway.
+
+Storing a failure's place relative to something would not have been enough.
+A binding's span covers the rest of the block, so it contains the test, and
+a check inside an imported helper has a span in another file.
+
+| `--test` after | Run | Kept |
+| --- | --- | --- |
+| Nothing changed | 0 | 2 |
+| A binding only one test reaches changed | 1 | 1 |
+| A line added above everything | 0 | 2 |
+| What a test reaches changed, so it fails | 1, and it says why | 1 |
+
+`--test` says how many ran and how many were kept on standard error, so what
+it prints is the same either way. `--watch` uses the same results. The cache
+is the build cache, which keeps 5,000 entries now, because each test's result
+is a file of its own.
 

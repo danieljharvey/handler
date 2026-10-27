@@ -14,6 +14,8 @@ module Compiler.Cache
     compilerIdentity,
     buildKey,
     cached,
+    lookupCache,
+    storeCache,
   )
 where
 
@@ -76,32 +78,46 @@ buildKey compiler output program =
     (hashes, entry) = unitHashes (splitUnits program)
 
 -- | The result under this key, or what the action makes, kept under it.
---
--- A file is written under another name and then renamed, so a half-written
--- one is never read, and two builds at once cannot spoil each other. Reading
--- a file marks it used.
 cached :: Cache -> UnitHash -> IO L.ByteString -> IO L.ByteString
-cached (Cache Nothing) _ make = make
-cached (Cache (Just dir)) key make = do
+cached cache key make =
+  lookupCache cache key >>= \case
+    Just found -> pure found
+    Nothing -> do
+      made <- make
+      storeCache cache key made
+      pure made
+
+-- | What is kept under a key. Finding it marks it used.
+lookupCache :: Cache -> UnitHash -> IO (Maybe L.ByteString)
+lookupCache (Cache Nothing) _ = pure Nothing
+lookupCache (Cache (Just dir)) key = do
   let path = dir </> renderHash key
   found <- try (L.readFile path) :: IO (Either IOException L.ByteString)
   case found of
     Right bytes -> do
       _ <- L.length bytes `seq` try' (getCurrentTime >>= setModificationTime path)
-      pure bytes
-    Left _ -> do
-      made <- make
-      _ <- try' $ do
-        createDirectoryIfMissing True dir
-        (temporary, handle) <- openBinaryTempFile dir "writing"
-        L.hPut handle made
-        hClose handle
-        renameFile temporary path
-        keepNewest dir
-      pure made
-  where
-    try' :: IO a -> IO (Either IOException a)
-    try' = try
+      pure (Just bytes)
+    Left _ -> pure Nothing
+
+-- | Keep something under a key.
+--
+-- It is written under another name and then renamed, so a half-written
+-- file is never read, and two builds at once cannot spoil each other. A
+-- cache that cannot be written to is no cache, and not an error.
+storeCache :: Cache -> UnitHash -> L.ByteString -> IO ()
+storeCache (Cache Nothing) _ _ = pure ()
+storeCache (Cache (Just dir)) key made = do
+  _ <- try' $ do
+    createDirectoryIfMissing True dir
+    (temporary, handle) <- openBinaryTempFile dir "writing"
+    L.hPut handle made
+    hClose handle
+    renameFile temporary (dir </> renderHash key)
+    keepNewest dir
+  pure ()
+
+try' :: IO a -> IO (Either IOException a)
+try' = try
 
 -- | Keep the results used most recently, and drop the rest.
 keepNewest :: FilePath -> IO ()
@@ -112,4 +128,5 @@ keepNewest dir = do
     forM_ (drop limit (sortOn (Down . snd) dated)) $ \(name, _) ->
       try (removeFile (dir </> name)) :: IO (Either IOException ())
   where
-    limit = 500
+    -- A test's result is a file of its own, and a small one.
+    limit = 5000

@@ -17,6 +17,8 @@ module Compiler.Test
     End (..),
     prepareTests,
     runTest,
+    runTestCached,
+    resultKey,
     stepBudget,
     renderTestError,
     renderRuns,
@@ -32,14 +34,17 @@ import Compiler
     renderValue,
     step,
   )
+import Compiler.Cache (Cache, lookupCache, storeCache)
 import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (renderTypeError, typecheckOpen)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
-import Compiler.Unit (freeVars, runsNothing)
+import Compiler.Unit (UnitHash, freeVars, hashText, renderHash, runsNothing, splitUnits, unitHashes)
+import Data.ByteString.Lazy.Char8 qualified as L8
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
+import Text.Read (readMaybe)
 
 data TestError
   = TestType TypeError
@@ -51,8 +56,13 @@ data TestError
     TestPerforms Span String Effect
   deriving (Show)
 
--- | A test, ready to run: its title and the block that runs it.
-data Prepared = Prepared String (Expr Span)
+-- | A test, ready to run: its title, the block that runs it, and the hash
+-- of that block.
+--
+-- The block is the bindings the test reaches around its body, so its hash
+-- is the deep hash of the test: of its body and of everything it reaches,
+-- however far down, and of every declaration any of it names.
+data Prepared = Prepared String (Expr Span) UnitHash
 
 -- | One binding at the head of the file's block.
 data Head = Head
@@ -108,7 +118,7 @@ prepare program test = do
   (_, performed) <- either (Left . TestType) Right (typecheckOpen alone)
   case filter (/= edName testEffect) performed of
     (other : _) -> Left (TestPerforms (testSpan test) (testTitle test) other)
-    [] -> pure (Prepared (testTitle test) body)
+    [] -> pure (Prepared (testTitle test) body (snd (unitHashes (splitUnits alone))))
   where
     -- Every binding the names reach, and every one those reach. A name
     -- that reaches nothing is left for the typechecker, which says it is
@@ -153,7 +163,7 @@ stepBudget :: Int
 stepBudget = 10000000
 
 runTest :: Prepared -> TestRun
-runTest (Prepared title body) = go stepBudget [] (Eval body (Env mempty) [])
+runTest (Prepared title body _) = go stepBudget [] (Eval body (Env mempty) [])
   where
     finish done = TestRun title (reverse done)
     go 0 done _ = finish done OutOfSteps
@@ -187,6 +197,46 @@ runTest (Prepared title body) = go stepBudget [] (Eval body (Env mempty) [])
     titleOf fields = case lookup (Label "title") fields of
       Just (VLit (LString named)) -> Just named
       _ -> Nothing
+
+-------------------------------------------------------------------------------
+-- results kept
+-------------------------------------------------------------------------------
+
+-- | What a test's result is kept under: the compiler, the test's title, and
+-- its deep hash. Spans are in none of these.
+resultKey :: String -> Prepared -> UnitHash
+resultKey compiler (Prepared title _ deep) =
+  hashText (unlines ["test result", compiler, title, renderHash deep])
+
+-- | Run a test, or find what it said the last time nothing it runs had
+-- changed. The 'Bool' says whether it was found.
+--
+-- Only a test that finished with every check passed is kept. A pass is
+-- reported without a place, so what is kept needs none, and a key without
+-- spans finds it after any edit that moved the test. A failure is reported
+-- with where the check is, which a moved test changes, so a failure runs
+-- again. It is the test being worked on, so it would anyway.
+runTestCached :: Cache -> String -> Prepared -> IO (TestRun, Bool)
+runTestCached cache compiler prepared@(Prepared title _ _) = do
+  found <- lookupCache cache key
+  case found >>= readMaybe . L8.unpack of
+    Just titles -> pure (TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished, True)
+    Nothing -> do
+      let ran = runTest prepared
+      case keepable ran of
+        Just titles -> storeCache cache key (L8.pack (show titles))
+        Nothing -> pure ()
+      pure (ran, False)
+  where
+    key = resultKey compiler prepared
+    -- 'show' writes a title as ASCII, escapes and all, so a byte is a
+    -- character both ways.
+    keepable run = case runEnd run of
+      Finished | all passes (runChecks run) -> Just (map checkTitle (runChecks run) :: [String])
+      _ -> Nothing
+    passes c = case checkVerdict c of
+      Pass -> True
+      Fail _ -> False
 
 -------------------------------------------------------------------------------
 -- reports
