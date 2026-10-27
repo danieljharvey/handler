@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | Tests written beside the code: what each one may see, and running it.
 --
 -- A test is checked and run on its own. Its program is the bindings it
@@ -45,6 +47,7 @@ import Data.ByteString.Lazy.Char8 qualified as L8
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
+import Data.Text qualified as T
 import Text.Read (readMaybe)
 
 data TestError
@@ -105,7 +108,7 @@ prepare program test = do
       -- What the file imports is above every test. Its bindings come first
       -- in the block, and only linking makes a name with a @#@, and their
       -- spans are in another file, so where they start says nothing here.
-      imported h = all (\(Identifier n) -> '#' `elem` n) (headNames h)
+      imported h = all (\(Identifier n) -> T.elem '#' n) (headNames h)
       above = [one | one@(_, h) <- all', imported h || headStart h < spanStart (testSpan test)]
       -- The binding a name reaches from a place: the last one above it that
       -- binds the name.
@@ -175,7 +178,7 @@ runTest (Prepared title body _) = go stepBudget [] (Eval body (Env mempty) [])
       Blocked at _ (Operation operation) value k ->
         case checked operation value of
           Just one -> go (budget - 1) (one at : done) (Apply (VLit LUnit) k)
-          Nothing -> finish done (Stopped ("the test performed " <> operation))
+          Nothing -> finish done (Stopped ("the test performed " <> T.unpack operation))
 
     checked operation value = case (operation, value) of
       ("check", VRecord fields)
@@ -196,7 +199,7 @@ runTest (Prepared title body _) = go stepBudget [] (Eval body (Env mempty) [])
                   )
       _ -> Nothing
     titleOf fields = case lookup (Label "title") fields of
-      Just (VLit (LString named)) -> Just named
+      Just (VLit (LString named)) -> Just (T.unpack named)
       _ -> Nothing
 
 -------------------------------------------------------------------------------
@@ -251,16 +254,16 @@ renderTestError source = \case
       "the test \""
         <> title
         <> "\" uses "
-        <> name
+        <> T.unpack name
         <> ", and binding "
-        <> name
+        <> T.unpack name
         <> " runs something, so a test cannot have it"
   TestPerforms at title (Effect effect) ->
     reportAt Plain source at $
       "the test \""
         <> title
         <> "\" performs "
-        <> baseName effect
+        <> T.unpack (baseName effect)
         <> ", and nothing in it handles that"
 
 -- | One line for each check, and the values of an @equal@ that failed.

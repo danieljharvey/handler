@@ -32,6 +32,7 @@ import Compiler.Types (Label (..), Lit (..), Ty (..), primOperandTypes, primResu
 import Data.List (sort)
 import Data.Map qualified as M
 import Data.Maybe (catMaybes, listToMaybe)
+import Data.Text qualified as T
 import Golden (readCase)
 import System.Directory (doesFileExist, listDirectory)
 import System.FilePath ((</>))
@@ -223,7 +224,7 @@ typeFaults program =
         found ->
           [ what
               <> " "
-              <> name
+              <> T.unpack name
               <> " is recorded as "
               <> show (rep ty)
               <> " but its type says "

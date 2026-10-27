@@ -29,6 +29,8 @@ import Compiler.Wasm.Abi (crosses)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
 import Data.List (intercalate)
 import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text qualified as T
 import System.FilePath (dropExtension, splitDirectories)
 
 packageName :: String
@@ -53,9 +55,9 @@ renderWitError position = \case
   PayloadTooBig ann (Effect effect) (Operation operation) ->
     position ann
       <> ": "
-      <> operation
+      <> T.unpack operation
       <> " of "
-      <> effect
+      <> T.unpack effect
       <> " cannot be an import, because only a number, a string or unit"
       <> " crosses the boundary"
   AnswerCannotCross ann ->
@@ -93,7 +95,7 @@ witType types = \case
   TNamed name args ->
     maybe "unit" (witType types) (expand (typeTable types) name args)
   TVariant _ -> "unit"
-  TVar (TyVar name) -> name
+  TVar (TyVar name) -> T.unpack name
   TFun {} -> "unit"
 
 -- | WIT names a record; we do not.
@@ -161,7 +163,7 @@ renderDeclared types = \case
     "record "
       <> name
       <> " { "
-      <> intercalate ", " [field <> ": " <> witType types ty | (Label field, ty) <- fields]
+      <> intercalate ", " [T.unpack field <> ": " <> witType types ty | (Label field, ty) <- fields]
       <> " }"
   DeclaredAlias name ty -> "type " <> name <> " = " <> witType types ty <> ";"
 
@@ -307,5 +309,5 @@ functionName (Operation operation) = kebab operation
 
 -- | A name as WIT writes it. A name linking made, @log#ab12cd34@, crosses
 -- under the name its file gave it.
-kebab :: String -> String
-kebab = map (\c -> if c == '_' then '-' else c) . baseName
+kebab :: Text -> String
+kebab = T.unpack . T.map (\c -> if c == '_' then '-' else c) . baseName

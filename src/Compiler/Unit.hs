@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | A program cut into units, and the hash that names each one.
 --
 -- A unit is what work is done once for: each group of types that mention each
@@ -42,8 +44,8 @@ import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Text.Read qualified as TR
 import Numeric (showHex)
-import Text.Read (readMaybe)
 
 -- | Where a unit is in 'unitList'. Every unit a unit names comes before it.
 newtype UnitId = UnitId Int
@@ -341,7 +343,7 @@ testHash :: TestDecl a -> UnitHash
 testHash test =
   hashBuilder $
     B.char7 't'
-      <> encText (testTitle test)
+      <> encText (T.pack (testTitle test))
       <> encodeExpr (const mempty) (renameExpr (numbered (exprIds body)) body)
   where
     body = () <$ testBody test
@@ -373,8 +375,8 @@ stripBody body = case () <$ body of
 numbered :: [Identifier] -> Identifier -> Identifier
 numbered seen = \name -> M.findWithDefault name name table
   where
-    made = nubOrd [name | name@(Identifier ('$' : _)) <- seen]
-    table = M.fromList (zip made [Identifier ('$' : show n) | n <- [(0 :: Int) ..]])
+    made = nubOrd [name | name@(Identifier spelled) <- seen, "$" `T.isPrefixOf` spelled]
+    table = M.fromList (zip made [Identifier ("$" <> T.pack (show n)) | n <- [(0 :: Int) ..]])
     nubOrd = go S.empty
       where
         go _ [] = []
@@ -390,8 +392,10 @@ numbered seen = \name -> M.findWithDefault name name table
 -- the sign is read too.
 shiftMadeUp :: Int -> Identifier -> Identifier
 shiftMadeUp by = \case
-  Identifier ('$' : number)
-    | Just at <- (readMaybe number :: Maybe Int) -> Identifier ('$' : show (at + by))
+  Identifier spelled
+    | Just number <- T.stripPrefix "$" spelled,
+      Right (at, "") <- TR.signed TR.decimal number ->
+        Identifier ("$" <> T.pack (show (at + by :: Int)))
   name -> name
 
 -- | Every name in a unit, binders and uses, in the order the tree meets them.
@@ -486,7 +490,7 @@ encodeExpr :: (a -> B.Builder) -> Expr a -> B.Builder
 encodeExpr ann (Expr at body) =
   ann at <> case body of
     Var n -> B.char7 'v' <> encIdent n
-    Lit l -> B.char7 'l' <> encText (show l)
+    Lit l -> B.char7 'l' <> encText (T.pack (show l))
     Lambda param inner -> B.char7 'f' <> encIdent param <> go inner
     App fn arg -> B.char7 'a' <> go fn <> go arg
     Record fields -> B.char7 'r' <> encList (\(l, e) -> encLabel l <> go e) fields
@@ -496,7 +500,7 @@ encodeExpr ann (Expr at body) =
       B.char7 'm' <> go e <> encList (\arm -> encLabel (armCase arm) <> encIdent (armBind arm) <> go (armBody arm)) arms
     Let n said bound rest -> B.char7 'L' <> encIdent n <> encOptional encTy said <> go bound <> go rest
     LetRec group rest -> B.char7 'R' <> encList (encBinding ann) group <> go rest
-    Prim op es -> B.char7 'p' <> encText (show op) <> encList go es
+    Prim op es -> B.char7 'p' <> encText (T.pack (show op)) <> encList go es
     If c t e -> B.char7 'i' <> go c <> go t <> go e
     Perform eff op e -> B.char7 'P' <> encEffect eff <> encOperation op <> go e
     Handle e handler ->
@@ -535,8 +539,8 @@ encList one xs = B.intDec (length xs) <> B.char7 ':' <> foldMap one xs
 encOptional :: (x -> B.Builder) -> Maybe x -> B.Builder
 encOptional one = maybe (B.char7 '-') ((B.char7 '+' <>) . one)
 
-encText :: String -> B.Builder
-encText s = B.intDec (length s) <> B.char7 ':' <> B.stringUtf8 s
+encText :: T.Text -> B.Builder
+encText s = B.intDec (T.length s) <> B.char7 ':' <> B.byteString (TE.encodeUtf8 s)
 
 encIdent :: Identifier -> B.Builder
 encIdent (Identifier n) = encText n

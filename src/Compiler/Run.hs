@@ -266,10 +266,10 @@ renderCoreValue (CVLit lit) = show lit
 renderCoreValue CVClosure {} = "<function>"
 renderCoreValue CVRecClosure {} = "<function>"
 renderCoreValue (CVVariant (Label name) payload) =
-  baseName name <> " " <> renderCoreValue payload
+  T.unpack (baseName name) <> " " <> renderCoreValue payload
 renderCoreValue (CVRecord fields) =
   "{"
-    <> intercalate ", " [name <> ": " <> renderCoreValue v | (Label name, v) <- fields]
+    <> intercalate ", " [T.unpack name <> ": " <> renderCoreValue v | (Label name, v) <- fields]
     <> "}"
 renderCoreValue (CVCont _) = "<continuation>"
 renderCoreValue CVResume {} = "<continuation>"
@@ -278,10 +278,10 @@ renderMachineValue :: MValue -> String
 renderMachineValue (MLit lit) = show lit
 renderMachineValue MClosure {} = "<function>"
 renderMachineValue (MVariant (Label name) payload) =
-  baseName name <> " " <> renderMachineValue payload
+  T.unpack (baseName name) <> " " <> renderMachineValue payload
 renderMachineValue (MRecord fields) =
   "{"
-    <> intercalate ", " [name <> ": " <> renderMachineValue v | (Label name, v) <- fields]
+    <> intercalate ", " [T.unpack name <> ": " <> renderMachineValue v | (Label name, v) <- fields]
     <> "}"
 renderMachineValue (MCont _) = "<continuation>"
 renderMachineValue MResume {} = "<continuation>"
@@ -295,9 +295,9 @@ renderRunError source = \case
   LowerFailed err -> renderLowerError source err
   MachineFailed err -> renderMachineError err
   Unhandled (Effect effect) (Operation operation) ->
-    "no handler for " <> baseName operation <> ", an operation of " <> baseName effect
+    "no handler for " <> T.unpack (baseName operation) <> ", an operation of " <> T.unpack (baseName effect)
   EvalFailed (VarNotFound (Identifier identifier)) ->
-    "the variable " <> identifier <> " is not in scope"
+    "the variable " <> T.unpack identifier <> " is not in scope"
   EvalFailed (ExpectedFunctionValue value) ->
     "cannot apply " <> renderValue value <> ", it is not a function"
   EvalFailed (ExpectedIntValue value) ->

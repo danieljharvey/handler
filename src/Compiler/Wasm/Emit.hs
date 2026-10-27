@@ -34,14 +34,15 @@ import Compiler.Wasm.Abi (crosses, fieldOffsets, flatWidth, sizeOf)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
+import Data.ByteString qualified as BS
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as B
-import Data.Char (isAscii, isPrint, ord)
 import Data.Foldable (toList)
 import Data.List (elemIndex, nub, sort)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
-import Numeric (showHex)
+import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
 
 -- | A piece of the module's text.
 --
@@ -318,7 +319,7 @@ flatCases program =
 -- made writing the module grow with the square of the program.
 data Tables = Tables
   { tLabels :: M.Map Label Int,
-    tStrings :: M.Map String Int,
+    tStrings :: M.Map Text Int,
     tShapes :: M.Map [Label] Int,
     tFlat :: M.Map Label [Label],
     tEffects :: M.Map Effect Int,
@@ -489,7 +490,7 @@ blockName (BlockId n) = "$b" <> int n
 --
 -- A literal becomes a passive data segment, and @array.new_data@ copies it
 -- into a fresh GC array each time it is evaluated.
-stringLiterals :: MachineProgram -> [String]
+stringLiterals :: MachineProgram -> [Text]
 stringLiterals program = nub [text | OLit (LString text) <- allOperands program]
 
 -- | Every operand of every block, in a fixed order.
@@ -594,35 +595,17 @@ dataSegments program =
     | (index, text) <- zip [(0 :: Int) ..] (stringLiterals program)
     ]
 
--- | A WAT string. Anything but a plain printable ASCII character goes out as
--- a hex escape, so the text is bytes and not guesswork.
-quoted :: String -> Wat
-quoted text = B.stringUtf8 ("\"" <> concatMap escape text <> "\"")
+-- | A WAT string, written out as its UTF-8 bytes. Any byte but a plain
+-- printable ASCII character goes out as a hex escape, so the text is bytes
+-- and not guesswork.
+quoted :: Text -> Wat
+quoted text = "\"" <> foldMap escape (BS.unpack (TE.encodeUtf8 text)) <> "\""
   where
-    escape c
-      | c == '"' = "\\\""
-      | c == '\\' = "\\\\"
-      | isAscii c && isPrint c = [c]
-      | otherwise = concatMap hex (utf8 c)
-    hex byte = "\\" <> pad (showHex byte "")
-    pad [d] = ['0', d]
-    pad digits = digits
-
--- | UTF-8 bytes of one character.
-utf8 :: Char -> [Int]
-utf8 c
-  | n < 0x80 = [n]
-  | n < 0x800 = [0xC0 + n `div` 64, 0x80 + n `mod` 64]
-  | n < 0x10000 =
-      [0xE0 + n `div` 4096, 0x80 + (n `div` 64) `mod` 64, 0x80 + n `mod` 64]
-  | otherwise =
-      [ 0xF0 + n `div` 262144,
-        0x80 + (n `div` 4096) `mod` 64,
-        0x80 + (n `div` 64) `mod` 64,
-        0x80 + n `mod` 64
-      ]
-  where
-    n = ord c
+    escape byte
+      | byte == 0x22 = "\\\""
+      | byte == 0x5C = "\\\\"
+      | byte >= 0x20 && byte < 0x7F = B.word8 byte
+      | otherwise = "\\" <> B.word8HexFixed byte
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -1363,7 +1346,7 @@ operand scope = \case
         "(struct.new $Str (array.new_data $Bytes $str"
           <> int index
           <> " (i32.const 0) (i32.const "
-          <> int (length (foldMap utf8 text))
+          <> int (BS.length (TE.encodeUtf8 text))
           <> ")))"
       Nothing -> "(unreachable)"
   OLit lit -> boxed (scalar lit)

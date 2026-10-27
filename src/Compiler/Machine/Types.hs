@@ -37,6 +37,7 @@ import Compiler.Types
   )
 import Data.List (intercalate)
 import Data.Map qualified as M
+import Data.Text qualified as T
 
 newtype BlockId = BlockId Int
   deriving newtype (Eq, Ord, Show)
@@ -222,20 +223,20 @@ renderBody indent body = case body of
   BRecord fields _ rest ->
     line
       ( "record {"
-          <> intercalate ", " [name <> " = " <> renderOperand v | (Label name, v) <- fields]
+          <> intercalate ", " [T.unpack name <> " = " <> renderOperand v | (Label name, v) <- fields]
           <> "}"
       )
       <> next rest
   BField record (Label name) _ rest ->
-    line ("field " <> renderOperand record <> "." <> name) <> next rest
+    line ("field " <> renderOperand record <> "." <> T.unpack name) <> next rest
   BVariant (Label name) payload _ rest ->
-    line ("variant " <> name <> " " <> renderOperand payload) <> next rest
+    line ("variant " <> T.unpack name <> " " <> renderOperand payload) <> next rest
   BMatch subject arms ->
     line ("match " <> renderOperand subject)
       <> concatMap arm arms
     where
       arm (Label name, _, armBody) =
-        line ("case " <> name) <> renderBody (indent + 2) armBody
+        line ("case " <> T.unpack name) <> renderBody (indent + 2) armBody
   BIf condition this that ->
     line ("if " <> renderOperand condition)
       <> renderBody (indent + 2) this
@@ -252,7 +253,7 @@ renderBody indent body = case body of
       <> next rest
   BJump value -> line ("jump " <> renderOperand value)
   BHold (Effect effect) value held ->
-    line ("hold " <> effect <> " " <> renderOperand held <> " and return " <> renderOperand value)
+    line ("hold " <> T.unpack effect <> " " <> renderOperand held <> " and return " <> renderOperand value)
   BPureCall blockId fn args _ (frame, captures) rest ->
     line
       ( "pure call "
@@ -268,7 +269,7 @@ renderBody indent body = case body of
       )
       <> next rest
   BPerform (Effect effect) (Operation operation) arg ->
-    line ("perform " <> effect <> "." <> operation <> " " <> renderOperand arg)
+    line ("perform " <> T.unpack effect <> "." <> T.unpack operation <> " " <> renderOperand arg)
   BPush blockId captures rest ->
     line ("push " <> show blockId <> " " <> renderCaptures captures) <> next rest
   BMark handler rest ->
@@ -287,7 +288,7 @@ renderHandler handler =
     <> unwords clauses
   where
     clauses =
-      [ operation <> "=" <> renderTarget (blockId, captures)
+      [ T.unpack operation <> "=" <> renderTarget (blockId, captures)
       | (Operation operation, blockId, captures) <- mhClauses handler
       ]
     renderTarget (blockId, captures) = show blockId <> renderCaptures captures

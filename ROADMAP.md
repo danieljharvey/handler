@@ -1235,27 +1235,41 @@ nothing notices.
 
 ## Don't use `String`
 
-Not started. `String` is a linked list of characters, so it costs a cell for
+Started. `String` is a linked list of characters, so it costs a cell for
 each one and `<>` copies its whole left side. The emitter showed what that
-costs: writing the Wasm text went from 195 ms to 28 ms for 400 functions
+can cost: writing the Wasm text went from 195 ms to 28 ms for 400 functions
 when it became a `Builder`, and the text did not change at all. See "What the
 back end costs".
 
-What still uses it, worst first:
-
-| Where | What | What instead |
+| Where | What | State |
 | --- | --- | --- |
-| `Compiler.Types` | `Identifier`, `Label`, `Effect`, `Operation`, `TyName` and `TyVar` are each a `newtype` over `String`, and every map in the compiler is keyed by them | `Text`, or a number from an interning table, so a comparison is not a walk |
-| `Lit` | `LString String` | `Text` |
-| `Compiler.Print` | builds the whole file as a `String` | a `Builder`, or the `prettyprinter` it already depends on |
-| `Compiler.Wasm.Wit`, `Compiler.Wasm.Runtime`, `Compiler.Wasm.Host` | build their text as a `String`, which the emitter then copies into its `Builder` | `Builder` throughout |
+| `Compiler.Types` | `Identifier`, `Label`, `Effect`, `Operation`, `TyName` and `TyVar`, `LString`, and an import item's names | `Text`. Done. |
+| `Compiler.Wasm.Emit` | the module text | `Builder`. Done. |
+| `Compiler.Print` | builds the whole file as a `String`, and measures pieces of it to lay them out | Still `String`. |
+| `Compiler.Wasm.Wit`, `Compiler.Wasm.Runtime`, `Compiler.Wasm.Host` | build their text as a `String`, which the emitter then copies into its `Builder` | Still `String`. |
 | `Compiler.Report`, the renderers in `Compiler.Run` | messages and answers | Leave these. They are short, and only one is made at a time. |
-| `Compiler.Unit` | hashes `show` of a literal and of an operator | fine: they are short |
 
-**Measure first.** Parsing is 24 ms of a build of 400 functions now, and
-the names are compared in every map lookup the typechecker makes, so the
-names are the likely next cost. A change that does not move a number is not
-worth its diff.
+**Names are `Text`, and nothing moved.** Every passing case compiles to the
+same module and component, prints the same, and has the same unit hashes.
+Measured on 400 functions in a chain, before and after, twice each:
+
+| Stage | `String` | `Text` |
+| --- | --- | --- |
+| Parse alone | 33 to 36 ms | 31 to 34 ms |
+| Parse, resolve and link | 35 ms | 33 ms |
+| Typecheck | 29 ms | 30 ms |
+| Machine, with the optimiser | 20 ms | 21 ms |
+| Wasm text | 29 to 31 ms | 29 ms |
+
+The names in that program are short, `f123`, so a comparison was already
+cheap. A message, a printed value and the printer still unpack a name, at
+the edge where text is made for a person.
+
+**The printer was quadratic, and that was not `String`.** Finding which
+statement a comment belongs to took the whole source up to every statement,
+and scanned every comment for every statement. Printing 400 functions took
+106 ms and 800 took 420 ms. It now finds each comment's statement once and
+the blank lines in one walk: 7 ms and 16 ms, and every case prints the same.
 
 ## The code we generate
 

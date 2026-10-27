@@ -23,6 +23,7 @@ import Compiler.Core.Types
 import Compiler.Types
 import Data.List (find, intercalate)
 import Data.Map qualified as M
+import Data.Text qualified as T
 
 data CoreValue a
   = CVLit Lit
@@ -42,9 +43,9 @@ instance Show (CoreValue a) where
   show (CVLit lit) = show lit
   show CVClosure {} = "CVClosure"
   show CVRecClosure {} = "CVRecClosure"
-  show (CVVariant (Label name) payload) = name <> " " <> show payload
+  show (CVVariant (Label name) payload) = T.unpack name <> " " <> show payload
   show (CVRecord fields) =
-    "{" <> intercalate ", " [name <> ": " <> show v | (Label name, v) <- fields] <> "}"
+    "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (CVCont _) = "CVCont"
   show CVResume {} = "CVResume"
 

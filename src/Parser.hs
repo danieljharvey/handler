@@ -125,7 +125,7 @@ data ResolveError
   | -- | A file with imports was parsed on its own, with no files to read.
     ImportsNeedFiles Span
   | -- | A name the test effect has. Every program has that effect.
-    ReservedName Span String
+    ReservedName Span Text
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -153,39 +153,41 @@ resolveSpan = \case
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
-  DuplicateEffect _ (Effect e) -> "the effect " <> baseName e <> " is declared twice"
-  DuplicateOperation _ (Operation o) -> "the operation " <> baseName o <> " is declared twice"
-  UnknownOperation _ (Operation o) -> "no effect declares the operation " <> baseName o
-  UnknownEffect _ (Effect e) -> "no effect named " <> baseName e <> " is declared"
+  DuplicateEffect _ (Effect e) -> "the effect " <> named e <> " is declared twice"
+  DuplicateOperation _ (Operation o) -> "the operation " <> named o <> " is declared twice"
+  UnknownOperation _ (Operation o) -> "no effect declares the operation " <> named o
+  UnknownEffect _ (Effect e) -> "no effect named " <> named e <> " is declared"
   MissingClause _ (Effect e) (Operation o) ->
-    "the handler for " <> baseName e <> " has no clause for " <> baseName o
+    "the handler for " <> named e <> " has no clause for " <> named o
   ClauseNotInEffect _ (Effect e) (Operation o) ->
-    "the effect " <> baseName e <> " has no operation " <> baseName o
+    "the effect " <> named e <> " has no operation " <> named o
   DuplicateClause _ (Effect e) (Operation o) ->
-    "the handler for " <> baseName e <> " has two clauses for " <> baseName o
-  DuplicateType _ (TyName t) -> "the type " <> baseName t <> " is declared twice"
-  DuplicateCase _ (Label c) -> "the case " <> baseName c <> " is declared twice"
-  UnknownCase _ (Label c) -> "no variant declares the case " <> baseName c
-  MissingArm _ (Label c) -> "the match has no arm for " <> baseName c
-  ArmNotInVariant _ (Label c) -> "the variant has no case " <> baseName c
-  DuplicateArm _ (Label c) -> "the match has two arms for " <> baseName c
-  RecursiveType _ (TyName t) -> "the type " <> baseName t <> " stands for itself"
+    "the handler for " <> named e <> " has two clauses for " <> named o
+  DuplicateType _ (TyName t) -> "the type " <> named t <> " is declared twice"
+  DuplicateCase _ (Label c) -> "the case " <> named c <> " is declared twice"
+  UnknownCase _ (Label c) -> "no variant declares the case " <> named c
+  MissingArm _ (Label c) -> "the match has no arm for " <> named c
+  ArmNotInVariant _ (Label c) -> "the variant has no case " <> named c
+  DuplicateArm _ (Label c) -> "the match has two arms for " <> named c
+  RecursiveType _ (TyName t) -> "the type " <> named t <> " stands for itself"
   UninhabitedType _ (TyName t) ->
     "nothing can be a "
-      <> baseName t
+      <> named t
       <> ". Every way of building one needs another first."
       <> " A variant with a case that stops, or a field behind a function,"
       <> " gives it somewhere to end"
-  UnknownTypeName _ (TyName t) -> "no type named " <> baseName t <> " is declared"
+  UnknownTypeName _ (TyName t) -> "no type named " <> named t <> " is declared"
   ImportsNeedFiles _ -> "this file imports another, so it has to be read with the files it imports"
-  ReservedName _ n -> n <> " is part of the effect test, which every program has"
+  ReservedName _ n -> T.unpack n <> " is part of the effect test, which every program has"
   TypeArity _ (TyName t) wanted given ->
-    baseName t
+    named t
       <> " takes "
       <> howMany wanted "type argument"
       <> ", not "
       <> show given
   where
+    -- What a person wrote, without what linking added.
+    named = T.unpack . baseName
     howMany 1 thing = "1 " <> thing
     howMany n thing = show n <> " " <> thing <> "s"
 
@@ -319,20 +321,20 @@ name = lexeme (try (nameParser >>= reject))
       | otherwise = pure word
 
 identifier :: Parser Identifier
-identifier = Identifier . T.unpack <$> name
+identifier = Identifier <$> name
 
 -- | @Ok@. A constructor, told from a name by its first letter.
 constructor :: Parser Label
 constructor =
-  lexeme (Label . T.unpack <$> (T.cons <$> upperChar <*> takeWhileP Nothing isTail))
+  lexeme (Label <$> (T.cons <$> upperChar <*> takeWhileP Nothing isTail))
   where
     isTail c = c `elem` (['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'] <> "_'")
 
 effect :: Parser Effect
-effect = Effect . T.unpack <$> name
+effect = Effect <$> name
 
 operation :: Parser Operation
-operation = Operation . T.unpack <$> name
+operation = Operation <$> name
 
 integer :: Parser Int
 integer = lexeme L.decimal
@@ -391,8 +393,8 @@ atomTypeParser =
     -- A bare name may still be a parameter, so it stays a variable until
     -- resolve knows what is declared. A name with arguments can only be a
     -- declared type: there are no higher-kinded parameters.
-    toType other [] = TVar (TyVar (T.unpack other))
-    toType other args = TNamed (TyName (T.unpack other)) args
+    toType other [] = TVar (TyVar other)
+    toType other args = TNamed (TyName other) args
 
 angles :: Parser a -> Parser a
 angles = between (symbol "<") (symbol ">")
@@ -414,7 +416,7 @@ fieldTypeParser :: Parser (Label, Ty)
 fieldTypeParser = (,) <$> fieldLabel <* symbol ":" <*> typeParser
 
 fieldLabel :: Parser Label
-fieldLabel = Label . T.unpack <$> name
+fieldLabel = Label <$> name
 
 -- | What goes between a field label and what it holds.
 --
@@ -482,7 +484,7 @@ importParser = do
       (written, same) <-
         choice
           [ (\(Label l) -> (l, (\(Label a) -> a) <$> constructor)) <$> constructor,
-            (\n -> (T.unpack n, T.unpack <$> name)) <$> name
+            (\n -> (n, name)) <$> name
           ]
       alias <- optional (keyword "as" *> same)
       end <- getOffset
@@ -511,7 +513,7 @@ typeDeclParser :: Parser TypeDecl
 typeDeclParser = do
   start <- getOffset
   keyword "type"
-  tdName <- TyName . T.unpack <$> name
+  tdName <- TyName <$> name
   tdParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   _ <- symbol "="
   tdType <- typeParser
@@ -519,7 +521,7 @@ typeDeclParser = do
   pure TypeDecl {tdSpan = Span start end, tdName, tdParams, tdType}
 
 typeParamParser :: Parser TyVar
-typeParamParser = TyVar . T.unpack <$> name
+typeParamParser = TyVar <$> name
 
 -- | @effect console { print_int : int -> unit, read : unit -> int }@, or
 -- @effect error<e> { throw : e -> a }@ with parameters.
@@ -774,7 +776,7 @@ literalPatternParser :: Parser (Expr Span)
 literalPatternParser =
   choice
     [ spanned (Lit . LInt <$> integer),
-      spanned (Lit . LString <$> stringLiteral),
+      spanned (Lit . LString . T.pack <$> stringLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
       spanned (Lit (LBool False) <$ keyword "false"),
       try (spanned (Lit LUnit <$ (symbol "(" *> symbol ")")))
@@ -899,7 +901,7 @@ bindPattern subject pattern body = case pattern of
 -- already uses. The offset makes it unique, because two patterns cannot
 -- start in the same place.
 generated :: Span -> Identifier
-generated (Span start _) = Identifier ("$" <> show start)
+generated (Span start _) = Identifier ("$" <> T.pack (show start))
 
 -- | @if cond then this else that@
 ifParser :: Parser (Expr Span)
@@ -1269,7 +1271,7 @@ headParser =
       performParser,
       stringPrimParser,
       spanned (Lit . LInt <$> integer),
-      spanned (Lit . LString <$> stringLiteral),
+      spanned (Lit . LString . T.pack <$> stringLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
       spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)
