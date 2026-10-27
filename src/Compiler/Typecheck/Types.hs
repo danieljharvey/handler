@@ -66,6 +66,14 @@ newtype RowVarId = RowVarId Int
 
 data Type
   = TypeVar TypeVarId
+  | -- | A type nothing may choose. It equals itself and nothing else, so no
+    -- substitution reaches it and no scheme generalises it.
+    --
+    -- A handler clause sees an operation's own variable as one. In
+    -- @fail: unit -> a@ the perform picks @a@, so the clause has to work for
+    -- every @a@, and @k 5@ would choose one. The name is what the
+    -- declaration wrote, kept for messages; the id is what tells two apart.
+    TypeRigid TyVar TypeVarId
   | TypeInt
   | TypeBool
   | TypeString
@@ -188,6 +196,7 @@ applyType :: Subst -> Type -> Type
 applyType subst = go
   where
     go (TypeVar var) = maybe (TypeVar var) (applyType subst) (M.lookup var (substTypes subst))
+    go rigid@TypeRigid {} = rigid
     go TypeInt = TypeInt
     go TypeBool = TypeBool
     go TypeString = TypeString
@@ -280,6 +289,10 @@ data TypeError
     -- variable of the same signature, or to a type the scope around it
     -- already fixed. Either way the binding is not as general as it says.
     SignatureVariableTied Span TyVar
+  | -- | An operation's own variable left the clause that sees it as rigid:
+    -- in what the handle answers, in what it performs, or in a type from
+    -- outside. Out there it would be one type, and inside it is any type.
+    RigidEscapes Span TyVar
   deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------

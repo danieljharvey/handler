@@ -157,6 +157,7 @@ generalise env ty = do
 typeFree :: Type -> S.Set TypeVarId
 typeFree = \case
   TypeVar var -> S.singleton var
+  TypeRigid {} -> mempty
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
@@ -180,6 +181,7 @@ typeFreeOfRow = \case
 rowFreeOfType :: Type -> S.Set RowVarId
 rowFreeOfType = \case
   TypeVar _ -> mempty
+  TypeRigid {} -> mempty
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
@@ -217,13 +219,21 @@ rowFree = \case
 -- carried in the row. Every other variable is fresh here, which is the
 -- difference between @throw : e -> a@ answering with anything and taking
 -- whatever the row says.
-instantiateOp :: M.Map TyVar Type -> OpInfo -> Infer (Type, Type)
-instantiateOp given info = do
+--
+-- @own@ makes each of those other variables. A perform gives a fresh one,
+-- because the perform is where the type is chosen. A clause gives a rigid
+-- one, because the clause has to serve every choice. They come back first,
+-- so a clause can check none of them got out.
+instantiateOp ::
+  (TyVar -> Infer Type) -> M.Map TyVar Type -> OpInfo -> Infer ([Type], Type, Type)
+instantiateOp own given info = do
   let free = surfaceVars (oiParam info) <> surfaceVars (oiResult info)
       names = S.toList (free `S.difference` M.keysSet given)
-  pairs <- traverse (\name -> (,) name <$> freshType) names
+  pairs <- traverse (\name -> (,) name <$> own name) names
   let assign = given <> M.fromList pairs
-  (,) <$> fromSurface assign (oiParam info) <*> fromSurface assign (oiResult info)
+  (,,) (map snd pairs)
+    <$> fromSurface assign (oiParam info)
+    <*> fromSurface assign (oiResult info)
 
 -- | The other direction, for the types a boundary can name.
 --
@@ -525,7 +535,7 @@ infer ops env (Expr ann body) = case body of
       -- row beside the label, so two performs of one effect in one row have
       -- to agree on them and the handler sees what they settled on.
       (assign, args) <- freshArgs (oiParams info)
-      (param, result) <- instantiateOp assign info
+      (_, param, result) <- instantiateOp (const freshType) assign info
       (arg', argRow) <- infer ops env arg
       unify (exprAnn arg) param (typeOf arg')
       row <- freshRow
@@ -816,6 +826,12 @@ inferHandle ops env ann handler handleBody = do
 -- A handler that holds a value resumes with the next one as well, so its
 -- continuation takes two arguments. Giving it the first only waits for the
 -- second, so that arrow performs nothing.
+--
+-- The operation's own variables are rigid here. Each perform chooses them,
+-- so the clause has to work whatever was chosen, and none of them may leave
+-- it. Nothing outside the clause can name one except through what it shares
+-- with the clause: the answer, the row, what the handler holds, the effect's
+-- parameters and the scope.
 inferClause ::
   Decls ->
   TypeEnv ->
@@ -829,7 +845,8 @@ inferClause ops env assign residual answer heldType clause =
   case M.lookup (cOperation clause) (declOps ops) of
     Nothing -> throwType (UnknownOperation ann (cOperation clause))
     Just info -> do
-      (param, result) <- instantiateOp assign info
+      (own, param, result) <-
+        instantiateOp (\name -> TypeRigid name <$> freshTypeVar) assign info
       continuation <- case heldType of
         Nothing -> pure (TypeFun result residual answer)
         Just held -> do
@@ -842,9 +859,33 @@ inferClause ops env assign residual answer heldType clause =
       (clauseBody', clauseRow) <- infer ops bound (cBody clause)
       unify ann answer (typeOf clauseBody')
       unifyRow ann clauseRow residual
+      unless (null own) $ do
+        subst <- currentSubst
+        let shared =
+              foldMap
+                (rigidsOf . applyType subst)
+                (answer : maybe [] pure heldType <> M.elems assign)
+                <> rigidsOfRow (applyRow subst residual)
+                <> foldMap (rigidsOf . schemeType . applyScheme subst) (M.elems env)
+        for_ [name | TypeRigid name var <- own, var `S.member` shared] $
+          throwType . RigidEscapes ann
       pure (clause {cBody = clauseBody'}, [param, continuation])
   where
     ann = exprAnn (cBody clause)
+    rigidsOf ty = case ty of
+      TypeRigid _ var -> S.singleton var
+      TypeVar _ -> mempty
+      TypeInt -> mempty
+      TypeBool -> mempty
+      TypeString -> mempty
+      TypeUnit -> mempty
+      TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
+      TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
+      TypeNamed _ args -> foldMap rigidsOf args
+      TypeFun from row to -> rigidsOf from <> rigidsOfRow row <> rigidsOf to
+    rigidsOfRow row = case row of
+      RowExtend _ args rest -> foldMap rigidsOf args <> rigidsOfRow rest
+      _ -> mempty
 
 -------------------------------------------------------------------------------
 -- rendering
@@ -873,11 +914,13 @@ typeErrorSpan = \case
   PolymorphicBoundaryEffect s _ -> s
   SignatureTooGeneral s _ _ -> s
   SignatureVariableTied s _ -> s
+  RigidEscapes s _ -> s
 
 typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
   TypeMismatch _ left right ->
-    let (a, b) = renderBoth left right in "cannot match " <> a <> " with " <> b
+    let (a, b) = renderBoth left right
+     in "cannot match " <> a <> " with " <> b <> rigidNote (rigidIn left <> rigidIn right)
   RowMismatch _ left right ->
     let (a, b) = renderBothRows left right
      in "cannot match the effects " <> a <> " with " <> b
@@ -894,6 +937,8 @@ typeErrorMessage = \case
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
   NotComparable _ (TypeVar _) ->
     "== has to know what it compares, and the type is not known here"
+  NotComparable _ (TypeRigid (TyVar name) _) ->
+    "== cannot compare " <> name <> ", because the operation says it is any type"
   NotComparable _ other ->
     "== cannot compare "
       <> renderOne other
@@ -915,6 +960,20 @@ typeErrorMessage = \case
     "the signature says "
       <> wrote
       <> " is any type, but the body ties it to one the signature already has"
+  RigidEscapes _ (TyVar name) ->
+    "the operation says "
+      <> name
+      <> " is any type, so it cannot leave the clause that handles it"
+  where
+    rigidIn = \case
+      TypeRigid (TyVar name) _ -> [name]
+      _ -> []
+    rigidNote = \case
+      [] -> ""
+      (name : _) ->
+        ". The operation says "
+          <> name
+          <> " is any type, so the clause cannot choose one"
 
 -- | One type on its own.
 renderOne :: Type -> String
@@ -950,6 +1009,7 @@ nameVars typeVars rowVars =
 renderType :: Names -> Type -> String
 renderType names@(Names typeNames _) = \case
   TypeVar var -> M.findWithDefault "?" var typeNames
+  TypeRigid (TyVar name) _ -> name
   TypeInt -> "int"
   TypeBool -> "bool"
   TypeString -> "string"
@@ -1001,6 +1061,7 @@ renderRow names@(Names _ rowNames) row = case row of
 typeVarsInOrder :: Type -> [TypeVarId]
 typeVarsInOrder = \case
   TypeVar var -> [var]
+  TypeRigid {} -> []
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
@@ -1023,6 +1084,7 @@ typeVarsOfRowInOrder = \case
 rowVarsOfTypeInOrder :: Type -> [RowVarId]
 rowVarsOfTypeInOrder = \case
   TypeVar _ -> []
+  TypeRigid {} -> []
   TypeInt -> []
   TypeBool -> []
   TypeString -> []

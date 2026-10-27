@@ -34,6 +34,7 @@ data Rep
 repOf :: TypeTable -> Type -> Rep
 repOf table = \case
   TypeVar _ -> RAny
+  TypeRigid {} -> RAny
   TypeInt -> RInt
   TypeBool -> RBool
   TypeString -> RString

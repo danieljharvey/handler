@@ -29,6 +29,9 @@ unify ann left right = do
     go (TypeVar a) (TypeVar b) | a == b = pure ()
     go (TypeVar a) ty = bindType ann a ty
     go ty (TypeVar a) = bindType ann a ty
+    -- A rigid variable is only ever itself. Every other pairing falls to the
+    -- mismatch at the end.
+    go (TypeRigid _ a) (TypeRigid _ b) | a == b = pure ()
     -- Two names are the same type only when they are the same name. That is
     -- what stops a type that mentions itself from unfolding for ever, and it
     -- makes two unrelated names fail at once rather than by walking.
@@ -203,6 +206,7 @@ occursType :: TypeVarId -> Type -> Bool
 occursType var = go
   where
     go (TypeVar other) = other == var
+    go TypeRigid {} = False
     go TypeInt = False
     go TypeBool = False
     go TypeString = False

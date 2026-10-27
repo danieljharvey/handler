@@ -1,0 +1,10 @@
+-- A clause may not tie the operation's own type to a variable from outside
+-- it. Here y belongs to f, and the if makes x and y one type, so y would be
+-- any type inside the clause and a string at the call.
+effect leak { leak: a -> unit }
+
+let f y =
+  handle perform leak 1 with leak {
+    leak x k -> let z = if true then x else y; k ()
+  };
+f "s"

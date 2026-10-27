@@ -1,0 +1,6 @@
+[error]: the operation says a is any type, so it cannot leave the clause that handles it
+     ╭──▶ input@6:48-6:49
+     │
+   6 │ (handle perform leak 1 with leak { leak x k -> x }) + 1
+     •                                                ┬
+─────╯

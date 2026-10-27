@@ -1,0 +1,6 @@
+-- The clause may hold a value of the operation's own type, but it may not
+-- answer with one. Outside the clause it would be one type, and inside it is
+-- any type.
+effect leak { leak: a -> b }
+
+(handle perform leak 1 with leak { leak x k -> x }) + 1

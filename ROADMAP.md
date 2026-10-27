@@ -779,6 +779,161 @@ What follows is what writing
 | A pattern holds no case | `Add { left: Lit 0 }` is not an arm. A literal tests, but a case name in a pattern would need a match inside a match. |
 | No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
 
+## Tests written beside the code
+
+Not started. A test sits in the program, next to what it tests, and the
+compiler runs it.
+
+```
+let rec count n = ..;
+
+test "count adds one per step" {
+  let r = handle count 10 with state(s = 0) {
+    return x -> s,
+    get u k -> k s s,
+    put v k -> k () v
+  };
+  perform check { title: "ten steps", ok: r == 10 };
+  perform equal { title: "the answer", got: count 3, want: 3 }
+};
+
+handle .. -- the program, as now
+```
+
+**A test may perform `test` and nothing else.** The body is checked against
+the closed row `<test>`. Anything else it performs is a type error that names
+the effect: `the test "count adds one per step" performs console, and nothing
+handles it`. So a test that needs `console` or `state` handles it itself, and
+the handler it writes is the mock. The language needs no mocking of its own.
+
+**The effect is declared by the compiler**, so every file means the same
+thing by it:
+
+```
+effect test {
+  check: { title: string, ok: bool } -> unit,
+  equal: { title: string, got: a, want: a } -> unit
+}
+```
+
+Operation names are unique across all effects, so `check` and `equal` are
+taken in every program. A helper that checks something can live outside a
+test and perform either one, and its row says so.
+
+**`test "title" { .. };` is a statement**, beside `let`, in the program's own
+block and nowhere else. It sees the bindings above it. Inside a function it
+would see run-time values, so it is refused there, and in a bracket or an arm
+too, which keeps the rule one sentence long.
+
+**A test does not run the program.** It runs only the bindings it uses, and
+the ones those use. Each of them must perform nothing when it is bound, which
+a function always does. `let x = perform read (); test ".." { .. x .. }` is
+refused: `the test uses x, and x performs read`. A statement the test does not
+use, such as `perform print 1;`, does not run. This needs the free variables
+of an `Expr`, which nothing works out today. `Compiler.Core.Free` does it for
+Core only.
+
+**The test's row does not join the block's row.** A test is checked on its
+own, and the block goes on as if it were not there. Otherwise a test would
+put `test` in the program's world.
+
+**The reference machine runs them, inside the compiler.** The harness serves
+`test` the way `stepsPrintWriter` serves `print`: it records the result and
+resumes with `()`. So one failed check does not stop the ones after it. A
+test that only performs `test` gives the same answer every time, so a result
+can be cached by a hash of the test and what it uses.
+
+Nothing in the row says a test ends. The machine counts its steps, and a test
+that uses up its budget is reported as `did not finish`.
+
+**Tests are gone before Core.** Lowering drops every test statement, so a
+test costs nothing in `core.wasm` or the component, and the three other
+machines never see one.
+
+**`compiler --test <file>` runs them**, and `--watch` runs them on every
+change. A normal build does not, so it stays as fast as it is. The output is
+one line for each check, with the span of the `perform` that made it:
+
+```
+pass: count adds one per step / ten steps
+fail: count adds one per step / the answer   input:9:3
+  got:  2
+  want: 3
+```
+
+A case directory records this in `tests.txt`, beside `output.txt`, and
+`just accept` writes it like any other file.
+
+### `equal`, and what it needs
+
+`equal` is what makes a failure say something. `check` only knows that a
+`bool` was `false`.
+
+**The operation is already polymorphic at each use.** `a` is not a parameter
+of `test`, so `instantiateOp` makes it fresh at every perform. One test can
+compare ints and then strings with no conflict, and the row says only
+`test`. Nothing about the declaration needs new machinery.
+
+**`a` must be comparable where the perform is written.** That is the rule
+`==` has, for the same reasons: a function has no answer, and an unknown or
+open type does not say what to walk. The perform rule calls `comparable` on
+`a` after it unifies the argument, and refuses with the error `==` gives.
+That is one special case for one operation the compiler declares. There is
+no syntax for "a variable that `==` accepts", and one operation does not need
+one.
+
+**The harness compares, not the program.** It turns `got` and `want` into a
+`Compared`, the way `applyPrim` does, so `equal` means what `==` means.
+
+**The harness prints both values with `renderValue`.** The reference
+machine's values still say what they are: a literal knows if it is an int,
+a bool or a string, and a record and a case carry their labels. So no type
+has to reach the run, and no `show` has to exist in the language. Only the
+reference machine runs a test, so the WasmGC values, where an int and a bool
+are one `i31ref`, never have to be printed.
+
+**A clause cannot choose an operation's own variable. Done.** A clause used
+to get the same fresh variables a perform gets, so it could decide what `a`
+was. This typechecked and then stopped at run time with
+`cannot use "x" as an int`:
+
+```
+effect fail { fail: unit -> a }
+
+handle perform fail () ++ "x" with fail { fail u k -> k 5 }
+```
+
+A clause for `equal` written in the program could have done the same with
+`r.got + 1`. The harness is Haskell and cannot, but a user's own `test`
+handler is a thing the language allows.
+
+Now each of the operation's own variables is a `TypeRigid` in the clause: a
+type that unifies only with itself. `k 5` is `cannot match a with int`, and
+a clause for `fail` can only not resume. After the clause, a rigid variable
+in the answer, the residual row, what the handler holds, the effect's
+parameters or the scope is refused. See
+`test/cases/failing/clause-chooses-an-operation-type` and
+`test/cases/failing/operation-type-leaves-its-clause`.
+
+`r.got == r.want` in a clause for `equal` is refused too, because `a` is
+not comparable. Only the harness compares.
+
+`throw why k` keeps working when `e` is a parameter of the effect, because
+the row answers it. `effect-takes-a-parameter` had declared `error` with no
+`<e>`, so its clause had chosen `string` for every perform. It says `<e>`
+now, which is what its comment always said.
+
+### The order to build it
+
+1. Rigid variables in a clause. Done.
+2. The `test` statement in the parser, the printer and the tree-sitter
+   grammar, and the closed row in the typechecker.
+3. Free variables of an `Expr`, and the rule that what a test uses performs
+   nothing.
+4. The harness on the reference machine, a step budget, `--test`, and
+   `tests.txt`.
+5. `equal`: `comparable` at its perform, and `renderValue` in the report.
+
 ## The code we generate
 
 `just bench` runs `bench/programs` at three sizes each and checks every
