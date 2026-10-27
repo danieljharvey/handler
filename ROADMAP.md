@@ -957,6 +957,102 @@ now, which is what its comment always said.
 5. `equal`: `comparable` at its perform, and `renderValue` in the report.
    Done. `renderValue` moved into "Compiler" so the harness can use it.
 
+## Property tests
+
+Not started. A property is a test that takes arguments, and the compiler
+makes them up.
+
+```
+property "add commutes" a b = perform equal { title: "same", got: a + b, want: b + a };
+```
+
+The harness runs it a hundred times, with a different `a` and `b` each
+time. When a check fails, it makes the arguments smaller until the check
+would pass, and reports the smallest that still fails:
+
+```
+fail: add commutes / same   input:1:31
+  with a = 0, b = 1
+  got:  1
+  want: 0
+```
+
+**A property is written the way a binding is.** `property "title" a b =
+body;` names its parameters the way `let f a b = body` does, so nothing new
+is needed to write them. The form first asked for, `\(a: int, b: int) ->`,
+would be the language's only lambda that takes several parameters, and its
+only place a parameter's type is written beside it. A signature does the
+same job and exists already:
+
+```
+property "reverse twice" xs: list<int> -> unit =
+  perform equal { title: "same list", got: reverse (reverse xs), want: xs };
+```
+
+**Everything else is a test's rule.** It goes in the block a file is. It
+performs `test` and nothing else. It runs only the bindings it reaches, and
+each of those runs nothing when it is bound. `prepareTests` already does all
+of that, and a property is a test whose body is a function.
+
+**A parameter's type decides what is made up for it.** The typechecker
+knows each parameter's type once the property is checked, and the harness
+builds values of it as the reference machine's values:
+
+| Type | What is made up |
+| --- | --- |
+| `int` | small numbers first, then larger ones, within 32 bits, and `0`, `1`, `-1` always |
+| `bool`, `unit` | each value |
+| `string` | short strings first, ASCII and then not |
+| a record | each field, made up on its own |
+| a variant | a case, then its payload. A case that refers back to the type is chosen less often as the value grows, so a list ends |
+
+**A parameter whose type is not known is refused.** `property "id" x =
+perform equal { .., got: x, want: x }` gives `x` any type, and there is
+nothing to make up for any type. That is the rule `equal` has, for the same
+reason, and a signature is how a property says which type it means. A
+function, an open record and an open variant are refused too: nothing can
+compare a made-up function, and an open type does not say what it holds.
+
+**The same arguments every run.** The cases come from a seed, and the seed
+is the hash of the property's title. So a property gives the same answer
+every time it runs, a failure can be run again, and a result can be kept by
+its deep hash the way a test's is, with the number of cases in the key.
+
+**Smaller arguments, by type.** An int moves towards zero, a string and a
+list get shorter, a record shrinks one field at a time, and a variant moves
+to a case that does not refer back to its type. Each smaller candidate runs
+the property again, and the first that still fails is taken, until none
+does. What is reported is a failure the harness actually saw.
+
+**What a property runs is its function, applied.** The body is a lambda for
+each parameter, so the harness evaluates the property to a closure and
+applies it to each made-up value in turn. Each case has its own step budget.
+
+### Open questions
+
+- **How many cases.** A hundred is QuickCheck's number. It could be part of
+  the syntax, `property "x" (1000) a b = ..`, or a setting of `--test`.
+- **Arguments a program chooses.** Some properties need a value with a
+  shape, such as a sorted list. QuickCheck has `Gen`. Here it could be an
+  effect the harness handles, `perform choose_int { low: 0, high: 10 }`,
+  which would make a generator an ordinary function that performs it. Not
+  for the first version.
+- **What an `int` is.** The reference machine adds two ints as Haskell does,
+  and Wasm adds them in 32 bits. A property about overflow would pass on one
+  and fail on the other. The cases stay within 32 bits, and that difference
+  belongs to the differential harness, not to properties.
+
+### The order to build it
+
+1. `property "title" a b = body;` in the parser, the printer and the
+   tree-sitter grammar, as a test with parameters.
+2. The parameter types from the typechecker, and the refusal of one that is
+   not known or cannot be made up.
+3. Making up values from a type and a seed, and running a property's cases.
+4. Shrinking, and reporting the arguments of the smallest failure.
+5. Keeping a passing property's result by its deep hash, with the number of
+   cases.
+
 ## Work done once, by hash
 
 Not started. The compiler should never do the same work twice: not a
