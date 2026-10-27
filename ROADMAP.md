@@ -949,14 +949,25 @@ pointers. The work was making compilation deterministic, not the cache.
 
 ### A unit is what gets a hash
 
-**A program is not made of units today.** It is `pTypes`, `pDecls` and one
-`pBody`, and a top-level function is a `let` inside that block. So the first
-step is to cut a file into units:
+**A program is `pTypes`, `pDecls` and one `pBody`**, and a top-level function
+is a `let` inside that block. `Compiler.Unit.splitUnits` cuts it into units:
 
-- each type declaration,
+- each group of types that mention each other, which is one type alone
+  unless two mention each other,
 - each effect declaration,
-- each top-level `let` or `let rec` group whose right-hand side is a value,
+- each `let` or `let rec` group at the head of the block that runs nothing
+  when it is bound,
 - and what is left: the entry point.
+
+**Runs nothing** means no call, no `perform` and no `handle` outside a
+lambda. The operators are in, because every one is total. A call is out even
+when the function performs nothing, because saying so needs the typechecker.
+Once a unit's typecheck is cached, a call whose row is empty can come in.
+
+**Only the head of the block.** The first statement that runs something ends
+the units, and everything after it is the entry point, bindings and all. A
+binding after it could still be a unit, but taking it out would mean
+rewriting the block around it.
 
 A unit that is a value performs nothing when it is bound. That is the same
 rule a test has for what it uses, and the same rule a library file has for
@@ -973,18 +984,26 @@ error is shown. A unit that moves down the file is still a hit.
 
 ### Numbering must start again in each unit
 
-**Every counter is global today.** `nextVar` numbers type and row variables
-across the whole program, and `fresh` in `Compiler.Core.Lower` numbers Core
-names the same way. A new binding near the top renumbers everything under
-it, so nothing below it would ever hit.
+**The parser's names are numbered per unit. Done.** A pattern's binder gets
+a name the source did not write, and the parser makes it from where the
+pattern starts: `$123`. That is a position, so a blank line above changed
+every hash that held one. `Compiler.Unit` numbers them again from `$0` in
+each unit, in the order the tree meets them, before it hashes. The tree the
+machines run keeps the parser's names. Only the hashed text is renumbered.
 
-Each unit numbers from zero. A type variable that a scheme quantifies is
-already local to it. A Core name only has to be unique inside the function
-that holds it, so a unit can start again too.
+**The typechecker's and Core's counters are still global.** `nextVar`
+numbers type and row variables across the whole program, and `fresh` in
+`Compiler.Core.Lower` numbers Core names the same way. Nothing hashes what
+they make yet, so nothing misses because of them. The step that caches a
+unit's typecheck numbers from zero in each unit. A type variable that a
+scheme quantifies is already local to it. A Core name only has to be unique
+inside the function that holds it, so a unit can start again too.
 
-**A property test guards it.** Compile a program twice, and compile it again
-with an unrelated unit added. Every other unit must give the same hash every
-time. `actors` found all three of its leaks this way.
+**A property test guards it.** `test/UnitSpec.hs` takes every case file,
+moves the whole program down the file, and checks that no hash changes. It
+also adds an unrelated unit at the head of the block, and checks that no
+other unit's hash changes, and nor does the entry point's. That is how the
+`$123` leak was found: fifty cases failed the first time.
 
 ### Two kinds of key
 
@@ -1098,10 +1117,13 @@ in a project runs only the ones whose deep hash is new.
 
 ### The order to build it
 
-1. Cut a file into units, and number each unit from zero. The property test
-   for stable hashes.
-2. Hash the units without spans, with a hash library added. `crypton` has
-   BLAKE3 and SHA-256. Check that it builds in the dev shell.
+1. Cut a file into units, and number the parser's names in each unit from
+   zero. The property test for stable hashes. Done: `Compiler.Unit`, and
+   `compiler --units <file>` prints each unit, its hash and what it names.
+2. Hash the units without spans. Done, with SHA-256 from
+   `cryptohash-sha256`, which needs nothing but `bytestring`. A unit's hash
+   is of its tree as `show` writes it. That ties a hash to the derived `Show`
+   of the tree, which is fine while every key also holds the compiler's hash.
 3. Cache the typecheck of a unit by interface. Measure it on `--watch`.
 4. `import`: the parser, the printer, the tree-sitter grammar, names unique
    in a scope, `as`, and resolution to hashes.

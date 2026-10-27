@@ -4,6 +4,7 @@
 -- > compiler --run <file.hnd>           run it on the reference machine
 -- > compiler --watch <file.hnd>         run it again every time it changes
 -- > compiler --format <file.hnd>        print the program as source again
+-- > compiler --units <file.hnd>         print each unit and its hash
 -- > compiler --component <dir> <file>   write the pieces a component needs
 --
 -- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
@@ -22,9 +23,12 @@ import Compiler.Run (render, run)
 import Compiler.Typecheck (renderTypeError, typecheckTyped)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
-  ( Import,
+  ( Effect (..),
+    Identifier (..),
+    Import,
     Program,
     Span,
+    TyName (..),
     exprAnn,
     pBody,
     pDecls,
@@ -32,10 +36,21 @@ import Compiler.Types
     renderPosition,
     typeTable,
   )
+import Compiler.Unit
+  ( Ref (..),
+    Unit (..),
+    UnitBody (..),
+    Units (..),
+    renderHash,
+    splitUnits,
+    unitDefines,
+    unitHashes,
+  )
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
+import Data.Map qualified as M
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
 import Parser (parseProgram, renderParseError)
@@ -68,10 +83,44 @@ main = do
       case parseProgram source of
         Left err -> die (renderParseError source err)
         Right program -> putStr (printProgram source program)
+    ["--units", path] -> do
+      source <- TIO.readFile path
+      case parseProgram source of
+        Left err -> die (renderParseError source err)
+        Right program -> putStr (showUnits program)
     ["--component", dir, path] -> compile path (componentPieces dir)
     _ ->
       die
-        "usage: compiler [--run | --watch | --format | --component <dir>] <file.hnd>"
+        "usage: compiler [--run | --watch | --format | --units | --component <dir>] <file.hnd>"
+
+-- | One line for each unit: the start of its hash, what it binds, and what
+-- it names. The entry point is last.
+showUnits :: Program a -> String
+showUnits program =
+  unlines $
+    zipWith line hashes (unitList units)
+      <> [short entryHash <> "  entry" <> names (unitEntryUses units)]
+  where
+    units = splitUnits program
+    (hashes, entryHash) = unitHashes units
+    short = take 12 . renderHash
+    line hash unit =
+      short hash
+        <> "  "
+        <> unwords (kind (unitBody unit) : map refName (unitDefines (unitBody unit)))
+        <> names (unitUses unit)
+    kind = \case
+      UnitTypes _ -> "type"
+      UnitEffect _ -> "effect"
+      UnitValue {} -> "let"
+      UnitGroup _ -> "let rec"
+    names uses
+      | M.null uses = ""
+      | otherwise = "  uses " <> unwords (map refName (M.keys uses))
+    refName = \case
+      RefValue (Identifier name) -> name
+      RefType (TyName name) -> name
+      RefEffect (Effect name) -> name
 
 -- | Run the file now, then run it again every time the text changes.
 --

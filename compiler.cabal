@@ -78,6 +78,7 @@ library
                     , Compiler.Wasm.Abi
                     , Compiler.Wasm.Emit
                     , Compiler.Typecheck
+                    , Compiler.Unit
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run
@@ -93,7 +94,9 @@ library
 
     -- Other library packages from which modules are imported.
     build-depends:    base ^>=4.20.2.0
+                    , bytestring
                     , containers
+                    , cryptohash-sha256
                     , diagnose >= 2.2
                     , megaparsec
                     , mtl
@@ -124,6 +127,7 @@ executable compiler
     build-depends:
         base ^>=4.20.2.0,
         compiler,
+        containers,
         directory,
         filepath,
         text
@@ -165,6 +169,7 @@ test-suite compiler-test
                     , ParserSpec
                     , PrintSpec
                     , UnifySpec
+                    , UnitSpec
     ghc-options:      -main-is TestMain
 
     -- Test dependencies.
