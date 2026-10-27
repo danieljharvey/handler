@@ -18,6 +18,7 @@ module Compiler.Unit
     renderHash,
     hashText,
     hashBuilder,
+    testHash,
     encodeBody,
     encodeRef,
     shiftMadeUp,
@@ -333,6 +334,17 @@ unitHashes units =
     renameRef rename = \case
       RefValue name -> RefValue (rename name)
       other -> other
+
+-- | The hash of a test: its title and its body, with no spans and the
+-- parser's names numbered from zero, the way a unit's are.
+testHash :: TestDecl a -> UnitHash
+testHash test =
+  hashBuilder $
+    B.char7 't'
+      <> encText (testTitle test)
+      <> encodeExpr (const mempty) (renameExpr (numbered (exprIds body)) body)
+  where
+    body = () <$ testBody test
 
 -- | The body with no spans: none on the tree, and none on a declaration.
 stripBody :: UnitBody a -> UnitBody ()

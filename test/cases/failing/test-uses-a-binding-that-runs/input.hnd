@@ -1,0 +1,7 @@
+-- A test has only what is bound without running anything. seed is read
+-- from the host, so a test would have to run the program to have it.
+effect console { read: unit -> int }
+
+let seed = perform read ();
+test "seed" = perform check { title: "one", ok: seed == 1 };
+seed

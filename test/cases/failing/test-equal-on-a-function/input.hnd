@@ -1,0 +1,3 @@
+-- equal compares the way == does, so it cannot compare a function.
+test "functions" = perform equal { title: "id", got: \x -> x, want: \x -> x };
+1

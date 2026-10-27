@@ -14,7 +14,10 @@
 -- Every case runs on all three machines. See 'everyMachine'.
 module GoldenSpec (goldenTests) where
 
-import Compiler.Run (Input, Outcome (..), entrySource, render, run, runViaCore, runViaMachine, runViaOptimisedCore)
+import Compiler.Load (link)
+import Compiler.Run (Input (..), Outcome (..), entrySource, render, run, runTests, runViaCore, runViaMachine, runViaOptimisedCore)
+import Compiler.Test (renderRuns)
+import Compiler.Types (Program (..))
 import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Maybe (catMaybes)
@@ -75,15 +78,37 @@ one ::
 one running dir recorded check caseName = do
   hasInput <- doesFileExist inputPath
   isPending <- doesFileExist pendingPath
+  -- A passing case with tests records what running them says as well, in
+  -- tests.txt beside the answer.
+  hasTests <-
+    if hasInput && recorded == "output.txt"
+      then do
+        input <- readCase (dir </> caseName)
+        pure $ case link (inputFiles input) (inputEntry input) of
+          Right program -> not (null (pTests program))
+          Left _ -> False
+      else pure False
   pure $
     if hasInput
       then
         Just $
           if isPending
             then pendingCase (caseName <> " (pending)") recordedPath produce
-            else goldenCase caseName recordedPath produce
+            else
+              if hasTests
+                then
+                  testGroup
+                    caseName
+                    [goldenCase "answer" recordedPath produce, goldenCase "tests" testsPath produceTests]
+                else goldenCase caseName recordedPath produce
       else Nothing
   where
+    testsPath = dir </> caseName </> "tests.txt"
+    produceTests = do
+      input <- readCase (dir </> caseName)
+      let source = entrySource input
+      pure . Just . TE.encodeUtf8 . T.pack $
+        either (render source) (renderRuns source) (runTests input)
     inputPath = dir </> caseName </> "input.hnd"
     pendingPath = dir </> caseName </> "PENDING"
     recordedPath = dir </> caseName </> recorded

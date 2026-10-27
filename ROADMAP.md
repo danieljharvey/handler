@@ -782,88 +782,101 @@ What follows is what writing
 
 ## Tests written beside the code
 
-Not started. A test sits in the program, next to what it tests, and the
-compiler runs it.
+Done. A test sits in the program, next to what it tests, and the compiler
+runs it.
 
 ```
 let rec count n = ..;
 
-test "count adds one per step" {
-  let r = handle count 10 with state(s = 0) {
-    return x -> s,
-    get u k -> k s s,
-    put v k -> k () v
-  };
-  perform check { title: "ten steps", ok: r == 10 };
-  perform equal { title: "the answer", got: count 3, want: 3 }
-};
+test "count adds one per step" =
+  (
+    let total =
+      handle count 10 with state(s = 0) { return x -> x, get u k -> k s s, put v k -> k () v };
+    perform equal { title: "ten steps", got: total, want: 10 }
+  );
 
 handle .. -- the program, as now
 ```
 
-**A test may perform `test` and nothing else.** The body is checked against
-the closed row `<test>`. Anything else it performs is a type error that names
-the effect: `the test "count adds one per step" performs console, and nothing
-handles it`. So a test that needs `console` or `state` handles it itself, and
-the handler it writes is the mock. The language needs no mocking of its own.
+**`test "title" = body;` is written the way a binding is.** A block goes in
+brackets everywhere else in the language, so it does in a test too. The
+roadmap first had braces, which would have been the one place a brace held
+a block. `test` is a keyword, so `interpreter-for-a-small-language` calls
+its field `condition` now.
 
-**The effect is declared by the compiler**, so every file means the same
-thing by it:
+**A test may perform `test` and nothing else.** Its program is checked by
+`typecheckOpen`, which says what the program performs and asks nothing
+about a host. Anything but `test` in that row is an error that names the
+effect: `the test "reads" performs console, and nothing in it handles that`.
+So a test that needs `console` or `state` handles it itself, and the handler
+it writes is the mock. See `test/cases/passing/tests-handle-what-they-perform`.
+
+**The effect is the compiler's.** `testEffect` is in `Compiler.Types`, and
+`resolve` adds it to every program after what the file declares, so no
+declared operation's number moves:
 
 ```
 effect test {
-  check: { title: string, ok: bool } -> unit,
-  equal: { title: string, got: a, want: a } -> unit
+  check: { ok: bool, title: string } -> unit,
+  equal: { got: a, title: string, want: a } -> unit
 }
 ```
 
-Operation names are unique across all effects, so `check` and `equal` are
-taken in every program. A helper that checks something can live outside a
-test and perform either one, and its row says so.
+A declaration that takes one of its names is an error where it is written:
+`check is part of the effect test, which every program has`. The loader
+never renames it, so every file means the same effect by it.
 
-**`test "title" { .. };` is a statement**, beside `let`, in the program's own
-block and nowhere else. It sees the bindings above it. Inside a function it
-would see run-time values, so it is refused there, and in a bracket or an arm
-too, which keeps the rule one sentence long.
+**A test goes in the block a file is, and nowhere else.** Anywhere else it
+would see values that only exist while the program runs, and the parser
+says so. A library file may hold tests, because a test runs nothing when the
+file is read.
 
-**A test does not run the program.** It runs only the bindings it uses, and
-the ones those use. Each of them must perform nothing when it is bound, which
-a function always does. `let x = perform read (); test ".." { .. x .. }` is
-refused: `the test uses x, and x performs read`. A statement the test does not
-use, such as `perform print 1;`, does not run. This needs the free variables
-of an `Expr`, which nothing works out today. `Compiler.Core.Free` does it for
-Core only.
+**A test is not in the tree.** `Program` has `pTests` beside `pBody`, and
+the typed program has none, so tests are gone before Core by construction
+and nothing after the parser steps round one. The printer puts each back
+where it was written the way it puts back a comment. A comment inside a test
+stays inside it: comments are attached to statements in their own region, a
+test's or the file's, so a test is never attached to its own first line.
 
-**The test's row does not join the block's row.** A test is checked on its
-own, and the block goes on as if it were not there. Otherwise a test would
-put `test` in the program's world.
+**A test runs only the bindings it reaches.** `Compiler.Test` walks the
+file's block: each binding, where it starts, the names it binds and reads,
+and whether it and everything before it runs nothing. A name in the test
+reaches the last binding of it above the test, and that binding's names
+reach further. If one of them runs something, the test is refused:
+`the test "seed" uses seed, and binding seed runs something, so a test
+cannot have it`. What the file imports is above every test, because its
+bindings come first and their spans are another file's.
 
-**The reference machine runs them, inside the compiler.** The harness serves
-`test` the way `stepsPrintWriter` serves `print`: it records the result and
-resumes with `()`. So one failed check does not stop the ones after it. A
-test that only performs `test` gives the same answer every time, so a result
-can be cached by a hash of the test and what it uses.
+**Every build checks the tests, and `--test` runs them.** `frontEnd`,
+`--watch` and both builds refuse a test that does not typecheck, so a broken
+test is found by the next build. The build cache's key holds each test's
+hash for that reason. Running them is `compiler --test <file>`, and `--watch`
+runs them after the program on every change.
 
-Nothing in the row says a test ends. The machine counts its steps, and a test
-that uses up its budget is reported as `did not finish`.
-
-**Tests are gone before Core.** Lowering drops every test statement, so a
-test costs nothing in `core.wasm` or the component, and the three other
-machines never see one.
-
-**`compiler --test <file>` runs them**, and `--watch` runs them on every
-change. A normal build does not, so it stays as fast as it is. The output is
-one line for each check, with the span of the `perform` that made it:
+**The reference machine runs them, and `Compiler.Test` is their host.** It
+steps the machine itself, so it can count: a test that takes ten million
+steps is `did not finish`, which a tight loop reaches in a fifth of a
+second. A `check` or an `equal` is kept with the span of its `perform`, which
+`Blocked` now carries, and the machine resumes with `()`, so one failed check
+does not stop the ones after it.
 
 ```
-pass: count adds one per step / ten steps
-fail: count adds one per step / the answer   input:9:3
-  got:  2
-  want: 3
+fail: some fail / wrong   input:8:5
+fail: some fail / a record   input:9:5
+  got:  {a: 2, b: "x"}
+  want: {a: 3, b: "x"}
+pass: some fail / a string
+did not finish: never ends, after 10000000 steps
+nothing checked: checks nothing
 ```
 
-A case directory records this in `tests.txt`, beside `output.txt`, and
-`just accept` writes it like any other file.
+`--test` exits with a failure when any check fails or any test does not
+finish. A passing case with tests records this in `tests.txt`, beside
+`output.txt`, and `just accept` writes it like any other file.
+
+**Not done: a test's result is not cached.** Its hash exists, `testHash`,
+and so does the deep hash of what it reaches. Keeping its result by the two
+is step 6 of "Work done once, by hash".
 
 ### `equal`, and what it needs
 
@@ -875,7 +888,7 @@ of `test`, so `instantiateOp` makes it fresh at every perform. One test can
 compare ints and then strings with no conflict, and the row says only
 `test`. Nothing about the declaration needs new machinery.
 
-**`a` must be comparable where the perform is written.** That is the rule
+**`a` must be comparable where the perform is written. Done.** That is the rule
 `==` has, for the same reasons: a function has no answer, and an unknown or
 open type does not say what to walk. The perform rule calls `comparable` on
 `a` after it unifies the argument, and refuses with the error `==` gives.
@@ -928,12 +941,13 @@ now, which is what its comment always said.
 
 1. Rigid variables in a clause. Done.
 2. The `test` statement in the parser, the printer and the tree-sitter
-   grammar, and the closed row in the typechecker.
+   grammar, and the closed row in the typechecker. Done.
 3. Free variables of an `Expr`, and the rule that what a test uses performs
-   nothing.
+   nothing. Done: `Compiler.Unit.freeVars` and `runsNothing`.
 4. The harness on the reference machine, a step budget, `--test`, and
-   `tests.txt`.
+   `tests.txt`. Done.
 5. `equal`: `comparable` at its perform, and `renderValue` in the report.
+   Done. `renderValue` moved into "Compiler" so the harness can use it.
 
 ## Work done once, by hash
 

@@ -273,6 +273,9 @@ data TypeError
     -- written. A record, a variant, a function and a type still unknown are
     -- all rejected here.
     NotComparable Span Type
+  | -- | The same for the test effect's @equal@, which compares its two
+    -- values the way @==@ does.
+    EqualNotComparable Span Type
   | -- | The parser's resolve pass rejects this already.
     UnknownCase Span Label
   | UnknownType Span TyName

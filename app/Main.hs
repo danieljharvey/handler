@@ -5,6 +5,7 @@
 -- > compiler --watch <file.hnd>         run it again every time it changes
 -- > compiler --format <file.hnd>        print the program as source again
 -- > compiler --units <file.hnd>         print each unit and its hash
+-- > compiler --test <file.hnd>          run the tests written in it
 -- > compiler --component <dir> <file>   write the pieces a component needs
 --
 -- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
@@ -21,7 +22,8 @@ import Compiler.Load (link, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), entrySource, render, run, runCached)
+import Compiler.Run (Input (..), Outcome (..), entrySource, render, run, runCached, runTests)
+import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), prepareTests, renderRuns, renderTestError)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -58,6 +60,7 @@ import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
+import Control.Monad (unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -65,7 +68,7 @@ import Data.Map qualified as M
 import Data.Text (Text)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
-import System.Exit (die)
+import System.Exit (die, exitFailure)
 import System.FilePath ((</>))
 import System.IO (hFlush, hIsTerminalDevice, stdout)
 
@@ -91,6 +94,18 @@ main = do
       input <- inputFor path
       putStr (render (entrySource input) (run input))
     ["--watch", path] -> watch path
+    -- A failed check, or a test that did not finish, fails the command, so
+    -- a script can run the tests.
+    ["--test", path] -> do
+      input <- inputFor path
+      let source = entrySource input
+      case runTests input of
+        Left outcome -> do
+          putStr (render source outcome)
+          exitFailure
+        Right runs -> do
+          putStr (renderRuns source runs)
+          unless (all passed runs) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
       input <- inputFor path
@@ -119,7 +134,15 @@ main = do
       L.writeFile (dir </> "core.wat") core
     _ ->
       die
-        "usage: compiler [--run | --watch | --format | --units | --component <dir>] <file.hnd>"
+        "usage: compiler [--run | --watch | --test | --format | --units | --component <dir>] <file.hnd>"
+
+-- | Whether every check of a test passed and it ran to the end.
+passed :: TestRun -> Bool
+passed tested =
+  all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks tested)
+    && case runEnd tested of
+      Finished -> True
+      _ -> False
 
 -- | The file a build starts from, and every file it imports.
 inputFor :: FilePath -> IO Input
@@ -189,7 +212,12 @@ watch path = do
             -- compiler that gives up on one. Report it and wait.
             let (outcome, cache', stats) = runCached cache input
             putStrLn ("-- " <> path <> maybe "" counted stats)
-            printed <- try' (putStr (render (entrySource input) outcome))
+            printed <- try' $ do
+              putStr (render (entrySource input) outcome)
+              -- The tests run on every change too, after the program.
+              case (outcome, runTests input) of
+                (Succeeded {}, Right runs@(_ : _)) -> putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
+                _ -> pure ()
             either (putStrLn . show) pure printed
             hFlush stdout
             pure (either (const cache) (const cache') printed)
@@ -229,6 +257,7 @@ compile input program use = do
   let source = entrySource input
   (typed, answerType, imports) <-
     orDie (renderTypeError source) (typecheckTyped program)
+  _ <- orDie (renderTestError source) (prepareTests program)
   core <- orDie show (lowerProgram typed)
   machine <- orDie show (lowerMachine core)
   use source (imports, answerType, program) machine

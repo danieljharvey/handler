@@ -1,7 +1,10 @@
 -- | The CEK machine. The syntax it runs on lives in "Compiler.Types".
 module Compiler
-  ( steps,
+  ( step,
+    steps,
     stepsPrintWriter,
+    compared,
+    renderValue,
     Value (..),
     Env (..),
     Frame (..),
@@ -56,7 +59,9 @@ data Frame a
   = FArg (Env a) (Expr a)
   | FFun (Value a)
   | FLet Identifier (Env a) (Expr a)
-  | FPerform Effect Operation
+  | -- | Where the perform is written, so a host can say where an answer
+    -- came from.
+    FPerform a Effect Operation
   | -- | A handler, its environment, and the value it holds now if it holds
     -- one.
     FMark (Handler (Expr a)) (Env a) (Maybe (Value a))
@@ -84,7 +89,9 @@ data State a
 data Step a
   = More (State a)
   | Done (Value a)
-  | Blocked Effect Operation (Value a) (Kont a)
+  | -- | No handler serves this perform, so the host has to. Where it is
+    -- written comes first.
+    Blocked a Effect Operation (Value a) (Kont a)
   | Stuck (EvalError a)
   deriving (Eq, Ord, Show)
 
@@ -104,7 +111,7 @@ stepsPrintWriter state =
     go writer state' =
       case steps state' of
         -- if we encounter IO printing, add it to our "writer" and continue
-        Blocked _ operation v frames
+        Blocked _ _ operation v frames
           | isHostDiscard operation ->
               go writer (Apply (VLit LUnit) frames)
           | Just answer <- hostReads operation ->
@@ -112,6 +119,27 @@ stepsPrintWriter state =
           | isHostPrint operation ->
               go (printed v : writer) (Apply (VLit LUnit) frames)
         other -> (writer, other)
+
+-- | A value the way a recorded answer writes it.
+renderValue :: Value a -> String
+renderValue (VLit lit) = show lit
+renderValue VClosure {} = "<function>"
+renderValue VRecClosure {} = "<function>"
+renderValue (VVariant (Label name) payload) = baseName name <> " " <> renderValue payload
+renderValue (VRecord fields) =
+  "{" <> intercalate ", " [name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
+renderValue (VCont _) = "<continuation>"
+renderValue VResume {} = "<continuation>"
+
+-- | What @==@ compares a value as. A closure and a continuation have no
+-- compared form, which is what the typechecker already said about them, so
+-- the value comes back to say what went wrong.
+compared :: Value a -> Either (Value a) Compared
+compared (VLit lit) = Right (ComparedLit lit)
+compared (VRecord fields) =
+  ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
+compared (VVariant label payload) = ComparedVariant label <$> compared payload
+compared other = Left other
 
 -- | A host writes the text of a string, not the way it is written in source.
 printed :: Value a -> String
@@ -145,11 +173,11 @@ step (Apply val (FFun (VCont captured) : k))
   | otherwise = More (Apply val (captured <> k))
 step (Apply next (FFun (VResume captured val) : k)) =
   More (Apply val (holding next captured <> k))
-step (Eval (Expr _ (Perform effect operation arg)) env k) =
-  More (Eval arg env (FPerform effect operation : k))
-step (Apply val (FPerform effect operation : k)) =
+step (Eval (Expr ann (Perform effect operation arg)) env k) =
+  More (Eval arg env (FPerform ann effect operation : k))
+step (Apply val (FPerform ann effect operation : k)) =
   case splitAtHandler effect operation k of
-    Nothing -> Blocked effect operation val k
+    Nothing -> Blocked ann effect operation val k
     Just (captured, clause, henv, rest) ->
       let env =
             envWithBinding
@@ -195,14 +223,6 @@ step (Apply value (FPrim op done env rest : k)) = case rest of
     Right operands
       | Just answer <- applyPrim op operands -> More (Apply (VLit answer) k)
       | otherwise -> Stuck (ExpectedIntValue value)
-  where
-    -- A closure and a continuation have no compared form, which is what the
-    -- typechecker already said about them.
-    compared (VLit lit) = Right (ComparedLit lit)
-    compared (VRecord fields) =
-      ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
-    compared (VVariant label payload) = ComparedVariant label <$> compared payload
-    compared other = Left other
 -- A record runs its fields left to right, as written.
 step (Eval (Expr _ (Record fields)) env k) = case fields of
   [] -> More (Apply (VRecord []) k)

@@ -11,6 +11,7 @@ module Compiler.Run
     single,
     entrySource,
     runCached,
+    runTests,
     runViaCore,
     runViaOptimisedCore,
     runViaMachine,
@@ -28,7 +29,7 @@ import Compiler
     EvalError (..),
     State (..),
     Step (..),
-    Value (..),
+    renderValue,
     stepsPrintWriter,
   )
 import Compiler.Core.Eval
@@ -51,6 +52,7 @@ import Compiler.Machine.Eval
   )
 import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
+import Compiler.Test (TestError, TestRun, prepareTests, renderTestError, runTest)
 import Compiler.Typecheck
   ( CacheStats,
     TypeCache,
@@ -89,6 +91,8 @@ data RunError
   = ParseFailed ParseError
   | -- | An import was wrong, or a file it reads was.
     LoadFailed LoadError
+  | -- | A test would not typecheck, or uses what it cannot have.
+    TestFailed TestError
   | TypeFailed TypeError
   | LowerFailed LowerError
   | MachineFailed MachineError
@@ -138,7 +142,9 @@ runCached cache input = case linked input of
     let (result, cache', stats) = typecheckCached cache program
      in case result of
           Left err -> (Failed (TypeFailed err), cache', Just stats)
-          Right (typed, _, _) -> (evaluate typed, cache', Just stats)
+          Right (typed, _, _) -> case prepareTests program of
+            Left err -> (Failed (TestFailed err), cache', Just stats)
+            Right _ -> (evaluate typed, cache', Just stats)
 
 -- | The same, but lowered to Core and run by the Core machine.
 --
@@ -185,7 +191,21 @@ frontEnd input = do
   program <- linked input
   case typecheckTyped program of
     Left err -> Left (Failed (TypeFailed err))
-    Right typed -> Right typed
+    -- Every build checks the tests, so one that no longer typechecks is
+    -- found by the next build and not by the next run of them.
+    Right typed -> case prepareTests program of
+      Left err -> Left (Failed (TestFailed err))
+      Right _ -> Right typed
+
+-- | Check the tests and run every one, in the order the file has them.
+runTests :: Input -> Either Outcome [TestRun]
+runTests input = do
+  program <- linked input
+  case typecheckTyped program of
+    Left err -> Left (Failed (TypeFailed err))
+    Right _ -> case prepareTests program of
+      Left err -> Left (Failed (TestFailed err))
+      Right prepared -> Right (map runTest prepared)
 
 -- | The reference machine reads the tree as the parser made it, so it sees
 -- only the spans.
@@ -193,7 +213,7 @@ evaluate :: Program Typed -> Outcome
 evaluate program =
   case stepsPrintWriter (Eval (typedSpan <$> pBody program) (Env mempty) []) of
     (printed, Done value) -> Succeeded printed (renderValue value)
-    (_, Blocked effect operation _ _) -> Failed (Unhandled effect operation)
+    (_, Blocked _ effect operation _ _) -> Failed (Unhandled effect operation)
     (_, Stuck err) -> Failed (EvalFailed err)
     (_, More _) -> Failed (Internal "the machine did not finish")
 
@@ -228,16 +248,6 @@ render _ (Succeeded printed value) =
 render source (Failed err) =
   trimEnd (renderRunError source err) <> "\n"
 
-renderValue :: Value a -> String
-renderValue (VLit lit) = show lit
-renderValue VClosure {} = "<function>"
-renderValue VRecClosure {} = "<function>"
-renderValue (VVariant (Label name) payload) = baseName name <> " " <> renderValue payload
-renderValue (VRecord fields) =
-  "{" <> intercalate ", " [name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
-renderValue (VCont _) = "<continuation>"
-renderValue VResume {} = "<continuation>"
-
 -- | The same shapes, from the other machine. The two must line up, because
 -- an answer is compared as text.
 renderCoreValue :: CoreValue a -> String
@@ -269,6 +279,7 @@ renderRunError :: Text -> RunError -> String
 renderRunError source = \case
   ParseFailed err -> renderParseError source err
   LoadFailed err -> renderLoadError source err
+  TestFailed err -> renderTestError source err
   TypeFailed err -> renderTypeError source err
   LowerFailed err -> renderLowerError source err
   MachineFailed err -> renderMachineError err

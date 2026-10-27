@@ -17,8 +17,8 @@ module Compiler.Cache
   )
 where
 
-import Compiler.Types (Program)
-import Compiler.Unit (UnitHash, hashText, renderHash, splitUnits, unitHashes)
+import Compiler.Types (Program (..))
+import Compiler.Unit (UnitHash, hashText, renderHash, splitUnits, testHash, unitHashes)
 import Control.Exception (IOException, try)
 import Control.Monad (forM_, when)
 import Data.ByteString.Lazy qualified as L
@@ -67,7 +67,11 @@ compilerIdentity = do
 buildKey :: String -> String -> Program a -> UnitHash
 buildKey compiler output program =
   hashText . unlines $
-    ["build", compiler, output] <> map renderHash hashes <> [renderHash entry]
+    ["build", compiler, output]
+      <> map renderHash hashes
+      <> [renderHash entry]
+      -- A build checks the tests, so a changed test is a changed build.
+      <> map (renderHash . testHash) (pTests program)
   where
     (hashes, entry) = unitHashes (splitUnits program)
 

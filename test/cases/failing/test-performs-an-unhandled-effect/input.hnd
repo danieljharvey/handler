@@ -1,0 +1,5 @@
+-- A test performs test and nothing else. Anything else it handles itself.
+effect console { read: unit -> int }
+
+test "reads" = perform check { title: "one", ok: perform read () == 1 };
+1

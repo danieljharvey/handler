@@ -12,6 +12,7 @@ module Compiler.Typecheck
   ( typecheck,
     typecheckTyped,
     typecheckCached,
+    typecheckOpen,
     TypeCache,
     emptyTypeCache,
     CacheStats (..),
@@ -43,7 +44,7 @@ import Compiler.Unit
     unitDefines,
     unitHashes,
   )
-import Control.Monad (foldM_, unless)
+import Control.Monad (foldM_, unless, when)
 import Data.ByteString.Builder qualified as B
 import Data.Foldable (for_, traverse_)
 import Data.List (intercalate, nub, nubBy)
@@ -354,12 +355,7 @@ typecheckCached (TypeCache cache) program =
   walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)
   where
     table = typeTable (pTypes program)
-    ops =
-      Decls
-        { declOps = operationEnv (pDecls program),
-          declCases = caseEnv (pTypes program),
-          declEffects = effectEnv (pDecls program)
-        }
+    ops = declsOf program
     polymorphic = polymorphicEffects (pDecls program)
     units = splitUnits program
     (hashes, _) = unitHashes units
@@ -455,6 +451,27 @@ typecheckCached (TypeCache cache) program =
           Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
     bodyAnn = exprAnn (pBody program)
     sameLabel (a, _) (b, _) = a == b
+
+-- | Everything a program's declarations say.
+declsOf :: Program a -> Decls
+declsOf program =
+  Decls
+    { declOps = operationEnv (pDecls program),
+      declCases = caseEnv (pTypes program),
+      declEffects = effectEnv (pDecls program)
+    }
+
+-- | Typecheck a program's block, and say which effects it performs.
+--
+-- Nothing here asks what a host could serve. A test's block is checked
+-- against what a test may perform instead, and a test never reaches a host.
+typecheckOpen :: Program Span -> Either TypeError (Expr Typed, [Effect])
+typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
+  (body, row) <- infer (declsOf program) mempty (pBody program)
+  closeRow row
+  labels <- rowLabels <$> zonkRow row
+  subst <- currentSubst
+  pure (fmap (zonkTyped subst) body, nub (map fst labels))
 
 -- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
 -- it cannot stand alone.
@@ -771,9 +788,18 @@ infer ops env (Expr ann body) = case body of
       -- row beside the label, so two performs of one effect in one row have
       -- to agree on them and the handler sees what they settled on.
       (assign, args) <- freshArgs (oiParams info)
-      (_, param, result) <- instantiateOp (const freshType) assign info
+      (own, param, result) <- instantiateOp (const freshType) assign info
       (arg', argRow) <- infer ops env arg
       unify (exprAnn arg) param (typeOf arg')
+      -- equal compares what it is given, so it has to know what that is
+      -- where it is written, the way == does. Only the test harness
+      -- compares, but it can only compare what == can.
+      when (oiEffect info == edName testEffect && operation == Operation "equal") $
+        for_ own $ \compared -> do
+          ok <- comparable ann compared
+          unless ok $ do
+            shape <- shapeOf ann compared
+            throwType (EqualNotComparable ann shape)
       row <- freshRow
       unifyRow ann argRow row
       -- The row must carry the effect's label. An open tail grows to take it.
@@ -1207,6 +1233,7 @@ typeErrorSpan = \case
   NotARecord s _ _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
+  EqualNotComparable s _ -> s
   UnknownCase s _ -> s
   UnknownType s _ -> s
   UnknownOperation s _ -> s
@@ -1234,6 +1261,12 @@ typeErrorMessage = \case
   NotARecord _ (Label name) other ->
     "cannot read the field " <> name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
+  EqualNotComparable _ (TypeVar _) ->
+    "equal has to know what it compares, and the type is not known here"
+  EqualNotComparable _ other ->
+    "equal cannot compare "
+      <> renderOne other
+      <> ". It compares the way == does, and == cannot either"
   NotComparable _ (TypeVar _) ->
     "== has to know what it compares, and the type is not known here"
   NotComparable _ (TypeRigid (TyVar name) _) ->

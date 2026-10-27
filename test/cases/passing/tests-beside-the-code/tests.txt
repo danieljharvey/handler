@@ -1,0 +1,3 @@
+pass: double doubles / two
+pass: double doubles / three
+pass: zero stays zero / zero

@@ -1,0 +1,6 @@
+[error]: the test "reads" performs console, and nothing in it handles that
+     ╭──▶ input@4:1-4:72
+     │
+   4 │ test "reads" = perform check { title: "one", ok: perform read () == 1 };
+     • ┬──────────────────────────────────────────────────────────────────────
+─────╯
