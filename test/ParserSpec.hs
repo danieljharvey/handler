@@ -28,6 +28,7 @@ import Compiler.Types
     Span (..),
     Ty (..),
     TyVar (..),
+    testEffect,
   )
 import Data.Text (Text)
 import Parser (ParseError (..), parseExpr, parseProgram, resolveSpan)
@@ -237,7 +238,7 @@ declarationTests =
   testGroup
     "Declarations"
     [ testCase "An effect declares a group of operations" $
-        fmap (map edName . pDecls) (parseProgram (consoleDecl <> "1"))
+        fmap (map edName . declared) (parseProgram (consoleDecl <> "1"))
           @?= Right [Effect "console"],
       testCase "Every operation of the group is kept, in order" $
         fmap (map opName . allOps) (parseProgram (consoleDecl <> "1"))
@@ -248,7 +249,7 @@ declarationTests =
           (parseProgram (consoleDecl <> "1"))
           @?= Right [(TInt, TUnit), (TUnit, TInt)],
       testCase "A declaration carries a span" $
-        fmap (map edSpan . pDecls) (parseProgram (consoleDecl <> "1"))
+        fmap (map edSpan . declared) (parseProgram (consoleDecl <> "1"))
           @?= Right [Span 0 67],
       testCase "An operation signature carries a span" $
         fmap (map opSpan . allOps) (parseProgram (consoleDecl <> "1"))
@@ -265,5 +266,9 @@ declarationTests =
           @?= Right [TFun TInt TUnit]
     ]
   where
-    allOps program = [o | d <- pDecls program, o <- edOps d]
+    allOps program = [o | d <- declared program, o <- edOps d]
     resultTypes = map opResult . allOps
+
+-- | What the file declares, without the effect every program has.
+declared :: Program a -> [EffectDecl]
+declared = filter (/= testEffect) . pDecls

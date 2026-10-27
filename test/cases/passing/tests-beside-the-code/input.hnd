@@ -1,0 +1,13 @@
+-- A test sits beside what it tests. Running the program does not run it,
+-- so the answer is double 21 and nothing else.
+let double x = x * 2;
+
+test "double doubles" =
+  (
+    -- a test is a block like any other
+    let four = double 2;
+    perform check { title: "two", ok: four == 4 };
+    perform equal { title: "three", got: double 3, want: 6 }
+  );
+test "zero stays zero" = perform check { title: "zero", ok: double 0 == 0 };
+double 21

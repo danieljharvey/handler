@@ -33,6 +33,7 @@ import Compiler.Types
     Program (..),
     RecBinding (..),
     Span (..),
+    TestDecl (..),
     Ty (..),
     TyName (..),
     TyVar (..),
@@ -41,6 +42,7 @@ import Compiler.Types
     baseName,
     expand,
     mergeSpan,
+    testEffect,
   )
 import Control.Monad.State (State, evalState, get, put)
 import Data.Either (lefts, rights)
@@ -122,6 +124,8 @@ data ResolveError
     TypeArity Span TyName Int Int
   | -- | A file with imports was parsed on its own, with no files to read.
     ImportsNeedFiles Span
+  | -- | A name the test effect has. Every program has that effect.
+    ReservedName Span String
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -145,6 +149,7 @@ resolveSpan = \case
   UnknownTypeName s _ -> s
   TypeArity s _ _ _ -> s
   ImportsNeedFiles s -> s
+  ReservedName s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -173,6 +178,7 @@ resolveMessage = \case
       <> " gives it somewhere to end"
   UnknownTypeName _ (TyName t) -> "no type named " <> baseName t <> " is declared"
   ImportsNeedFiles _ -> "this file imports another, so it has to be read with the files it imports"
+  ReservedName _ n -> n <> " is part of the effect test, which every program has"
   TypeArity _ (TyName t) wanted given ->
     baseName t
       <> " takes "
@@ -269,6 +275,7 @@ keywords :: [Text]
 keywords =
   [ "let",
     "import",
+    "test",
     "in",
     "handle",
     "with",
@@ -433,13 +440,14 @@ programParser = do
   let types = lefts declared
   imported <- get
   put (imported <> nullaryCases types)
-  body <- topBlockParser
+  (body, tests) <- topBlockParser
   pure
     Program
       { pImports = imports,
         pTypes = types,
         pDecls = rights declared,
         pBody = body,
+        pTests = tests,
         pEntry = not (endsEmpty body)
       }
   where
@@ -949,13 +957,16 @@ lambdaParser = spanned $ do
 -- arm or a handler clause. It is nowhere else, so @let f x = e; rest@ reads
 -- one way only: @rest@ is not part of @e@.
 blockParser :: Parser (Expr Span)
-blockParser = blockParserWith False
+blockParser = fst <$> blockParserWith False
 
 -- | The block a file is. A library file has no expression at the end, so
 -- this one may stop after a @;@, or before anything at all, where the file
 -- does. What it stops with is a @()@ with nothing written under it.
-topBlockParser :: Parser (Expr Span)
-topBlockParser = libraryEnd <|> blockParserWith True
+--
+-- It is also the one block a test may be in, and the tests come back beside
+-- it rather than in it.
+topBlockParser :: Parser (Expr Span, [TestDecl Span])
+topBlockParser = ((,[]) <$> libraryEnd) <|> blockParserWith True
 
 libraryEnd :: Parser (Expr Span)
 libraryEnd = do
@@ -963,33 +974,60 @@ libraryEnd = do
   eof
   pure (Expr (Span at at) (Lit LUnit))
 
-blockParserWith :: Bool -> Parser (Expr Span)
+blockParserWith :: Bool -> Parser (Expr Span, [TestDecl Span])
 blockParserWith top = do
   start <- getOffset
-  choice [binding start, plain start]
+  choice ([test | top] <> [testNotHere | not top] <> [binding start, plain start])
   where
     rest
-      | top = libraryEnd <|> blockParserWith top
+      | top = ((,[]) <$> libraryEnd) <|> blockParserWith top
       | otherwise = blockParserWith top
+
+    test = do
+      decl <- testParser
+      _ <- symbol ";"
+      (body, tests) <- rest
+      pure (body, decl : tests)
+
+    -- A test anywhere else would see values that only exist while the
+    -- program runs.
+    testNotHere = do
+      at <- getOffset
+      keyword "test"
+      failAt at "a test goes in the block a file is, where it sees only the bindings above it"
 
     -- A @let@ commits as soon as its keyword is read, so a missing @;@ is
     -- reported where it is missing.
     binding start = do
       build <- letBindingParser
       _ <- symbol ";"
-      wrap start build <$> rest
+      (body, tests) <- rest
+      pure (wrap start build body, tests)
 
     -- An expression before a @;@ binds a name nothing reads. That is what
     -- makes @perform print 1; 2@ a block of two statements.
     plain start = do
       first <- exprParser
-      option first $ do
+      option (first, []) $ do
         _ <- symbol ";"
-        wrap start (Let (Identifier "_") Nothing first) <$> rest
+        (body, tests) <- rest
+        pure (wrap start (Let (Identifier "_") Nothing first) body, tests)
 
     -- A binding covers itself and everything after it.
     wrap start build body =
       Expr (Span start (spanEnd (exprAnn body))) (build body)
+
+-- | @test "title" = body@. The body is one expression, so one that binds
+-- needs brackets, the way a binding's does.
+testParser :: Parser (TestDecl Span)
+testParser = do
+  start <- getOffset
+  keyword "test"
+  title <- stringLiteral
+  _ <- symbol "="
+  body <- exprParser
+  end <- getOffset
+  pure (TestDecl (Span start end) title body)
 
 -- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
 -- what it binds: @let f x : int -> int = e@.
@@ -1294,7 +1332,15 @@ parensParser = do
 -- at the whole @handle@ expression, and a clause error points at the clause
 -- body.
 resolve :: Program Span -> Either ResolveError (Program Span)
-resolve program@(Program _ types decls body _) = do
+resolve program = do
+  -- The test effect is every program's, and nothing the program declares
+  -- may take a name it has.
+  traverse_
+    (\d -> Left (ReservedName (edSpan d) (unEffect (edName d))))
+    [d | d <- written, edName d == edName testEffect]
+  traverse_
+    (\o -> Left (ReservedName (opSpan o) (unOperation (opName o))))
+    [o | d <- written, o <- edOps d, opName o `elem` map opName (edOps testEffect)]
   table <- declaredTypes types
   let named =
         [ t {tdType = maybe (tdType t) snd (M.lookup (tdName t) table)}
@@ -1311,9 +1357,18 @@ resolve program@(Program _ types decls body _) = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
-  (\body' -> program {pTypes = named, pDecls = referred, pBody = body'})
-    <$> go table cases effects operations body
+  body' <- go table cases effects operations body
+  tests <- traverse (\t -> (\b -> t {testBody = b}) <$> go table cases effects operations (testBody t)) (pTests program)
+  pure program {pTypes = named, pDecls = referred, pBody = body', pTests = tests}
   where
+    types = pTypes program
+    body = pBody program
+    -- What the file declares, and the effect every program has after it.
+    -- After, so the numbers the declared operations get do not move.
+    written = filter (/= testEffect) (pDecls program)
+    decls = written <> [testEffect]
+    unEffect (Effect e) = e
+    unOperation (Operation o) = o
     -- A signature that mentions a declared type refers to it by name.
     referDecl table decl =
       decl

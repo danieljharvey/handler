@@ -1,0 +1,6 @@
+[error]: a test goes in the block a file is, where it sees only the bindings above it
+     ╭──▶ input@3:12-3:13
+     │
+   3 │ let f x = (test "inside" = (); x);
+     •            ┬
+─────╯

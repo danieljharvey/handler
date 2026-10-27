@@ -136,8 +136,8 @@ examples =
               "let double x = "
                 <> body
                 <> ";\nlet quad x = double (double x);\nlet other x = x;\nquad 1"
-            (old, entryBefore) = hashesOf (parsed (program "x * 2"))
-            (new, entryAfter) = hashesOf (parsed (program "x + x"))
+            (old, entryBefore) = valuesOf (parsed (program "x * 2"))
+            (new, entryAfter) = valuesOf (parsed (program "x + x"))
         assertEqual "units" 3 (length old)
         assertBool "double" (old !! 0 /= new !! 0)
         assertBool "quad names double" (old !! 1 /= new !! 1)
@@ -146,8 +146,8 @@ examples =
       testCase "a name reaches the binding in scope where it is used" $ do
         let program second =
               "let f x = 1;\nlet g x = f x;\nlet f x = " <> second <> ";\ng 0"
-            (old, _) = hashesOf (parsed (program "2"))
-            (new, _) = hashesOf (parsed (program "3"))
+            (old, _) = valuesOf (parsed (program "2"))
+            (new, _) = valuesOf (parsed (program "3"))
         assertEqual "g names the first f" (old !! 1) (new !! 1),
       testCase "types that mention each other are one unit" $ do
         let units =
@@ -169,8 +169,8 @@ examples =
                   <> "let b x = x;\n"
                   <> "b 1"
         assertEqual
-          "the effect and a"
-          [[RefEffect (Effect "writer")], [RefValue (Identifier "a")]]
+          "the effects and a"
+          [[RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefValue (Identifier "a")]]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do
         let units =
@@ -208,3 +208,16 @@ parsed source = case parseProgram source of
 
 hashesOf :: Program a -> ([UnitHash], UnitHash)
 hashesOf = unitHashes . splitUnits
+
+-- | The same, for the bindings alone. Every program declares the test
+-- effect, so counting from the first unit would count that.
+valuesOf :: Program a -> ([UnitHash], UnitHash)
+valuesOf program =
+  ([hash | (hash, unit) <- zip hashes (unitList units), isValue (unitBody unit)], entry)
+  where
+    units = splitUnits program
+    (hashes, entry) = unitHashes units
+    isValue = \case
+      UnitValue {} -> True
+      UnitGroup _ -> True
+      _ -> False

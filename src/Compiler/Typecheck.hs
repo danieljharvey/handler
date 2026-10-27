@@ -423,7 +423,7 @@ typecheckCached (TypeCache cache) program =
     walk _ expr env _ wrappers used stats = finish expr env wrappers used stats
 
     finish expr env wrappers used stats =
-      ( fmap (\(inner, answer, imports) -> (program {pBody = foldl' (flip ($)) inner wrappers}, answer, imports)) $
+      ( fmap (\(inner, answer, imports) -> (program {pBody = foldl' (flip ($)) inner wrappers, pTests = []}, answer, imports)) $
           runInferFrom (pastSchemes env) table $ do
             (body, row) <- infer ops env expr
             closeRow row

@@ -20,6 +20,7 @@
 (comment) @comment
 
 [
+  "test"
   "import"
   "as"
   "type"

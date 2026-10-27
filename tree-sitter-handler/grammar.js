@@ -146,7 +146,16 @@ module.exports = grammar({
 
     block: $ => seq(repeat(seq($._statement, ';')), $._expression),
 
-    _statement: $ => choice($.binding, $.recursive_binding, $._expression),
+    _statement: $ => choice($.binding, $.recursive_binding, $.test_declaration, $._expression),
+
+    // @test "title" = body@. The compiler takes one only in the block a file
+    // is, and says so anywhere else, so the grammar takes it in any block.
+    test_declaration: $ => seq(
+      'test',
+      field('title', $.string),
+      '=',
+      field('body', $._expression),
+    ),
 
     // A binding may say what it binds. The signature is the type of the
     // name, so the parameters it writes do not change what it says.

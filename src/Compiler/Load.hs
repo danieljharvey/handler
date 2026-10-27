@@ -33,6 +33,7 @@ import Compiler.Unit
     UnitBody (..),
     UnitId (..),
     Units (..),
+    freeVars,
     renderHash,
     splitUnits,
     unitDefines,
@@ -410,6 +411,7 @@ ownModule file resolved depCount depTypes depEffects depValues =
     ownEffects =
       [ (renameEffectDecl globals d) {edFile = Just file}
       | d <- pDecls resolved,
+        d /= testEffect,
         isOwn (unEffect (edName d))
       ]
 
@@ -496,7 +498,8 @@ renameImported scope program =
   program
     { pTypes = map (renameTypeDecl globals) (pTypes program),
       pDecls = map (renameEffectDecl globals) (pDecls program),
-      pBody = renameFree values (renameExpr globals (pBody program))
+      pBody = renameFree values (renameExpr globals (pBody program)),
+      pTests = [t {testBody = renameFree values (renameExpr globals (testBody t))} | t <- pTests program]
     }
   where
     pick :: (Ord k) => Space -> (String -> k) -> M.Map k Export
@@ -625,9 +628,17 @@ prune program = program {pBody = go (pBody program)}
     units = splitUnits program
     numbered = zip (map UnitId [0 ..]) (unitList units)
     library unit = any (\case RefValue (Identifier n) -> '#' `elem` n; _ -> False) (unitDefines (unitBody unit))
+    -- What a test names is reached as well, so a test can call what its
+    -- file imports even when nothing else does.
+    tested = foldMap (freeVars . testBody) (pTests program)
     roots =
       M.elems (unitEntryUses units)
         <> concat [M.elems (unitUses unit) | (_, unit) <- numbered, not (library unit)]
+        <> [ unitId
+           | (unitId, unit) <- numbered,
+             RefValue n <- unitDefines (unitBody unit),
+             S.member n tested
+           ]
     edges = M.fromList [(unitId, M.elems (unitUses unit)) | (unitId, unit) <- numbered]
     reached = closure S.empty roots
     closure seen [] = seen

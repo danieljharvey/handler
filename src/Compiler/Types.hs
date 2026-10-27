@@ -21,6 +21,8 @@ module Compiler.Types
     Program (..),
     ImportDecl (..),
     ImportItem (..),
+    TestDecl (..),
+    testEffect,
     importedAs,
     baseName,
     Ty (..),
@@ -312,12 +314,50 @@ data Program a = Program
     pTypes :: [TypeDecl],
     pDecls :: [EffectDecl],
     pBody :: Expr a,
+    -- | The tests the file's block holds, in order. They are not in the
+    -- tree: a test runs nothing when the program runs, so nothing that
+    -- compiles the program needs to step round one. Each sees the bindings
+    -- above where it is written.
+    pTests :: [TestDecl a],
     -- | Whether the block ends in an expression. A library file has none:
     -- its block is bindings and nothing else, and the parser puts a @()@
     -- at the end so the tree has the same shape as any other.
     pEntry :: Bool
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | @test "count adds one" = (let n = count 1; perform check { .. });@
+--
+-- A test is a statement of a file's own block. It may perform 'testEffect'
+-- and nothing else, and what it checks is reported when the file is tested.
+data TestDecl a = TestDecl
+  { testSpan :: Span,
+    testTitle :: String,
+    testBody :: Expr a
+  }
+  deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | The effect every program has, so a test has something to perform.
+--
+-- @check@ says whether something held. @equal@ says what came and what was
+-- wanted, so a failure can show both. Its @a@ is its own, so one test can
+-- compare an int and then a string.
+testEffect :: EffectDecl
+testEffect =
+  EffectDecl
+    { edSpan = Span 0 0,
+      edName = Effect "test",
+      edParams = [],
+      edOps =
+        [ OpSig (Span 0 0) (Operation "check") (TRecord [(Label "ok", TBool), (Label "title", TString)]) TUnit,
+          OpSig
+            (Span 0 0)
+            (Operation "equal")
+            (TRecord [(Label "got", TVar (TyVar "a")), (Label "title", TString), (Label "want", TVar (TyVar "a"))])
+            TUnit
+        ],
+      edFile = Nothing
+    }
 
 -- | @import "./list.hnd" (list, Cons, Nil, length as size);@
 --
