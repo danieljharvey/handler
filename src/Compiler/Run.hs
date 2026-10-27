@@ -43,7 +43,7 @@ import Compiler.Core.Eval
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
-import Compiler.Load (Files, LoadError (..), link, renderLoadError)
+import Compiler.Load (Files, LoadError (..), link, linkAny, renderLoadError)
 import Compiler.Machine.Eval
   ( MState,
     MStep (..),
@@ -203,9 +203,15 @@ runTests :: Input -> Either Outcome [TestRun]
 runTests input = map runTest <$> preparedTests input
 
 -- | Check the tests, and make each ready to run.
+--
+-- A library file has tests too, and no expression to run, so this links a
+-- file whichever it is.
 preparedTests :: Input -> Either Outcome [Prepared]
 preparedTests input = do
-  program <- linked input
+  program <- case linkAny (inputFiles input) (inputEntry input) of
+    Left (EntryFailed err) -> Left (Failed (ParseFailed err))
+    Left err -> Left (Failed (LoadFailed err))
+    Right program -> Right program
   case typecheckTyped program of
     Left err -> Left (Failed (TypeFailed err))
     Right _ -> case prepareTests program of

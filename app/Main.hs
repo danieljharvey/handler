@@ -18,12 +18,12 @@ module Main (main) where
 
 import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
-import Compiler.Load (link, parseFile, readFiles, renderLoadError, tidy)
+import Compiler.Load (link, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
 import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, render, run, runCached)
-import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderTestError, runTestCached)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestCached)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -60,16 +60,18 @@ import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
-import Control.Monad (unless)
+import Control.Monad (forM, unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.List (sort)
 import Data.Map qualified as M
 import Data.Text (Text)
-import System.Directory (createDirectoryIfMissing)
+import Data.Text.IO qualified as TIO
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
 import System.Exit (die, exitFailure)
-import System.FilePath ((</>))
+import System.FilePath (takeExtension, (</>))
 import System.IO (hFlush, hIsTerminalDevice, hPutStrLn, stderr, stdout)
 
 main :: IO ()
@@ -93,25 +95,36 @@ main = do
     ["--run", path] -> do
       input <- inputFor path
       putStr (render (entrySource input) (run input))
-    ["--watch", path] -> watch path
+    -- A folder: the tests of every file in it, on every change to any.
+    ["--watch", path] -> do
+      folder <- doesDirectoryExist path
+      if folder then watchFolder path else watch path
     -- A failed check, or a test that did not finish, fails the command, so
     -- a script can run the tests.
     --
     -- A test whose result was kept, and nothing it runs has changed since,
     -- is not run again. How many were is said on standard error, so what
     -- comes out is the same either way.
+    --
+    -- A folder is every file in it, and below it, each tested on its own.
     ["--test", path] -> do
-      input <- inputFor path
-      let source = entrySource input
-      case preparedTests input of
-        Left outcome -> do
-          putStr (render source outcome)
-          exitFailure
-        Right prepared -> do
-          (runs, found) <- testsKept prepared
-          putStr (renderRuns source runs)
-          hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
-          unless (all passed runs) exitFailure
+      folder <- doesDirectoryExist path
+      if folder
+        then do
+          ok <- testFolder path
+          unless ok exitFailure
+        else do
+          input <- inputFor path
+          let source = entrySource input
+          case preparedTests input of
+            Left outcome -> do
+              putStr (render source outcome)
+              exitFailure
+            Right prepared -> do
+              (runs, found) <- testsKept prepared
+              putStr (renderRuns source runs)
+              hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
+              unless (all passed runs) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
       input <- inputFor path
@@ -141,6 +154,79 @@ main = do
     _ ->
       die
         "usage: compiler [--run | --watch | --test | --format | --units | --component <dir>] <file.hnd>"
+
+-- | Test every file under a folder, each on its own, and say whether all of
+-- it passed.
+--
+-- A file with no tests says nothing. A file that does not compile says
+-- why, because it cannot be tested, and that fails the folder. Each place
+-- is written with the file's path, since there is more than one file.
+testFolder :: FilePath -> IO Bool
+testFolder dir = do
+  paths <- filesUnder dir
+  results <- forM paths $ \path -> do
+    input <- inputFor path
+    let source = entrySource input
+    case preparedTests input of
+      Left outcome -> do
+        putStr ("-- " <> path <> "\n" <> relabel path (render source outcome))
+        pure (False, 0, 0)
+      Right [] -> pure (True, 0, 0)
+      Right prepared -> do
+        (runs, found) <- testsKept prepared
+        putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
+        pure (all passed runs, length runs - found, found)
+  let total f = sum [f r | r <- results]
+  hPutStrLn stderr $
+    "-- "
+      <> show (length paths)
+      <> " files, "
+      <> show (total (\(_, ran, _) -> ran))
+      <> " run, "
+      <> show (total (\(_, _, found) -> found))
+      <> " kept from before"
+  pure (and [ok | (ok, _, _) <- results])
+
+-- | Every @.hnd@ file under a folder, in order.
+filesUnder :: FilePath -> IO [FilePath]
+filesUnder dir = do
+  entries <- sort <$> listDirectory dir
+  concat
+    <$> forM
+      entries
+      ( \entry -> do
+          let path = dir </> entry
+          folder <- doesDirectoryExist path
+          if folder
+            then filesUnder path
+            else pure [path | takeExtension path == ".hnd"]
+      )
+
+-- | Test a folder again every time a file in it changes.
+--
+-- Every file is read each time and compared with what was tested last. The
+-- results kept in the cache are what make that cheap: a test that passed
+-- runs again only when something it runs has changed.
+watchFolder :: FilePath -> IO ()
+watchFolder dir = do
+  clear <- clearer
+  let snapshot = do
+        paths <- filesUnder dir
+        traverse (\path -> (,) path <$> try' (TIO.readFile path)) paths
+      report = do
+        clear
+        putStrLn ("-- " <> dir)
+        _ <- try' (testFolder dir)
+        hFlush stdout
+      step previous = do
+        threadDelay 200_000
+        current <- snapshot
+        if map (fmap (either (const Nothing) Just)) current == map (fmap (either (const Nothing) Just)) previous
+          then step previous
+          else report >> step current
+  first <- snapshot
+  report
+  step first
 
 -- | Run every test, taking what can be taken from the cache, and say how
 -- many were.

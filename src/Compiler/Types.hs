@@ -9,6 +9,7 @@ module Compiler.Types
   ( Span (..),
     mergeSpan,
     renderPosition,
+    renderPositionIn,
     Expr (..),
     ExprF (..),
     Handler (..),
@@ -80,8 +81,12 @@ mergeSpan (Span start _) (Span _ end) = Span start end
 --
 -- Every error a user sees starts with this, so there is one of it.
 renderPosition :: Text -> Span -> String
-renderPosition source (Span start _) =
-  "input:" <> show line <> ":" <> show column
+renderPosition = renderPositionIn "input"
+
+-- | The same, in a file called something else.
+renderPositionIn :: String -> Text -> Span -> String
+renderPositionIn file source (Span start _) =
+  file <> ":" <> show line <> ":" <> show column
   where
     prefix = T.take start source
     line = T.count "\n" prefix + 1

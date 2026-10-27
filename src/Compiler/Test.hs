@@ -22,6 +22,7 @@ module Compiler.Test
     stepBudget,
     renderTestError,
     renderRuns,
+    renderRunsIn,
   )
 where
 
@@ -264,7 +265,11 @@ renderTestError source = \case
 
 -- | One line for each check, and the values of an @equal@ that failed.
 renderRuns :: Text -> [TestRun] -> String
-renderRuns source = unlines . concatMap one
+renderRuns = renderRunsIn "input"
+
+-- | The same, for a file called something else.
+renderRunsIn :: String -> Text -> [TestRun] -> String
+renderRunsIn file source = unlines . concatMap one
   where
     one run =
       concatMap (check (runTitle run)) (runChecks run)
@@ -279,5 +284,5 @@ renderRuns source = unlines . concatMap one
     check title c = case checkVerdict c of
       Pass -> ["pass: " <> title <> " / " <> checkTitle c]
       Fail shown ->
-        ("fail: " <> title <> " / " <> checkTitle c <> "   " <> renderPosition source (checkAt c))
+        ("fail: " <> title <> " / " <> checkTitle c <> "   " <> renderPositionIn file source (checkAt c))
           : maybe [] (\(got, want) -> ["  got:  " <> got, "  want: " <> want]) shown

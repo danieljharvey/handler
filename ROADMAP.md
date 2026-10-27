@@ -871,7 +871,16 @@ nothing checked: checks nothing
 ```
 
 `--test` exits with a failure when any check fails or any test does not
-finish. A passing case with tests records this in `tests.txt`, beside
+finish.
+
+**A folder is every file in it.** `compiler --test <folder>` tests every
+`.hnd` file under it, each on its own, a library as much as a program: a
+file is linked for its tests whether or not it ends in an expression. A file
+with no tests says nothing, and one that does not compile says why and fails
+the folder. A place is written with the file's path, because there is more
+than one file. `compiler --watch <folder>` does it again whenever any of
+those files changes, and the kept results mean only the tests whose code
+changed run. A passing case with tests records this in `tests.txt`, beside
 `output.txt`, and `just accept` writes it like any other file.
 
 **A test that passed is not run again until what it runs changes.** See

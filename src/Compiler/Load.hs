@@ -16,9 +16,11 @@ module Compiler.Load
     LoadError (..),
     ImportError (..),
     link,
+    linkAny,
     parseFile,
     readFiles,
     renderLoadError,
+    relabel,
     tidy,
   )
 where
@@ -179,6 +181,13 @@ data Module = Module
 link :: Files -> FilePath -> Either LoadError (Program Span)
 link files entry = do
   (_, program) <- visit files (tidy entry) [] mempty
+  pure (prune program)
+
+-- | The same for a file that may be a library, with no expression to run.
+-- Testing one needs everything 'link' gives except that.
+linkAny :: Files -> FilePath -> Either LoadError (Program Span)
+linkAny files entry = do
+  (_, program, _) <- visitAs Printed files (tidy entry) [] mempty
   pure (prune program)
 
 -- | A file's own tree, as it was written: the imports still imports, and
