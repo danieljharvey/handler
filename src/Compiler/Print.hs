@@ -48,7 +48,7 @@ import Compiler.Types
   )
 import Data.Char (isSpace)
 import Data.Foldable (toList)
-import Data.List (intercalate, sort, sortOn)
+import Data.List (intercalate, sortOn)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
@@ -1019,30 +1019,39 @@ comments source = go 0 (T.unpack source)
 attach :: Text -> [(Int, String)] -> [Int] -> (M.Map Int [String], [(Int, String)])
 attach source said offsets = (M.fromList entries, orphans)
   where
-    stopList = sort offsets
-    owner at = case [stop | stop <- stopList, stop > at] of
-      (stop : _) -> Just stop
-      [] -> Nothing
-    orphans = [one | one <- said, owner (fst one) == Nothing]
+    stopSet = S.fromList offsets
+    owner at = S.lookupGT at stopSet
+    -- Each comment's statement, found once, with the comments in the order
+    -- they were written.
+    owned = M.fromListWith (flip (<>)) [(stop, [one]) | one <- said, Just stop <- [owner (fst one)]]
+    orphans = [one | one <- said, Nothing <- [owner (fst one)]]
+    blanks = blankStarts source
     entries =
       [ (stop, before)
-      | stop <- stopList,
-        let owned = [one | one <- said, owner (fst one) == Just stop],
+      | stop <- S.toAscList stopSet,
+        let mine = M.findWithDefault [] stop owned,
         -- The blank line belongs to the first thing that gets printed,
         -- which is the first comment when there is one.
-        let opens = case owned of ((at, _) : _) -> at; [] -> stop,
-        let before = blankBefore source opens <> map snd owned,
+        let opens = case mine of ((at, _) : _) -> at; [] -> stop,
+        let before = ["" | S.member opens blanks] <> map snd mine,
         not (null before)
       ]
 
--- | An empty line, when the source had one right before this offset.
-blankBefore :: Text -> Int -> [String]
-blankBefore source at
-  | at <= 0 = []
-  | T.length (T.filter (== '\n') before) > 1 = [""]
-  | otherwise = []
+-- | Every offset the source has a blank line right before: the whitespace
+-- that ends there holds more than one newline.
+--
+-- One walk over the whole source. Asking at each offset meant taking the
+-- source up to it, every time, which grew with the square of the file.
+blankStarts :: Text -> S.Set Int
+blankStarts source = S.fromList (go 0 0 (T.unpack source))
   where
-    before = T.takeWhileEnd isSpace (T.take at source)
+    go at newlines rest =
+      [at | at > 0, newlines > (1 :: Int)] <> case rest of
+        [] -> []
+        c : more
+          | c == '\n' -> go (at + 1) (newlines + 1) more
+          | isSpace c -> go (at + 1) newlines more
+          | otherwise -> go (at + 1) 0 more
 
 -- | Where a comment may go: in front of a declaration, or in front of a
 -- statement of any block.
