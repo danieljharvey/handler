@@ -934,6 +934,185 @@ now, which is what its comment always said.
    `tests.txt`.
 5. `equal`: `comparable` at its perform, and `renderValue` in the report.
 
+## Work done once, by hash
+
+Not started. The compiler should never do the same work twice: not a
+typecheck, not a lowering, not a build, and later not a test. A piece of
+work is named by the hash of what it read, and a result found under that
+hash is used instead.
+
+`~/Git/actors` does this already, and its notes say what goes wrong. See
+`implementation-notes/ivm-and-memoisation.md` there. Its cache "never hit
+across queries" at first, because compiling one function twice gave two
+hashes: fresh names came out in a random order, and some hashes were of
+pointers. The work was making compilation deterministic, not the cache.
+
+### A unit is what gets a hash
+
+**A program is not made of units today.** It is `pTypes`, `pDecls` and one
+`pBody`, and a top-level function is a `let` inside that block. So the first
+step is to cut a file into units:
+
+- each type declaration,
+- each effect declaration,
+- each top-level `let` or `let rec` group whose right-hand side is a value,
+- and what is left: the entry point.
+
+A unit that is a value performs nothing when it is bound. That is the same
+rule a test has for what it uses, and the same rule a library file has for
+everything in it. See "Files, and what one may import" below.
+
+**A unit is hashed without its spans.** A blank line above it must not change
+it. The hash is of the tree with every span removed, the way
+`fold-types/src/strip.rs` does it in `actors`, plus the hash of each unit it
+names.
+
+**Spans are kept relative to the start of the unit.** An error still points
+at the right place, because the unit's start in the file is added when the
+error is shown. A unit that moves down the file is still a hit.
+
+### Numbering must start again in each unit
+
+**Every counter is global today.** `nextVar` numbers type and row variables
+across the whole program, and `fresh` in `Compiler.Core.Lower` numbers Core
+names the same way. A new binding near the top renumbers everything under
+it, so nothing below it would ever hit.
+
+Each unit numbers from zero. A type variable that a scheme quantifies is
+already local to it. A Core name only has to be unique inside the function
+that holds it, so a unit can start again too.
+
+**A property test guards it.** Compile a program twice, and compile it again
+with an unrelated unit added. Every other unit must give the same hash every
+time. `actors` found all three of its leaks this way.
+
+### Two kinds of key
+
+| Work | Its key | Why |
+| --- | --- | --- |
+| Typecheck, Core, Machine, a Wasm function | The unit, and the **interface** of each unit it names | A caller needs only what a callee looks like from outside. |
+| Running a test | The test, and the **deep hash** of each unit it uses | An answer depends on every body it runs. |
+
+**An interface is what a caller is allowed to depend on**: the scheme, the
+arity `Compiler.Core.Arity` found, and whether a call can perform. The last
+two are there because the passes that make direct calls look across
+functions. An edit inside a body that changes none of the three changes no
+interface, so no caller is done again. That is what GHC's `.hi` files buy.
+
+**A deep hash is the hash of a unit and of everything it reaches.** It is
+the key `actors` calls `deep_hash`, and it is the only sound key for an
+answer. A changed body anywhere below a test means the test runs again.
+
+**Every key includes a hash of the compiler.** Otherwise a fix to a pass
+would hand back what the broken pass made.
+
+**A unit whose type is settled by later code is not cached on its own.** A
+binding that is not a value is not generalised, so a later use can still
+decide its type. Only a unit whose scheme is closed gets its own entry. The
+rest are typed with the entry point, as now.
+
+### Where results go
+
+A directory of files, each named by its key. Writing one is atomic: write
+it under a temporary name, then rename it. Two compilers then share a
+directory safely, and a half-written file is never read.
+
+Nothing is ever wrong in it, only unused. A collection keeps what the last
+build and the one before it reached, and drops the rest. `actors` does the
+same and calls it generational.
+
+### Files, and what one may import
+
+**A file is a module, and every file is a set of units.** A library file is
+declarations and values only, with no expression at the end. The file a
+build starts from is the same, plus the entry point.
+
+```
+-- list.hnd
+type list<a> = < Cons: { head: a, tail: list<a> }, Nil >
+let rec length xs = ..;
+```
+
+```
+-- main.hnd
+import "./list.hnd" (list, Cons, Nil, length);
+
+length (Cons { head: 1, tail: Nil })
+```
+
+**An import says what it brings in.** A path is relative to the importing
+file, and the list names what comes into scope. Nothing comes in that the
+list does not name, so a reader finds every name in the file they are
+reading.
+
+**Names are unique in a scope, not in the world.** Today a case name and an
+operation name must be unique across the program, because a constructor and
+a `perform` say which declaration they mean by their name alone. Two
+libraries written apart will both have an `Ok`. So the rule becomes: unique
+among what one file can see, its own names and what it imports. An import
+that would clash renames:
+
+```
+import "./result.hnd" (result, Ok, Err);
+import "./parse.hnd" (Ok as Parsed, parse);
+```
+
+**After resolution, a name is a hash.** A case is the pair of its
+declaration's hash and its name, and so is an operation. Nothing after the
+resolve pass sees a file or a path. So two libraries with an `Ok` each are
+two cases, and two files that import one library share one type, because
+they name the same hash.
+
+**Two declarations written alike are one declaration.** Their units hash the
+same, so they are the same type. That is right for a record alias, which is
+structural already. For a variant it means two files that each write
+`type colour = < Red, Green >` share it. That is the opposite of what a
+nominal type usually means, and it is decided: they are one type. A variant
+is still nominal against a variant written differently. Unison also has a
+`unique` kind that mixes something more into its hash, so that two alike
+are two. Add it when a program needs it.
+
+**An import lists what it brings in, for now.** `import "./list.hnd"` with
+`list.Cons` at each use would read well too, but `.` already reads a field,
+so it changes more of the parser. It can come later beside the list.
+
+**Files may not import each other in a cycle.** A cycle would need one hash
+for the whole cycle, which Unison has and this does not need yet. A
+`let rec` group stays inside one file.
+
+**The world names an effect by where it is declared.** Today every effect is
+an interface of `handler:program`, by its own name. Two imported files may
+each declare an effect `log`, and a world cannot import both under that
+name. So an effect's interface name comes from its file: `log` from
+`./trace.hnd` is `trace-log`, or an interface of a package named by the
+file, whichever WIT reads better. The effect's identity is its hash either
+way. The name is for the person reading the world.
+
+**A build is everything the entry point reaches.** The units to lower are
+found by following hashes from the entry, so what is never used is never
+lowered and never emitted. Linking the Wasm functions of those units is the
+one pass over the whole program, and it is cheap.
+
+**`--test` takes any file.** A library file can hold tests. Running them all
+in a project runs only the ones whose deep hash is new.
+
+### The order to build it
+
+1. Cut a file into units, and number each unit from zero. The property test
+   for stable hashes.
+2. Hash the units without spans, with a hash library added. `crypton` has
+   BLAKE3 and SHA-256. Check that it builds in the dev shell.
+3. Cache the typecheck of a unit by interface. Measure it on `--watch`.
+4. `import`: the parser, the printer, the tree-sitter grammar, names unique
+   in a scope, `as`, and resolution to hashes.
+5. Cache Core, the machine and each Wasm function. The world names an
+   effect by its file.
+6. Cache a test's results by deep hash, once tests exist.
+
+The suite takes about eight seconds for 772 cases today, so the first gain
+is not the build. It is `--watch` and tests, and a cache that cannot be
+measured yet is not built yet.
+
 ## The code we generate
 
 `just bench` runs `bench/programs` at three sizes each and checks every
