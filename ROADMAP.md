@@ -1210,6 +1210,30 @@ Each unit numbers its own. Nothing after the typechecker unifies, and a
 variable means "any type" to `Compiler.Machine.Rep` whatever its number, so
 nothing notices.
 
+## Don't use `String`
+
+Not started. `String` is a linked list of characters, so it costs a cell for
+each one and `<>` copies its whole left side. The emitter showed what that
+costs: writing the Wasm text went from 195 ms to 28 ms for 400 functions
+when it became a `Builder`, and the text did not change at all. See "What the
+back end costs".
+
+What still uses it, worst first:
+
+| Where | What | What instead |
+| --- | --- | --- |
+| `Compiler.Types` | `Identifier`, `Label`, `Effect`, `Operation`, `TyName` and `TyVar` are each a `newtype` over `String`, and every map in the compiler is keyed by them | `Text`, or a number from an interning table, so a comparison is not a walk |
+| `Lit` | `LString String` | `Text` |
+| `Compiler.Print` | builds the whole file as a `String` | a `Builder`, or the `prettyprinter` it already depends on |
+| `Compiler.Wasm.Wit`, `Compiler.Wasm.Runtime`, `Compiler.Wasm.Host` | build their text as a `String`, which the emitter then copies into its `Builder` | `Builder` throughout |
+| `Compiler.Report`, the renderers in `Compiler.Run` | messages and answers | Leave these. They are short, and only one is made at a time. |
+| `Compiler.Unit` | hashes `show` of a literal and of an operator | fine: they are short |
+
+**Measure first.** Parsing is 24 ms of a build of 400 functions now, and
+the names are compared in every map lookup the typechecker makes, so the
+names are the likely next cost. A change that does not move a number is not
+worth its diff.
+
 ## The code we generate
 
 `just bench` runs `bench/programs` at three sizes each and checks every
