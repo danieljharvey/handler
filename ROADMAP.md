@@ -1135,7 +1135,8 @@ in a project runs only the ones whose deep hash is new.
    in a scope, `as`, and resolution to hashes. Done. See "Files, as they were
    built" below.
 5. Cache Core, the machine and each Wasm function. The world names an
-   effect by its file.
+   effect by its file. Measured, and not built: see "What the back end
+   costs" below.
 6. Cache a test's results by deep hash, once tests exist.
 
 The suite takes about eight seconds for 772 cases today, so the first gain
@@ -1919,4 +1920,41 @@ all.
 | Each library is typechecked again in each build, and its units again in every program that imports it | Nothing caches across files yet. That is step 5's work, and on disk. |
 | A run-time error inside a library | The reference machine renders it against the entry file's text, so the place it points at is wrong. Only a stuck machine reports a span, and a program that typechecks does not get stuck. |
 | Eight hex digits | 32 bits of hash in a name. A clash needs about 65,000 definitions in one program. |
+
+### What the back end costs
+
+Measured before building step 5, on the program of 400 functions in a
+chain, and on 800, compiled with `-O1`. Each time includes a `show` that
+forces the result, so the small ones are smaller than they look.
+
+| Stage | 400 | 800 |
+| --- | --- | --- |
+| Parse, resolve, link | 38 ms | 67 ms |
+| Typecheck | 26 ms | 60 ms |
+| Core | 8 ms | 17 ms |
+| Machine, with the optimiser | 20 ms | 39 ms |
+| Wasm text | 195 ms | 400 ms |
+
+**The Wasm text is the cost, and it is the volume.** 400 small functions
+become 2,036 Wasm functions and 4.5 million characters: about 170 lines for
+each source function, as a wrapper, a direct-style worker and the frames of
+its continuations. Writing that much as a Haskell `String` takes 0.5 ms a
+function. It grows in a straight line.
+
+**The emitter looked up program-wide tables by walking the program.**
+`labelNumber` ran `nub` over every block on each field read, and a string
+literal and a shared record did the same. They are now `Tables`, built once
+for the module. That changed nothing measurable here, because this program
+reads few fields, but it was work done again for every use.
+
+**A function's text cannot be cached as it is.** It holds numbers the whole
+program hands out: block names like `$b801` and `$n797`, label numbers, data
+segment indices, shape globals and operation numbers. One new function near
+the top renumbers all of them, so every cached function would miss. Caching
+it needs those names to come from the unit, not from a position in the
+program, through Core, the machine and the emitter.
+
+**Writing the text faster is the other way.** A `Builder` in place of
+`String` concatenation would cut the 0.5 ms without any of that. It does not
+make a build skip work, but it is where the time is.
 

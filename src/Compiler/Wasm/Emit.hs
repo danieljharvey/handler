@@ -117,11 +117,13 @@ emitModule host answer program =
       <> [dataSegments program]
       <> [declareFuncs]
       <> [helpers]
-      <> map (emitBlock program) (M.toList (mpBlocks program))
+      <> map (emitBlock tables program) (M.toList (mpBlocks program))
       <> [hostDispatch host program]
       <> [entry host answer program]
       <> [")"]
   where
+    -- Built once here, and shared by every block.
+    tables = tablesOf program
     -- ref.func needs the function declared, or the module does not validate.
     declareFuncs =
       "  (elem declare func "
@@ -242,7 +244,7 @@ loadFrom program ty at = case ty of
   -- A record holds its fields in label order wherever it came from, so the
   -- host's order is only where to read them.
   TRecord fields ->
-    record program . sortFields $
+    record (tablesOf program) . sortFields $
       [ ( name,
           loadFrom
             program
@@ -287,10 +289,39 @@ flatCases program =
       TNamed name args | Just inner <- expand table name args -> shape inner
       other -> other
 
+-- | What every block looks up, numbered once for the module.
+--
+-- Each of these is a walk over the whole program. A block used to ask for
+-- the walk again for every field it read and every record it built, which
+-- made writing the module grow with the square of the program.
+data Tables = Tables
+  { tLabels :: M.Map Label Int,
+    tStrings :: M.Map String Int,
+    tShapes :: M.Map [Label] Int,
+    tFlat :: M.Map Label [Label],
+    tEffects :: M.Map Effect Int,
+    tOperations :: M.Map Operation Int
+  }
+
+tablesOf :: MachineProgram -> Tables
+tablesOf program =
+  Tables
+    { tLabels = numbered (labels program),
+      tStrings = numbered (stringLiterals program),
+      tShapes = numbered (recordShapes program),
+      tFlat = flatCases program,
+      tEffects = effectNumbers (mpDecls program),
+      tOperations = operationNumbers (mpDecls program)
+    }
+  where
+    -- Each list has no repeats, so a position is a number.
+    numbered :: (Ord k) => [k] -> M.Map k Int
+    numbered keys = M.fromList (zip keys [0 ..])
+
 -- | One field of a record value.
 fieldOf :: MachineProgram -> Label -> String -> String
 fieldOf program name value =
-  "(call $field " <> value <> " (i32.const " <> show (labelNumber program name) <> "))"
+  "(call $field " <> value <> " (i32.const " <> show (labelNumber (tablesOf program) name) <> "))"
 
 -- | What the module needs from outside itself.
 hostSection :: Host -> MachineProgram -> String
@@ -481,9 +512,11 @@ literalGlobals program =
     [ "  (global $n" <> show n <> " (ref $Num) (struct.new $Num (i32.const " <> show n <> ")))"
     | n <- numberLiterals program
     ]
-      <> [ "  (global $shape" <> show index <> " (ref $Labels) " <> labelArray program names <> ")"
+      <> [ "  (global $shape" <> show index <> " (ref $Labels) " <> labelArray tables names <> ")"
          | (index, names) <- zip [(0 :: Int) ..] (recordShapes program)
          ]
+  where
+    tables = tablesOf program
 
 numberLiterals :: MachineProgram -> [Int]
 numberLiterals program =
@@ -572,8 +605,8 @@ utf8 c
 -- blocks
 -------------------------------------------------------------------------------
 
-emitBlock :: MachineProgram -> (BlockId, Block) -> String
-emitBlock program (blockId, block) =
+emitBlock :: Tables -> MachineProgram -> (BlockId, Block) -> String
+emitBlock tables program (blockId, block) =
   unlines $
     [ "  ;; " <> bName block,
       "  (func " <> blockName blockId <> typeUse,
@@ -590,7 +623,7 @@ emitBlock program (blockId, block) =
       <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
          | index <- [0 .. localCount (bBody block) - 1]
          ]
-      <> [emitBody (Scope program block [] Nothing Nothing) 4 (bBody block)]
+      <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
       <> ["    (unreachable))"]
       <> maybe [] native (nativeOf program blockId)
   where
@@ -613,7 +646,7 @@ emitBlock program (blockId, block) =
         <> [ "    (local $l" <> show index <> " (ref null eq)) (local $r" <> show index <> " i32)"
            | index <- [0 .. localCount (bBody block) - 1]
            ]
-        <> [emitBody (Scope program block [] (Just result) Nothing) 4 (bBody block)]
+        <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
         <> ["    (unreachable))"]
     -- A block that takes one argument can be a closure's code or a frame's,
     -- so it has the one type every such block shares. One that takes all of
@@ -631,6 +664,8 @@ emitBlock program (blockId, block) =
 -- | What a body can see while it is written out.
 data Scope = Scope
   { scProgram :: MachineProgram,
+    -- | What the whole program mentions, numbered once for the module.
+    scTables :: Tables,
     scBlock :: Block,
     -- | Every local laid down so far, in order: its type, and whether it is
     -- a plain number in @$r@ rather than a value in @$l@.
@@ -823,9 +858,9 @@ emitBody scope indent body = case body of
   -- A record read only as the payload of a flat variant is never built:
   -- its fields go straight into the variant.
   BRecord fields ty rest
-    | onlyFlatPayload program slot rest -> emitBody (bindHeld ty (HPending fields) scope) indent rest
+    | onlyFlatPayload tables slot rest -> emitBody (bindHeld ty (HPending fields) scope) indent rest
     | otherwise ->
-        line (setLocal (sharedRecord program [(name, operand scope v) | (name, v) <- fields]))
+        line (setLocal (sharedRecord tables [(name, operand scope v) | (name, v) <- fields]))
           <> emitBody (bindSlot ty False scope) indent rest
   -- A closed record's type says where the field is. An open one does not,
   -- so the labels are searched.
@@ -838,7 +873,7 @@ emitBody scope indent body = case body of
           ( "(array.new_fixed $Variant "
               <> show (1 + length carried)
               <> " (ref.i31 (i32.const "
-              <> show (labelNumber program name)
+              <> show (labelNumber tables name)
               <> "))"
               <> concatMap (" " <>) carried
               <> ")"
@@ -846,7 +881,7 @@ emitBody scope indent body = case body of
       )
       <> emitBody (bindSlot ty False scope) indent rest
     where
-      carried = case M.lookup name (flatCases program) of
+      carried = case M.lookup name (tFlat tables) of
         Just names -> [fieldRead scope payload field | field <- names]
         Nothing -> [operand scope payload]
   -- A flat case's payload is the variant itself, read past its tag. Any
@@ -856,8 +891,8 @@ emitBody scope indent body = case body of
       <> line "(unreachable)"
     where
       arm tag (name, ty, chosen) =
-        line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber program name) <> ")) (then")
-          <> case M.lookup name (flatCases program) of
+        line ("(if (i32.eq " <> tag <> " (i32.const " <> show (labelNumber tables name) <> ")) (then")
+          <> case M.lookup name (tFlat tables) of
             Just names ->
               line ("  " <> setLocal (operand scope subject))
                 <> emitBody (bindHeld ty (HView names) scope) (indent + 2) chosen
@@ -900,9 +935,9 @@ emitBody scope indent body = case body of
   BPerform effect operation arg ->
     line
       ( "(return_call $perform (i32.const "
-          <> show (effectNumber program effect)
+          <> show (effectNumber tables effect)
           <> ") (i32.const "
-          <> show (operationNumber program operation)
+          <> show (operationNumber tables operation)
           <> ") "
           <> operand scope arg
           <> " (local.get $k))"
@@ -941,7 +976,7 @@ emitBody scope indent body = case body of
   BHold effect value next ->
     line
       ( "(return_call $hold (i32.const "
-          <> show (effectNumber program effect)
+          <> show (effectNumber tables effect)
           <> ") "
           <> operand scope value
           <> " "
@@ -1022,6 +1057,7 @@ emitBody scope indent body = case body of
             <> line ("    (global.set $depth (i32.sub (global.get $depth) (i32.const " <> show cost <> ")))")
   where
     program = scProgram scope
+    tables = scTables scope
     slot = nextSlot scope
     line text = replicate indent ' ' <> text <> "\n"
     setLocal value = "(local.set $l" <> show slot <> " " <> value <> ")"
@@ -1109,18 +1145,19 @@ fieldRead scope source name = case source of
         <> show (index + 1)
         <> "))"
     Nothing ->
-      "(call $field " <> operand scope source <> " (i32.const " <> show (labelNumber program name) <> "))"
+      "(call $field " <> operand scope source <> " (i32.const " <> show (labelNumber tables name) <> "))"
   where
     program = scProgram scope
+    tables = scTables scope
 
 -- | Whether the record about to go into a slot is read once, and that once
 -- as the payload of a flat case. Then it does not have to exist.
-onlyFlatPayload :: MachineProgram -> Int -> Body -> Bool
-onlyFlatPayload program slot body =
+onlyFlatPayload :: Tables -> Int -> Body -> Bool
+onlyFlatPayload tables slot body =
   length (filter (== OLocal slot) (bodyOperands body)) == 1
     && flatPayloads body == 1
   where
-    flat = flatCases program
+    flat = tFlat tables
     flatPayloads :: Body -> Int
     flatPayloads = \case
       BVariant name (OLocal index) _ rest
@@ -1194,16 +1231,16 @@ valueArray scope captures =
 --
 -- This one makes its own labels. It is for a record that arrives from the
 -- host, whose shape comes from a signature and not from a block.
-record :: MachineProgram -> [(Label, String)] -> String
-record program fields = recordWith (labelArray program (map fst fields)) fields
+record :: Tables -> [(Label, String)] -> String
+record tables fields = recordWith (labelArray tables (map fst fields)) fields
 
 -- | A record a block builds. Its shape is in 'recordShapes', so its labels
 -- are a global.
-sharedRecord :: MachineProgram -> [(Label, String)] -> String
-sharedRecord program fields =
-  case elemIndex (map fst fields) (recordShapes program) of
+sharedRecord :: Tables -> [(Label, String)] -> String
+sharedRecord tables fields =
+  case M.lookup (map fst fields) (tShapes tables) of
     Just index -> recordWith ("(global.get $shape" <> show index <> ")") fields
-    Nothing -> record program fields
+    Nothing -> record tables fields
 
 recordWith :: String -> [(Label, String)] -> String
 recordWith labelsValue fields =
@@ -1214,17 +1251,17 @@ recordWith labelsValue fields =
     <> concatMap ((" " <>) . snd) fields
     <> ")"
 
-labelArray :: MachineProgram -> [Label] -> String
-labelArray program names =
+labelArray :: Tables -> [Label] -> String
+labelArray tables names =
   "(array.new_fixed $Labels "
     <> show (length names)
-    <> concatMap (\name -> " (i32.const " <> show (labelNumber program name) <> ")") names
+    <> concatMap (\name -> " (i32.const " <> show (labelNumber tables name) <> ")") names
     <> ")"
 
 -- | Every label the program mentions gets a number, so a lookup compares an
 -- @i32@ and never a string.
-labelNumber :: MachineProgram -> Label -> Int
-labelNumber program name = fromMaybe (-1) (elemIndex name (labels program))
+labelNumber :: Tables -> Label -> Int
+labelNumber tables name = M.findWithDefault (-1) name (tLabels tables)
 
 labels :: MachineProgram -> [Label]
 labels program = nub (concatMap (ofBody . bBody) (M.elems (mpBlocks program)))
@@ -1298,7 +1335,7 @@ valuePrim scope op given = case (op, given) of
 operand :: Scope -> Operand -> String
 operand scope = \case
   OLit (LString text) ->
-    case elemIndex text (stringLiterals (scProgram scope)) of
+    case M.lookup text (tStrings (scTables scope)) of
       Just index ->
         "(struct.new $Str (array.new_data $Bytes $str"
           <> show index
@@ -1314,9 +1351,9 @@ operand scope = \case
   -- it is built here.
   OLocal index
     | Just (HView names) <- heldAt scope index ->
-        sharedRecord (scProgram scope) [(name, fieldRead scope (OLocal index) name) | name <- names]
+        sharedRecord (scTables scope) [(name, fieldRead scope (OLocal index) name) | name <- names]
     | Just (HPending fields) <- heldAt scope index ->
-        sharedRecord (scProgram scope) [(name, operand scope field) | (name, field) <- fields]
+        sharedRecord (scTables scope) [(name, operand scope field) | (name, field) <- fields]
   OParam -> "(local.get $param)"
   OSelf -> "(ref.as_non_null (local.get $self))"
   -- A member of a recursive group. Every member takes the same environment,
@@ -1408,7 +1445,7 @@ primInstruction = \case
 mark :: Scope -> MHandler -> String
 mark scope handler =
   "(struct.new $Mark (i32.const 1) (local.get $k) (call $nearest (local.get $k)) (i32.const "
-    <> show (effectNumber program (mhEffect handler))
+    <> show (effectNumber tables (mhEffect handler))
     <> ") (ref.func "
     <> blockName returnBlock
     <> ") "
@@ -1423,20 +1460,18 @@ mark scope handler =
     (returnBlock, returnCaptures) = mhReturn handler
     clause (operation, blockId, captures) =
       " (struct.new $Clause (i32.const "
-        <> show (operationNumber program operation)
+        <> show (operationNumber tables operation)
         <> ") (ref.func "
         <> blockName blockId
         <> ") "
         <> envOf captures
         <> (if operation `elem` mhInPlace handler then " (i32.const 1)" else " (i32.const 0)")
         <> ")"
-    program = scProgram scope
+    tables = scTables scope
     envOf = valueArray scope
 
-effectNumber :: MachineProgram -> Effect -> Int
-effectNumber program effect =
-  M.findWithDefault (-1) effect (effectNumbers (mpDecls program))
+effectNumber :: Tables -> Effect -> Int
+effectNumber tables effect = M.findWithDefault (-1) effect (tEffects tables)
 
-operationNumber :: MachineProgram -> Operation -> Int
-operationNumber program operation =
-  M.findWithDefault (-1) operation (operationNumbers (mpDecls program))
+operationNumber :: Tables -> Operation -> Int
+operationNumber tables operation = M.findWithDefault (-1) operation (tOperations tables)
