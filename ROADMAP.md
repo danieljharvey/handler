@@ -1053,6 +1053,65 @@ applies it to each made-up value in turn. Each case has its own step budget.
 5. Keeping a passing property's result by its deep hash, with the number of
    cases.
 
+## A snake game you can play
+
+Not started. A real program, written in the language, that a person plays:
+snake, in a terminal. Everything so far has been checked with programs
+written to check one thing. A game is a few hundred lines that have to work
+together, and it will find what is missing faster than more cases would.
+
+**The rule: what the game needs is built when the game needs it.** Each gap
+it finds goes into this roadmap where it belongs, gets fixed there, and the
+game goes on. Nothing is added because a game might want it.
+
+**What it is made of.** `examples/snake/`, with the game split the way a
+real program would be: a list library, a grid, the rules, and the loop.
+Each file has tests beside its code, and `compiler --test examples/snake`
+runs them. The host is a small JavaScript file beside them, and
+`just snake` builds the component and starts it.
+
+**The host's effects.** What the game asks the outside world for is its
+world's imports:
+
+```
+effect screen { draw: string -> unit }
+effect keys { key: unit -> int }
+effect clock { sleep: int -> unit }
+effect dice { roll: int -> int }
+```
+
+`draw` takes the whole frame as one string. `key` answers the key pressed
+since it last asked, as a number, with `0` for none. `roll n` answers a
+number from `0` to `n - 1`. The rules never perform these: they are
+functions of the state, and only the loop performs. So a test of the rules
+needs no handler, and a test of the loop handles all four, the way a test
+handles anything it performs.
+
+**The loop is a recursion.** `let rec play state = (..; play next)` draws,
+sleeps, reads a key, and calls itself with the next state. The call is a
+tail call, so it runs as long as the game does without growing a stack.
+
+### What is known to be missing already
+
+These came from reading the compiler before writing a line of the game.
+The game will find more.
+
+| Gap | Why the game needs it |
+| --- | --- |
+| No `%` | Food is placed with `roll`, but wrapping round the edge of the grid needs a remainder. `a - (a / b) * b` works, and is the kind of thing a game shows is wanted. |
+| No `int` to `string` | The score has to be drawn. |
+| A variant cannot cross the boundary | A key would be a variant, `< Up, Down, Left, Right, Quit >`. Until a variant crosses, a key is a number. |
+| No standard library | A list's `map`, `length` and `any` are written in a library file of the game's own. That is what imports are for, and whether they are enough is part of the test. |
+| A host that can wait | A component's imports are synchronous and the game never returns until it ends, so Node cannot hand it a key on the same thread. The host runs the game in a worker: the main thread puts each key in shared memory, `key` reads it, and `sleep` waits with `Atomics.wait`. |
+
+### Done when
+
+- the game can be played from start to game over, in a terminal, with
+  `just snake`;
+- its rules have tests beside them, and `--test examples/snake` passes;
+- `just test` builds the game, so a change that breaks it is found;
+- every gap it found is in this roadmap, fixed or with a reason it is not.
+
 ## Work done once, by hash
 
 Not started. The compiler should never do the same work twice: not a
