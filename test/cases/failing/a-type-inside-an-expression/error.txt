@@ -1,0 +1,6 @@
+[error]: a type or an effect is declared in the block a file is, not inside an expression
+     ╭──▶ input@3:3-3:4
+     │
+   3 │   type light = < Red, Green >
+     •   ┬
+─────╯

@@ -178,9 +178,7 @@ let go i input gs: int -> option<input_event> -> game_state -> option<game_state
     do_action (set_action next_action gs) next_action i
   );
 
--- The spec's fixtures. Each is built by calls, so each is a function of
--- unit: a binding that calls a function runs something, and a test may not
--- use one (GAPS.md).
+-- The spec's fixtures.
 let add_tile i x board: int -> int -> grid<tile> -> grid<tile> =
   match lookup tiles i with { Some t -> set board x x t, None -> board };
 
@@ -189,13 +187,13 @@ let add_one_egg_cup i board: int -> grid<tile> -> grid<tile> =
 
 let add_cacti i board: int -> grid<tile> -> grid<tile> = add_tile 3 i board;
 
-let test_game_state u: unit -> game_state =
+let test_game_state: game_state =
   {
     ...initialise_game_state (add_one_egg_cup 1 (empty_board 10)),
     outcome: BackAtTheEggCup
   };
 
-let game_state_not_finished u: unit -> game_state =
+let game_state_not_finished: game_state =
   initialise_game_state (
     add_one_egg_cup 2 (
       add_one_egg_cup 3 (
@@ -208,7 +206,7 @@ let game_state_not_finished u: unit -> game_state =
   );
 test "Take turn / doAction" =
   (
-    let gs = test_game_state ();
+    let gs = test_game_state;
     perform equal {
       title: "Does nothing when Paused",
       got: do_action gs Paused 1000,
@@ -223,7 +221,7 @@ test "Take turn / doAction" =
       title: "Increments turn count when Playing with interval over 0",
       ok: do_action gs Playing 1000 != Some gs
     };
-    let not_finished = game_state_not_finished ();
+    let not_finished = game_state_not_finished;
     perform equal {
       title: "Does not change into rainbow egg when there are points to get",
       got: (check_nearly_finished not_finished).players,
@@ -282,7 +280,7 @@ test "Take turn / calcNextAction" =
   );
 test "Take turn / go" =
   (
-    let gs = test_game_state ();
+    let gs = test_game_state;
     perform equal {
       title: "a turn moves on by the spin speed",
       got: map_option (\g -> g.current) (

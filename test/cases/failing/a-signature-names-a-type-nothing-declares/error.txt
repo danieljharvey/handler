@@ -1,0 +1,6 @@
+[error]: the signature says path_map, which is any type, but the body needs {width: int | a} there. No type called path_map is declared or imported here
+     ╭──▶ input@3:32-3:39
+     │
+   3 │ let width m: path_map -> int = m.width;
+     •                                ┬──────
+─────╯

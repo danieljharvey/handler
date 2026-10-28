@@ -519,10 +519,13 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
 checkUnit :: Decls -> TypeEnv -> ExprF (Expr Span) -> Infer (Maybe Checked)
 checkUnit ops env = \case
   Let _ said bound _ -> do
-    (bound', _, scheme) <- inferBinding ops env said bound
+    (bound', row, scheme) <- inferBinding ops env said bound
+    -- A unit may call a function, and the function may perform. Then the
+    -- binding runs something where it is, so it is not checked alone.
+    performed <- rowLabels <$> zonkRow row
     subst <- currentSubst
     let scheme' = applyScheme subst scheme
-    if closedScheme scheme'
+    if closedScheme scheme' && null performed
       then (\built -> Just (CheckedLet built scheme')) <$> expandSpreads (fmap (zonkTyped subst) bound')
       else pure Nothing
   LetRec group _ -> do
@@ -1381,13 +1384,15 @@ typeErrorMessage = \case
     "cannot read the field " <> T.unpack name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
   EqualNotComparable _ (TypeVar _) ->
-    "equal has to know what it compares, and the type is not known here"
+    "equal has to know what it compares, and the type is not known here."
+      <> " A signature on the function it is in, or a named function with one, says what it is"
   EqualNotComparable _ other ->
     "equal cannot compare "
       <> renderOne other
       <> ". It compares the way == does, and == cannot either"
   NotComparable _ (TypeVar _) ->
-    "== has to know what it compares, and the type is not known here"
+    "== has to know what it compares, and the type is not known here."
+      <> " A signature on the function it is in, or a named function with one, says what it is"
   NotComparable _ (TypeRigid (TyVar name) _) ->
     "== cannot compare " <> T.unpack name <> ", because the operation says it is any type"
   NotComparable _ other ->
@@ -1407,6 +1412,9 @@ typeErrorMessage = \case
       <> ", which is any type, but the body needs "
       <> renderOne got
       <> " there"
+      -- A one-letter name is meant as a variable. A longer one may be a
+      -- type that is misspelt, or that nothing here declares or imports.
+      <> (if T.length wrote > 1 then ". No type called " <> T.unpack wrote <> " is declared or imported here" else "")
   SignatureVariableTied _ (TyVar wrote) ->
     "the signature says "
       <> T.unpack wrote

@@ -1,11 +1,8 @@
 -- Egg.Types.Player: an egg or a blade on the board.
 --
--- default_player is written out rather than built with create_coord and
--- create_current_frame: a binding that calls a function runs something, and
--- a file another imports may not (GAPS.md).
 import "../lib/option.hnd" (option, Some, None);
-import "./coord.hnd" (coord);
-import "./current_frame.hnd" (current_frame);
+import "./coord.hnd" (coord, create_coord);
+import "./current_frame.hnd" (current_frame, create_current_frame);
 import "./last_action.hnd" (last_action);
 import "./player_type.hnd" (player_type, default_player_type);
 
@@ -24,14 +21,14 @@ type player =
 
 let default_player: player =
   {
-    coords: { x: 0, y: 0, offset_x: 0, offset_y: 0 },
-    current_frame: { maximum: 1, current: 0 },
-    direction: { x: 1, y: 0, offset_x: 0, offset_y: 0 },
+    coords: create_coord 0 0,
+    current_frame: create_current_frame 1,
+    direction: create_coord 1 0,
     falling: false,
     id: 0,
     last_action: None,
     moved: false,
-    old_direction: { x: 0, y: 0, offset_x: 0, offset_y: 0 },
+    old_direction: create_coord 0 0,
     stop: false,
     player_type: default_player_type
   };

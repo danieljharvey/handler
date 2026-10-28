@@ -1,0 +1,6 @@
+[error]: _ stands for the cases the match does not name, and no type declares these cases, so nothing says which are left
+     ╭──▶ input@2:37-2:38
+     │
+   2 │ match Foo 1 with { Foo n -> n, _ -> 0 }
+     •                                     ┬
+─────╯

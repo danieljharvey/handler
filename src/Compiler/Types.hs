@@ -26,6 +26,7 @@ module Compiler.Types
     testEffect,
     importedAs,
     baseName,
+    wildcardCase,
     Ty (..),
     TyVar (..),
     TyName (..),
@@ -404,6 +405,12 @@ importedAs item = maybe (iiName item) id (iiAlias item)
 -- write, @list#acc04cea@, so it never meets a name another file wrote. What
 -- reaches a person, or a host that knows an operation by name, is the part
 -- before the @#@.
+-- | The case a @_@ arm stands for, in a match on cases. It is no name a
+-- case can have, and the resolve pass turns it into an arm for each case
+-- the match does not name, so nothing after that sees it.
+wildcardCase :: Label
+wildcardCase = Label "_"
+
 baseName :: Text -> Text
 baseName = T.takeWhile (/= '#')
 

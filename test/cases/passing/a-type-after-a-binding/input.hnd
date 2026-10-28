@@ -1,0 +1,16 @@
+-- A type and an effect may come between bindings, the way they may above
+-- them. Green is used before light is declared, as a case with no payload:
+-- the file is read again knowing every type's cases, so Green does not take
+-- the atom after it.
+let start = 1;
+let pick f = f Green start;
+
+type light = < Red, Green >
+
+-- An effect after a binding.
+effect beep { beep: unit -> unit }
+
+let flip l = match l with { Red -> Green, Green -> Red };
+let none = Red;
+test "flips" = perform equal { title: "red", got: flip Green, want: Red };
+pick (\l -> \n -> match flip l with { Red -> n, Green -> 2 })

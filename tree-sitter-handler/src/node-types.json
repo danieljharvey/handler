@@ -560,6 +560,10 @@
           "named": true
         },
         {
+          "type": "effect_declaration",
+          "named": true
+        },
+        {
           "type": "field_access",
           "named": true
         },
@@ -613,6 +617,10 @@
         },
         {
           "type": "test_declaration",
+          "named": true
+        },
+        {
+          "type": "type_declaration",
           "named": true
         },
         {
@@ -1653,6 +1661,10 @@
           "named": true
         },
         {
+          "type": "effect_declaration",
+          "named": true
+        },
+        {
           "type": "field_access",
           "named": true
         },
@@ -1706,6 +1718,10 @@
         },
         {
           "type": "test_declaration",
+          "named": true
+        },
+        {
+          "type": "type_declaration",
           "named": true
         },
         {
@@ -2260,19 +2276,11 @@
           "named": true
         },
         {
-          "type": "effect_declaration",
-          "named": true
-        },
-        {
           "type": "import_declaration",
           "named": true
         },
         {
           "type": "library",
-          "named": true
-        },
-        {
-          "type": "type_declaration",
           "named": true
         }
       ]

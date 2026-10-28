@@ -1,0 +1,6 @@
+[error]: the last arm of a match on cases may be _, for the cases it does not name, and it binds nothing
+     ╭──▶ input@4:24-4:25
+     │
+   4 │ match A with { A -> 1, other -> 2 }
+     •                        ┬
+─────╯

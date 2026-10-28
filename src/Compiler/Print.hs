@@ -104,19 +104,21 @@ printProgram source program =
         [c | c <- allComments, not (insideAny (fst c))]
           <> concatMap snd inner
           <> [(spanStart (testSpan t), testDecl env t) | t <- pTests program]
+          <> [(at, text) | (at, text) <- declaredAll, at > blockStart]
     (outerBefore, orphans) = attach source outerSaid (stops program)
     before = M.unions (outerBefore : map fst inner)
     trailing = map snd orphans
     env = Env before (M.unions (nameTable body : map (nameTable . testBody) (pTests program)))
     -- The parser takes a type and an effect in any order, and keeps each in
-    -- its own list. Sorting by offset gives the order the source had.
-    declared =
-      sortOn
-        fst
-        ( [(spanStart (idSpan d), importDecl d) | d <- pImports program]
-            <> [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
-            <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program, d /= testEffect]
-        )
+    -- its own list. Sorting by offset gives the order the source had. One
+    -- written after the block started goes back among its statements, the
+    -- way a test does.
+    declared = sortOn fst [(at, text) | (at, text) <- declaredAll, at <= blockStart]
+    declaredAll =
+      [(spanStart (idSpan d), importDecl d) | d <- pImports program]
+        <> [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
+        <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program, d /= testEffect]
+    blockStart = spanStart (exprAnn body)
     declaration (at, text) = lead env at <> text <> "\n"
 
 -- | Where a library file's block stops: the @()@ the parser put there, with
@@ -1063,10 +1065,12 @@ attach source said offsets = (M.fromList entries, orphans)
       [ (stop, before)
       | stop <- S.toAscList stopSet,
         let mine = M.findWithDefault [] stop owned,
-        -- The blank line belongs to the first thing that gets printed,
-        -- which is the first comment when there is one.
-        let opens = case mine of ((at, _) : _) -> at; [] -> stop,
-        let before = ["" | S.member opens blanks] <> map snd mine,
+        -- A blank line belongs to the first thing that gets printed after
+        -- it: each comment, test or declaration in front of the statement
+        -- keeps its own, and with none the statement does.
+        let before = case mine of
+              [] -> ["" | S.member stop blanks]
+              _ -> concat [["" | S.member at blanks] <> [text] | (at, text) <- mine] <> ["" | S.member stop blanks],
         not (null before)
       ]
 
@@ -1091,9 +1095,14 @@ blankStarts source = S.fromList (go 0 0 (T.unpack source))
 stops :: Program Span -> [Int]
 stops program =
   map (spanStart . idSpan) (pImports program)
-    <> map (spanStart . tdSpan) (pTypes program)
-    <> map (spanStart . edSpan) (pDecls program)
+    -- A type or an effect written after the block started is printed the
+    -- way a test is, in front of the statement after it, so it is not a
+    -- place of its own.
+    <> filter (<= blockStart) (map (spanStart . tdSpan) (pTypes program))
+    <> filter (<= blockStart) (map (spanStart . edSpan) (pDecls program))
     <> blockStops (pBody program)
+  where
+    blockStart = spanStart (exprAnn (pBody program))
 
 blockStops :: Expr Span -> [Int]
 blockStops e

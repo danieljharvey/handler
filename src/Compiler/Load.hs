@@ -45,7 +45,7 @@ import Compiler.Unit
   )
 import Control.Exception (IOException, try)
 import Control.Monad (foldM, unless, when)
-import Data.List (isPrefixOf, nub)
+import Data.List (isPrefixOf, nub, sortOn)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -80,8 +80,17 @@ data ImportError
     NamedTwice Span Text
   | -- | A library runs something, where it should only bind.
     LibraryRuns Span
+  | -- | A library binding calls a function that performs: where the first
+    -- binding that calls is, and an effect the library performs.
+    LibraryPerforms Span Text
   | -- | The file a build starts from has no expression to run.
     NoEntry Span
+  | -- | A case the file uses and does not import, which a file it imports
+    -- from defines: the case, its type, and the file.
+    CaseNotImported Span Text Text FilePath
+  | -- | A name a signature uses as a type variable, which is a type that a
+    -- file it imports from defines: the name, and the file.
+    TypeNotImported Span Text FilePath
   deriving (Eq, Show)
 
 -------------------------------------------------------------------------------
@@ -250,7 +259,9 @@ visitAs role files path stack done = do
         _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
   checkScope importFailed program units scope
   let used = map (done' M.!) (nub [from | (_, (_, from)) <- M.toList scope])
-      depTypes = dedupe tdName (concatMap modTypes used)
+  checkCases importFailed program scope (concatMap modTypes used) done'
+  checkTypeNames importFailed program scope (concatMap modTypes used) done'
+  let depTypes = dedupe tdName (concatMap modTypes used)
       depEffects = dedupe edName (concatMap modEffects used)
       depValues = dedupeValues (concatMap modValues used)
       renamed = renameImported scope program
@@ -265,7 +276,13 @@ visitAs role files path stack done = do
   if isEntry
     then pure (done', resolved, program)
     else do
-      either (Left . LibraryType path source) (const (Right ())) (typecheckTyped resolved)
+      (_, _, performed) <- either (Left . LibraryType path source) Right (typecheckTyped resolved)
+      -- A binding may call a function, and the typechecker is what says
+      -- whether the function performs.
+      case performed of
+        [] -> pure ()
+        ((Effect e, _) : _) ->
+          Left (importFailed (LibraryPerforms (firstCall program) (baseName e)))
       -- The stack ends at the file the build starts from, and a world names
       -- an imported effect by where its file is from there.
       let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
@@ -347,6 +364,113 @@ checkScope failed program units scope =
       case [iiSpan it | decl <- pImports program, it <- idItems decl, importedAs it == n] of
         (found : _) -> found
         [] -> Span 0 0
+
+-- | A case name that is not in scope makes a variant of its own, open and
+-- undeclared. That is what a case nothing declares is for, but a case the
+-- file forgot to import becomes one too, and the error is then a page of
+-- types that do not match. So a case the file uses, that it neither declares
+-- nor imports, is an error when a type it can reach through its imports has
+-- a case by that name.
+checkCases ::
+  (ImportError -> LoadError) ->
+  Program Span ->
+  M.Map (Space, Text) (Export, FilePath) ->
+  [TypeDecl] ->
+  Done ->
+  Either LoadError ()
+checkCases failed program scope reachable done =
+  case [ (at, c, t, file)
+       | (Label c, at) <- sortOn (spanStart . snd) (concatMap casesUsed (pBody program : map testBody (pTests program))),
+         not (S.member c known),
+         Just (Label renamed, t) <- [M.lookup c reachableCases],
+         file <- take 1 [path | (path, m) <- M.toList done, definesCase renamed m]
+       ] of
+    [] -> pure ()
+    ((at, c, t, file) : _) -> Left (failed (CaseNotImported at c t file))
+  where
+    known =
+      S.fromList
+        ( [c | TypeDecl {tdType = TVariant cases} <- pTypes program, (Label c, _) <- cases]
+            <> [alias | ((CaseSpace, alias), _) <- M.toList scope]
+        )
+    reachableCases =
+      M.fromList
+        [ (baseName c, (Label c, baseName t))
+        | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- reachable,
+          (Label c, _) <- cases
+        ]
+    definesCase renamed m = or [l == Label renamed | ExCase l _ <- concat (M.elems (modExports m))]
+
+-- | A name in a signature that is not a type in scope is a type variable,
+-- which is how @a@ says "any type". A type the file forgot to import is one
+-- too, and the error is then about a variable that cannot be what the body
+-- needs. So a variable in a signature is an error when a type the file can
+-- reach through its imports has that name.
+checkTypeNames ::
+  (ImportError -> LoadError) ->
+  Program Span ->
+  M.Map (Space, Text) (Export, FilePath) ->
+  [TypeDecl] ->
+  Done ->
+  Either LoadError ()
+checkTypeNames failed program scope reachable done =
+  case [ (at, n, file)
+       | (TyVar n, at) <- sortOn (spanStart . snd) (concatMap signatureVars (pBody program : map testBody (pTests program))),
+         not (S.member n known),
+         Just renamed <- [M.lookup n reachableTypes],
+         file <- take 1 [path | (path, m) <- M.toList done, definesType renamed m]
+       ] of
+    [] -> pure ()
+    ((at, n, file) : _) -> Left (failed (TypeNotImported at n file))
+  where
+    known =
+      S.fromList
+        ( [n | TypeDecl {tdName = TyName n} <- pTypes program]
+            <> [alias | ((TypeSpace, alias), _) <- M.toList scope]
+        )
+    reachableTypes = M.fromList [(baseName t, TyName t) | TypeDecl {tdName = TyName t} <- reachable]
+    definesType renamed m = or [t == renamed | ExType t <- concat (M.elems (modExports m))]
+
+-- | Every type variable a signature in a tree names, where it is written.
+signatureVars :: Expr Span -> [(TyVar, Span)]
+signatureVars (Expr at body) = here <> foldMap signatureVars body
+  where
+    here = case body of
+      Let _ (Just said) _ _ -> [(v, at) | v <- tyVars said]
+      LetRec group _ -> [(v, at) | Just said <- map rbSignature group, v <- tyVars said]
+      _ -> []
+    tyVars = \case
+      TVar v -> [v]
+      TNamed _ args -> concatMap tyVars args
+      TFun from to -> tyVars from <> tyVars to
+      TRecord fields -> concatMap (tyVars . snd) fields
+      TVariant cases -> concatMap (tyVars . snd) cases
+      _ -> []
+
+-- | Where the first of a file's bindings that calls a function is, outside
+-- a lambda. One of them is what performs, when a library does.
+firstCall :: Program Span -> Span
+firstCall program = case [exprAnn bound | bound <- heads (pBody program), calls bound] of
+  (at : _) -> at
+  [] -> exprAnn (pBody program)
+  where
+    heads (Expr _ body) = case body of
+      Let _ _ bound rest -> bound : heads rest
+      LetRec _ rest -> heads rest
+      _ -> []
+    calls (Expr _ body) = case body of
+      Lambda _ _ -> False
+      App _ _ -> True
+      other -> any calls other
+
+-- | Every case a tree names, where it names it.
+casesUsed :: Expr Span -> [(Label, Span)]
+casesUsed (Expr at body) = here <> foldMap casesUsed body
+  where
+    here = case body of
+      Variant c _ -> [(c, at)]
+      Match _ arms -> [(armCase arm, at) | arm <- arms]
+      _ -> []
 
 emptySpan :: Span -> Bool
 emptySpan at = spanStart at == spanEnd at
@@ -692,7 +816,10 @@ importSpan = \case
   NotDefined s _ _ -> s
   NamedTwice s _ -> s
   LibraryRuns s -> s
+  LibraryPerforms s _ -> s
   NoEntry s -> s
+  CaseNotImported s _ _ _ -> s
+  TypeNotImported s _ _ -> s
 
 importMessage :: ImportError -> String
 importMessage = \case
@@ -701,7 +828,10 @@ importMessage = \case
   NotDefined _ n path -> path <> " has nothing called " <> T.unpack n
   NamedTwice _ n -> "two things here are called " <> T.unpack n
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
+  LibraryPerforms _ e -> "a file that is imported performs nothing, and a binding here calls something that performs " <> T.unpack e
   NoEntry _ -> "the program has no expression at the end to run"
+  CaseNotImported _ c t path -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
+  TypeNotImported _ n path -> "the type " <> T.unpack n <> " is not imported. It is from " <> path <> ", so import it from there"
 
 -- | A report names its file @input@. Another file is named by its path.
 relabel :: FilePath -> String -> String

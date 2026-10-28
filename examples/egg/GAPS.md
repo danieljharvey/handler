@@ -76,7 +76,18 @@ PureScript name each one is.
 these types where the original has a name, most of them `grid<tile>` for
 `Board`. The original's type names now appear only in comments.
 
-## 2. A binding that calls a function "runs something", so a library cannot have a computed constant
+## 2. Fixed: a binding that calls a function "runs something", so a library cannot have a computed constant
+
+**Fixed**: a binding may call a function. Whether the function performs is
+the typechecker's to say, so a library binding whose call performs is an
+error that names the effect, and a binding in the entry file that performs
+is checked with the entry point, the way it was. `tile_resources` and
+`sprite_resources` are constants now, and `default_player` is built with
+`create_coord` and `create_current_frame`, as the original builds it. A
+binding that writes `perform` or `handle` still runs something. The tile
+set is still a nest of `Cons`, because there is no list literal. See
+`test/cases/passing/a-library-constant-built-by-calls`.
+
 
 **What was missing.** A file another file imports may only bind values, and
 a binding whose value calls a function counts as running something. A test
@@ -104,7 +115,15 @@ record, a case or a spread does not count. Calling `create_coord` does.
 a flat list. Fixtures read as calls. The rule also gets in the way of what a
 library usually holds: a constant built from smaller ones.
 
-## 3. A match has no wildcard arm
+## 3. Fixed: a match has no wildcard arm
+
+**Fixed**: `_` may be the last arm of a match on cases, and stands for every
+case the arms before it do not name. `player_value` uses it now. The last
+arm for a case that is named still takes every value of that case, so `Dot 0
+-> .., _ -> ..` with no `Dot n` arm is still refused: `_` covers cases, not
+the values a test missed. `_` binds nothing, and needs a declared type to
+know what is left. See `test/cases/passing/a-wildcard-arm-covers-the-rest`.
+
 
 **What was missing.** No `_ ->`. Every case is named, or the match is a
 match on literals, whose last arm binds a name.
@@ -126,7 +145,12 @@ compared.
 **Cost.** Small, but it is in most modules. A variant that gains a case now
 needs every such match edited, where `_` would have covered it.
 
-## 4. `==` between two values that only a later argument could type
+## 4. Fixed: `==` between two values that only a later argument could type
+
+**Fixed** in the message only: it now ends `A signature on the function it
+is in, or a named function with one, says what it is`. Reading the argument
+first, so that the lambda needs no help, is not done.
+
 
 **What happened.** A lambda passed to a generic function is read before the
 argument that would fix its parameter's type. So
@@ -264,7 +288,16 @@ several.
 **Cost.** Moderate. Each instance is a named function, and every use names
 it.
 
-## 11. A case name that is not imported becomes a new open variant
+## 11. Fixed: a case name that is not imported becomes a new open variant
+
+**Fixed** in the loader: a case a file uses, and neither declares nor
+imports, is an error when a type the file can reach through its imports has
+a case by that name. The error names the type and the file to import it
+from: `Some is not imported. It is a case of option, from
+examples/egg/lib/option.hnd, so import it from there`. A case that no file
+declares is still a variant of its own. See
+`test/cases/failing/import-a-case-it-does-not-import`.
+
 
 **What happened.** `logic/board.hnd` imported `list` and `Nil` but not
 `Cons`. A test there built `Cons { .. }`. That did not say "Cons is not in
@@ -278,7 +311,17 @@ expanded types:
 **Cost.** Minutes, but every missed import of a case name will look like
 this.
 
-## 12. A type name that is not in scope is a type variable
+## 12. Fixed: a type name that is not in scope is a type variable
+
+**Fixed**, in two parts. A name a signature uses as a variable is an error
+in the loader when a type the file reaches through its imports has that
+name: `the type shape is not imported. It is from shapes.hnd, so import it
+from there`. A name nothing declares is still a variable, and when it is
+longer than one letter the message about it now ends `No type called
+path_map is declared or imported here`. See
+`test/cases/failing/import-a-type-it-does-not-import` and
+`a-signature-names-a-type-nothing-declares`.
+
 
 **What happened.** After the `path_map` alias was removed, a signature still
 said `path_map -> small_coord -> bool`. The name was taken as a fresh type
@@ -290,7 +333,15 @@ signature is not an error about the name.
 
 **Cost.** Minutes. The message does say "any type", which is the clue.
 
-## 13. Type declarations must all come before the first `let`
+## 13. Fixed: type declarations must all come before the first `let`
+
+**Fixed** in the parser, the printer and the editor grammar. A type or an
+effect may come between bindings in the block a file is, and the printer
+puts it back where it was. A case with no payload may be used above its
+type: when a type comes late, the file is read again knowing every type's
+cases. Inside an expression a declaration is still an error, which now
+says so. See `test/cases/passing/a-type-after-a-binding`.
+
 
 **What happened.** A `type` after a `let` is `keyword type is not a name`.
 

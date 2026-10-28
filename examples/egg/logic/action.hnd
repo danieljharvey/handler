@@ -99,25 +99,21 @@ let check_all_tiles_below_player gs: game_state -> game_state =
 let check_all_actions gs: game_state -> game_state =
   check_all_player_tile_actions (check_all_tiles_below_player gs);
 
--- The spec's fixtures. A board is built by a call, so the boards are
--- functions of unit: a binding that calls a function runs something, and a
--- test may not use one (GAPS.md).
+-- The spec's fixtures.
 let collectable: tile = { ...default_tile, action: Collectable 100 };
-let collectable_board u: unit -> grid<tile> =
-  board_from_array (one (one collectable));
+let collectable_board: grid<tile> = board_from_array (one (one collectable));
 let complete_level: tile = { ...default_tile, action: CompleteLevel };
-let complete_board u: unit -> grid<tile> =
-  board_from_array (one (one complete_level));
+let complete_board: grid<tile> = board_from_array (one (one complete_level));
 let pink_switch_tile: tile = { ...default_tile, action: Switch Pink };
-let pink_block_tile u: unit -> tile = with_default empty_tile (lookup tiles 15);
-let pink_switch_board u: unit -> grid<tile> =
-  board_from_array (one (two pink_switch_tile (pink_block_tile ())));
+let pink_block_tile: tile = with_default empty_tile (lookup tiles 15);
+let pink_switch_board: grid<tile> =
+  board_from_array (one (two pink_switch_tile pink_block_tile));
 let board_contains_id i board: int -> grid<tile> -> bool =
   any_of (to_indexed board) (\item -> item.value.id == i);
 let crate_tile: tile = { ...default_tile, breakable: true };
-let empty_board u: unit -> grid<tile> =
+let empty_board: grid<tile> =
   board_from_array (two (one empty_tile) (one empty_tile));
-let smashable_board u: unit -> grid<tile> =
+let smashable_board: grid<tile> =
   board_from_array (two (one empty_tile) (one crate_tile));
 test "Action / checkPlayerTileAction" =
   (
@@ -128,11 +124,11 @@ test "Action / checkPlayerTileAction" =
       got: (
         check_player_tile_action
           not_centered_x
-          (collectable_board ())
+          collectable_board
           0
           KeepPlaying
       ).board,
-      want: collectable_board ()
+      want: collectable_board
     };
     let not_centered_y =
       { ...default_player, coords: create_full_coord 0 0 0 1 };
@@ -141,32 +137,26 @@ test "Action / checkPlayerTileAction" =
       got: (
         check_player_tile_action
           not_centered_y
-          (collectable_board ())
+          collectable_board
           0
           KeepPlaying
       ).board,
-      want: collectable_board ()
+      want: collectable_board
     };
     let not_moved =
       { ...default_player, coords: create_full_coord 0 0 0 0, moved: false };
     perform equal {
       title: "Does nothing if player has not moved",
-      got: (
-        check_player_tile_action
-          not_moved
-          (collectable_board ())
-          0
-          KeepPlaying
-      ).board,
-      want: collectable_board ()
+      got: (check_player_tile_action not_moved collectable_board 0 KeepPlaying).board,
+      want: collectable_board
     };
     let moved =
       { ...default_player, coords: create_full_coord 0 0 0 0, moved: true };
     let collected =
-      check_player_tile_action moved (collectable_board ()) 0 KeepPlaying;
+      check_player_tile_action moved collectable_board 0 KeepPlaying;
     perform check {
       title: "Changes board and increments score if player has moved: the board changes",
-      ok: collected.board != collectable_board ()
+      ok: collected.board != collectable_board
     };
     perform equal {
       title: "Changes board and increments score if player has moved: the score",
@@ -175,11 +165,11 @@ test "Action / checkPlayerTileAction" =
     };
     let on_tile = { ...default_player, coords: create_coord 0 0, moved: true };
     let completed =
-      check_player_tile_action on_tile (complete_board ()) 0 KeepPlaying;
+      check_player_tile_action on_tile complete_board 0 KeepPlaying;
     perform equal {
       title: "Returns BackAtTheEggCup outcome: the board",
       got: completed.board,
-      want: complete_board ()
+      want: complete_board
     };
     perform equal {
       title: "Returns BackAtTheEggCup outcome: the outcome",
@@ -187,10 +177,10 @@ test "Action / checkPlayerTileAction" =
       want: BackAtTheEggCup
     };
     let switched =
-      check_player_tile_action on_tile (pink_switch_board ()) 0 KeepPlaying;
+      check_player_tile_action on_tile pink_switch_board 0 KeepPlaying;
     perform check {
       title: "Triggers Pink switch: the board changes",
-      ok: switched.board != pink_switch_board ()
+      ok: switched.board != pink_switch_board
     };
     perform equal {
       title: "Triggers Pink switch: the closed door is there",
@@ -204,21 +194,21 @@ test "Action / checkPlayerTileAction (checkTileBelowPlayer)" =
   (
     perform equal {
       title: "Does nothing when player is not falling",
-      got: check_tile_below_player (smashable_board ()) {
+      got: check_tile_below_player smashable_board {
         ...default_player,
         coords: create_coord 0 0
       },
-      want: smashable_board ()
+      want: smashable_board
     };
     let falling = { ...default_player, coords: create_coord 0 0, falling: true };
     perform equal {
       title: "Does nothing when tile below is not smashable",
-      got: check_tile_below_player (empty_board ()) falling,
-      want: empty_board ()
+      got: check_tile_below_player empty_board falling,
+      want: empty_board
     };
     perform equal {
       title: "Smashes the crate below",
-      got: check_tile_below_player (smashable_board ()) falling,
-      want: empty_board ()
+      got: check_tile_below_player smashable_board falling,
+      want: empty_board
     }
   );

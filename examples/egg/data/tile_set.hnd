@@ -299,8 +299,7 @@ let tiles: table<int, tile> =
     }
   };
 
-let tile_resources u: unit -> list<resource_url> =
-  map (\t -> t.img) (values tiles);
+let tile_resources: list<resource_url> = map (\t -> t.img) (values tiles);
 test "the tile set" =
   (
     perform equal {
@@ -315,7 +314,7 @@ test "the tile set" =
     };
     perform equal {
       title: "a resource for each",
-      got: match tile_resources () with {
+      got: match tile_resources with {
         Nil -> TileResource "",
         Cons c -> c.head
       },
