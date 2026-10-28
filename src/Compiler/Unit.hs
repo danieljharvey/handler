@@ -389,13 +389,14 @@ numbered seen = \name -> M.findWithDefault name name table
 --
 -- A number counted from a unit's start can be below zero, because a
 -- pattern's position is not always after the node that starts the unit, so
--- the sign is read too.
+-- the sign is read too. What follows the number stays: the typechecker's
+-- names for a spread are @$120spread@ and @$120spread0@.
 shiftMadeUp :: Int -> Identifier -> Identifier
 shiftMadeUp by = \case
   Identifier spelled
     | Just number <- T.stripPrefix "$" spelled,
-      Right (at, "") <- TR.signed TR.decimal number ->
-        Identifier ("$" <> T.pack (show (at + by :: Int)))
+      Right (at, rest) <- TR.signed TR.decimal number ->
+        Identifier ("$" <> T.pack (show (at + by :: Int)) <> rest)
   name -> name
 
 -- | Every name in a unit, binders and uses, in the order the tree meets them.
@@ -494,6 +495,7 @@ encodeExpr ann (Expr at body) =
     Lambda param inner -> B.char7 'f' <> encIdent param <> go inner
     App fn arg -> B.char7 'a' <> go fn <> go arg
     Record fields -> B.char7 'r' <> encList (\(l, e) -> encLabel l <> go e) fields
+    Spread base fields -> B.char7 's' <> go base <> encList (\(l, e) -> encLabel l <> go e) fields
     Field e l -> B.char7 'd' <> go e <> encLabel l
     Variant l e -> B.char7 'c' <> encLabel l <> go e
     Match e arms ->

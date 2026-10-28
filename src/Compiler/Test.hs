@@ -40,7 +40,7 @@ import Compiler
 import Compiler.Cache (Cache, lookupCache, storeCache)
 import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (renderTypeError, typecheckOpen)
-import Compiler.Typecheck.Types (TypeError)
+import Compiler.Typecheck.Types (TypeError, Typed (..))
 import Compiler.Types
 import Compiler.Unit (UnitHash, freeVars, hashText, renderHash, runsNothing, splitUnits, unitHashes)
 import Data.ByteString.Lazy.Char8 qualified as L8
@@ -119,10 +119,12 @@ prepare program test = do
   reached <- reach reaches (length above) (S.toList (freeVars (testBody test))) mempty
   let body = foldr (\(_, h) inner -> headWrap h inner) (testBody test) (M.toAscList reached)
       alone = program {pBody = body, pTests = [], pEntry = True}
-  (_, performed) <- either (Left . TestType) Right (typecheckOpen alone)
+  -- What runs is what the typechecker built, which has no spread left in
+  -- it, and not the tree as it was written.
+  (built, performed) <- either (Left . TestType) Right (typecheckOpen alone)
   case filter (/= edName testEffect) performed of
     (other : _) -> Left (TestPerforms (testSpan test) (testTitle test) other)
-    [] -> pure (Prepared (testTitle test) body (snd (unitHashes (splitUnits alone))))
+    [] -> pure (Prepared (testTitle test) (typedSpan <$> built) (snd (unitHashes (splitUnits alone))))
   where
     -- Every binding the names reach, and every one those reach. A name
     -- that reaches nothing is left for the typechecker, which says it is

@@ -486,7 +486,11 @@ expr env flat home col level e = case exprBody e of
         wrap (level > 0) home (valueMatch env flat home subject arms)
     | otherwise -> bracketed env flat home col e
   LetRec {} -> bracketed env flat home col e
-  Record fields -> breakable flat col (recordShape env flat home col fields)
+  Record fields -> breakable flat col (recordShape env flat home col (map fieldEntry fields))
+  -- The spread goes first, whichever place it was written in: the fields
+  -- written replace its own, and first is where that reads right.
+  Spread base fields ->
+    breakable flat col (recordShape env flat home col (("...", base) : map fieldEntry fields))
   -- @a && b@ and @a || b@ are an @if@ by the time this sees them, the way a
   -- match on a value is an @if@ chain.
   If {}
@@ -580,7 +584,13 @@ bracketed env flat home col e = breakable flat col shape
             <> pad home
             <> ")"
 
-recordShape :: Env -> Bool -> Int -> Int -> [(Label, Expr Span)] -> Bool -> String
+-- | A field as it is written: its name, then what it holds.
+fieldEntry :: (Label, Expr Span) -> (String, Expr Span)
+fieldEntry (Label name, held) = (T.unpack name <> ": ", held)
+
+-- | What a record writes in front of each thing it holds: a field's name, or
+-- the @...@ of a spread.
+recordShape :: Env -> Bool -> Int -> Int -> [(String, Expr Span)] -> Bool -> String
 recordShape _ _ _ _ [] _ = "{}"
 recordShape env flat home col fields inner
   | inner = "{ " <> intercalate ", " (map (field True) fields) <> " }"
@@ -592,9 +602,8 @@ recordShape env flat home col fields inner
         <> pad home
         <> "}"
   where
-    field one (Label name, held) =
-      let opening = T.unpack name <> ": "
-          at = if one then col + 2 + length opening else home + 2
+    field one (opening, held) =
+      let at = if one then col + 2 + length opening else home + 2
        in opening <> expr env (one || flat) at (at + length opening) 0 held
 
 ifShape :: Env -> Bool -> Int -> Int -> Expr Span -> Expr Span -> Expr Span -> Bool -> String

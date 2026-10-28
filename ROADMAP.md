@@ -776,7 +776,6 @@ What follows is what writing
 | Gap | What it costs today |
 | --- | --- |
 | No `to_int` | A string cannot be read back as a number. It needs an answer for a string that is not one, and that is a decision: zero would read the same as `"0"`. |
-| No `{ r with x: 3 }` | A record is rebuilt field by field. |
 | A pattern holds no case | `Add { left: Lit 0 }` is not an arm. A literal tests, but a case name in a pattern would need a match inside a match. |
 | No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
 
@@ -1102,7 +1101,7 @@ writing and playing it found, in the order it found it:
 | No `%` | Wanted twice: a digit of the score, and the cell a dice roll names. Done: `%` has the sign of the left side, the way `i32.rem_s` does, and `a % 0` is `a`, so `a == (a / b) * b + a % b` for every `b`. See `test/cases/passing/remainder`. |
 | A record field with `_` could not cross | The case for `%` answered a record with `binds_like_times` in it, and the world would not parse: WIT spells a field in kebab case. Done: a field is a WIT name like any other. |
 | A program ran out of linear memory | Every string handed to the host was copied into linear memory by an allocator that never gave any back, so a page was gone after about 240 frames. Done: the heap goes back to where it was after each call to an import, since what the call wrote is dead once it returns, and one call that needs more than a page grows the memory. See `a-string-crosses-many-times` and `a-string-bigger-than-a-page-crosses`. |
-| No `{ g with food: f }` | Not done. A game record has six fields, and four places rebuild one to change one field. It is the loudest thing in the code. |
+| No way to change one field of a record | Done, as a spread: `{ ...g, food: f }`. See "A record spread". The four places that rebuilt a six-field record each write the one field they change. |
 | No negative literal | Done: `-42` is a number where an expression starts. An argument cannot start with a minus, so a negative argument is `f (-1)`, and `n -1` is still `n` take away one. A pattern may be one. See `test/cases/passing/negative-literals`. |
 | No `int` to `string` | Not a gap: `show_int` is six lines of the game, using `take` and `drop`. |
 | A variant cannot cross the boundary | As expected: a key is a number. |
@@ -1117,7 +1116,43 @@ writing and playing it found, in the order it found it:
   `test/SnakeSpec.hs` runs every test the game holds and builds it to a
   component and its world;
 - every gap it found is in this roadmap, fixed or with a reason it is not.
-  Done, with one left: updating a record.
+  Done, all of them.
+
+## A record spread
+
+Done. `{ ...g, food: f }` is the record `g` with `food` in place of its own.
+It is JavaScript's spread, with one difference: a field written always
+replaces the one the spread brings, wherever it is written. So
+`{ food: f, ...g }` means the same as `{ ...g, food: f }`, which is how the
+printer writes it, and how JavaScript would read it too.
+
+**It is an update, not an extension.** Every field written has to be one the
+base has, so `{ ...origin, z: 1 }` is `there is no field z in {x: int, y:
+int}`, and a misspelt field is an error and not a new one. A field written may
+change the type of what it replaces. A record spreads one other record at
+most.
+
+**The base runs first, then the fields, left to right as written.** That is
+the order a record's fields already run in, with the spread first.
+
+**Nothing after the typechecker sees one.** Once inference is over,
+`expandSpreads` writes each one out: the base bound to a name, each field
+written bound in turn, and then the whole record, the fields written by
+name and the rest read off the base. Core, the machines and Wasm are
+unchanged. The names it makes start with `$` and the place the spread
+starts, so the typecheck cache moves them with a unit the way it moves the
+parser's.
+
+**So it has to know every field.** A spread whose record is still open once
+inference is over is refused: `a spread copies every field of its record,
+and {x: int | a} could have more. A signature says which record it is`. A
+function that spreads the record it is given needs a signature, and the
+snake game's three such rules have one. Accepting it there would mean
+copying a record whose fields are only known when it runs, in every back
+end.
+
+A test runs what the typechecker built now, not the tree as written, which
+is what found that a test with a spread in it stopped.
 
 ## Work done once, by hash
 

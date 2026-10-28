@@ -149,6 +149,7 @@ printed other = show other
 
 step :: State a -> Step a
 step (Apply val []) = Done val
+step (Eval (Expr _ (Spread {})) _ _) = Stuck UnexpandedSpread
 step (Eval (Expr _ (Lit l)) _ k) = More (Apply (VLit l) k)
 step (Eval (Expr _ (Var v)) (Env env) k) =
   case M.lookup v env of
@@ -335,4 +336,7 @@ data EvalError a
   | ExpectedBoolValue (Value a)
   | ExpectedRecordValue (Value a)
   | ExpectedVariantValue (Value a)
+  | -- | The typechecker turns every spread into the record it builds, so
+    -- the machine never meets one.
+    UnexpandedSpread
   deriving (Eq, Ord, Show)

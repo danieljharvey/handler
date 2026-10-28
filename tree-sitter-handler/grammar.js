@@ -302,7 +302,11 @@ module.exports = grammar({
 
     parenthesized: $ => seq('(', $.block, ')'),
 
-    record: $ => seq('{', sepEnd(',', $.field_value), '}'),
+    record: $ => seq('{', sepEnd(',', choice($.field_value, $.spread)), '}'),
+
+    // @...g@ copies the fields of g. The compiler takes one in a record, and
+    // a field written replaces the one it copies.
+    spread: $ => seq('...', field('record', $._expression)),
 
     // A label takes a ':' wherever it appears: in a type, in a value, and in
     // a pattern. '=' binds a name and does nothing else.

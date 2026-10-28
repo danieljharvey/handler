@@ -1303,10 +1303,24 @@ variantParser = do
   pure (Variant made (fromMaybe (Expr (Span at at) (Lit LUnit)) payload))
 
 -- | @{ x = 1, y = 2 }@
+--
+-- @{ ...g, food: f }@ spreads another record into this one. One spread may
+-- go anywhere among the fields, and a field written always takes the place
+-- of the one the spread brings, wherever it is written.
 recordParser :: Parser (Expr Span)
-recordParser = spanned (Record <$> braces (fieldParser `sepEndBy` symbol ","))
+recordParser = do
+  start <- getOffset
+  entries <- braces (entryParser `sepEndBy` symbol ",")
+  end <- getOffset
+  let fields = [field | Right field <- entries]
+  case [base | Left base <- entries] of
+    [] -> pure (Expr (Span start end) (Record fields))
+    [base] -> pure (Expr (Span start end) (Spread base fields))
+    _ -> failAt start "a record can spread one other record, and this spreads more"
   where
-    fieldParser = (,) <$> fieldLabel <* fieldSeparator <*> exprParser
+    entryParser =
+      (Left <$> (symbol "..." *> exprParser))
+        <|> (Right <$> ((,) <$> fieldLabel <* fieldSeparator <*> exprParser))
 
 -- | @()@ is the unit literal. @(block)@ groups a block, and the span widens
 -- to take in the brackets.

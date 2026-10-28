@@ -1,0 +1,4 @@
+print: 1
+print: 2
+print: 3
+{copy: {label: "o", x: 0, y: 0}, moved: {label: "o", x: 1, y: 0}, ordered: {label: "o", x: 8, y: 9}, relabelled: {label: "start", x: 0, y: 0}, retyped: 5}
