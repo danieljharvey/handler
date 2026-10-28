@@ -44,7 +44,7 @@ import Compiler.Types
     mergeSpan,
     testEffect,
   )
-import Control.Monad.State (State, evalState, get, put)
+import Control.Monad.State (State, evalState, get, modify, put)
 import Data.Either (lefts, rights)
 import Data.Foldable (traverse_)
 import Data.List.NonEmpty qualified as NE
@@ -240,11 +240,21 @@ parseProgram input = do
 -- names it imports them as. A constructor in it takes no argument, the way
 -- one the file declares does, so the parser has to know before it reads the
 -- body. "Compiler.Load" reads the imports first to find out.
+--
+-- A type may come after the block has started. Its cases are known from
+-- where it is written, so a case with no payload used above it would have
+-- read the atom after it as its payload. When a type comes late, the file
+-- is read again, knowing every type's cases from the start.
 parseSyntax :: S.Set Label -> Text -> Either ParseError (Program Span)
-parseSyntax nullary input =
-  case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) nullary of
-    Left err -> Left (syntaxError err)
-    Right program -> Right program
+parseSyntax nullary input = do
+  program <- once nullary
+  let late = [t | t <- pTypes program, spanStart (tdSpan t) > spanStart (exprAnn (pBody program))]
+  if null late then pure program else once (nullary <> nullaryCases (pTypes program))
+  where
+    once known =
+      case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) known of
+        Left err -> Left (syntaxError err)
+        Right program -> Right program
 
 -- | The imports at the top of a file, and nothing after them.
 parseImports :: Text -> Either ParseError [ImportDecl]
@@ -450,14 +460,14 @@ programParser = do
   let types = lefts declared
   imported <- get
   put (imported <> nullaryCases types)
-  (body, tests) <- topBlockParser
+  (body, items) <- topBlockParser
   pure
     Program
       { pImports = imports,
-        pTypes = types,
-        pDecls = rights declared,
+        pTypes = types <> [t | TopType t <- items],
+        pDecls = rights declared <> [e | TopEffect e <- items],
         pBody = body,
-        pTests = tests,
+        pTests = [t | TopTest t <- items],
         pEntry = not (endsEmpty body)
       }
   where
@@ -976,8 +986,15 @@ blockParser = fst <$> blockParserWith False
 --
 -- It is also the one block a test may be in, and the tests come back beside
 -- it rather than in it.
-topBlockParser :: Parser (Expr Span, [TestDecl Span])
+topBlockParser :: Parser (Expr Span, [TopItem])
 topBlockParser = ((,[]) <$> libraryEnd) <|> blockParserWith True
+
+-- | What the block a file is gives back beside its expression: its tests,
+-- and the types and effects declared after it started.
+data TopItem
+  = TopTest (TestDecl Span)
+  | TopType TypeDecl
+  | TopEffect EffectDecl
 
 libraryEnd :: Parser (Expr Span)
 libraryEnd = do
@@ -985,10 +1002,10 @@ libraryEnd = do
   eof
   pure (Expr (Span at at) (Lit LUnit))
 
-blockParserWith :: Bool -> Parser (Expr Span, [TestDecl Span])
+blockParserWith :: Bool -> Parser (Expr Span, [TopItem])
 blockParserWith top = do
   start <- getOffset
-  choice ([test | top] <> [testNotHere | not top] <> [binding start, plain start])
+  choice ((if top then [test, declared] else [testNotHere, declaredNotHere]) <> [binding start, plain start])
   where
     rest
       | top = ((,[]) <$> libraryEnd) <|> blockParserWith top
@@ -997,8 +1014,23 @@ blockParserWith top = do
     test = do
       decl <- testParser
       _ <- symbol ";"
-      (body, tests) <- rest
-      pure (body, decl : tests)
+      (body, items) <- rest
+      pure (body, TopTest decl : items)
+
+    -- A type or an effect may come between bindings, the way it may above
+    -- them. A type's cases are known from here on.
+    declared = do
+      item <- TopType <$> typeDeclParser <|> TopEffect <$> effectDeclParser
+      case item of
+        TopType t -> modify (<> nullaryCases [t])
+        _ -> pure ()
+      (body, items) <- rest
+      pure (body, item : items)
+
+    declaredNotHere = do
+      at <- getOffset
+      keyword "type" <|> keyword "effect"
+      failAt at "a type or an effect is declared in the block a file is, not inside an expression"
 
     -- A test anywhere else would see values that only exist while the
     -- program runs.

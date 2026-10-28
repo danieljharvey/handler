@@ -31,16 +31,17 @@ module.exports = grammar({
   extras: $ => [/\s/, $.comment],
 
   rules: {
+    // The declarations are items of the block or the library, so a type or
+    // an effect may come before the first statement or between any two.
     source_file: $ => seq(
       repeat($.import_declaration),
-      repeat(choice($.type_declaration, $.effect_declaration)),
       optional(choice($.block, $.library)),
     ),
 
     // A file another imports binds values and runs nothing, so it has no
     // expression at the end. The compiler says what is wrong with a
     // statement here, so the grammar takes any.
-    library: $ => repeat1(seq($._statement, ';')),
+    library: $ => repeat1($._item),
 
     // @import "./list.hnd" (list, Cons, size as count);@
     import_declaration: $ => seq(
@@ -144,7 +145,12 @@ module.exports = grammar({
     // blocks
     // -----------------------------------------------------------------
 
-    block: $ => seq(repeat(seq($._statement, ';')), $._expression),
+    block: $ => seq(repeat($._item), $._expression),
+
+    // A type or an effect may come between statements, the way a test
+    // may. The compiler takes one only in the block a file is, and says so
+    // anywhere else, so the grammar takes it in any block.
+    _item: $ => choice(seq($._statement, ';'), $.type_declaration, $.effect_declaration),
 
     _statement: $ => choice($.binding, $.recursive_binding, $.test_declaration, $._expression),
 

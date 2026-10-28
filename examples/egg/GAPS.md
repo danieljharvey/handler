@@ -314,7 +314,15 @@ signature is not an error about the name.
 
 **Cost.** Minutes. The message does say "any type", which is the clue.
 
-## 13. Type declarations must all come before the first `let`
+## 13. Fixed: type declarations must all come before the first `let`
+
+**Fixed** in the parser, the printer and the editor grammar. A type or an
+effect may come between bindings in the block a file is, and the printer
+puts it back where it was. A case with no payload may be used above its
+type: when a type comes late, the file is read again knowing every type's
+cases. Inside an expression a declaration is still an error, which now
+says so. See `test/cases/passing/a-type-after-a-binding`.
+
 
 **What happened.** A `type` after a `let` is `keyword type is not a name`.
 
