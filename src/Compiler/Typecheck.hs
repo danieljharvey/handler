@@ -1407,6 +1407,9 @@ typeErrorMessage = \case
       <> ", which is any type, but the body needs "
       <> renderOne got
       <> " there"
+      -- A one-letter name is meant as a variable. A longer one may be a
+      -- type that is misspelt, or that nothing here declares or imports.
+      <> (if T.length wrote > 1 then ". No type called " <> T.unpack wrote <> " is declared or imported here" else "")
   SignatureVariableTied _ (TyVar wrote) ->
     "the signature says "
       <> T.unpack wrote

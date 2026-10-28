@@ -85,6 +85,9 @@ data ImportError
   | -- | A case the file uses and does not import, which a file it imports
     -- from defines: the case, its type, and the file.
     CaseNotImported Span Text Text FilePath
+  | -- | A name a signature uses as a type variable, which is a type that a
+    -- file it imports from defines: the name, and the file.
+    TypeNotImported Span Text FilePath
   deriving (Eq, Show)
 
 -------------------------------------------------------------------------------
@@ -254,6 +257,7 @@ visitAs role files path stack done = do
   checkScope importFailed program units scope
   let used = map (done' M.!) (nub [from | (_, (_, from)) <- M.toList scope])
   checkCases importFailed program scope (concatMap modTypes used) done'
+  checkTypeNames importFailed program scope (concatMap modTypes used) done'
   let depTypes = dedupe tdName (concatMap modTypes used)
       depEffects = dedupe edName (concatMap modEffects used)
       depValues = dedupeValues (concatMap modValues used)
@@ -387,6 +391,52 @@ checkCases failed program scope reachable done =
           (Label c, _) <- cases
         ]
     definesCase renamed m = or [l == Label renamed | ExCase l _ <- concat (M.elems (modExports m))]
+
+-- | A name in a signature that is not a type in scope is a type variable,
+-- which is how @a@ says "any type". A type the file forgot to import is one
+-- too, and the error is then about a variable that cannot be what the body
+-- needs. So a variable in a signature is an error when a type the file can
+-- reach through its imports has that name.
+checkTypeNames ::
+  (ImportError -> LoadError) ->
+  Program Span ->
+  M.Map (Space, Text) (Export, FilePath) ->
+  [TypeDecl] ->
+  Done ->
+  Either LoadError ()
+checkTypeNames failed program scope reachable done =
+  case [ (at, n, file)
+       | (TyVar n, at) <- sortOn (spanStart . snd) (concatMap signatureVars (pBody program : map testBody (pTests program))),
+         not (S.member n known),
+         Just renamed <- [M.lookup n reachableTypes],
+         file <- take 1 [path | (path, m) <- M.toList done, definesType renamed m]
+       ] of
+    [] -> pure ()
+    ((at, n, file) : _) -> Left (failed (TypeNotImported at n file))
+  where
+    known =
+      S.fromList
+        ( [n | TypeDecl {tdName = TyName n} <- pTypes program]
+            <> [alias | ((TypeSpace, alias), _) <- M.toList scope]
+        )
+    reachableTypes = M.fromList [(baseName t, TyName t) | TypeDecl {tdName = TyName t} <- reachable]
+    definesType renamed m = or [t == renamed | ExType t <- concat (M.elems (modExports m))]
+
+-- | Every type variable a signature in a tree names, where it is written.
+signatureVars :: Expr Span -> [(TyVar, Span)]
+signatureVars (Expr at body) = here <> foldMap signatureVars body
+  where
+    here = case body of
+      Let _ (Just said) _ _ -> [(v, at) | v <- tyVars said]
+      LetRec group _ -> [(v, at) | Just said <- map rbSignature group, v <- tyVars said]
+      _ -> []
+    tyVars = \case
+      TVar v -> [v]
+      TNamed _ args -> concatMap tyVars args
+      TFun from to -> tyVars from <> tyVars to
+      TRecord fields -> concatMap (tyVars . snd) fields
+      TVariant cases -> concatMap (tyVars . snd) cases
+      _ -> []
 
 -- | Every case a tree names, where it names it.
 casesUsed :: Expr Span -> [(Label, Span)]
@@ -743,6 +793,7 @@ importSpan = \case
   LibraryRuns s -> s
   NoEntry s -> s
   CaseNotImported s _ _ _ -> s
+  TypeNotImported s _ _ -> s
 
 importMessage :: ImportError -> String
 importMessage = \case
@@ -753,6 +804,7 @@ importMessage = \case
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
   NoEntry _ -> "the program has no expression at the end to run"
   CaseNotImported _ c t path -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
+  TypeNotImported _ n path -> "the type " <> T.unpack n <> " is not imported. It is from " <> path <> ", so import it from there"
 
 -- | A report names its file @input@. Another file is named by its path.
 relabel :: FilePath -> String -> String

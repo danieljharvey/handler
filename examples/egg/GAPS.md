@@ -287,7 +287,17 @@ expanded types:
 **Cost.** Minutes, but every missed import of a case name will look like
 this.
 
-## 12. A type name that is not in scope is a type variable
+## 12. Fixed: a type name that is not in scope is a type variable
+
+**Fixed**, in two parts. A name a signature uses as a variable is an error
+in the loader when a type the file reaches through its imports has that
+name: `the type shape is not imported. It is from shapes.hnd, so import it
+from there`. A name nothing declares is still a variable, and when it is
+longer than one letter the message about it now ends `No type called
+path_map is declared or imported here`. See
+`test/cases/failing/import-a-type-it-does-not-import` and
+`a-signature-names-a-type-nothing-declares`.
+
 
 **What happened.** After the `path_map` alias was removed, a signature still
 said `path_map -> small_coord -> bool`. The name was taken as a fresh type
