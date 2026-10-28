@@ -2385,7 +2385,37 @@ new work. The answers are the same: `--test examples/egg` and
 | `--test examples/egg` | 7.67 to 8.50 s | 3.38 to 3.57 s |
 | The case suite | 11.77 s | 10.40 s |
 
-A substitution is still composed eagerly, so one large block, which is
-what a binding that is not generalised still leaves, would be slow the
-same way.
+### A substitution is triangular
+
+**Composing applied each binding to every other.** `extendSubst` was
+`new <> old`, and `<>` applies `new` to every binding in `old`. So a block
+with n bindings cost about n squared, which is what made a test's block, and
+still makes any large block, slow. A binding that is not generalised makes
+one: it and everything after it are checked with the entry point as one
+block.
+
+**Now a binding goes in as it is.** Its type can name a variable that is
+bound later, and `applyType` already follows each variable it finds. The one
+place that did not was a record or variant tail that only renames another
+variable: under composition that rename was always to a variable with no
+binding, and now it can be to one bound later. `solvedTail` follows the
+renames, and two specs in `UnifySpec` fail without it.
+
+The answers are the same: the case suite, the egg's and snake's tests, and
+the three games' `core.wat` and WIT. The benchmark is 800 functions that
+each call the one before, with and without a binding at the top that is not
+generalised.
+
+| Cold, `HANDLER_CACHE=off` | Composed | Triangular |
+| --- | --- | --- |
+| 200 functions, one block | 0.82 s | 0.05 s |
+| 400 functions, one block | 3.35 s | 0.09 s |
+| 800 functions, one block | 15.51 s | 0.18 s |
+| 800 functions, a unit each | 0.16 s | 0.15 s |
+| `--component` of `egg/browser.hnd` | 0.66 s | 0.54 to 0.57 s |
+| `--test examples/egg` | 3.38 to 3.57 s | 2.69 to 2.74 s |
+| The case suite | 10.40 s | 9.19 s |
+
+A long chain of renames makes each lookup walk it. Nothing here builds one,
+and the benchmark would show it if something did.
 

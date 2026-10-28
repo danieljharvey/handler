@@ -51,6 +51,7 @@ import Compiler.Types
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
+import Data.Maybe (fromMaybe)
 
 -------------------------------------------------------------------------------
 -- types and rows
@@ -203,7 +204,7 @@ applyType subst = go
     go TypeString = TypeString
     go (TypeRecord fields tailVar) =
       let applied = [(name, go ty) | (name, ty) <- fields]
-       in case tailVar >>= \var -> M.lookup var (substTypes subst) of
+       in case tailVar >>= solvedTail of
             Just (TypeRecord more deeper) ->
               applyType subst (TypeRecord (sortFields (applied <> more)) deeper)
             -- A tail renamed rather than solved, which is what instantiating
@@ -215,7 +216,7 @@ applyType subst = go
     -- thing is applied again. That is what collapses a chain of tails.
     go (TypeVariant cases tailVar) =
       let applied = [(name, go ty) | (name, ty) <- cases]
-       in case tailVar >>= \var -> M.lookup var (substTypes subst) of
+       in case tailVar >>= solvedTail of
             Just (TypeVariant more deeper) ->
               applyType subst (TypeVariant (sortFields (applied <> more)) deeper)
             -- A tail renamed rather than solved, which is what instantiating
@@ -227,6 +228,12 @@ applyType subst = go
     go (TypeNamed name args) = TypeNamed name (map go args)
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
+    -- What a tail is bound to, past every variable that only renames it. A
+    -- triangular substitution can rename a tail more than once, so a rename
+    -- is followed until it reaches a solution or a variable that has none.
+    solvedTail var = case M.lookup var (substTypes subst) of
+      Just (TypeVar next) -> Just (fromMaybe (TypeVar next) (solvedTail next))
+      other -> other
 
 applyRow :: Subst -> Row -> Row
 applyRow subst = go
@@ -362,9 +369,26 @@ freshRow = RowVar <$> freshRowVar
 currentSubst :: Infer Subst
 currentSubst = Infer (gets isSubst)
 
+-- | Add bindings to the substitution as they are.
+--
+-- The substitution is triangular: a binding's type can name a variable
+-- bound after it, and 'applyType' follows each one it finds. Composing with
+-- '<>' instead applies every new binding to every old one, so a block with n
+-- bindings cost n squared, and a large one was most of a build.
 extendSubst :: Subst -> Infer ()
 extendSubst new =
-  Infer (modify' (\state -> state {isSubst = new <> isSubst state}))
+  Infer
+    ( modify'
+        ( \state ->
+            let old = isSubst state
+             in state
+                  { isSubst =
+                      Subst
+                        (M.union (substTypes new) (substTypes old))
+                        (M.union (substRows new) (substRows old))
+                  }
+        )
+    )
 
 -- | Turn a signature into an inference type.
 --

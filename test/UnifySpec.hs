@@ -4,7 +4,7 @@ module UnifySpec (unifyTests) where
 
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify
-import Compiler.Types (Effect (..), Span (..))
+import Compiler.Types (Effect (..), Label (..), Span (..))
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -32,7 +32,7 @@ shapeOf :: Infer Row -> Either TypeError ([Effect], Bool)
 shapeOf action = rowShape <$> runInfer mempty action
 
 unifyTests :: TestTree
-unifyTests = testGroup "Unify" [typeTests, rowTests, rewriteTests]
+unifyTests = testGroup "Unify" [typeTests, rowTests, rewriteTests, tailTests]
 
 typeTests :: TestTree
 typeTests =
@@ -173,3 +173,40 @@ rewriteTests =
           (rewriteRow noSpan reader [] (RowExtend reader [] (RowExtend reader [] RowEmpty)))
           @?= Right ([reader], False)
     ]
+
+-- | The substitution is triangular, so a record's tail can be bound to a
+-- variable that is bound after it. Applying it has to follow both.
+tailTests :: TestTree
+tailTests =
+  testGroup
+    "Tails"
+    [ testCase "A tail renamed, and the new name solved, brings its fields" $
+        runInfer
+          mempty
+          ( do
+              (tailA, tailB) <- twoTails
+              unify noSpan (TypeVar tailA) (TypeVar tailB)
+              unify noSpan (TypeVar tailB) (TypeRecord [(Label "y", TypeInt)] Nothing)
+              zonkType (TypeRecord [(Label "x", TypeInt)] (Just tailA))
+          )
+          @?= Right (TypeRecord [(Label "x", TypeInt), (Label "y", TypeInt)] Nothing),
+      testCase "A tail renamed twice and not solved ends in the last name" $
+        runInfer
+          mempty
+          ( do
+              (tailA, tailB) <- twoTails
+              (tailC, _) <- twoTails
+              unify noSpan (TypeVar tailA) (TypeVar tailB)
+              unify noSpan (TypeVar tailB) (TypeVar tailC)
+              zonked <- zonkType (TypeVariant [(Label "Some", TypeInt)] (Just tailA))
+              pure (zonked == TypeVariant [(Label "Some", TypeInt)] (Just tailC))
+          )
+          @?= Right True
+    ]
+  where
+    twoTails = do
+      a <- freshType
+      b <- freshType
+      case (a, b) of
+        (TypeVar tailA, TypeVar tailB) -> pure (tailA, tailB)
+        _ -> error "a fresh type is a variable"
