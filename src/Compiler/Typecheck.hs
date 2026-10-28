@@ -1381,13 +1381,15 @@ typeErrorMessage = \case
     "cannot read the field " <> T.unpack name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
   EqualNotComparable _ (TypeVar _) ->
-    "equal has to know what it compares, and the type is not known here"
+    "equal has to know what it compares, and the type is not known here."
+      <> " A signature on the function it is in, or a named function with one, says what it is"
   EqualNotComparable _ other ->
     "equal cannot compare "
       <> renderOne other
       <> ". It compares the way == does, and == cannot either"
   NotComparable _ (TypeVar _) ->
-    "== has to know what it compares, and the type is not known here"
+    "== has to know what it compares, and the type is not known here."
+      <> " A signature on the function it is in, or a named function with one, says what it is"
   NotComparable _ (TypeRigid (TyVar name) _) ->
     "== cannot compare " <> T.unpack name <> ", because the operation says it is any type"
   NotComparable _ other ->

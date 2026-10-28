@@ -126,7 +126,12 @@ compared.
 **Cost.** Small, but it is in most modules. A variant that gains a case now
 needs every such match edited, where `_` would have covered it.
 
-## 4. `==` between two values that only a later argument could type
+## 4. Fixed: `==` between two values that only a later argument could type
+
+**Fixed** in the message only: it now ends `A signature on the function it
+is in, or a named function with one, says what it is`. Reading the argument
+first, so that the lambda needs no help, is not done.
+
 
 **What happened.** A lambda passed to a generic function is read before the
 argument that would fix its parameter's type. So
