@@ -2360,3 +2360,32 @@ it prints is the same either way. `--watch` uses the same results. The cache
 is the build cache, which keeps 5,000 entries now, because each test's result
 is a file of its own.
 
+### A test is checked a unit at a time
+
+**A test was checked as one block.** Every build checks every test, so a
+test that stops typechecking is found by the next build. Each test was the
+bindings it reaches around its body, checked by `typecheckOpen` with no unit
+cache. The egg's browser test reaches the whole game, so the whole game was
+one substitution, and composing a substitution applies the new part to every
+binding already in it. A heap profile showed 556 MB of `applyType` thunks
+from `Subst`'s `<>`. A strict map there made the build slower, because the
+work was real; the thunks only put it off.
+
+**Now a test uses the walk the program uses.** `typecheckOpenCached` checks
+the same units, and `prepareTests` is given the cache the program's own check
+filled, so every binding a test reaches is found there and only its body is
+new work. The answers are the same: `--test examples/egg` and
+`examples/snake` print the same thing byte for byte, and the three games'
+`core.wat` and WIT are the same.
+
+| Cold, `HANDLER_CACHE=off` | Before | After |
+| --- | --- | --- |
+| `--component` of `egg/browser.hnd` | 1.80 to 1.92 s, 396 MB | 0.66 s, 13 MB |
+| `--component` of `egg/main.hnd` | 1.69 to 1.72 s | 0.63 s |
+| `--test examples/egg` | 7.67 to 8.50 s | 3.38 to 3.57 s |
+| The case suite | 11.77 s | 10.40 s |
+
+A substitution is still composed eagerly, so one large block, which is
+what a binding that is not generalised still leaves, would be slow the
+same way.
+

@@ -57,9 +57,9 @@ import Compiler.Test (Prepared, TestError, TestRun, prepareTests, renderTestErro
 import Compiler.Typecheck
   ( CacheStats,
     TypeCache,
+    emptyTypeCache,
     renderTypeError,
     typecheckCached,
-    typecheckTyped,
   )
 import Compiler.Typecheck.Types (Type, TypeError, Typed (..))
 import Compiler.Types
@@ -143,7 +143,7 @@ runCached cache input = case linked input of
     let (result, cache', stats) = typecheckCached cache program
      in case result of
           Left err -> (Failed (TypeFailed err), cache', Just stats)
-          Right (typed, _, _) -> case prepareTests program of
+          Right (typed, _, _) -> case prepareTests cache' program of
             Left err -> (Failed (TestFailed err), cache', Just stats)
             Right _ -> (evaluate typed, cache', Just stats)
 
@@ -190,11 +190,11 @@ checked continue input =
 frontEnd :: Input -> Either Outcome (Program Typed, Type, [Import])
 frontEnd input = do
   program <- linked input
-  case typecheckTyped program of
-    Left err -> Left (Failed (TypeFailed err))
+  case typecheckCached emptyTypeCache program of
+    (Left err, _, _) -> Left (Failed (TypeFailed err))
     -- Every build checks the tests, so one that no longer typechecks is
     -- found by the next build and not by the next run of them.
-    Right typed -> case prepareTests program of
+    (Right typed, cache, _) -> case prepareTests cache program of
       Left err -> Left (Failed (TestFailed err))
       Right _ -> Right typed
 
@@ -212,9 +212,9 @@ preparedTests input = do
     Left (EntryFailed err) -> Left (Failed (ParseFailed err))
     Left err -> Left (Failed (LoadFailed err))
     Right program -> Right program
-  case typecheckTyped program of
-    Left err -> Left (Failed (TypeFailed err))
-    Right _ -> case prepareTests program of
+  case typecheckCached emptyTypeCache program of
+    (Left err, _, _) -> Left (Failed (TypeFailed err))
+    (Right _, cache, _) -> case prepareTests cache program of
       Left err -> Left (Failed (TestFailed err))
       Right prepared -> Right prepared
 

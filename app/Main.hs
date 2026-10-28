@@ -28,7 +28,7 @@ import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
     renderTypeError,
-    typecheckTyped,
+    typecheckCached,
   )
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
@@ -359,9 +359,9 @@ compile ::
   IO a
 compile input program use = do
   let source = entrySource input
-  (typed, answerType, imports) <-
-    orDie (renderTypeError source) (typecheckTyped program)
-  _ <- orDie (renderTestError source) (prepareTests program)
+  let (checked, cache, _) = typecheckCached emptyTypeCache program
+  (typed, answerType, imports) <- orDie (renderTypeError source) checked
+  _ <- orDie (renderTestError source) (prepareTests cache program)
   core <- orDie show (lowerProgram typed)
   machine <- orDie show (lowerMachine core)
   use source (imports, answerType, program) machine

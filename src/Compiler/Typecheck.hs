@@ -15,6 +15,7 @@ module Compiler.Typecheck
     typecheckTyped,
     typecheckCached,
     typecheckOpen,
+    typecheckOpenCached,
     TypeCache,
     emptyTypeCache,
     CacheStats (..),
@@ -354,12 +355,62 @@ typecheckCached ::
   TypeCache ->
   Program Span ->
   (Either TypeError (Program Typed, Type, [(Effect, [Ty])]), TypeCache, CacheStats)
-typecheckCached (TypeCache cache) program =
+typecheckCached cache program =
+  first3 (fmap (\(body, (answer, imports)) -> (program {pBody = body, pTests = []}, answer, imports))) $
+    checkUnits cache program $ \ops env expr -> do
+      (body, row) <- infer ops env expr
+      closeRow row
+      labels <- nubBy sameLabel . rowLabels <$> zonkRow row
+      imports <- traverse (boundaryCheck polymorphic) labels
+      subst <- currentSubst
+      body' <- expandSpreads (fmap (zonkTyped subst) body)
+      pure (body', (applyType subst (typeOf body), imports))
+  where
+    polymorphic = polymorphicEffects (pDecls program)
+    boundaryCheck polymorphic' (label, args)
+      | S.member label polymorphic' = throwType (PolymorphicBoundaryEffect bodyAnn label)
+      | otherwise = case traverse toSurface args of
+          Just surfaces -> pure (label, surfaces)
+          Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
+    bodyAnn = exprAnn (pBody program)
+    sameLabel (a, _) (b, _) = a == b
+
+-- | 'typecheckOpen', a unit at a time, taking what it can from the cache.
+--
+-- A test is checked this way. What it reaches is bindings the program's
+-- own check has just checked, so with that check's cache every one of them
+-- is found, and only the test's own body is new work. Checked as one block,
+-- a test that reaches the whole game made the whole game one substitution.
+typecheckOpenCached ::
+  TypeCache ->
+  Program Span ->
+  (Either TypeError (Expr Typed, [Effect]), TypeCache, CacheStats)
+typecheckOpenCached cache program =
+  checkUnits cache program $ \ops env expr -> do
+    (body, row) <- infer ops env expr
+    closeRow row
+    labels <- rowLabels <$> zonkRow row
+    subst <- currentSubst
+    body' <- expandSpreads (fmap (zonkTyped subst) body)
+    pure (body', nub (map fst labels))
+
+first3 :: (a -> a') -> (a, b, c) -> (a', b, c)
+first3 f (a, b, c) = (f a, b, c)
+
+-- | The walk both of those share. Each value unit at the head of the block
+-- is checked alone or found in the cache, and what is left, with the
+-- schemes of every unit before it, goes to the last step. The block that
+-- comes back has the units' bindings round what the last step built.
+checkUnits ::
+  TypeCache ->
+  Program Span ->
+  (Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, r)) ->
+  (Either TypeError (Expr Typed, r), TypeCache, CacheStats)
+checkUnits (TypeCache cache) program lastStep =
   walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)
   where
     table = typeTable (pTypes program)
     ops = declsOf program
-    polymorphic = polymorphicEffects (pDecls program)
     units = splitUnits program
     (hashes, _) = unitHashes units
     numbered = zip3 (map UnitId [0 ..]) (unitList units) hashes
@@ -422,15 +473,8 @@ typecheckCached (TypeCache cache) program =
     walk _ expr env _ wrappers used stats = finish expr env wrappers used stats
 
     finish expr env wrappers used stats =
-      ( fmap (\(inner, answer, imports) -> (program {pBody = foldl' (flip ($)) inner wrappers, pTests = []}, answer, imports)) $
-          runInferFrom (pastSchemes env) table $ do
-            (body, row) <- infer ops env expr
-            closeRow row
-            labels <- nubBy sameLabel . rowLabels <$> zonkRow row
-            imports <- traverse (boundaryCheck polymorphic) labels
-            subst <- currentSubst
-            body' <- expandSpreads (fmap (zonkTyped subst) body)
-            pure (body', applyType subst (typeOf body), imports),
+      ( fmap (\(inner, r) -> (foldl' (flip ($)) inner wrappers, r)) $
+          runInferFrom (pastSchemes env) table (lastStep ops env expr),
         TypeCache used,
         stats
       )
@@ -447,14 +491,6 @@ typecheckCached (TypeCache cache) program =
                   ]
             | scheme <- schemesOf checked
             ]
-
-    boundaryCheck polymorphic' (label, args)
-      | S.member label polymorphic' = throwType (PolymorphicBoundaryEffect bodyAnn label)
-      | otherwise = case traverse toSurface args of
-          Just surfaces -> pure (label, surfaces)
-          Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
-    bodyAnn = exprAnn (pBody program)
-    sameLabel (a, _) (b, _) = a == b
 
 -- | Everything a program's declarations say.
 declsOf :: Program a -> Decls

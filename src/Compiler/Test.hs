@@ -39,7 +39,7 @@ import Compiler
   )
 import Compiler.Cache (Cache, lookupCache, storeCache)
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (renderTypeError, typecheckOpen)
+import Compiler.Typecheck (TypeCache, renderTypeError, typecheckOpenCached)
 import Compiler.Typecheck.Types (TypeError, Typed (..))
 import Compiler.Types
 import Compiler.Unit (UnitHash, freeVars, hashText, renderHash, runsNothing, splitUnits, unitHashes)
@@ -99,11 +99,15 @@ heads = go True
       _ -> []
 
 -- | Check every test of a program, and make each one ready to run.
-prepareTests :: Program Span -> Either TestError [Prepared]
-prepareTests program = traverse (prepare program) (pTests program)
+--
+-- The cache is what checking the program left. A test is checked a unit at
+-- a time, so every binding it reaches is found there, and only its own body
+-- is checked again.
+prepareTests :: TypeCache -> Program Span -> Either TestError [Prepared]
+prepareTests cache program = traverse (prepare cache program) (pTests program)
 
-prepare :: Program Span -> TestDecl Span -> Either TestError Prepared
-prepare program test = do
+prepare :: TypeCache -> Program Span -> TestDecl Span -> Either TestError Prepared
+prepare cache program test = do
   let all' = zip [0 :: Int ..] (heads (pBody program))
       -- What the file imports is above every test. Its bindings come first
       -- in the block, and only linking makes a name with a @#@, and their
@@ -121,7 +125,8 @@ prepare program test = do
       alone = program {pBody = body, pTests = [], pEntry = True}
   -- What runs is what the typechecker built, which has no spread left in
   -- it, and not the tree as it was written.
-  (built, performed) <- either (Left . TestType) Right (typecheckOpen alone)
+  let (checked, _, _) = typecheckOpenCached cache alone
+  (built, performed) <- either (Left . TestType) Right checked
   case filter (/= edName testEffect) performed of
     (other : _) -> Left (TestPerforms (testSpan test) (testTitle test) other)
     [] -> pure (Prepared (testTitle test) (typedSpan <$> built) (snd (unitHashes (splitUnits alone))))

@@ -6,6 +6,7 @@ module CacheSpec (cacheTests) where
 import Compiler.Cache (buildKey, cached, openCache)
 import Compiler.Load (link)
 import Compiler.Test (prepareTests, resultKey, runTestCached)
+import Compiler.Typecheck (emptyTypeCache)
 import Compiler.Types (Program, Span)
 import Compiler.Unit (UnitHash)
 import Data.ByteString.Lazy qualified as L
@@ -62,7 +63,7 @@ cacheTests =
           setEnv "HANDLER_CACHE" dir
           cache <- openCache
           unsetEnv "HANDLER_CACHE"
-          let ready source = either (error . show) id (prepareTests (linked source))
+          let ready source = either (error . show) id (prepareTests emptyTypeCache (linked source))
               runTwice source = do
                 _ <- traverse (runTestCached cache "compiler") (ready source)
                 map snd <$> traverse (runTestCached cache "compiler") (ready source)
@@ -88,7 +89,7 @@ tested =
 
 testKeys :: Text -> [UnitHash]
 testKeys source =
-  map (resultKey "compiler") (either (error . show) id (prepareTests (linked source)))
+  map (resultKey "compiler") (either (error . show) id (prepareTests emptyTypeCache (linked source)))
 
 linked :: Text -> Program Span
 linked source = either (error . show) id (link (M.singleton "input.hnd" source) "input.hnd")
