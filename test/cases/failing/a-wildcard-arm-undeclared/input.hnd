@@ -1,0 +1,2 @@
+-- No type declares Foo, so nothing says which cases _ would stand for.
+match Foo 1 with { Foo n -> n, _ -> 0 }

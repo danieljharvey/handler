@@ -43,6 +43,7 @@ import Compiler.Types
     expand,
     mergeSpan,
     testEffect,
+    wildcardCase,
   )
 import Control.Monad.State (State, evalState, get, modify, put)
 import Data.Either (lefts, rights)
@@ -113,6 +114,11 @@ data ResolveError
   | MissingArm Span Label
   | ArmNotInVariant Span Label
   | DuplicateArm Span Label
+  | -- | A @_@ arm in a match whose cases no type declares, so nothing says
+    -- which cases are left.
+    WildcardUndeclared Span
+  | -- | A @_@ arm in a match that names every case already.
+    WildcardCoversNothing Span
   | -- | A type alias that stands for itself, directly or through others.
     RecursiveType Span TyName
   | -- | A type no terminating program can produce a value of.
@@ -144,6 +150,8 @@ resolveSpan = \case
   MissingArm s _ -> s
   ArmNotInVariant s _ -> s
   DuplicateArm s _ -> s
+  WildcardUndeclared s -> s
+  WildcardCoversNothing s -> s
   RecursiveType s _ -> s
   UninhabitedType s _ -> s
   UnknownTypeName s _ -> s
@@ -169,6 +177,8 @@ resolveMessage = \case
   MissingArm _ (Label c) -> "the match has no arm for " <> named c
   ArmNotInVariant _ (Label c) -> "the variant has no case " <> named c
   DuplicateArm _ (Label c) -> "the match has two arms for " <> named c
+  WildcardUndeclared _ -> "_ stands for the cases the match does not name, and no type declares these cases, so nothing says which are left"
+  WildcardCoversNothing _ -> "every case has an arm already, so the _ arm can never run"
   RecursiveType _ (TyName t) -> "the type " <> named t <> " stands for itself"
   UninhabitedType _ (TyName t) ->
     "nothing can be a "
@@ -658,7 +668,18 @@ caseArmParser offset = do
 -- | Turn the arms into a tree, or say why they are not a match.
 buildMatch :: Span -> Expr Span -> [RawArm] -> Parser (Expr Span)
 buildMatch ann subject arms = case arms of
-  (CaseArm {} : _) -> Expr ann . Match subject <$> caseArmsOf arms
+  (CaseArm {} : _)
+    -- @_@ last stands for every case the arms before it do not name. The
+    -- resolve pass knows the declaration, so it is what makes those arms.
+    | DefaultArm offset pattern body <- last arms -> case pattern of
+        PName _ (Identifier "_") -> do
+          named <- caseArmsOf (init arms)
+          pure (Expr ann (Match subject (named <> [Arm wildcardCase (Identifier "_") body])))
+        _ ->
+          failAt
+            offset
+            "the last arm of a match on cases may be _, for the cases it does not name, and it binds nothing"
+    | otherwise -> Expr ann . Match subject <$> caseArmsOf arms
   _ -> valueMatch (init arms) (last arms)
   where
     -- Several arms may name one case, and the group becomes one 'Arm' whose
@@ -1521,8 +1542,9 @@ resolve program = do
               walked <- walk (rbBody b)
               pure b {rbSignature = said, rbBody = walked}
         walkF ann (Match subject arms) = do
-          checkArms ann cases arms
-          Match <$> walk subject <*> traverse (traverse walk) arms
+          arms' <- coverRest cases arms
+          checkArms ann cases arms'
+          Match <$> walk subject <*> traverse (traverse walk) arms'
         walkF ann (Perform _ op arg) =
           case M.lookup op operations of
             Nothing -> Left (UnknownOperation ann op)
@@ -1668,6 +1690,17 @@ checkArms ann cases arms = case arms of
       case [arm | arm <- arms, armCase arm `notElem` declared] of
         (arm : _) -> Left (ArmNotInVariant (armSpan arm) (armCase arm))
         [] -> Right ()
+
+-- | A @_@ arm becomes one arm for each case the match does not name, each
+-- with the same body. The parser only lets @_@ be last, after a case.
+coverRest :: M.Map Label [Label] -> [Arm (Expr Span)] -> Either ResolveError [Arm (Expr Span)]
+coverRest cases arms = case break ((== wildcardCase) . armCase) arms of
+  (named@(first : _), [wild]) -> case M.lookup (armCase first) cases of
+    Nothing -> Left (WildcardUndeclared (armSpan wild))
+    Just declared -> case [c | c <- declared, c `notElem` map armCase named] of
+      [] -> Left (WildcardCoversNothing (armSpan wild))
+      rest -> Right (named <> [wild {armCase = c} | c <- rest])
+  _ -> Right arms
 
 -- | An arm has no span of its own, so point at its body.
 armSpan :: Arm (Expr Span) -> Span

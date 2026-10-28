@@ -33,16 +33,7 @@ let show_player_kind k: player_kind -> string =
 
 -- What an egg is worth when two merge. Only the plain coloured eggs are.
 let player_value k: player_kind -> int =
-  match k with {
-    Egg -> 1,
-    RedEgg -> 2,
-    BlueEgg -> 3,
-    YellowEgg -> 4,
-    RainbowEgg -> 0,
-    SilverEgg -> 0,
-    Blade -> 0,
-    FindBlade -> 0
-  };
+  match k with { Egg -> 1, RedEgg -> 2, BlueEgg -> 3, YellowEgg -> 4, _ -> 0 };
 
 let value_to_player n: int -> option<player_kind> =
   match n with {

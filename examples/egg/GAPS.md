@@ -104,7 +104,15 @@ record, a case or a spread does not count. Calling `create_coord` does.
 a flat list. Fixtures read as calls. The rule also gets in the way of what a
 library usually holds: a constant built from smaller ones.
 
-## 3. A match has no wildcard arm
+## 3. Fixed: a match has no wildcard arm
+
+**Fixed**: `_` may be the last arm of a match on cases, and stands for every
+case the arms before it do not name. `player_value` uses it now. The last
+arm for a case that is named still takes every value of that case, so `Dot 0
+-> .., _ -> ..` with no `Dot n` arm is still refused: `_` covers cases, not
+the values a test missed. `_` binds nothing, and needs a declared type to
+know what is left. See `test/cases/passing/a-wildcard-arm-covers-the-rest`.
+
 
 **What was missing.** No `_ ->`. Every case is named, or the match is a
 match on literals, whose last arm binds a name.
