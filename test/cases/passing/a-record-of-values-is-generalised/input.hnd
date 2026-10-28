@@ -1,0 +1,14 @@
+-- A record built only from values is generalised, like a function is. If it
+-- were not, the function in it would keep one effect row for every use, and
+-- use_ping would need the pong handler too, because use_pong calls it.
+effect pinger { ping: unit -> int }
+
+effect ponger { pong: unit -> int }
+
+let base = { step: \x -> x + 1, n: 0 };
+let shown = { ...base, n: 1 };
+let use_ping u = shown.step (perform ping ());
+let use_pong u = shown.step (perform pong ());
+let pinged = handle use_ping () with pinger { ping u k -> k 10 };
+let ponged = handle use_pong () with ponger { pong u k -> k 20 };
+{ pinged: pinged, ponged: ponged, n: shown.n }

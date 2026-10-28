@@ -1,0 +1,1 @@
+{n: 1, pinged: 11, ponged: 21}

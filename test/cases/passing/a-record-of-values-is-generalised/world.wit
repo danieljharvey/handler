@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-n-pinged-ponged { n: s32, pinged: s32, ponged: s32 }
+  export run: func() -> rec-n-pinged-ponged;
+}

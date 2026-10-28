@@ -1127,11 +1127,20 @@ envTypeFree env = do
       typeFree (schemeType scheme) `S.difference` S.fromList (schemeTypeVars scheme)
 
 -- | Only these may be generalised.
+--
+-- A record or a case built only from values is a value too: building it
+-- runs nothing, and there is nothing in the language it could share that a
+-- later use could change. Without that, a record holding a function kept one
+-- effect row for every use of it, and every function that called the field
+-- had its effects joined to every other's through it.
 isValue :: Expr a -> Bool
 isValue (Expr _ body) = case body of
   Var _ -> True
   Lit _ -> True
   Lambda _ _ -> True
+  Record fields -> all (isValue . snd) fields
+  Spread base fields -> isValue base && all (isValue . snd) fields
+  Variant _ payload -> isValue payload
   _ -> False
 
 -- | Applying a function absorbs the arrow's row back into the current one.
