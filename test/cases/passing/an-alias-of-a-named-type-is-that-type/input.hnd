@@ -1,0 +1,14 @@
+-- An alias that names another named type is that type, both ways round, for a
+-- record and for a variant. Two names were once two types, and intbox was
+-- refused where box<int> was wanted.
+type box<a> = { held: a }
+type intbox = box<int>
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type ints = list<int>
+
+let get b: box<int> -> int = b.held;
+let get_again b: intbox -> int = get b;
+let make n: int -> intbox = { held: n };
+let rec total xs: ints -> int =
+  match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+get_again (make 1) + total (Cons { head: 2, tail: Nil })
