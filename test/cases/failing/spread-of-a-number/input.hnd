@@ -1,0 +1,2 @@
+-- What is spread has to be a record.
+{ ...1, x: 2 }

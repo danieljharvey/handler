@@ -1,0 +1,6 @@
+[error]: a record can spread one other record, and this spreads more
+     ╭──▶ input@4:1-4:2
+     │
+   4 │ { ...a, ...b }
+     • ┬
+─────╯

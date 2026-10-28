@@ -308,6 +308,8 @@ renderRunError source = \case
     "cannot read a field of " <> renderValue value <> ", it is not a record"
   EvalFailed (ExpectedVariantValue value) ->
     "cannot match on " <> renderValue value <> ", it is not a variant"
+  EvalFailed UnexpandedSpread ->
+    "internal error: a spread reached the machine, and the typechecker builds every one out"
   Internal message -> "internal error: " <> message
 
 -- | Megaparsec ends its report with a newline. Drop it, so 'render' decides.

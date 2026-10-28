@@ -1,0 +1,30 @@
+-- { ...p, x: 1 } is the record p with x in place of its own. A field written
+-- always wins, wherever the spread is written, and the printer writes the
+-- spread first. A field may change the type of what it replaces. The base
+-- runs first, then the fields as written.
+type point = { x: int, y: int, label: string }
+
+effect writer { print: int -> unit }
+
+let moved p: point -> point = { ...p, x: p.x + 1 };
+let origin = { x: 0, y: 0, label: "o" };
+-- A test runs what the typechecker built, so a spread in one works too.
+test "a spread in a test" =
+  perform equal {
+    title: "moved",
+    got: { ...origin, x: 3 },
+    want: { x: 3, y: 0, label: "o" }
+  };
+let ordered =
+  {
+    ...(perform print 1; origin),
+    y: (perform print 2; 9),
+    x: (perform print 3; 8)
+  };
+{
+  moved: moved origin,
+  relabelled: { ...origin, label: "start" },
+  retyped: { ...origin, label: 5 }.label,
+  copy: { ...origin },
+  ordered: ordered
+}

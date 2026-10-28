@@ -429,7 +429,8 @@ typecheckCached (TypeCache cache) program =
             labels <- nubBy sameLabel . rowLabels <$> zonkRow row
             imports <- traverse (boundaryCheck polymorphic) labels
             subst <- currentSubst
-            pure (fmap (zonkTyped subst) body, applyType subst (typeOf body), imports),
+            body' <- expandSpreads (fmap (zonkTyped subst) body)
+            pure (body', applyType subst (typeOf body), imports),
         TypeCache used,
         stats
       )
@@ -474,7 +475,8 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
   closeRow row
   labels <- rowLabels <$> zonkRow row
   subst <- currentSubst
-  pure (fmap (zonkTyped subst) body, nub (map fst labels))
+  body' <- expandSpreads (fmap (zonkTyped subst) body)
+  pure (body', nub (map fst labels))
 
 -- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
 -- it cannot stand alone.
@@ -484,24 +486,18 @@ checkUnit ops env = \case
     (bound', _, scheme) <- inferBinding ops env said bound
     subst <- currentSubst
     let scheme' = applyScheme subst scheme
-    pure $
-      if closedScheme scheme'
-        then Just (CheckedLet (fmap (zonkTyped subst) bound') scheme')
-        else Nothing
+    if closedScheme scheme'
+      then (\built -> Just (CheckedLet built scheme')) <$> expandSpreads (fmap (zonkTyped subst) bound')
+      else pure Nothing
   LetRec group _ -> do
     (typed, binders, schemes) <- inferGroup ops env group
     subst <- currentSubst
     let schemes' = map (applyScheme subst) schemes
-    pure $
-      if all closedScheme schemes'
-        then
-          Just
-            ( CheckedGroup
-                [b {rbBody = fmap (zonkTyped subst) (rbBody b)} | b <- typed]
-                (map (applyType subst) binders)
-                schemes'
-            )
-        else Nothing
+    if all closedScheme schemes'
+      then do
+        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped subst) (rbBody b))) typed
+        pure (Just (CheckedGroup built (map (applyType subst) binders) schemes'))
+      else pure Nothing
   _ -> pure Nothing
 
 -- | A number past every variable the schemes quantify. They are closed, so
@@ -516,6 +512,53 @@ pastSchemes env =
             | scheme <- M.elems env
             ]
       )
+
+-- | Build every spread out into the record it makes, once inference is over
+-- and every type is as known as it will be.
+--
+-- @{ ...g, food: f }@ becomes the base bound to a name, each field written
+-- bound in the order it was written, and then every field of the result:
+-- the ones written by name, and the rest read off the base. So the order
+-- things run in is the order they were written, and nothing after the
+-- typechecker has a spread to know about.
+--
+-- That needs every field of the result, so a spread whose record is still
+-- open is refused. A function that spreads a record it takes, and says
+-- nothing about which record, is one.
+expandSpreads :: Expr Typed -> Infer (Expr Typed)
+expandSpreads (Expr ann body) = do
+  body' <- traverse expandSpreads body
+  case body' of
+    Spread base fields -> do
+      result <- shapeOf (typedSpan ann) (typedType ann)
+      case result of
+        TypeRecord every Nothing -> pure (spreadOut ann base fields every)
+        other -> throwType (SpreadNotKnown (typedSpan ann) other)
+    other -> pure (Expr ann other)
+
+-- | The record a spread makes, written out. Its names start with @$@, so no
+-- source wrote them, and then the place the spread starts, which keeps them
+-- apart from another spread's and moves with it when a cached unit does.
+spreadOut :: Typed -> Expr Typed -> [(Label, Expr Typed)] -> [(Label, Type)] -> Expr Typed
+spreadOut ann base fields every =
+  bindAs held base (foldr bindField record named)
+  where
+    at = typedSpan ann
+    made suffix = Identifier ("$" <> T.pack (show (spanStart at)) <> "spread" <> suffix)
+    held = made ""
+    named = [(label, made (T.pack (show index)), value) | (index, (label, value)) <- zip [(0 :: Int) ..] fields]
+    one ty = Expr (Typed at ty [])
+    record =
+      one
+        (typedType ann)
+        ( Record
+            [ (label, maybe (one ty (Field (one (typeOf base) (Var held)) label)) (\name -> one ty (Var name)) (lookup label names))
+            | (label, ty) <- every
+            ]
+        )
+    names = [(label, name) | (label, name, _) <- named]
+    bindField (_, name, value) rest = bindAs name value rest
+    bindAs name value rest = Expr (Typed at (typeOf rest) [typeOf value]) (Let name Nothing value rest)
 
 -- | Nothing in it but what it quantifies.
 closedScheme :: Scheme -> Bool
@@ -659,6 +702,26 @@ infer ops env (Expr ann body) = case body of
     typed <- traverse (inferField ops env row) fields
     let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) Nothing
     pure (node ann ty [] (Record typed), row)
+  -- The base has every field written, at whatever type, and keeps the rest.
+  -- A field written may change the type of the one it replaces, so the
+  -- result says the new types and the base's tail.
+  Spread base fields -> do
+    row <- freshRow
+    (base', baseRow) <- infer ops env base
+    unifyRow (exprAnn base) baseRow row
+    typed <- traverse (inferField ops env row) fields
+    -- A base already known to be closed says which field it lacks.
+    known <- shapeOf ann (typeOf base')
+    case known of
+      TypeRecord present Nothing
+        | (missing : _) <- [name | (name, _) <- fields, name `notElem` map fst present] ->
+            throwType (NoSuchField ann missing known)
+      _ -> pure ()
+    replaced <- traverse (\(name, _) -> (,) name <$> freshType) fields
+    tailVar <- freshTypeVar
+    unify (exprAnn base) (TypeRecord (sortFields replaced) (Just tailVar)) (typeOf base')
+    let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) (Just tailVar)
+    pure (node ann ty [] (Spread base' typed), row)
   -- A closed record, so the record's type has to be known here. There is no
   -- row variable yet, which is why @\r -> r.x@ does not typecheck.
   -- Which variant a case belongs to is looked up, not inferred, because a
@@ -1236,6 +1299,7 @@ typeErrorSpan = \case
   NotARecord s _ _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
+  SpreadNotKnown s _ -> s
   EqualNotComparable s _ -> s
   UnknownCase s _ -> s
   UnknownType s _ -> s
@@ -1259,6 +1323,13 @@ typeErrorMessage = \case
   MissingLabel _ (Effect label) _ -> "the effect " <> T.unpack (baseName label) <> " is not available here"
   UnboundVariable _ (Identifier identifier) ->
     "the variable " <> T.unpack identifier <> " is not in scope"
+  SpreadNotKnown _ (TypeVar _) ->
+    "a spread copies every field of its record, and nothing is known here about which record it is."
+      <> " A signature says"
+  SpreadNotKnown _ other ->
+    "a spread copies every field of its record, and "
+      <> renderOne other
+      <> " could have more. A signature says which record it is"
   NoSuchField _ (Label name) recordType ->
     "there is no field " <> T.unpack name <> " in " <> renderOne recordType
   NotARecord _ (Label name) other ->

@@ -1,0 +1,14 @@
+-- -42 is a number where an expression starts. An argument cannot start with
+-- a minus, so a negative argument is in brackets, and 5 -1 is 5 take away
+-- one, which the printer writes 5 - 1.
+let id x = x;
+let sign n =
+  match n with { -1 -> "minus one", 0 -> "zero", other -> "something else" };
+{
+  value: -42,
+  argument: id (-1),
+  take_away: 5 - 1,
+  twice: 3 - -2,
+  pattern: sign (-1),
+  smallest: -2147483648
+}

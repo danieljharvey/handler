@@ -1,0 +1,4 @@
+-- A record spreads one other record at most.
+let a = { x: 1 };
+let b = { y: 2 };
+{ ...a, ...b }

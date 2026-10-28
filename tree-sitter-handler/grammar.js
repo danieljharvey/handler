@@ -302,7 +302,11 @@ module.exports = grammar({
 
     parenthesized: $ => seq('(', $.block, ')'),
 
-    record: $ => seq('{', sepEnd(',', $.field_value), '}'),
+    record: $ => seq('{', sepEnd(',', choice($.field_value, $.spread)), '}'),
+
+    // @...g@ copies the fields of g. The compiler takes one in a record, and
+    // a field written replaces the one it copies.
+    spread: $ => seq('...', field('record', $._expression)),
 
     // A label takes a ':' wherever it appears: in a type, in a value, and in
     // a pattern. '=' binds a name and does nothing else.
@@ -423,7 +427,10 @@ module.exports = grammar({
     name: _ => /[a-z_][a-zA-Z0-9_']*/,
     constructor: _ => /[A-Z][a-zA-Z0-9_']*/,
 
-    integer: _ => /[0-9]+/,
+    // A minus written against the digits is a negative number, where an
+    // expression starts. The compiler says where that is; the grammar only
+    // colours it.
+    integer: _ => /-?[0-9]+/,
     boolean: _ => choice('true', 'false'),
     // Every part is immediate, so nothing inside a string is taken as an
     // extra. Without that, whitespace is eaten and "--loud" ends at the two

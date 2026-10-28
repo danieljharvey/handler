@@ -265,6 +265,9 @@ data TypeError
   | UnboundVariable Span Identifier
   | -- | The record has no such field. Records are closed, so this is known.
     NoSuchField Span Label Type
+  | -- | A spread's record is still open once inference is over, so which
+    -- fields it copies is not known.
+    SpreadNotKnown Span Type
   | -- | The thing before the dot is not a record.
     NotARecord Span Label Type
   | -- | The thing being matched is not a variant.

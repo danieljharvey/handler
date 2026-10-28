@@ -339,6 +339,14 @@ operation = Operation <$> name
 integer :: Parser Int
 integer = lexeme L.decimal
 
+-- | @-42@: a minus with a number straight after it, and no space between.
+--
+-- Only where an expression starts, which is the first thing an application
+-- reads. An argument cannot be one, so @n -1@ is still @n@ take away one,
+-- and a negative argument is written @f (-1)@.
+negativeInteger :: Parser Int
+negativeInteger = negate <$> (try (char '-' <* lookAhead digitChar) *> integer)
+
 -- | @"text"@, with the usual escapes. 'L.charLiteral' reads one character of
 -- Haskell-style source, which is what @\n@ and @\"@ need.
 stringLiteral :: Parser String
@@ -776,6 +784,7 @@ literalPatternParser :: Parser (Expr Span)
 literalPatternParser =
   choice
     [ spanned (Lit . LInt <$> integer),
+      spanned (Lit . LInt <$> negativeInteger),
       spanned (Lit . LString . T.pack <$> stringLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
       spanned (Lit (LBool False) <$ keyword "false"),
@@ -1244,7 +1253,9 @@ operatorSymbol op =
 -- | One or more atoms. Application goes to the left. Each App node spans
 -- from the start of the function to the end of the argument.
 applicationParser :: Parser (Expr Span)
-applicationParser = foldl1 apply <$> some atomParser
+applicationParser = do
+  first <- spanned (Lit . LInt <$> negativeInteger) <|> atomParser
+  foldl apply first <$> many atomParser
   where
     apply fn arg =
       Expr (mergeSpan (exprAnn fn) (exprAnn arg)) (App fn arg)
@@ -1292,10 +1303,24 @@ variantParser = do
   pure (Variant made (fromMaybe (Expr (Span at at) (Lit LUnit)) payload))
 
 -- | @{ x = 1, y = 2 }@
+--
+-- @{ ...g, food: f }@ spreads another record into this one. One spread may
+-- go anywhere among the fields, and a field written always takes the place
+-- of the one the spread brings, wherever it is written.
 recordParser :: Parser (Expr Span)
-recordParser = spanned (Record <$> braces (fieldParser `sepEndBy` symbol ","))
+recordParser = do
+  start <- getOffset
+  entries <- braces (entryParser `sepEndBy` symbol ",")
+  end <- getOffset
+  let fields = [field | Right field <- entries]
+  case [base | Left base <- entries] of
+    [] -> pure (Expr (Span start end) (Record fields))
+    [base] -> pure (Expr (Span start end) (Spread base fields))
+    _ -> failAt start "a record can spread one other record, and this spreads more"
   where
-    fieldParser = (,) <$> fieldLabel <* fieldSeparator <*> exprParser
+    entryParser =
+      (Left <$> (symbol "..." *> exprParser))
+        <|> (Right <$> ((,) <$> fieldLabel <* fieldSeparator <*> exprParser))
 
 -- | @()@ is the unit literal. @(block)@ groups a block, and the span widens
 -- to take in the brackets.

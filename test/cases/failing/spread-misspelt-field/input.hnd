@@ -1,0 +1,4 @@
+-- Every field a spread writes has to be one its record has, so a misspelt
+-- field is an error and not a new field.
+let origin = { x: 0, y: 0 };
+{ ...origin, z: 1 }

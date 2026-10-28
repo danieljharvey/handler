@@ -9,11 +9,11 @@ effect clock { sleep: int -> unit }
 effect dice { roll: int -> int }
 
 -- A snake that has just eaten gets new food, somewhere the dice say.
-let feed g =
+let feed g: game -> game =
   if g.grew then
     (
       let n = perform roll (width * height);
-      { snake: g.snake, heading: g.heading, food: place g.snake n, score: g.score, over: g.over, grew: false }
+      { ...g, food: place g.snake n, grew: false }
     )
   else
     g;
@@ -29,7 +29,10 @@ let rec play g =
     else
       (
         let moved = advance (turn g key);
-        if moved.over then (perform draw (render moved ++ "\ngame over"); moved.score) else play (feed moved)
+        if moved.over then
+          (perform draw (render moved ++ "\ngame over"); moved.score)
+        else
+          play (feed moved)
       )
   );
 
@@ -39,13 +42,22 @@ test "a short game" =
   (
     let score =
       handle
-        handle
+        (
           handle
-            handle play start with screen { draw frame k -> k () }
-          with clock { sleep ms k -> k () }
-        with dice { roll n k -> k 0 }
-      with keys(n = 0) { key u k -> k (if n == 10 then 5 else 0) (n + 1) };
+            (
+              handle
+                (handle play start with screen { draw frame k -> k () })
+              with clock {
+                sleep ms k -> k ()
+              }
+            )
+          with dice {
+            roll n k -> k 0
+          }
+        )
+      with keys(n = 0) {
+        key u k -> k (if n == 10 then 5 else 0) (n + 1)
+      };
     perform equal { title: "ate once", got: score, want: 1 }
   );
-
 play start

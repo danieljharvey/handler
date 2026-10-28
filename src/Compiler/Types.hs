@@ -106,6 +106,15 @@ data ExprF e
   | -- | @{ x = 1, y = 2 }@. The fields stay in the order they were written,
     -- so their effects run left to right.
     Record [(Label, e)]
+  | -- | @{ ...g, food: f }@: the record @g@, with the fields written in place
+    -- of its own. The base runs first, then the fields, left to right as
+    -- written. Every field written has to be one the base has, so a misspelt
+    -- field is an error and not a new field. A written field may change the
+    -- type of what it replaces.
+    --
+    -- Nothing after the typechecker sees one. It becomes the base bound to a
+    -- name, each field bound in turn, and the whole record built again.
+    Spread e [(Label, e)]
   | -- | @r.x@
     Field e Label
   | -- | @Ok 1@. Which variant it belongs to is looked up from the name, the

@@ -20,9 +20,11 @@ import Compiler.Types
     ExprF (..),
     Handler (..),
     Identifier (..),
+    Label (..),
     Lit (..),
     OpSig (..),
     Operation (..),
+    PrimOp (..),
     Program (..),
     RecBinding (..),
     Span (..),
@@ -69,6 +71,15 @@ parserTests =
     "Parser"
     [ testCase "Int literal" $
         "10" `parsesTo` e (Lit (LInt 10)),
+      testCase "A field written before a spread still replaces its field" $
+        "{ x: 1, ...r }"
+          `parsesTo` e (Spread (e (Var (Identifier "r"))) [(Label "x", e (Lit (LInt 1)))]),
+      testCase "A negative literal starts an expression" $
+        "-10" `parsesTo` e (Lit (LInt (-10))),
+      testCase "A minus after an operand takes away" $
+        "x -1" `parsesTo` e (Prim PSub [e (Var (Identifier "x")), e (Lit (LInt 1))]),
+      testCase "A negative argument is in brackets" $
+        "f (-1)" `parsesTo` e (App (e (Var (Identifier "f"))) (e (Lit (LInt (-1))))),
       testCase "Unit literal" $
         "()" `parsesTo` e (Lit LUnit),
       testCase "Variable" $

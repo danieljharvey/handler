@@ -38,6 +38,9 @@ data LowerError
   | -- | The typechecker records a type for every name a node binds. A node
     -- with too few means the two files disagree about the order.
     MissingBinderType Span
+  | -- | The typechecker turns every spread into the record it builds, so
+    -- one here means it missed one.
+    SpreadInLowering Span
   deriving (Eq, Ord, Show)
 
 renderLowerError :: Text -> LowerError -> String
@@ -50,6 +53,9 @@ renderLowerError source = \case
   MissingBinderType ann ->
     renderPosition source ann
       <> ": internal error: a binder reached lowering without a type"
+  SpreadInLowering ann ->
+    renderPosition source ann
+      <> ": internal error: a spread reached lowering, and the typechecker builds every one out"
 
 newtype Lower a = Lower (ExceptT LowerError (State Int) a)
   deriving newtype (Functor, Applicative, Monad)
@@ -101,6 +107,7 @@ lowerProgram program =
 lower :: Scope -> Expr Typed -> Lower (Core Ann)
 lower scope (Expr typed body) = case body of
   Lit lit -> pure (Core ann (CAtom (ALit lit)))
+  Spread {} -> throwLower (SpreadInLowering span')
   Var identifier -> case M.lookup identifier scope of
     Nothing -> throwLower (UnboundInLowering span' identifier)
     Just name -> pure (Core ann (CAtom (AVar name)))
