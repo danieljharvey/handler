@@ -298,3 +298,24 @@ signature is not an error about the name.
 top, away from the functions they serve.
 
 **Cost.** Small.
+
+## 14. Fixed: a record holding a function joined the effects of every caller
+
+**Fixed** in the compiler: a record, a spread or a case built only from
+values is a value, and is generalised the way a function is. See
+`test/cases/passing/a-record-of-values-is-generalised`.
+
+**What happened.** The first build of `main.hnd` failed with "cannot build
+an infinite effect row". A tile table is a record with a `same` function in
+it, built with a spread, and only a `Var`, a literal or a lambda was
+generalised. So the table kept one effect row for every use, and every
+function that looked in it had its effects joined to every other's, until
+the play loop, which handles its own effects, made the row contain itself.
+
+**Where it bit.** `data/tile_set.hnd`'s `tiles`, through
+`initialise_game_state`, once the loop in `main.hnd` called the rules under
+three handlers.
+
+**Workaround.** None now. Before the fix, a signature on the table would
+not have helped, because a signature does not generalise a binding that is
+not a value.

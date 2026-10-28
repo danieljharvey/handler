@@ -1,7 +1,10 @@
-// Plays snake in a terminal. The game is a component that jco has turned into
-// JavaScript, and this is its host:
+// Plays a game in a terminal: snake, or the egg. The game is a component that
+// jco has turned into JavaScript, and this is its host:
 //
-//   node examples/snake/host.mjs <the folder jco wrote>
+//   node examples/terminal-host.mjs <the folder jco wrote>
+//
+// It offers every effect either game imports: draw, key, sleep and roll. A
+// game that imports fewer is given what it needs and ignores the rest.
 //
 // A component's imports are synchronous, and the game does not return until it
 // ends, so it runs in a worker. This thread reads the keyboard and keeps the

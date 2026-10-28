@@ -1156,7 +1156,8 @@ is what found that a test with a spread in it stopped.
 
 ## It is the egg
 
-Started. A port of `danieljharvey/it-is-the-purescript-egg`, a puzzle game
+Playable in a terminal: `just egg`. A port of
+`danieljharvey/it-is-the-purescript-egg`, a puzzle game
 written in PureScript, to this language: roll eggs round a board that turns,
 merge them, and get them back to the egg cup. It is the second real program,
 and five times the size of snake.
@@ -1192,6 +1193,13 @@ and goes into this roadmap.
    `CreatePlayers`, `TakeTurn`, `PathFinder`, each with its spec.
 4. The levels, written out from their JSON.
 5. A terminal renderer and a loop, and `just egg`.
+
+All five are done. `examples/egg/main.hnd` draws each tile as two
+characters, reads the arrow keys, and goes on to the next level when one is
+won. Snake's host became `examples/terminal-host.mjs`, which both games use.
+The port's gaps are in `examples/egg/GAPS.md`. One was a compiler bug: a
+record holding a function was not generalised, so every caller's effects
+were joined (gap 14, now fixed).
 
 ## Work done once, by hash
 

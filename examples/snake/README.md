@@ -13,8 +13,8 @@ when it eats, and the game ends when it runs into itself.
 - `text.hnd`: numbers as text, a digit at a time.
 - `rules.hnd`: the rules. Every one is a function of the game.
 - `main.hnd`: the loop, which is all that performs anything.
-- `host.mjs`: the host, which runs the component in a worker so a key can
-  reach it while it waits.
+- `../terminal-host.mjs`: the host, which runs the component in a worker so
+  a key can reach it while it waits. The egg uses it too.
 
 Each file has tests beside its code, and `just test` runs them and builds the
 game. `compiler --test examples/snake` runs them alone.

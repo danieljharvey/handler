@@ -1,0 +1,178 @@
+-- It Is The Egg, in a terminal. The rules are the original's, in logic/; this
+-- draws the board as text and plays the levels one after another. Left and
+-- right turn the board; q quits. What it answers is the score.
+import "./lib/list.hnd" (list, Cons, Nil, map, find, fold_left);
+import "./lib/option.hnd" (option, Some, None);
+import "./lib/grid.hnd" (grid, get, set, to_indexed, indexed_map);
+import "./lib/text.hnd" (show_int);
+import "./levels/level.hnd" (numbered);
+import "./data/tile_set.hnd" (tiles);
+import "./logic/load_level.hnd" (convert, to_json_level);
+import "./logic/initialise_level.hnd" (initialise_game_state);
+import "./logic/take_turn.hnd" (go);
+import "./types/game_state.hnd" (game_state);
+import "./types/input_event.hnd" (input_event, LeftArrow, RightArrow);
+import "./types/player.hnd" (player);
+import "./types/player_type.hnd" (player_kind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
+import "./types/coord.hnd" (subparts, total_x, total_y);
+import "./types/tile.hnd" (tile);
+
+effect screen { draw: string -> unit }
+effect keys { key: unit -> int }
+effect clock { sleep: int -> unit }
+
+-- How long a tick is. The rules move a player by the time passed, so this is
+-- also the time each tick says has passed.
+let tick = 40;
+
+-- Two characters a cell, so the board is about as wide as it is tall.
+let tile_text t: tile -> string =
+  if t.id == 2 || t.id == 8 || t.id == 9 || t.id == 10 || t.id == 11 then
+    "##"
+  else if t.id == 3 then
+    "^^"
+  else if t.id == 4 then
+    "%%"
+  else if t.id == 5 then
+    "[]"
+  else if t.id == 12 then
+    "\\/"
+  else if t.id == 21 then
+    "S/"
+  else if t.id == 22 then
+    "x/"
+  else if t.id == 23 then
+    "X/"
+  else if t.id == 13 then
+    "**"
+  else if t.id == 14 then
+    "DD"
+  else if t.id == 16 then
+    "PP"
+  else if t.id == 17 then
+    "p!"
+  else if t.id == 19 then
+    "GG"
+  else if t.id == 20 then
+    "g!"
+  else if t.id == 24 then
+    "YY"
+  else
+    "  ";
+
+let player_text k: player_kind -> string =
+  match k with {
+    Egg -> "()",
+    RedEgg -> "(r",
+    BlueEgg -> "(b",
+    YellowEgg -> "(y",
+    RainbowEgg -> "@@",
+    SilverEgg -> "(s",
+    Blade -> "><",
+    FindBlade -> "}{"
+  };
+
+-- The cell a player is nearest. A player between two cells is drawn in the
+-- one it is more than half way into.
+let nearest total: int -> int = (total + subparts / 2) / subparts;
+
+let rec row_text cells: list<string> -> string =
+  match cells with { Nil -> "", Cons { head, tail } -> head ++ row_text tail };
+
+let rec rows_text rows: list<list<string>> -> string =
+  match rows with {
+    Nil -> "",
+    Cons { head, tail } -> row_text head ++ "\n" ++ rows_text tail
+  };
+
+let render gs: game_state -> string =
+  (
+    let cells = indexed_map (\x -> \y -> \t -> tile_text t) gs.board;
+    let drawn =
+      fold_left
+        (
+          \g -> \p -> set
+            g
+            (nearest (total_x p.coords))
+            (nearest (total_y p.coords))
+            (player_text p.player_type.kind)
+        )
+        cells
+        gs.players;
+    rows_text drawn.rows ++ "score " ++ show_int gs.score
+  );
+
+-- A level ready to play, when there is one with that number.
+let start n: int -> option<game_state> =
+  match numbered n with {
+    None -> None,
+    Some l ->
+      match convert tiles (to_json_level l) with {
+        None -> None,
+        Some level -> Some (initialise_game_state level.board)
+      }
+  };
+
+-- Key 3 and 4 are left and right, and 5 is quit.
+let input_of key: int -> option<input_event> =
+  if key == 3 then
+    Some LeftArrow
+  else if key == 4 then
+    Some RightArrow
+  else
+    None;
+
+-- None is a level finished, and then the next one starts with the score so
+-- far. After the last level, or on quit, the answer is the score.
+let rec play n gs: int -> game_state -> int =
+  (
+    perform draw ("level " ++ show_int n ++ "\n" ++ render gs);
+    perform sleep tick;
+    let key = perform key ();
+    if key == 5 then
+      gs.score
+    else
+      match go tick (input_of key) gs with {
+        Some next -> play n next,
+        None ->
+          match start (n + 1) with {
+            Some fresh -> play (n + 1) { ...fresh, score: gs.score },
+            None -> gs.score
+          }
+      }
+  );
+
+-- The first level, played for twenty ticks with no key and then quit. Every
+-- tick draws a frame, and the one before quitting makes twenty-one.
+test "the first level" =
+  (
+    let first = start 1;
+    perform check {
+      title: "it starts",
+      ok: match first with { Some -> true, None -> false }
+    };
+    let played =
+      match first with {
+        None -> { score: -1, frames: 0 },
+        Some gs ->
+          handle
+            (
+              handle
+                (
+                  handle play 1 gs with screen(drawn = 0) {
+                    return score -> { score: score, frames: drawn },
+                    draw frame k -> k () (drawn + 1)
+                  }
+                )
+              with clock {
+                sleep ms k -> k ()
+              }
+            )
+          with keys(n = 0) {
+            key u k -> k (if n == 20 then 5 else 0) (n + 1)
+          }
+      };
+    perform equal { title: "twenty-one frames", got: played.frames, want: 21 };
+    perform check { title: "a score", ok: played.score >= 0 }
+  );
+match start 1 with { Some gs -> play 1 gs, None -> 0 }
