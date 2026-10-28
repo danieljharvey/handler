@@ -42,7 +42,7 @@ import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (TypeCache, renderTypeError, typecheckOpenCached)
 import Compiler.Typecheck.Types (TypeError, Typed (..))
 import Compiler.Types
-import Compiler.Unit (UnitHash, freeVars, hashText, renderHash, runsNothing, splitUnits, unitHashes)
+import Compiler.Unit (UnitHash, freeVars, hashText, performsNothingWritten, renderHash, splitUnits, unitHashes)
 import Data.ByteString.Lazy.Char8 qualified as L8
 import Data.Map qualified as M
 import Data.Set qualified as S
@@ -52,8 +52,9 @@ import Text.Read (readMaybe)
 
 data TestError
   = TestType TypeError
-  | -- | The test uses a binding that runs something when it is bound, so
-    -- the test would have to run the program to have it.
+  | -- | The test uses a binding that writes a @perform@ or a @handle@, so
+    -- the test would have to run the program to have it. A binding that
+    -- only calls is fine: the test's own check says if the call performs.
     TestUses Span String Identifier
   | -- | The test performs an effect other than the test effect, and nothing
     -- in it handles that effect.
@@ -86,7 +87,7 @@ heads = go True
   where
     go units (Expr at body) = case body of
       Let name said bound rest ->
-        let unit = units && runsNothing bound
+        let unit = units && performsNothingWritten bound
          in Head (spanStart at) [name] (freeVars bound) unit (\inner -> Expr at (Let name said bound inner))
               : go unit rest
       LetRec group rest ->
@@ -264,7 +265,7 @@ renderTestError source = \case
         <> T.unpack name
         <> ", and binding "
         <> T.unpack name
-        <> " runs something, so a test cannot have it"
+        <> " performs or handles something where it is bound, so a test cannot have it"
   TestPerforms at title (Effect effect) ->
     reportAt Plain source at $
       "the test \""

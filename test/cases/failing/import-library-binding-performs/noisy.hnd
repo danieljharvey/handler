@@ -1,0 +1,4 @@
+effect log { say: string -> unit }
+
+let shout s = perform say s;
+let done = shout "hello";

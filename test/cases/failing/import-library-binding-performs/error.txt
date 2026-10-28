@@ -1,0 +1,6 @@
+[error]: a file that is imported performs nothing, and a binding here calls something that performs log
+     ╭──▶ noisy.hnd@4:12-4:25
+     │
+   4 │ let done = shout "hello";
+     •            ┬────────────
+─────╯

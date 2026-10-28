@@ -30,7 +30,7 @@ module Compiler.Unit
     unitHashes,
     unitDefines,
     freeVars,
-    runsNothing,
+    performsNothingWritten,
   )
 where
 
@@ -127,7 +127,7 @@ splitUnits program = Units (reverse built) entry entryUses
 
     values done scope expr@(Expr _ body) = case body of
       Let name signature bound rest
-        | runsNothing bound -> next (UnitValue name signature bound) rest
+        | performsNothingWritten bound -> next (UnitValue name signature bound) rest
       LetRec group rest -> next (UnitGroup group) rest
       _ -> (done, expr, scope)
       where
@@ -256,22 +256,22 @@ freeVars (Expr _ body) = case body of
           (\c -> S.delete (cParam c) (S.delete (cContinuation c) (freeVars (cBody c))))
           (hClauses handler)
 
--- | Whether binding this runs nothing: no call, no perform and no handle,
--- outside a lambda. Then it cannot perform and cannot fail to stop, so it
--- is the same value wherever and whenever it is bound.
+-- | Whether binding this writes no @perform@ and no @handle@ outside a
+-- lambda. Such a binding may be a unit.
 --
--- The operators are in: every one is total, because dividing by zero is
--- zero. A call is out even when the function performs nothing, because
--- saying so needs the typechecker and this runs before it.
-runsNothing :: Expr a -> Bool
-runsNothing (Expr _ body) = case body of
+-- A call is in. Whether the function it calls performs is the
+-- typechecker's to say, so a unit that turns out to perform is not checked
+-- alone: it and everything after it are checked with the entry point, and
+-- a library may not have one at all. So a library can hold a constant built
+-- by calling functions, the way @from_list@ builds a table.
+performsNothingWritten :: Expr a -> Bool
+performsNothingWritten (Expr _ body) = case body of
   Lambda _ _ -> True
-  App _ _ -> False
   Perform {} -> False
   Handle _ _ -> False
   -- The bindings of a group are functions, so only the rest runs.
-  LetRec _ rest -> runsNothing rest
-  other -> all runsNothing other
+  LetRec _ rest -> performsNothingWritten rest
+  other -> all performsNothingWritten other
 
 -------------------------------------------------------------------------------
 -- hashing

@@ -76,7 +76,18 @@ PureScript name each one is.
 these types where the original has a name, most of them `grid<tile>` for
 `Board`. The original's type names now appear only in comments.
 
-## 2. A binding that calls a function "runs something", so a library cannot have a computed constant
+## 2. Fixed: a binding that calls a function "runs something", so a library cannot have a computed constant
+
+**Fixed**: a binding may call a function. Whether the function performs is
+the typechecker's to say, so a library binding whose call performs is an
+error that names the effect, and a binding in the entry file that performs
+is checked with the entry point, the way it was. `tile_resources` and
+`sprite_resources` are constants now, and `default_player` is built with
+`create_coord` and `create_current_frame`, as the original builds it. A
+binding that writes `perform` or `handle` still runs something. The tile
+set is still a nest of `Cons`, because there is no list literal. See
+`test/cases/passing/a-library-constant-built-by-calls`.
+
 
 **What was missing.** A file another file imports may only bind values, and
 a binding whose value calls a function counts as running something. A test

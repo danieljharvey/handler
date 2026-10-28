@@ -122,7 +122,7 @@ let player_types: table<player_kind, player_type> =
     }
   };
 
-let sprite_resources u: unit -> list<resource_url> =
+let sprite_resources: list<resource_url> =
   map (\t -> t.img) (values player_types);
 
 let get_player_type k: player_kind -> player_type =
@@ -142,7 +142,7 @@ test "player types" =
     };
     perform equal {
       title: "the first sprite",
-      got: match sprite_resources () with {
+      got: match sprite_resources with {
         Nil -> SpriteResource "",
         Cons c -> c.head
       },

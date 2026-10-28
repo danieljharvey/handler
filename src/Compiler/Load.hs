@@ -80,6 +80,9 @@ data ImportError
     NamedTwice Span Text
   | -- | A library runs something, where it should only bind.
     LibraryRuns Span
+  | -- | A library binding calls a function that performs: where the first
+    -- binding that calls is, and an effect the library performs.
+    LibraryPerforms Span Text
   | -- | The file a build starts from has no expression to run.
     NoEntry Span
   | -- | A case the file uses and does not import, which a file it imports
@@ -273,7 +276,13 @@ visitAs role files path stack done = do
   if isEntry
     then pure (done', resolved, program)
     else do
-      either (Left . LibraryType path source) (const (Right ())) (typecheckTyped resolved)
+      (_, _, performed) <- either (Left . LibraryType path source) Right (typecheckTyped resolved)
+      -- A binding may call a function, and the typechecker is what says
+      -- whether the function performs.
+      case performed of
+        [] -> pure ()
+        ((Effect e, _) : _) ->
+          Left (importFailed (LibraryPerforms (firstCall program) (baseName e)))
       -- The stack ends at the file the build starts from, and a world names
       -- an imported effect by where its file is from there.
       let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
@@ -437,6 +446,22 @@ signatureVars (Expr at body) = here <> foldMap signatureVars body
       TRecord fields -> concatMap (tyVars . snd) fields
       TVariant cases -> concatMap (tyVars . snd) cases
       _ -> []
+
+-- | Where the first of a file's bindings that calls a function is, outside
+-- a lambda. One of them is what performs, when a library does.
+firstCall :: Program Span -> Span
+firstCall program = case [exprAnn bound | bound <- heads (pBody program), calls bound] of
+  (at : _) -> at
+  [] -> exprAnn (pBody program)
+  where
+    heads (Expr _ body) = case body of
+      Let _ _ bound rest -> bound : heads rest
+      LetRec _ rest -> heads rest
+      _ -> []
+    calls (Expr _ body) = case body of
+      Lambda _ _ -> False
+      App _ _ -> True
+      other -> any calls other
 
 -- | Every case a tree names, where it names it.
 casesUsed :: Expr Span -> [(Label, Span)]
@@ -791,6 +816,7 @@ importSpan = \case
   NotDefined s _ _ -> s
   NamedTwice s _ -> s
   LibraryRuns s -> s
+  LibraryPerforms s _ -> s
   NoEntry s -> s
   CaseNotImported s _ _ _ -> s
   TypeNotImported s _ _ -> s
@@ -802,6 +828,7 @@ importMessage = \case
   NotDefined _ n path -> path <> " has nothing called " <> T.unpack n
   NamedTwice _ n -> "two things here are called " <> T.unpack n
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
+  LibraryPerforms _ e -> "a file that is imported performs nothing, and a binding here calls something that performs " <> T.unpack e
   NoEntry _ -> "the program has no expression at the end to run"
   CaseNotImported _ c t path -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
   TypeNotImported _ n path -> "the type " <> T.unpack n <> " is not imported. It is from " <> path <> ", so import it from there"

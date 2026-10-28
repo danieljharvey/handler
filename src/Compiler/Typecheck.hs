@@ -519,10 +519,13 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
 checkUnit :: Decls -> TypeEnv -> ExprF (Expr Span) -> Infer (Maybe Checked)
 checkUnit ops env = \case
   Let _ said bound _ -> do
-    (bound', _, scheme) <- inferBinding ops env said bound
+    (bound', row, scheme) <- inferBinding ops env said bound
+    -- A unit may call a function, and the function may perform. Then the
+    -- binding runs something where it is, so it is not checked alone.
+    performed <- rowLabels <$> zonkRow row
     subst <- currentSubst
     let scheme' = applyScheme subst scheme
-    if closedScheme scheme'
+    if closedScheme scheme' && null performed
       then (\built -> Just (CheckedLet built scheme')) <$> expandSpreads (fmap (zonkTyped subst) bound')
       else pure Nothing
   LetRec group _ -> do

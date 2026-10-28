@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-count-first { count: s32, first: string }
+  export run: func() -> rec-count-first;
+}

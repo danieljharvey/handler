@@ -1,0 +1,12 @@
+-- A constant built by calling functions. A call is fine in a library, as
+-- long as what it calls performs nothing.
+type entry = { key: int, value: string }
+
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+
+let rec size xs = match xs with { Nil -> 0, Cons c -> 1 + size c.tail };
+let entry k v: int -> string -> entry = { key: k, value: v };
+let one x = Cons { head: x, tail: Nil };
+let colours = Cons { head: entry 1 "red", tail: one (entry 2 "green") };
+let count = size colours;
+test "built" = perform equal { title: "two", got: count, want: 2 };
