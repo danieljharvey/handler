@@ -4,7 +4,9 @@
 //
 // square and sprite collect a frame, and frame sends it to the page. key takes
 // the last key from shared memory, where the page puts it. sleep waits on that
-// memory with Atomics.wait, which only the time running out ends.
+// memory with Atomics.wait, which only the time running out ends. It waits
+// until a time ms after the last one it woke at, so the time the game spends
+// between two sleeps does not make the game slower.
 const KEY = 0;
 const NEVER = 1;
 
@@ -13,6 +15,7 @@ self.onmessage = async ({ data: { shared } }) => {
   const { instantiate } = await import('./game/component.js');
   let squares = [];
   let sprites = [];
+  let wake = 0;
   const game = await instantiate((path) => WebAssembly.compileStreaming(fetch(`game/${path}`)), {
     'handler:program/canvas': {
       square: (tile) => { squares.push(tile); },
@@ -24,7 +27,13 @@ self.onmessage = async ({ data: { shared } }) => {
       },
     },
     'handler:program/keys': { key: () => Atomics.exchange(keys, KEY, 0) },
-    'handler:program/clock': { sleep: (ms) => { Atomics.wait(keys, NEVER, 0, ms); } },
+    'handler:program/clock': {
+      sleep: (ms) => {
+        const now = performance.now();
+        wake = Math.max(wake + ms, now);
+        Atomics.wait(keys, NEVER, 0, wake - now);
+      },
+    },
   });
   self.postMessage({ score: game.run() });
 };

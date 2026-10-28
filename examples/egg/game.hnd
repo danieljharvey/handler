@@ -11,8 +11,10 @@ import "./types/game_state.hnd" (game_state);
 import "./types/input_event.hnd" (input_event, LeftArrow, RightArrow);
 
 -- How long a tick is. The rules move a player by the time passed, so this is
--- also the time each tick says has passed.
-let tick = 40;
+-- also the time each tick says has passed. A turn and an egg's roll move one
+-- step a tick whatever the time, so this is the original's frame, a
+-- sixtieth of a second, or a turn takes twice as long as it should.
+let tick = 16;
 
 -- A level ready to play, when there is one with that number.
 let start n: int -> option<game_state> =

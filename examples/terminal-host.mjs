@@ -9,7 +9,9 @@
 // A component's imports are synchronous, and the game does not return until it
 // ends, so it runs in a worker. This thread reads the keyboard and keeps the
 // last key in shared memory, where key() takes it. sleep() waits on that memory
-// with Atomics.wait, which only the time running out ends.
+// with Atomics.wait, which only the time running out ends. It waits until a
+// time ms after the last one it woke at, so the time the game spends between
+// two sleeps does not make the game slower.
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,11 +63,18 @@ if (isMainThread) {
   });
 } else {
   const { dir, shared } = workerData;
+  let wake = 0;
   const { instantiate } = await import(pathToFileURL(join(dir, 'component.js')).href);
   const game = instantiate((path) => new WebAssembly.Module(readFileSync(join(dir, path))), {
     'handler:program/screen': { draw: (frame) => parentPort.postMessage({ frame }) },
     'handler:program/keys': { key: () => Atomics.exchange(shared, KEY, 0) },
-    'handler:program/clock': { sleep: (ms) => { Atomics.wait(shared, NEVER, 0, ms); } },
+    'handler:program/clock': {
+      sleep: (ms) => {
+        const now = performance.now();
+        wake = Math.max(wake + ms, now);
+        Atomics.wait(shared, NEVER, 0, wake - now);
+      },
+    },
     'handler:program/dice': { roll: (n) => Math.floor(Math.random() * n) },
   });
   parentPort.postMessage({ score: game.run() });
