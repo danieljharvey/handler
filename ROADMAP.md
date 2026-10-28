@@ -1154,6 +1154,45 @@ end.
 A test runs what the typechecker built now, not the tree as written, which
 is what found that a test with a spread in it stopped.
 
+## It is the egg
+
+Started. A port of `danieljharvey/it-is-the-purescript-egg`, a puzzle game
+written in PureScript, to this language: roll eggs round a board that turns,
+merge them, and get them back to the egg cup. It is the second real program,
+and five times the size of snake.
+
+**What there is to port.** About 1,600 lines of rules, 600 of browser
+rendering, 2,000 of tests, and twenty levels as JSON. The rules use `Maybe`,
+`Array`, `Matrix`, `Map` and `Tuple`, and `Eq` and `Show` instances. None of
+those exist here: the game brings its own lists, `option`, grid and map, `==`
+already compares a record or a variant, and a `Show` is a function.
+
+**Terminal first.** The board is drawn as text, the way snake's is, with the
+snake host. Sprites on a canvas come after, and need a host that runs a frame
+loop in a browser, which a component that never returns does not fit.
+
+**Every spec comes across.** Each PureScript spec becomes tests beside the
+code it checks, so the port is checked by the original's own tests, and the
+test feature gets its largest use.
+
+**The levels become source.** A script reads each JSON level once and writes
+a `.hnd` file for it. The language does not read JSON, and the game does not
+need it to.
+
+**The same rule as snake.** What the game needs is built when it needs it,
+and goes into this roadmap.
+
+### The order to build it
+
+1. The game's own library: lists, `option`, a grid and an integer map, with
+   tests.
+2. Its types and data: tiles, player kinds, coordinates.
+3. The rules, a module at a time in the order they depend on each other:
+   `Board`, `Movement`, `PlayerTypes`, `Collisions`, `Map`, `Action`,
+   `CreatePlayers`, `TakeTurn`, `PathFinder`, each with its spec.
+4. The levels, written out from their JSON.
+5. A terminal renderer and a loop, and `just egg`.
+
 ## Work done once, by hash
 
 Not started. The compiler should never do the same work twice: not a
