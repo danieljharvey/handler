@@ -1,0 +1,15 @@
+-- A string handed to the host is copied into linear memory for the call, and
+-- the host has read it by the time the call returns. So the memory is free
+-- again after each call, and two thousand calls of a hundred bytes each fit
+-- in a page that holds sixty-four thousand.
+effect host { discard: string -> unit }
+
+let rec repeat n =
+  if n == 0 then
+    ()
+  else
+    (
+      perform discard "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv";
+      repeat (n - 1)
+    );
+repeat 2000

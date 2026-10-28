@@ -1233,7 +1233,7 @@ additiveOp =
 
 multiplicativeOp :: Parser PrimOp
 multiplicativeOp =
-  choice [PMul <$ operatorSymbol "*", PDiv <$ operatorSymbol "/"]
+  choice [PMul <$ operatorSymbol "*", PDiv <$ operatorSymbol "/", PMod <$ operatorSymbol "%"]
 
 -- | Match an operator, and not a longer one that starts with it. Without
 -- this, @-@ takes the first half of an arrow.

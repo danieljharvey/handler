@@ -54,6 +54,11 @@ component file dir:
 	wasm-tools component new {{dir}}/embedded.wasm -o {{dir}}/component.wasm
 	wasm-tools component wit {{dir}}/component.wasm
 
+# Play snake in a terminal. The game is examples/snake, built as a component,
+# turned into JavaScript by jco, and run by its host in Node.
+snake:
+	dir=$(mktemp -d); just component examples/snake/main.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation sync -o "$dir/js" > /dev/null && node examples/snake/host.mjs "$dir/js"
+
 # Record the output of every case file that has none, or whose output changed.
 # Read the diff before you accept it.
 accept:

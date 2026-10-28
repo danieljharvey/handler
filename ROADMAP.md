@@ -1055,7 +1055,7 @@ applies it to each made-up value in turn. Each case has its own step budget.
 
 ## A snake game you can play
 
-Not started. A real program, written in the language, that a person plays:
+Playable. A real program, written in the language, that a person plays:
 snake, in a terminal. Everything so far has been checked with programs
 written to check one thing. A game is a few hundred lines that have to work
 together, and it will find what is missing faster than more cases would.
@@ -1091,26 +1091,33 @@ handles anything it performs.
 sleeps, reads a key, and calls itself with the next state. The call is a
 tail call, so it runs as long as the game does without growing a stack.
 
-### What is known to be missing already
+### What it found
 
-These came from reading the compiler before writing a line of the game.
-The game will find more.
+The game is about 270 lines in four files, with 24 checks beside them. What
+writing and playing it found, in the order it found it:
 
-| Gap | Why the game needs it |
+| Gap | What happened |
 | --- | --- |
-| No `%` | Food is placed with `roll`, but wrapping round the edge of the grid needs a remainder. `a - (a / b) * b` works, and is the kind of thing a game shows is wanted. |
-| No `int` to `string` | The score has to be drawn. |
-| A variant cannot cross the boundary | A key would be a variant, `< Up, Down, Left, Right, Quit >`. Until a variant crosses, a key is a number. |
-| No standard library | A list's `map`, `length` and `any` are written in a library file of the game's own. That is what imports are for, and whether they are enough is part of the test. |
-| A host that can wait | A component's imports are synchronous and the game never returns until it ends, so Node cannot hand it a key on the same thread. The host runs the game in a worker: the main thread puts each key in shared memory, `key` reads it, and `sleep` waits with `Atomics.wait`. |
+| `==` on two parameters | `glyph g p` compared `p` with the snake's head, and neither type is known there. That is the language's rule, and a signature on `glyph` settled it. Not a gap, but the first thing a new program meets. |
+| No `%` | Wanted twice: a digit of the score, and the cell a dice roll names. Done: `%` has the sign of the left side, the way `i32.rem_s` does, and `a % 0` is `a`, so `a == (a / b) * b + a % b` for every `b`. See `test/cases/passing/remainder`. |
+| A record field with `_` could not cross | The case for `%` answered a record with `binds_like_times` in it, and the world would not parse: WIT spells a field in kebab case. Done: a field is a WIT name like any other. |
+| A program ran out of linear memory | Every string handed to the host was copied into linear memory by an allocator that never gave any back, so a page was gone after about 240 frames. Done: the heap goes back to where it was after each call to an import, since what the call wrote is dead once it returns, and one call that needs more than a page grows the memory. See `a-string-crosses-many-times` and `a-string-bigger-than-a-page-crosses`. |
+| No `{ g with food: f }` | Not done. A game record has six fields, and four places rebuild one to change one field. It is the loudest thing in the code. |
+| No negative literal | Not done. A test writes `0 - 42`. |
+| No `int` to `string` | Not a gap: `show_int` is six lines of the game, using `take` and `drop`. |
+| A variant cannot cross the boundary | As expected: a key is a number. |
 
 ### Done when
 
 - the game can be played from start to game over, in a terminal, with
-  `just snake`;
-- its rules have tests beside them, and `--test examples/snake` passes;
-- `just test` builds the game, so a change that breaks it is found;
+  `just snake`. Done;
+- its rules have tests beside them, and `--test examples/snake` passes.
+  Done;
+- `just test` builds the game, so a change that breaks it is found. Done:
+  `test/SnakeSpec.hs` runs every test the game holds and builds it to a
+  component and its world;
 - every gap it found is in this roadmap, fixed or with a reason it is not.
+  Done, with two left: updating a record, and a negative literal.
 
 ## Work done once, by hash
 

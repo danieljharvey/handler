@@ -1,0 +1,10 @@
+-- One call can need more linear memory than the page there is, and then the
+-- memory grows. This string is 204,800 bytes, which is more than three pages.
+effect host { discard: string -> unit }
+
+let rec doubled s n = if n == 0 then s else doubled (s ++ s) (n - 1);
+perform discard (
+  doubled
+    "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv"
+    11
+)

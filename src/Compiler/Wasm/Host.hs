@@ -45,9 +45,9 @@ returnArea = 256
 -- insists on.
 --
 -- A host that hands us a string writes it into our memory, and it asks
--- @cabi_realloc@ where. This one only ever moves forward: a program that
--- crosses the boundary enough times runs out of page, and that is a real
--- limit rather than a hidden one.
+-- @cabi_realloc@ where. It only moves forward, and every call to an import
+-- puts it back where it was afterwards, since what the call wrote is dead
+-- by then. One call that needs more than the page has grows the memory.
 memory :: String
 memory =
   unlines
@@ -75,6 +75,12 @@ memory =
       "      (i32.and (i32.add (global.get $heap) (i32.const 7)) (i32.const -8)))",
       "    (local.set $at (global.get $heap))",
       "    (global.set $heap (i32.add (global.get $heap) (local.get $newSize)))",
+      -- memory.grow counts pages of 64KiB, and a page is 65536 bytes.
+      "    (if (i32.gt_u (global.get $heap) (i32.shl (memory.size) (i32.const 16)))",
+      "      (then (drop (memory.grow",
+      "        (i32.sub",
+      "          (i32.shr_u (i32.add (global.get $heap) (i32.const 65535)) (i32.const 16))",
+      "          (memory.size))))))",
       "    (local.get $at))"
     ]
 

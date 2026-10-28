@@ -1,0 +1,12 @@
+-- % is the remainder / leaves. It has the sign of the left side, the way
+-- i32.rem_s does, and anything % 0 is itself, so a == (a / b) * b + a % b
+-- holds for every b. It binds as tightly as * and /.
+let identity a b = a / b * b + a % b == a;
+{
+  positive: 17 % 5,
+  left_below_zero: (0 - 17) % 5,
+  right_below_zero: 17 % (0 - 5),
+  by_zero: 7 % 0,
+  identity_holds: identity 17 5 && identity (0 - 17) 5 && identity 7 0,
+  binds_like_times: 7 % 4 * 2
+}
