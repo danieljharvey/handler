@@ -264,7 +264,16 @@ several.
 **Cost.** Moderate. Each instance is a named function, and every use names
 it.
 
-## 11. A case name that is not imported becomes a new open variant
+## 11. Fixed: a case name that is not imported becomes a new open variant
+
+**Fixed** in the loader: a case a file uses, and neither declares nor
+imports, is an error when a type the file can reach through its imports has
+a case by that name. The error names the type and the file to import it
+from: `Some is not imported. It is a case of option, from
+examples/egg/lib/option.hnd, so import it from there`. A case that no file
+declares is still a variant of its own. See
+`test/cases/failing/import-a-case-it-does-not-import`.
+
 
 **What happened.** `logic/board.hnd` imported `list` and `Nil` but not
 `Cons`. A test there built `Cons { .. }`. That did not say "Cons is not in

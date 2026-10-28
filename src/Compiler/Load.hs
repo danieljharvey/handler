@@ -45,7 +45,7 @@ import Compiler.Unit
   )
 import Control.Exception (IOException, try)
 import Control.Monad (foldM, unless, when)
-import Data.List (isPrefixOf, nub)
+import Data.List (isPrefixOf, nub, sortOn)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -82,6 +82,9 @@ data ImportError
     LibraryRuns Span
   | -- | The file a build starts from has no expression to run.
     NoEntry Span
+  | -- | A case the file uses and does not import, which a file it imports
+    -- from defines: the case, its type, and the file.
+    CaseNotImported Span Text Text FilePath
   deriving (Eq, Show)
 
 -------------------------------------------------------------------------------
@@ -250,7 +253,8 @@ visitAs role files path stack done = do
         _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
   checkScope importFailed program units scope
   let used = map (done' M.!) (nub [from | (_, (_, from)) <- M.toList scope])
-      depTypes = dedupe tdName (concatMap modTypes used)
+  checkCases importFailed program scope (concatMap modTypes used) done'
+  let depTypes = dedupe tdName (concatMap modTypes used)
       depEffects = dedupe edName (concatMap modEffects used)
       depValues = dedupeValues (concatMap modValues used)
       renamed = renameImported scope program
@@ -347,6 +351,51 @@ checkScope failed program units scope =
       case [iiSpan it | decl <- pImports program, it <- idItems decl, importedAs it == n] of
         (found : _) -> found
         [] -> Span 0 0
+
+-- | A case name that is not in scope makes a variant of its own, open and
+-- undeclared. That is what a case nothing declares is for, but a case the
+-- file forgot to import becomes one too, and the error is then a page of
+-- types that do not match. So a case the file uses, that it neither declares
+-- nor imports, is an error when a type it can reach through its imports has
+-- a case by that name.
+checkCases ::
+  (ImportError -> LoadError) ->
+  Program Span ->
+  M.Map (Space, Text) (Export, FilePath) ->
+  [TypeDecl] ->
+  Done ->
+  Either LoadError ()
+checkCases failed program scope reachable done =
+  case [ (at, c, t, file)
+       | (Label c, at) <- sortOn (spanStart . snd) (concatMap casesUsed (pBody program : map testBody (pTests program))),
+         not (S.member c known),
+         Just (Label renamed, t) <- [M.lookup c reachableCases],
+         file <- take 1 [path | (path, m) <- M.toList done, definesCase renamed m]
+       ] of
+    [] -> pure ()
+    ((at, c, t, file) : _) -> Left (failed (CaseNotImported at c t file))
+  where
+    known =
+      S.fromList
+        ( [c | TypeDecl {tdType = TVariant cases} <- pTypes program, (Label c, _) <- cases]
+            <> [alias | ((CaseSpace, alias), _) <- M.toList scope]
+        )
+    reachableCases =
+      M.fromList
+        [ (baseName c, (Label c, baseName t))
+        | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- reachable,
+          (Label c, _) <- cases
+        ]
+    definesCase renamed m = or [l == Label renamed | ExCase l _ <- concat (M.elems (modExports m))]
+
+-- | Every case a tree names, where it names it.
+casesUsed :: Expr Span -> [(Label, Span)]
+casesUsed (Expr at body) = here <> foldMap casesUsed body
+  where
+    here = case body of
+      Variant c _ -> [(c, at)]
+      Match _ arms -> [(armCase arm, at) | arm <- arms]
+      _ -> []
 
 emptySpan :: Span -> Bool
 emptySpan at = spanStart at == spanEnd at
@@ -693,6 +742,7 @@ importSpan = \case
   NamedTwice s _ -> s
   LibraryRuns s -> s
   NoEntry s -> s
+  CaseNotImported s _ _ _ -> s
 
 importMessage :: ImportError -> String
 importMessage = \case
@@ -702,6 +752,7 @@ importMessage = \case
   NamedTwice _ n -> "two things here are called " <> T.unpack n
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
   NoEntry _ -> "the program has no expression at the end to run"
+  CaseNotImported _ c t path -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
 
 -- | A report names its file @input@. Another file is named by its path.
 relabel :: FilePath -> String -> String
