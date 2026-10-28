@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>It Is The Egg</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        color: #fff;
+        font-family: Helvetica, Arial, sans-serif;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      #bar {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        height: 48px;
+        font-size: 22px;
+      }
+      #bar button {
+        font: inherit;
+        color: #fff;
+        background: #000;
+        border: 1px solid #fff;
+        width: 64px;
+        height: 36px;
+        cursor: pointer;
+      }
+      #bar button:active {
+        background: #fff;
+        color: #000;
+      }
+      #status {
+        min-width: 220px;
+        text-align: center;
+      }
+      #screen {
+        display: block;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <button id="left" aria-label="Turn left">&#8630;</button>
+      <span id="status">Loading</span>
+      <button id="right" aria-label="Turn right">&#8631;</button>
+    </div>
+    <canvas id="screen"></canvas>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

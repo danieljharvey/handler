@@ -1,0 +1,59 @@
+-- What every front end shares: how a level starts, what a key means, and the
+-- loop that plays the levels one after another. The front end gives the loop
+-- three functions, so this file performs nothing of its own.
+import "./lib/option.hnd" (option, Some, None);
+import "./levels/level.hnd" (numbered);
+import "./data/tile_set.hnd" (tiles);
+import "./logic/load_level.hnd" (convert, to_json_level);
+import "./logic/initialise_level.hnd" (initialise_game_state);
+import "./logic/take_turn.hnd" (go);
+import "./types/game_state.hnd" (game_state);
+import "./types/input_event.hnd" (input_event, LeftArrow, RightArrow);
+
+-- How long a tick is. The rules move a player by the time passed, so this is
+-- also the time each tick says has passed.
+let tick = 40;
+
+-- A level ready to play, when there is one with that number.
+let start n: int -> option<game_state> =
+  match numbered n with {
+    None -> None,
+    Some l ->
+      match convert tiles (to_json_level l) with {
+        None -> None,
+        Some level -> Some (initialise_game_state level.board)
+      }
+  };
+
+-- Key 3 and 4 are left and right, and 5 is quit.
+let input_of key: int -> option<input_event> =
+  if key == 3 then
+    Some LeftArrow
+  else if key == 4 then
+    Some RightArrow
+  else
+    None;
+
+let is_quit key: int -> bool = key == 5;
+
+-- show draws level n, wait lets a tick go by, and read is the last key.
+-- None from the rules is a level finished, and then the next one starts with
+-- the score so far. After the last level, or on quit, the answer is the score.
+let rec play show wait read n gs =
+  (
+    show n gs;
+    wait tick;
+    let key = read ();
+    if is_quit key then
+      gs.score
+    else
+      match go tick (input_of key) gs with {
+        Some next -> play show wait read n next,
+        None ->
+          match start (n + 1) with {
+            Some fresh ->
+              play show wait read (n + 1) { ...fresh, score: gs.score },
+            None -> gs.score
+          }
+      }
+  );

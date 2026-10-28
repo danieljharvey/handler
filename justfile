@@ -63,6 +63,11 @@ snake:
 egg:
 	dir=$(mktemp -d); just component examples/egg/main.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation sync -o "$dir/js" > /dev/null && node examples/terminal-host.mjs "$dir/js"
 
+# Serve It Is The Egg to a browser, with the original's pictures. jco's
+# async output loads the game in a worker; see examples/egg/web/serve.mjs.
+egg-web port="8080":
+	dir=$(mktemp -d); just component examples/egg/browser.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation async -o "$dir/js" > /dev/null && node examples/egg/web/serve.mjs "$dir/js" {{port}}
+
 # Record the output of every case file that has none, or whose output changed.
 # Read the diff before you accept it.
 accept:

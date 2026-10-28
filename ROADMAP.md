@@ -1156,7 +1156,7 @@ is what found that a test with a spread in it stopped.
 
 ## It is the egg
 
-Playable in a terminal: `just egg`. A port of
+Playable in a terminal, `just egg`, and in a browser, `just egg-web`. A port of
 `danieljharvey/it-is-the-purescript-egg`, a puzzle game
 written in PureScript, to this language: roll eggs round a board that turns,
 merge them, and get them back to the egg cup. It is the second real program,
@@ -1200,6 +1200,17 @@ won. Snake's host became `examples/terminal-host.mjs`, which both games use.
 The port's gaps are in `examples/egg/GAPS.md`. One was a compiler bug: a
 record holding a function was not generalised, so every caller's effects
 were joined (gap 14, now fixed).
+
+**The browser.** `examples/egg/browser.hnd` plays the same loop, which is in
+`game.hnd` now and takes the drawing, the clock and the keys as three
+functions. It sends each frame as tiles and sprites through a `canvas`
+effect, and `examples/egg/web` draws them with the original's pictures,
+turned the way the original turns them. The game still never returns, so it
+runs in a worker that sleeps and reads keys through shared memory, as the
+terminal host does. A browser gives a page shared memory only when it is
+cross-origin isolated, so `web/serve.mjs` sends the two headers that ask for
+it. A game that returned after each frame would not need the worker; that
+needs an export that takes the state and gives it back.
 
 ## Work done once, by hash
 

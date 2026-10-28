@@ -5,13 +5,8 @@ import "./lib/list.hnd" (list, Cons, Nil, map, find, fold_left);
 import "./lib/option.hnd" (option, Some, None);
 import "./lib/grid.hnd" (grid, get, set, to_indexed, indexed_map);
 import "./lib/text.hnd" (show_int);
-import "./levels/level.hnd" (numbered);
-import "./data/tile_set.hnd" (tiles);
-import "./logic/load_level.hnd" (convert, to_json_level);
-import "./logic/initialise_level.hnd" (initialise_game_state);
-import "./logic/take_turn.hnd" (go);
+import "./game.hnd" (start, play);
 import "./types/game_state.hnd" (game_state);
-import "./types/input_event.hnd" (input_event, LeftArrow, RightArrow);
 import "./types/player.hnd" (player);
 import "./types/player_type.hnd" (player_kind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
 import "./types/coord.hnd" (subparts, total_x, total_y);
@@ -20,10 +15,6 @@ import "./types/tile.hnd" (tile);
 effect screen { draw: string -> unit }
 effect keys { key: unit -> int }
 effect clock { sleep: int -> unit }
-
--- How long a tick is. The rules move a player by the time passed, so this is
--- also the time each tick says has passed.
-let tick = 40;
 
 -- Two characters a cell, so the board is about as wide as it is tall.
 let tile_text t: tile -> string =
@@ -102,45 +93,11 @@ let render gs: game_state -> string =
     rows_text drawn.rows ++ "score " ++ show_int gs.score
   );
 
--- A level ready to play, when there is one with that number.
-let start n: int -> option<game_state> =
-  match numbered n with {
-    None -> None,
-    Some l ->
-      match convert tiles (to_json_level l) with {
-        None -> None,
-        Some level -> Some (initialise_game_state level.board)
-      }
-  };
-
--- Key 3 and 4 are left and right, and 5 is quit.
-let input_of key: int -> option<input_event> =
-  if key == 3 then
-    Some LeftArrow
-  else if key == 4 then
-    Some RightArrow
-  else
-    None;
-
--- None is a level finished, and then the next one starts with the score so
--- far. After the last level, or on quit, the answer is the score.
-let rec play n gs: int -> game_state -> int =
-  (
-    perform draw ("level " ++ show_int n ++ "\n" ++ render gs);
-    perform sleep tick;
-    let key = perform key ();
-    if key == 5 then
-      gs.score
-    else
-      match go tick (input_of key) gs with {
-        Some next -> play n next,
-        None ->
-          match start (n + 1) with {
-            Some fresh -> play (n + 1) { ...fresh, score: gs.score },
-            None -> gs.score
-          }
-      }
-  );
+-- The terminal's three functions for the loop.
+let show n gs: int -> game_state -> unit =
+  perform draw ("level " ++ show_int n ++ "\n" ++ render gs);
+let wait ms: int -> unit = perform sleep ms;
+let read u: unit -> int = perform key ();
 
 -- The first level, played for twenty ticks with no key and then quit. Every
 -- tick draws a frame, and the one before quitting makes twenty-one.
@@ -159,7 +116,7 @@ test "the first level" =
             (
               handle
                 (
-                  handle play 1 gs with screen(drawn = 0) {
+                  handle play show wait read 1 gs with screen(drawn = 0) {
                     return score -> { score: score, frames: drawn },
                     draw frame k -> k () (drawn + 1)
                   }
@@ -175,4 +132,4 @@ test "the first level" =
     perform equal { title: "twenty-one frames", got: played.frames, want: 21 };
     perform check { title: "a score", ok: played.score >= 0 }
   );
-match start 1 with { Some gs -> play 1 gs, None -> 0 }
+match start 1 with { Some gs -> play show wait read 1 gs, None -> 0 }
