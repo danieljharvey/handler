@@ -86,7 +86,9 @@ one caseName = do
                 if buildable input
                   then do
                     answer <- component input
-                    answer @?= reference input
+                    -- WIT writes a field's underscore as a hyphen, and
+                    -- wasmtime prints the WIT name.
+                    fmap witSpelling answer @?= fmap witSpelling (reference input)
                   else pure ()
             ]
       else Nothing
@@ -255,6 +257,10 @@ link dir table needed interfaces = do
       )
     ]
 
+-- | An answer with every underscore a hyphen, the way WIT spells a name.
+witSpelling :: String -> String
+witSpelling = map (\c -> if c == '_' then '-' else c)
+
 -- | Run it and take what it said.
 --
 -- The component answers with the real value now, so there is nothing to
@@ -298,8 +304,18 @@ hostModule table needed =
   unlines $
     [ "(module",
       "  (memory (export \"memory\") 1)",
+      -- Everything goes at 256, because nothing here reads it. A string
+      -- bigger than what is left of the page still needs room, so the
+      -- memory grows to fit.
       "  (func (export \"cabi_realloc\")",
-      "    (param i32 i32 i32 i32) (result i32) (i32.const 256))"
+      "    (param i32 i32 i32 i32) (result i32)",
+      "    (local $end i32)",
+      "    (local.set $end (i32.add (i32.const 256) (local.get 3)))",
+      "    (if (i32.gt_u (local.get $end) (i32.shl (memory.size) (i32.const 16)))",
+      "      (then (drop (memory.grow (i32.sub",
+      "        (i32.shr_u (i32.add (local.get $end) (i32.const 65535)) (i32.const 16))",
+      "        (memory.size))))))",
+      "    (i32.const 256))"
     ]
       <> [ "  (func (export \""
              <> packageName

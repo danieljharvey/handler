@@ -1,0 +1,167 @@
+-- The rules of snake. Every one is a function of the game, and none of them
+-- performs anything: the loop in main.hnd does that.
+import "./list.hnd" (list, Cons, Nil, any_of, drop_last);
+import "./text.hnd" (show_int);
+
+type point = { x: int, y: int }
+type heading = < North, South, East, West >
+
+-- grew says the last step reached the food, so the loop knows to place more.
+type game = { snake: list<point>, heading: heading, food: point, score: int, over: bool, grew: bool }
+
+let width = 20;
+let height = 12;
+
+-- One step past an edge comes back in at the other side.
+let wrap n edge = if n < 0 then edge - 1 else if n >= edge then 0 else n;
+
+let next_to p h =
+  match h with {
+    North -> { x: p.x, y: wrap (p.y - 1) height },
+    South -> { x: p.x, y: wrap (p.y + 1) height },
+    East -> { x: wrap (p.x + 1) width, y: p.y },
+    West -> { x: wrap (p.x - 1) width, y: p.y }
+  };
+
+-- The keys the host sends: 1 to 4 are up, down, left and right.
+let heading_of key current =
+  if key == 1 then North
+  else if key == 2 then South
+  else if key == 3 then West
+  else if key == 4 then East
+  else current;
+
+let opposite a b =
+  match a with { North -> b == South, South -> b == North, East -> b == West, West -> b == East };
+
+-- A key turns the snake, but never straight back into itself.
+let turn g key =
+  (
+    let wanted = heading_of key g.heading;
+    let h = if opposite wanted g.heading then g.heading else wanted;
+    { snake: g.snake, heading: h, food: g.food, score: g.score, over: g.over, grew: g.grew }
+  );
+
+-- The snake moves one step. It grows when the step reaches the food, and the
+-- game is over when it reaches the snake.
+let advance g =
+  match g.snake with {
+    Nil -> g,
+    Cons { head, tail } ->
+      let next = next_to head g.heading;
+      let ate = next == g.food;
+      let body = if ate then g.snake else drop_last g.snake;
+      {
+        snake: Cons { head: next, tail: body },
+        heading: g.heading,
+        food: g.food,
+        score: if ate then g.score + 1 else g.score,
+        over: any_of body (\p -> p == next),
+        grew: ate
+      }
+  };
+
+-- The cell a number names, counting along each row.
+let cell_at n = { x: n % width, y: n / width };
+
+-- Food goes on the free cell at n, or the next free one after it.
+let rec free_from snake n tries =
+  if tries == 0 then
+    cell_at n
+  else
+    (
+      let c = cell_at n;
+      if any_of snake (\p -> p == c) then
+        free_from snake (wrap (n + 1) (width * height)) (tries - 1)
+      else
+        c
+    );
+
+let place snake n = free_from snake n (width * height);
+
+let start =
+  {
+    snake: Cons { head: { x: 5, y: 5 }, tail: Cons { head: { x: 4, y: 5 }, tail: Cons { head: { x: 3, y: 5 }, tail: Nil } } },
+    heading: East,
+    food: { x: 12, y: 5 },
+    score: 0,
+    over: false,
+    grew: false
+  };
+
+-- == has to know what it compares where it is written, so this says.
+let glyph g p: game -> point -> string =
+  match g.snake with {
+    Nil -> ".",
+    Cons { head, tail } ->
+      if p == head then "@"
+      else if any_of tail (\q -> q == p) then "o"
+      else if p == g.food then "*"
+      else "."
+  };
+
+let rec row g y x = if x == width then "" else glyph g { x: x, y: y } ++ row g y (x + 1);
+
+let rec rows g y = if y == height then "" else row g y 0 ++ "\n" ++ rows g (y + 1);
+
+let render g = rows g 0 ++ "score " ++ show_int g.score;
+
+test "a step east" =
+  perform equal { title: "x goes up", got: next_to { x: 3, y: 4 } East, want: { x: 4, y: 4 } };
+
+test "the edge wraps" =
+  (
+    perform equal { title: "off the left", got: next_to { x: 0, y: 4 } West, want: { x: 19, y: 4 } };
+    perform equal { title: "off the bottom", got: next_to { x: 2, y: 11 } South, want: { x: 2, y: 0 } }
+  );
+
+test "no turning back" =
+  (
+    perform equal { title: "west is ignored", got: (turn start 3).heading, want: East };
+    perform equal { title: "north is not", got: (turn start 1).heading, want: North }
+  );
+
+test "a step forward" =
+  (
+    let moved = advance start;
+    perform equal { title: "the head moves", got: match moved.snake with { Nil -> { x: 0, y: 0 }, Cons c -> c.head }, want: { x: 6, y: 5 } };
+    perform check { title: "nothing eaten", ok: not moved.grew };
+    perform check { title: "not over", ok: not moved.over }
+  );
+
+test "eating grows" =
+  (
+    let ready =
+      { snake: start.snake, heading: East, food: { x: 6, y: 5 }, score: 0, over: false, grew: false };
+    let fed = advance ready;
+    perform check { title: "it grew", ok: fed.grew };
+    perform equal { title: "a point", got: fed.score, want: 1 }
+  );
+
+test "running into itself ends the game" =
+  (
+    -- Heading east from (5, 5), the next cell is (6, 5), which the body still
+    -- holds after the tail moves on.
+    let coiled =
+      {
+        snake: Cons { head: { x: 5, y: 5 }, tail: Cons { head: { x: 5, y: 6 }, tail: Cons { head: { x: 6, y: 6 }, tail: Cons { head: { x: 6, y: 5 }, tail: Cons { head: { x: 6, y: 4 }, tail: Nil } } } } },
+        heading: East,
+        food: { x: 0, y: 0 },
+        score: 0,
+        over: false,
+        grew: false
+      };
+    perform check { title: "over", ok: (advance coiled).over }
+  );
+
+test "food goes on a free cell" =
+  (
+    perform equal { title: "an empty cell", got: place start.snake 0, want: { x: 0, y: 0 } };
+    perform equal { title: "past the snake", got: place start.snake 103, want: { x: 6, y: 5 } }
+  );
+
+test "the frame" =
+  (
+    let frame = render start;
+    perform equal { title: "one line a row and the score", got: length frame, want: (width + 1) * height + 7 }
+  );

@@ -382,6 +382,7 @@ hostDispatch :: Host -> MachineProgram -> Wat
 hostDispatch host program =
   unlinesB $
     ["  (func $host (param $op i32) (param $arg (ref eq)) (result (ref eq))"]
+      <> locals host
       <> foldMap (call host) (hostOperations program)
       <> [end host]
   where
@@ -421,10 +422,19 @@ hostDispatch host program =
     call (Component imported) (number, effect, operation) =
       case signatureOf imported program effect operation of
         Nothing -> []
+        -- What the call put in linear memory is dead once the answer is a
+        -- value again: the host read the argument during the call, and an
+        -- answer it wrote there has been copied out. So the heap goes back
+        -- to where it was, and a program can cross as often as it likes.
         Just sig ->
           [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
-            "      (return " <> importCall number sig <> ")))"
+            "      (local.set $mark (global.get $heap))",
+            "      (local.set $answer " <> importCall number sig <> ")",
+            "      (global.set $heap (local.get $mark))",
+            "      (return (ref.as_non_null (local.get $answer)))))"
           ]
+    locals Wasi = []
+    locals Component {} = ["    (local $mark i32) (local $answer (ref null eq))"]
     end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
     end Component {} = "    (unreachable))"
     -- Three shapes of answer: a number comes straight back, a string comes
@@ -1307,6 +1317,9 @@ numberPrim scope op given = case (op, given) of
   -- divisor is tested first.
   (PDiv, [left, right]) ->
     "(call $divide " <> intOperand scope left <> " " <> intOperand scope right <> ")"
+  -- i32.rem_s traps on a zero divisor too.
+  (PMod, [left, right]) ->
+    "(call $remainder " <> intOperand scope left <> " " <> intOperand scope right <> ")"
   -- not takes one operand, so it does not reach the pair below.
   (PNot, [only]) -> "(i32.eqz " <> boolOperand scope only <> ")"
   -- A character count is not a byte count, so this is a scan and not
@@ -1441,6 +1454,7 @@ primInstruction = \case
   PNot -> "i32.eqz"
   -- Every one of these is a call, not an instruction. See 'prim'.
   PDiv -> "unreachable"
+  PMod -> "unreachable"
   PEq -> "unreachable"
   PNotEq -> "unreachable"
   PConcat -> "unreachable"

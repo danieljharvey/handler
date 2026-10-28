@@ -442,6 +442,12 @@ data PrimOp
     -- fail, so the language answers an edge rather than stopping, and every
     -- machine gives the same answer with no runtime error to report.
     PDiv
+  | -- | @%@, the remainder @/@ leaves. It has the sign of the left side,
+    -- the way @i32.rem_s@ does, so @-1 % 20@ is @-1@.
+    --
+    -- Anything @% 0@ is itself. With @a / 0@ being 0, that keeps
+    -- @a == (a / b) * b + a % b@ true for every @b@.
+    PMod
   | -- | @==@. It compares an int, a bool, a string or a unit. Not a record,
     -- a variant or a function.
     PEq
@@ -491,6 +497,7 @@ primResultType = \case
   PSub -> TInt
   PMul -> TInt
   PDiv -> TInt
+  PMod -> TInt
   PEq -> TBool
   PNotEq -> TBool
   PLess -> TBool
@@ -623,6 +630,8 @@ applyPrim op operands = case operands of
     PMul -> Just (LInt (a * b))
     -- quot and not div, because i32.div_s truncates toward zero.
     PDiv -> Just (LInt (if b == 0 then 0 else a `quot` b))
+    -- rem and not mod, for the same reason.
+    PMod -> Just (LInt (if b == 0 then a else a `rem` b))
     PLess -> Just (LBool (a < b))
     PGreater -> Just (LBool (a > b))
     PLessEq -> Just (LBool (a <= b))

@@ -1,0 +1,1 @@
+{binds_like_times: 6, by_zero: 7, identity_holds: true, left_below_zero: -2, positive: 2, right_below_zero: 2}

@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-binds-like-times-by-zero-identity-holds-left-below-zero-positive-right-below-zero { binds-like-times: s32, by-zero: s32, identity-holds: bool, left-below-zero: s32, positive: s32, right-below-zero: s32 }
+  export run: func() -> rec-binds-like-times-by-zero-identity-holds-left-below-zero-positive-right-below-zero;
+}

@@ -1,0 +1,10 @@
+package handler:program;
+
+interface host {
+  discard: func(v: string);
+}
+
+world program {
+  import host;
+  export run: func();
+}

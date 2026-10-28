@@ -936,6 +936,7 @@ precedenceOf = \case
   PConcat -> Just 4
   PMul -> Just 5
   PDiv -> Just 5
+  PMod -> Just 5
   PNot -> Nothing
   PLength -> Nothing
   PTake -> Nothing
@@ -963,6 +964,7 @@ operatorText = \case
   PConcat -> "++"
   PMul -> "*"
   PDiv -> "/"
+  PMod -> "%"
   PNot -> "not"
   PLength -> "length"
   PTake -> "take"

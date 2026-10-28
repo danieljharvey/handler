@@ -15,6 +15,7 @@ import GoldenSpec (goldenTests)
 import MachineSpec (machineTests)
 import ParserSpec (declarationTests, parserTests, spanTests)
 import PrintSpec (printTests)
+import SnakeSpec (snakeTests)
 import Test.Tasty
 import UnifySpec (unifyTests)
 import UnitSpec (unitTests)
@@ -26,16 +27,17 @@ main = do
   components <- componentTests
   printing <- printTests
   units <- unitTests
+  snake <- snakeTests
   -- Recursion means a case can fail to stop. Five seconds is far more than
   -- any of them needs.
   defaultMain
     ( localOption
         (mkTimeout 5000000)
-        (tests cases wellFormed components printing units)
+        (tests cases wellFormed components printing units snake)
     )
 
-tests :: TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree
-tests cases wellFormed components printing units =
+tests :: TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree
+tests cases wellFormed components printing units snake =
   testGroup
     "Tests"
     [ cases,
@@ -43,6 +45,7 @@ tests cases wellFormed components printing units =
       components,
       printing,
       units,
+      snake,
       freeVarTests,
       cacheTests,
       parserTests,

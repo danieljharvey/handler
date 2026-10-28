@@ -263,7 +263,7 @@ module.exports = grammar({
 
     _multiplicative_operation: $ => prec.left(seq(
       field('left', $._multiplicative),
-      field('operator', choice('*', '/')),
+      field('operator', choice('*', '/', '%')),
       field('right', $._application),
     )),
 

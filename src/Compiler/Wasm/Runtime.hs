@@ -177,6 +177,13 @@ helpers =
       "      (then (i32.const 0))",
       "      (else (i32.div_s (local.get $a) (local.get $b)))))",
       "",
+      -- The remainder by zero is what was divided, so that a = (a / b) * b +
+      -- a % b whatever b is.
+      "  (func $remainder (param $a i32) (param $b i32) (result i32)",
+      "    (if (result i32) (i32.eqz (local.get $b))",
+      "      (then (local.get $a))",
+      "      (else (i32.rem_s (local.get $a) (local.get $b)))))",
+      "",
       -- @length@, @take@ and @drop@ count characters, not bytes. A byte is
       -- a UTF-8 continuation byte when its top two bits are 10, and every
       -- other byte starts one character. Counting bytes instead would let

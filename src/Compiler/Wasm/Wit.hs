@@ -163,7 +163,9 @@ renderDeclared types = \case
     "record "
       <> name
       <> " { "
-      <> intercalate ", " [T.unpack field <> ": " <> witType types ty | (Label field, ty) <- fields]
+      -- A field is a WIT name like any other, so an underscore in it is a
+      -- hyphen. Left as it was, the world would not parse.
+      <> intercalate ", " [kebab field <> ": " <> witType types ty | (Label field, ty) <- fields]
       <> " }"
   DeclaredAlias name ty -> "type " <> name <> " = " <> witType types ty <> ";"
 
