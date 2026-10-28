@@ -1103,7 +1103,7 @@ writing and playing it found, in the order it found it:
 | A record field with `_` could not cross | The case for `%` answered a record with `binds_like_times` in it, and the world would not parse: WIT spells a field in kebab case. Done: a field is a WIT name like any other. |
 | A program ran out of linear memory | Every string handed to the host was copied into linear memory by an allocator that never gave any back, so a page was gone after about 240 frames. Done: the heap goes back to where it was after each call to an import, since what the call wrote is dead once it returns, and one call that needs more than a page grows the memory. See `a-string-crosses-many-times` and `a-string-bigger-than-a-page-crosses`. |
 | No `{ g with food: f }` | Not done. A game record has six fields, and four places rebuild one to change one field. It is the loudest thing in the code. |
-| No negative literal | Not done. A test writes `0 - 42`. |
+| No negative literal | Done: `-42` is a number where an expression starts. An argument cannot start with a minus, so a negative argument is `f (-1)`, and `n -1` is still `n` take away one. A pattern may be one. See `test/cases/passing/negative-literals`. |
 | No `int` to `string` | Not a gap: `show_int` is six lines of the game, using `take` and `drop`. |
 | A variant cannot cross the boundary | As expected: a key is a number. |
 
@@ -1117,7 +1117,7 @@ writing and playing it found, in the order it found it:
   `test/SnakeSpec.hs` runs every test the game holds and builds it to a
   component and its world;
 - every gap it found is in this roadmap, fixed or with a reason it is not.
-  Done, with two left: updating a record, and a negative literal.
+  Done, with one left: updating a record.
 
 ## Work done once, by hash
 

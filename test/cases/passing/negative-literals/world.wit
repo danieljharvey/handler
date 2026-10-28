@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-argument-pattern-smallest-take-away-twice-value { argument: s32, pattern: string, smallest: s32, take-away: s32, twice: s32, value: s32 }
+  export run: func() -> rec-argument-pattern-smallest-take-away-twice-value;
+}

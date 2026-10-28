@@ -2361,7 +2361,7 @@
     },
     "integer": {
       "type": "PATTERN",
-      "value": "[0-9]+"
+      "value": "-?[0-9]+"
     },
     "boolean": {
       "type": "CHOICE",

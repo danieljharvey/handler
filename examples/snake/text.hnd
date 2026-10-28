@@ -12,5 +12,5 @@ test "show_int" =
     perform equal { title: "zero", got: show_int 0, want: "0" };
     perform equal { title: "one digit", got: show_int 7, want: "7" };
     perform equal { title: "three digits", got: show_int 305, want: "305" };
-    perform equal { title: "below zero", got: show_int (0 - 42), want: "-42" }
+    perform equal { title: "below zero", got: show_int (-42), want: "-42" }
   );

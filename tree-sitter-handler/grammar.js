@@ -423,7 +423,10 @@ module.exports = grammar({
     name: _ => /[a-z_][a-zA-Z0-9_']*/,
     constructor: _ => /[A-Z][a-zA-Z0-9_']*/,
 
-    integer: _ => /[0-9]+/,
+    // A minus written against the digits is a negative number, where an
+    // expression starts. The compiler says where that is; the grammar only
+    // colours it.
+    integer: _ => /-?[0-9]+/,
     boolean: _ => choice('true', 'false'),
     // Every part is immediate, so nothing inside a string is taken as an
     // extra. Without that, whitespace is eaten and "--loud" ends at the two

@@ -386,6 +386,9 @@ lambdas e = case exprBody e of
 expr :: Env -> Bool -> Int -> Int -> Int -> Expr Span -> String
 expr env flat home col level e = case exprBody e of
   Var held -> spell env held
+  -- A negative number is only read where an expression starts, so as an
+  -- argument it is in brackets: f (-1), and not f -1, which takes one away.
+  Lit literal@(LInt n) | n < 0 -> wrap (level > 6) home (literalText literal)
   Lit literal -> literalText literal
   Field record (Label name) -> expr env flat home col 7 record <> "." <> T.unpack name
   -- A case that carries a unit writes its name alone, the way it is
