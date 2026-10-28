@@ -1,0 +1,25 @@
+-- Egg.Logic.InitialiseLevel: a game ready to play on a board.
+import "../lib/list.hnd" (list, size);
+import "../lib/grid.hnd" (grid, set, repeat);
+import "../lib/option.hnd" (option, Some);
+import "../types/player_type.hnd" (player_kind, Blade);
+import "../types/outcome.hnd" (outcome, KeepPlaying);
+import "../types/game_state.hnd" (game_state, create_game_state);
+import "../types/tile.hnd" (tile, empty_tile);
+import "./create_players.hnd" (get_players_from_board);
+
+let initialise_game_state board: grid<tile> -> game_state =
+  { ...create_game_state board, players: get_players_from_board board };
+-- Not in the original's specs.
+test "a new game" =
+  (
+    let board =
+      set (repeat 2 2 empty_tile) 0 1 {
+        ...empty_tile,
+        create_player: Some Blade
+      };
+    let gs = initialise_game_state board;
+    perform equal { title: "its players", got: size gs.players, want: 1 };
+    perform equal { title: "its board", got: gs.board, want: board };
+    perform equal { title: "keep playing", got: gs.outcome, want: KeepPlaying }
+  );

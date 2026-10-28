@@ -1,0 +1,12 @@
+-- Egg.Types.Clockwise: which way the board turns.
+type clockwise = < Clockwise, AntiClockwise >
+
+-- Clockwise's Show.
+let show_clockwise c: clockwise -> string =
+  match c with { Clockwise -> "Clockwise", AntiClockwise -> "AntiClockwise" };
+test "show" =
+  perform equal {
+    title: "anticlockwise",
+    got: show_clockwise AntiClockwise,
+    want: "AntiClockwise"
+  };

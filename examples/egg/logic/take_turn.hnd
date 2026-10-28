@@ -1,0 +1,306 @@
+-- Egg.Logic.TakeTurn: one frame of the game. resizeBoard keeps only the
+-- action to go back to: the screen size it also set is the browser's, and
+-- the game state here has none.
+import "../lib/list.hnd" (list, Cons, Nil, map, filter, size, fold_right, first);
+import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/grid.hnd" (grid, set, to_indexed);
+import "../lib/map.hnd" (table, lookup);
+import "../types/action.hnd" (action, Paused, Playing, Turning, Resize);
+import "../types/board.hnd" (empty_board);
+import "../types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
+import "../types/game_state.hnd" (game_state);
+import "../types/input_event.hnd" (input_event, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause);
+import "../types/outcome.hnd" (outcome, KeepPlaying, BackAtTheEggCup);
+import "../types/player.hnd" (player);
+import "../types/player_type.hnd" (player_kind, RainbowEgg, player_value);
+import "../types/tile.hnd" (tile);
+import "../types/tile_action.hnd" (tile_action, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
+import "../data/tile_set.hnd" (tiles);
+import "./action.hnd" (check_all_actions);
+import "./board.hnd" (board_size_from_board);
+import "./collisions.hnd" (check_all_collisions);
+import "./create_players.hnd" (change_player_kind);
+import "./initialise_level.hnd" (initialise_game_state);
+import "./map.hnd" (rotate_board, rotate_player, change_render_angle);
+import "./movement.hnd" (move_players);
+
+let spin_speed = 3;
+
+let is_turning a: action -> bool =
+  match a with {
+    Turning -> true,
+    Paused -> false,
+    Playing -> false,
+    Resize -> false
+  };
+
+-- take input and current game state and work out what we should be doing next
+let calc_next_action current input: action -> option<input_event> -> action =
+  if is_turning current then
+    current
+  else
+    match input with {
+      None -> current,
+      Some event ->
+        match event with {
+          Pause ->
+            if current == Playing then
+              Paused
+            else if current == Paused then
+              Playing
+            else
+              current,
+          LeftArrow ->
+            if current == Playing then
+              Turning { clockwise: AntiClockwise, angle: 0 }
+            else
+              current,
+          RightArrow ->
+            if current == Playing then
+              Turning { clockwise: Clockwise, angle: 0 }
+            else
+              current,
+          ResizeWindow { width, height } ->
+            Resize { width: width, height: height, action: current },
+          KeyPress -> current
+        }
+    };
+
+let resize_board width height old_action gs: int -> int -> action -> game_state -> game_state =
+  { ...gs, current: old_action };
+
+let increment_turn_count gs: game_state -> game_state =
+  { ...gs, turns: gs.turns + 1 };
+
+let check_collisions old: game_state -> game_state =
+  { ...old, players: check_all_collisions old.players };
+
+let set_action a old: action -> game_state -> game_state =
+  { ...old, current: a };
+
+let do_turn turn angle gs: clockwise -> int -> game_state -> game_state =
+  (
+    let next = Turning { clockwise: turn, angle: angle + spin_speed };
+    match turn with {
+      Clockwise -> { ...gs, render_angle: angle, current: next },
+      AntiClockwise -> { ...gs, render_angle: -1 * angle, current: next }
+    }
+  );
+
+let do_player_move i old: int -> game_state -> game_state =
+  { ...old, players: move_players old.board i old.players };
+
+let do_rotate gs turn: game_state -> clockwise -> game_state =
+  (
+    let board_size = board_size_from_board gs.board;
+    {
+      ...gs,
+      rotations: gs.rotations + 1,
+      board: rotate_board turn gs.board,
+      players: map (rotate_player board_size turn) gs.players,
+      rotate_angle: change_render_angle gs.rotate_angle turn,
+      render_angle: 0,
+      current: Playing
+    }
+  );
+
+let reset_outcome gs: game_state -> game_state = { ...gs, outcome: KeepPlaying };
+
+let is_playable_egg p: player -> bool = player_value p.player_type.kind > 0;
+
+let count_players players: list<player> -> int =
+  size (filter is_playable_egg players);
+
+let to_collectable_score t: tile -> int =
+  match t.action with {
+    Collectable a -> a,
+    NoOp -> 0,
+    CompleteLevel -> 0,
+    Switch -> 0,
+    Teleport -> 0,
+    SplitEggs -> 0
+  };
+
+let count_collectables board: grid<tile> -> int =
+  fold_right (\item -> \total -> total + to_collectable_score item.value) 0 (
+    to_indexed
+      board
+  );
+
+let is_level_done gs: game_state -> bool =
+  count_players gs.players < 2 && count_collectables gs.board < 1;
+
+let change_to_rainbow_egg p: player -> player =
+  if is_playable_egg p then change_player_kind p RainbowEgg else p;
+
+let check_nearly_finished gs: game_state -> game_state =
+  if is_level_done gs then
+    { ...gs, players: map change_to_rainbow_egg gs.players }
+  else
+    gs;
+
+-- None is the level finished.
+let check_if_weve_completed_the_level gs: game_state -> option<game_state> =
+  match gs.outcome with {
+    KeepPlaying -> Some gs,
+    BackAtTheEggCup -> if is_level_done gs then None else Some gs
+  };
+
+-- The original composes these right to left with <<<, so resetOutcome is
+-- first.
+let do_game_move i gs: int -> game_state -> option<game_state> =
+  check_if_weve_completed_the_level (
+    check_all_actions (
+      check_nearly_finished (
+        do_player_move
+          i
+          (check_collisions (increment_turn_count (reset_outcome gs)))
+      )
+    )
+  );
+
+let do_action old a i: game_state -> action -> int -> option<game_state> =
+  match a with {
+    Paused -> Some old,
+    Playing -> if i >= 1 then do_game_move i old else Some old,
+    Turning { clockwise, angle } ->
+      if angle >= 90 then
+        Some (do_rotate old clockwise)
+      else
+        Some (do_turn clockwise angle old),
+    Resize { width, height, action } ->
+      Some (resize_board width height action old)
+  };
+
+let go i input gs: int -> option<input_event> -> game_state -> option<game_state> =
+  (
+    let next_action = calc_next_action gs.current input;
+    do_action (set_action next_action gs) next_action i
+  );
+
+-- The spec's fixtures. Each is built by calls, so each is a function of
+-- unit: a binding that calls a function runs something, and a test may not
+-- use one (GAPS.md).
+let add_tile i x board: int -> int -> grid<tile> -> grid<tile> =
+  match lookup tiles i with { Some t -> set board x x t, None -> board };
+
+let add_one_egg_cup i board: int -> grid<tile> -> grid<tile> =
+  add_tile 12 i board;
+
+let add_cacti i board: int -> grid<tile> -> grid<tile> = add_tile 3 i board;
+
+let test_game_state u: unit -> game_state =
+  {
+    ...initialise_game_state (add_one_egg_cup 1 (empty_board 10)),
+    outcome: BackAtTheEggCup
+  };
+
+let game_state_not_finished u: unit -> game_state =
+  initialise_game_state (
+    add_one_egg_cup 2 (
+      add_one_egg_cup 3 (
+        add_cacti 4 (
+          empty_board
+            10
+        )
+      )
+    )
+  );
+test "Take turn / doAction" =
+  (
+    let gs = test_game_state ();
+    perform equal {
+      title: "Does nothing when Paused",
+      got: do_action gs Paused 1000,
+      want: Some gs
+    };
+    perform equal {
+      title: "Does nothing when interval is under 1",
+      got: do_action gs Playing 0,
+      want: Some gs
+    };
+    perform check {
+      title: "Increments turn count when Playing with interval over 0",
+      ok: do_action gs Playing 1000 != Some gs
+    };
+    let not_finished = game_state_not_finished ();
+    perform equal {
+      title: "Does not change into rainbow egg when there are points to get",
+      got: (check_nearly_finished not_finished).players,
+      want: not_finished.players
+    };
+    let finished = check_nearly_finished gs;
+    perform equal {
+      title: "Should change egg into rainbow egg when there are no points left: one player",
+      got: size finished.players,
+      want: 1
+    };
+    perform equal {
+      title: "Should change egg into rainbow egg when there are no points left: a rainbow egg",
+      got: match first finished.players with {
+        Some p -> Some p.player_type.kind,
+        None -> None
+      },
+      want: Some RainbowEgg
+    }
+  );
+-- Not in the original's specs.
+test "Take turn / calcNextAction" =
+  (
+    perform equal {
+      title: "pausing",
+      got: calc_next_action Playing (Some Pause),
+      want: Paused
+    };
+    perform equal {
+      title: "unpausing",
+      got: calc_next_action Paused (Some Pause),
+      want: Playing
+    };
+    perform equal {
+      title: "turning left",
+      got: calc_next_action Playing (Some LeftArrow),
+      want: Turning { clockwise: AntiClockwise, angle: 0 }
+    };
+    perform equal {
+      title: "no turning while paused",
+      got: calc_next_action Paused (Some RightArrow),
+      want: Paused
+    };
+    perform equal {
+      title: "a turn carries on",
+      got: calc_next_action
+        (Turning { clockwise: Clockwise, angle: 30 })
+        (Some Pause),
+      want: Turning { clockwise: Clockwise, angle: 30 }
+    };
+    perform equal {
+      title: "a resize remembers what it was doing",
+      got: calc_next_action Paused (Some (ResizeWindow { width: 3, height: 4 })),
+      want: Resize { width: 3, height: 4, action: Paused }
+    }
+  );
+test "Take turn / go" =
+  (
+    let gs = test_game_state ();
+    perform equal {
+      title: "a turn moves on by the spin speed",
+      got: map_option (\g -> g.current) (
+        go 1 (Some RightArrow) {
+          ...gs,
+          current: Playing
+        }
+      ),
+      want: Some (Turning { clockwise: Clockwise, angle: 3 })
+    };
+    perform equal {
+      title: "a finished turn turns the board",
+      got: map_option (\g -> g.rotations) (
+        go 1 None {
+          ...gs,
+          current: Turning { clockwise: Clockwise, angle: 90 }
+        }
+      ),
+      want: Some 1
+    }
+  );

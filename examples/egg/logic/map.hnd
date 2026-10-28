@@ -1,0 +1,256 @@
+-- Egg.Logic.Map: turning the board and what is on it. The JavaScript left in
+-- a comment at the end of the original is not ported.
+import "../lib/list.hnd" (list, Cons, Nil, map, find, one, two, three);
+import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/grid.hnd" (grid, indexed_map, to_indexed);
+import "../lib/map.hnd" (table, lookup);
+import "../types/board.hnd" (board_size, generic_render_item);
+import "../types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
+import "../types/coord.hnd" (coord, center, create_coord, create_full_coord);
+import "../types/player.hnd" (player);
+import "../types/render_angle.hnd" (render_angle, increase, decrease);
+import "../types/tile.hnd" (tile, default_tile, empty_tile);
+import "../data/tile_set.hnd" (tiles);
+import "./board.hnd" (board_size_from_board, board_from_array);
+import "./movement.hnd" (is_stationary);
+
+let translate_rotation size c turn: board_size -> coord -> clockwise -> coord =
+  match turn with {
+    Clockwise -> { ...c, x: size.width - 1 - c.y, y: c.x },
+    AntiClockwise -> { ...c, x: c.y, y: size.height - 1 - c.x }
+  };
+
+let get_new_player_direction c turn: coord -> clockwise -> coord =
+  if is_stationary c then
+    match turn with {
+      Clockwise -> create_coord 1 0,
+      AntiClockwise -> create_coord (-1) 0
+    }
+  else
+    c;
+
+let update_render_item size turn item: board_size -> clockwise -> generic_render_item<a> -> generic_render_item<a> =
+  (
+    let new_coord = translate_rotation size (create_coord item.x item.y) turn;
+    { x: new_coord.x, y: new_coord.y, value: item.value }
+  );
+
+let find_array_item c items: coord -> list<generic_render_item<a>> -> option<a> =
+  map_option (\item -> item.value) (
+    find
+      (\item -> item.x == c.x && item.y == c.y)
+      items
+  );
+
+-- Each cell takes the value that turning puts there.
+let rotate_board turn board: clockwise -> grid<a> -> grid<a> =
+  (
+    let size = board_size_from_board board;
+    let items = map (update_render_item size turn) (to_indexed board);
+    indexed_map
+      (
+        \x -> \y -> \a -> with_default
+          a
+          (find_array_item (create_coord x y) items)
+      )
+      board
+  );
+
+let change_render_angle angle turn: render_angle -> clockwise -> render_angle =
+  match turn with {
+    Clockwise -> increase angle 90,
+    AntiClockwise -> decrease angle 90
+  };
+
+let rotate_player size turn p: board_size -> clockwise -> player -> player =
+  {
+    ...p,
+    coords: center (translate_rotation size p.coords turn),
+    direction: get_new_player_direction p.direction turn
+  };
+
+let rotate_offset turn c: clockwise -> coord -> coord =
+  match turn with {
+    Clockwise -> create_full_coord 0 0 (-1 * c.offset_y) c.offset_x,
+    AntiClockwise -> create_full_coord 0 0 c.offset_y (-1 * c.offset_x)
+  };
+
+-- Looks at the tile it was given, not the one the first change made, as
+-- the original does: a tile of either id becomes the other.
+let switch_tile old_id new_id t: int -> int -> tile -> tile =
+  (
+    let change from to held =
+      if t.id == from then with_default held (lookup tiles to) else held;
+    change old_id new_id (change new_id old_id t)
+  );
+
+let switch_tiles old_id new_id board: int -> int -> grid<tile> -> grid<tile> =
+  indexed_map (\x -> \y -> \t -> switch_tile old_id new_id t) board;
+
+let board_size = { width: 10, height: 10 };
+
+let try_rotate from turn to: coord -> clockwise -> coord -> bool =
+  translate_rotation board_size from turn == to;
+
+test "Map / translateRotation" =
+  (
+    let title = "Does nothing if player not centered on board in X axis";
+    perform check {
+      title: title ++ ": (0, 0) clockwise",
+      ok: try_rotate (create_coord 0 0) Clockwise (create_coord 9 0)
+    };
+    perform check {
+      title: title ++ ": (9, 0) clockwise",
+      ok: try_rotate (create_coord 9 0) Clockwise (create_coord 9 9)
+    };
+    perform check {
+      title: title ++ ": (9, 9) clockwise",
+      ok: try_rotate (create_coord 9 9) Clockwise (create_coord 0 9)
+    };
+    perform check {
+      title: title ++ ": (0, 9) clockwise",
+      ok: try_rotate (create_coord 0 9) Clockwise (create_coord 0 0)
+    };
+    perform check {
+      title: title ++ ": (0, 0) anticlockwise",
+      ok: try_rotate (create_coord 0 0) AntiClockwise (create_coord 0 9)
+    };
+    perform check {
+      title: title ++ ": (0, 9) anticlockwise",
+      ok: try_rotate (create_coord 0 9) AntiClockwise (create_coord 9 9)
+    };
+    perform check {
+      title: title ++ ": (9, 9) anticlockwise",
+      ok: try_rotate (create_coord 9 9) AntiClockwise (create_coord 9 0)
+    };
+    perform check {
+      title: title ++ ": (9, 0) anticlockwise",
+      ok: try_rotate (create_coord 9 0) AntiClockwise (create_coord 0 0)
+    }
+  );
+test "Map / getNewPlayerDirection" =
+  (
+    perform equal {
+      title: "Doesn't get new player direction on rotate",
+      got: get_new_player_direction (create_coord 1 0) Clockwise,
+      want: create_coord 1 0
+    };
+    perform equal {
+      title: "Do get new player direction on clockwise rotate",
+      got: get_new_player_direction (create_coord 0 0) Clockwise,
+      want: create_coord 1 0
+    };
+    perform equal {
+      title: "Do get new player direction on anti-clockwise rotate",
+      got: get_new_player_direction (create_coord 0 0) AntiClockwise,
+      want: create_coord (-1) 0
+    }
+  );
+test "Map / rotateBoard" =
+  (
+    let d = default_tile;
+    let e = empty_tile;
+    let corner_left =
+      board_from_array (three (three d d d) (three d e e) (three d e e));
+    let corner_right =
+      board_from_array (three (three d d d) (three e e d) (three e e d));
+    perform equal {
+      title: "Rotates clockwise correctly",
+      got: rotate_board Clockwise corner_left,
+      want: corner_right
+    };
+    perform equal {
+      title: "Rotates anticlockwise correctly",
+      got: rotate_board AntiClockwise corner_right,
+      want: corner_left
+    }
+  );
+let try_change_angle from turn to: render_angle -> clockwise -> render_angle -> bool =
+  change_render_angle from turn == to;
+test "Map / changeRenderAngle" =
+  (
+    perform check {
+      title: "Rotates correctly: 0 clockwise",
+      ok: try_change_angle 0 Clockwise 90
+    };
+    perform check {
+      title: "Rotates correctly: 90 clockwise",
+      ok: try_change_angle 90 Clockwise 180
+    };
+    perform check {
+      title: "Rotates correctly: 180 clockwise",
+      ok: try_change_angle 180 Clockwise 270
+    };
+    perform check {
+      title: "Rotates correctly: 270 clockwise",
+      ok: try_change_angle 270 Clockwise 0
+    };
+    perform check {
+      title: "Rotates correctly: 0 anticlockwise",
+      ok: try_change_angle 0 AntiClockwise 270
+    };
+    perform check {
+      title: "Rotates correctly: 90 anticlockwise",
+      ok: try_change_angle 90 AntiClockwise 0
+    };
+    perform check {
+      title: "Rotates correctly: 180 anticlockwise",
+      ok: try_change_angle 180 AntiClockwise 90
+    };
+    perform check {
+      title: "Rotates correctly: 270 anticlockwise",
+      ok: try_change_angle 270 AntiClockwise 180
+    }
+  );
+test "Map / rotateOffset" =
+  (
+    perform equal {
+      title: "Rotates anticlockwise",
+      got: rotate_offset AntiClockwise (create_full_coord 0 0 (-10) (-5)),
+      want: create_full_coord 0 0 (-5) 10
+    };
+    perform equal {
+      title: "Rotates clockwise",
+      got: rotate_offset Clockwise (create_full_coord 0 0 10 5),
+      want: create_full_coord 0 0 (-5) 10
+    }
+  );
+test "Map / switchTiles" =
+  (
+    let board = board_from_array (one (one empty_tile));
+    perform equal {
+      title: "Ignores irrelevant tiles",
+      got: switch_tiles 9 10 board,
+      want: board
+    };
+    let new_tile = with_default empty_tile (lookup tiles 2);
+    perform equal {
+      title: "Switches one tile",
+      got: switch_tiles default_tile.id 2 (
+        board_from_array (
+          one (
+            three
+              empty_tile
+              default_tile
+              empty_tile
+          )
+        )
+      ),
+      want: board_from_array (one (three empty_tile new_tile empty_tile))
+    };
+    let first_tile = with_default empty_tile (lookup tiles 3);
+    let second_tile = with_default empty_tile (lookup tiles 5);
+    perform equal {
+      title: "Switches two tiles",
+      got: switch_tiles first_tile.id second_tile.id (
+        board_from_array (
+          one (
+            two
+              first_tile
+              second_tile
+          )
+        )
+      ),
+      want: board_from_array (one (two second_tile first_tile))
+    }
+  );

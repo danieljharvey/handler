@@ -1,0 +1,224 @@
+-- Egg.Logic.Action: what the tiles do to the players on them, and what the
+-- players do to the tiles below them.
+import "../lib/list.hnd" (list, Cons, Nil, fold_right, any_of, one, two);
+import "../lib/option.hnd" (option, Some, None, with_default);
+import "../lib/grid.hnd" (grid, to_indexed);
+import "../lib/map.hnd" (table, lookup);
+import "../types/coord.hnd" (coord, add_coord, create_coord, create_full_coord, is_centered);
+import "../types/game_state.hnd" (game_state);
+import "../types/outcome.hnd" (outcome, KeepPlaying, BackAtTheEggCup);
+import "../types/player.hnd" (player, default_player);
+import "../types/score.hnd" (score);
+import "../types/tile.hnd" (tile, default_tile, empty_tile);
+import "../types/tile_action.hnd" (tile_action, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, switch_colour, Pink, Green);
+import "../data/tile_set.hnd" (tiles);
+import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array);
+import "./map.hnd" (switch_tiles);
+
+type tile_return = { outcome: outcome, board: grid<tile>, score: score }
+
+let player_is_over_tile p: player -> bool = is_centered p.coords && p.moved;
+
+let get_player_tile p board: player -> grid<tile> -> option<tile> =
+  if player_is_over_tile p then
+    Some (get_tile_by_coord board p.coords)
+  else
+    None;
+
+let return_outcome new_outcome vals: outcome -> tile_return -> tile_return =
+  { ...vals, outcome: new_outcome };
+
+let collect_item add_score c vals: score -> coord -> tile_return -> tile_return =
+  {
+    outcome: vals.outcome,
+    board: replace_tile vals.board c empty_tile,
+    score: vals.score + add_score
+  };
+
+let do_switch colour vals: switch_colour -> tile_return -> tile_return =
+  match colour with {
+    Pink -> { ...vals, board: switch_tiles 15 16 vals.board },
+    Green -> { ...vals, board: switch_tiles 18 19 vals.board }
+  };
+
+let do_tile_action a c vals: tile_action -> coord -> tile_return -> tile_return =
+  match a with {
+    Collectable i -> collect_item i c vals,
+    CompleteLevel -> return_outcome BackAtTheEggCup vals,
+    Switch colour -> do_switch colour vals,
+    NoOp -> vals,
+    Teleport -> vals,
+    SplitEggs -> vals
+  };
+
+let check_player_tile_action p board s o: player -> grid<tile> -> score -> outcome -> tile_return =
+  match get_player_tile p board with {
+    Some t ->
+      do_tile_action t.action p.coords { outcome: o, board: board, score: s },
+    None -> { outcome: o, board: board, score: s }
+  };
+
+let check_all_player_tile_actions gs: game_state -> game_state =
+  fold_right
+    (
+      \p -> \state -> (
+        let tile_return =
+          check_player_tile_action p state.board state.score state.outcome;
+        {
+          ...state,
+          outcome: tile_return.outcome,
+          board: tile_return.board,
+          score: tile_return.score
+        }
+      )
+    )
+    gs
+    gs.players;
+
+let check_tile_below_player board p: grid<tile> -> player -> grid<tile> =
+  (
+    let below_coords = add_coord p.coords (create_coord 0 1);
+    let below_tile = get_tile_by_coord board below_coords;
+    if below_tile.breakable && p.falling then
+      replace_tile board below_coords empty_tile
+    else
+      board
+  );
+
+let check_all_tiles_below_player gs: game_state -> game_state =
+  {
+    ...gs,
+    board: fold_right
+      (\p -> \board -> check_tile_below_player board p)
+      gs.board
+      gs.players
+  };
+
+-- checkAllPlayerTileActions <<< checkAllTilesBelowPlayer: the tiles below
+-- first.
+let check_all_actions gs: game_state -> game_state =
+  check_all_player_tile_actions (check_all_tiles_below_player gs);
+
+-- The spec's fixtures. A board is built by a call, so the boards are
+-- functions of unit: a binding that calls a function runs something, and a
+-- test may not use one (GAPS.md).
+let collectable: tile = { ...default_tile, action: Collectable 100 };
+let collectable_board u: unit -> grid<tile> =
+  board_from_array (one (one collectable));
+let complete_level: tile = { ...default_tile, action: CompleteLevel };
+let complete_board u: unit -> grid<tile> =
+  board_from_array (one (one complete_level));
+let pink_switch_tile: tile = { ...default_tile, action: Switch Pink };
+let pink_block_tile u: unit -> tile = with_default empty_tile (lookup tiles 15);
+let pink_switch_board u: unit -> grid<tile> =
+  board_from_array (one (two pink_switch_tile (pink_block_tile ())));
+let board_contains_id i board: int -> grid<tile> -> bool =
+  any_of (to_indexed board) (\item -> item.value.id == i);
+let crate_tile: tile = { ...default_tile, breakable: true };
+let empty_board u: unit -> grid<tile> =
+  board_from_array (two (one empty_tile) (one empty_tile));
+let smashable_board u: unit -> grid<tile> =
+  board_from_array (two (one empty_tile) (one crate_tile));
+test "Action / checkPlayerTileAction" =
+  (
+    let not_centered_x =
+      { ...default_player, coords: create_full_coord 0 0 1 0 };
+    perform equal {
+      title: "Does nothing if player not centered on board in X axis",
+      got: (
+        check_player_tile_action
+          not_centered_x
+          (collectable_board ())
+          0
+          KeepPlaying
+      ).board,
+      want: collectable_board ()
+    };
+    let not_centered_y =
+      { ...default_player, coords: create_full_coord 0 0 0 1 };
+    perform equal {
+      title: "Does nothing if player not centered on board in Y axis",
+      got: (
+        check_player_tile_action
+          not_centered_y
+          (collectable_board ())
+          0
+          KeepPlaying
+      ).board,
+      want: collectable_board ()
+    };
+    let not_moved =
+      { ...default_player, coords: create_full_coord 0 0 0 0, moved: false };
+    perform equal {
+      title: "Does nothing if player has not moved",
+      got: (
+        check_player_tile_action
+          not_moved
+          (collectable_board ())
+          0
+          KeepPlaying
+      ).board,
+      want: collectable_board ()
+    };
+    let moved =
+      { ...default_player, coords: create_full_coord 0 0 0 0, moved: true };
+    let collected =
+      check_player_tile_action moved (collectable_board ()) 0 KeepPlaying;
+    perform check {
+      title: "Changes board and increments score if player has moved: the board changes",
+      ok: collected.board != collectable_board ()
+    };
+    perform equal {
+      title: "Changes board and increments score if player has moved: the score",
+      got: collected.score,
+      want: 100
+    };
+    let on_tile = { ...default_player, coords: create_coord 0 0, moved: true };
+    let completed =
+      check_player_tile_action on_tile (complete_board ()) 0 KeepPlaying;
+    perform equal {
+      title: "Returns BackAtTheEggCup outcome: the board",
+      got: completed.board,
+      want: complete_board ()
+    };
+    perform equal {
+      title: "Returns BackAtTheEggCup outcome: the outcome",
+      got: completed.outcome,
+      want: BackAtTheEggCup
+    };
+    let switched =
+      check_player_tile_action on_tile (pink_switch_board ()) 0 KeepPlaying;
+    perform check {
+      title: "Triggers Pink switch: the board changes",
+      ok: switched.board != pink_switch_board ()
+    };
+    perform equal {
+      title: "Triggers Pink switch: the closed door is there",
+      got: board_contains_id 16 switched.board,
+      want: true
+    }
+  );
+-- These three are in the same describe as the ones above in the original,
+-- but check checkTileBelowPlayer.
+test "Action / checkPlayerTileAction (checkTileBelowPlayer)" =
+  (
+    perform equal {
+      title: "Does nothing when player is not falling",
+      got: check_tile_below_player (smashable_board ()) {
+        ...default_player,
+        coords: create_coord 0 0
+      },
+      want: smashable_board ()
+    };
+    let falling = { ...default_player, coords: create_coord 0 0, falling: true };
+    perform equal {
+      title: "Does nothing when tile below is not smashable",
+      got: check_tile_below_player (empty_board ()) falling,
+      want: empty_board ()
+    };
+    perform equal {
+      title: "Smashes the crate below",
+      got: check_tile_below_player (smashable_board ()) falling,
+      want: empty_board ()
+    }
+  );

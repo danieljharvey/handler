@@ -1,0 +1,15 @@
+-- Egg.Types.Outcome: whether the level goes on.
+type outcome = < KeepPlaying, BackAtTheEggCup >
+
+-- Outcome's Show.
+let show_outcome o: outcome -> string =
+  match o with {
+    KeepPlaying -> "KeepPlaying",
+    BackAtTheEggCup -> "BackAtTheEggCup"
+  };
+test "show" =
+  perform equal {
+    title: "back",
+    got: show_outcome BackAtTheEggCup,
+    want: "BackAtTheEggCup"
+  };

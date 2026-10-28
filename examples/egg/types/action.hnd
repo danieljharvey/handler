@@ -1,0 +1,40 @@
+-- Egg.Types.Action: what the game is doing between frames. PureScript's
+-- constructors with several fields carry a record here.
+import "../lib/text.hnd" (show_int);
+import "./clockwise.hnd" (clockwise, Clockwise, AntiClockwise, show_clockwise);
+
+type action =
+  < Paused
+  , Playing
+  , Turning: { clockwise: clockwise, angle: int }
+  , Resize: { width: int, height: int, action: action }
+  >
+
+-- Action's Show.
+let rec show_action a: action -> string =
+  match a with {
+    Playing -> "Playing",
+    Paused -> "Paused",
+    Turning { clockwise, angle } ->
+      "Turning (" ++ show_clockwise clockwise ++ ") (" ++ show_int angle ++ ")",
+    Resize { width, height, action } ->
+      "Resize ("
+        ++ show_int width
+        ++ ","
+        ++ show_int height
+        ++ "): "
+        ++ show_action action
+  };
+test "show" =
+  (
+    perform equal {
+      title: "turning",
+      got: show_action (Turning { clockwise: Clockwise, angle: 3 }),
+      want: "Turning (Clockwise) (3)"
+    };
+    perform equal {
+      title: "resize",
+      got: show_action (Resize { width: 1, height: 2, action: Paused }),
+      want: "Resize (1,2): Paused"
+    }
+  );

@@ -115,8 +115,87 @@ let rec insert_by before x xs =
         Cons { head: head, tail: insert_by before x tail }
   };
 
--- A stable sort: before a b says a goes first.
-let sort_by before xs = fold_right (insert_by before) Nil (reverse xs);
+-- The first n elements and the rest.
+let rec split_at n xs =
+  if n <= 0 then
+    { front: Nil, back: xs }
+  else
+    match xs with {
+      Nil -> { front: Nil, back: Nil },
+      Cons { head, tail } ->
+        let rest = split_at (n - 1) tail;
+        { front: Cons { head: head, tail: rest.front }, back: rest.back }
+    };
+
+-- Two sorted lists as one. On a tie the left one goes first, which is what
+-- keeps sort_by stable.
+let rec merge before xs ys =
+  match xs with {
+    Nil -> ys,
+    Cons a ->
+      match ys with {
+        Nil -> xs,
+        Cons b ->
+          if before b.head a.head then
+            Cons { head: b.head, tail: merge before xs b.tail }
+          else
+            Cons { head: a.head, tail: merge before a.tail ys }
+      }
+  };
+
+-- Each pair of neighbouring sorted lists merged into one.
+let rec merge_pairs before xss =
+  match xss with {
+    Nil -> Nil,
+    Cons a ->
+      match a.tail with {
+        Nil -> xss,
+        Cons b ->
+          Cons {
+            head: merge before a.head b.head,
+            tail: merge_pairs before b.tail
+          }
+      }
+  };
+
+let rec merge_all before xss =
+  match xss with {
+    Nil -> Nil,
+    Cons a ->
+      match a.tail with {
+        Nil -> a.head,
+        Cons -> merge_all before (merge_pairs before xss)
+      }
+  };
+
+-- A stable sort: before a b says a goes first. It is a merge sort, bottom
+-- up, so it takes n log n comparisons; putting each element in place one at
+-- a time would take n squared, which a test's step budget notices.
+let sort_by before xs =
+  merge_all before (map (\x -> Cons { head: x, tail: Nil }) xs);
+
+-- Every element once, the first time it comes, by the test given. PureScript
+-- calls it nubEq.
+let nub_by same xs =
+  reverse (
+    fold_left
+      (
+        \seen -> \x -> if any_of seen (\y -> same y x) then
+          seen
+        else
+          Cons { head: x, tail: seen }
+      )
+      Nil
+      xs
+  );
+
+-- The last element. PureScript's NonEmptyArray.last.
+let rec last xs =
+  match xs with {
+    Nil -> None,
+    Cons { head, tail } ->
+      match tail with { Nil -> Some head, Cons -> last tail }
+  };
 
 -- A list written out, for the tests.
 let one x = Cons { head: x, tail: Nil };
@@ -225,5 +304,54 @@ test "ranges, zips and sorting" =
           { k: 1, v: "c" }
       ),
       want: three { k: 0, v: "b" } { k: 1, v: "a" } { k: 1, v: "c" }
+    }
+  );
+let same_k a b: { k: int, v: string } -> { k: int, v: string } -> bool =
+  a.k == b.k;
+test "split_at and merge" =
+  (
+    perform equal {
+      title: "split_at",
+      got: split_at 1 (three 1 2 3),
+      want: { front: one 1, back: two 2 3 }
+    };
+    perform equal {
+      title: "split_at past the end",
+      got: split_at 5 (one 1),
+      want: { front: one 1, back: Nil }
+    };
+    perform equal {
+      title: "merge",
+      got: merge (\a -> \b -> a < b) (two 1 4) (three 2 3 5),
+      want: Cons { head: 1, tail: Cons { head: 2, tail: three 3 4 5 } }
+    };
+    perform equal {
+      title: "sort_by, longer",
+      got: sort_by (\a -> \b -> a < b) (
+        Cons {
+          head: 5,
+          tail: Cons { head: 1, tail: three 4 2 3 }
+        }
+      ),
+      want: Cons { head: 1, tail: Cons { head: 2, tail: three 3 4 5 } }
+    }
+  );
+test "nub_by and last" =
+  (
+    perform equal {
+      title: "nub_by keeps the first",
+      got: nub_by same_k (
+        three { k: 1, v: "a" } { k: 2, v: "b" } {
+          k: 1,
+          v: "c"
+        }
+      ),
+      want: two { k: 1, v: "a" } { k: 2, v: "b" }
+    };
+    perform equal { title: "last", got: last (three 1 2 3), want: Some 3 };
+    perform equal {
+      title: "last of none",
+      got: last (filter (\x -> x > 5) (one 1)),
+      want: None
     }
   );

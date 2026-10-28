@@ -1,0 +1,13 @@
+-- Egg.Types.LastAction: something a player did that should not happen again
+-- straight away.
+type last_action = < Split, Teleported >
+
+-- LastAction's Show.
+let show_last_action a: last_action -> string =
+  match a with { Split -> "Split", Teleported -> "Teleported" };
+test "show" =
+  perform equal {
+    title: "teleported",
+    got: show_last_action Teleported,
+    want: "Teleported"
+  };

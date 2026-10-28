@@ -1,0 +1,54 @@
+-- Egg.Types.Tile: one square of the board. A TileMap is a table<int, tile>,
+-- written out where it is used (GAPS.md).
+import "../lib/option.hnd" (option, Some, None);
+import "./player_type.hnd" (player_kind);
+import "./resource_url.hnd" (resource_url, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
+import "./tile_action.hnd" (tile_action, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
+
+type tile =
+  { id: int
+  , title: string
+  , img: resource_url
+  , draw_me: bool
+  , background: bool
+  , front_layer: bool
+  , breakable: bool
+  , action: tile_action
+  , dont_add: bool
+  , create_player: option<player_kind>
+  }
+
+type json_tile = { id: int }
+
+-- tile of actual tile image
+let tile_size = 64;
+
+let default_tile =
+  {
+    action: NoOp,
+    draw_me: true,
+    background: false,
+    breakable: false,
+    create_player: None,
+    dont_add: false,
+    front_layer: false,
+    id: 0,
+    img: TileResource "sky",
+    title: "Title"
+  };
+
+let empty_tile =
+  {
+    ...default_tile,
+    background: true,
+    draw_me: false,
+    id: 1,
+    img: TileResource "sky",
+    title: "Title"
+  };
+test "the empty tile" =
+  (
+    perform check { title: "is background", ok: empty_tile.background };
+    perform check { title: "is not drawn", ok: not empty_tile.draw_me };
+    perform equal { title: "id", got: empty_tile.id, want: 1 }
+  );

@@ -1,0 +1,601 @@
+-- Egg.Logic.Movement: how a player moves across the board in one frame.
+import "../lib/list.hnd" (list, Cons, Nil, map, filter, first, one, two, three);
+import "../lib/option.hnd" (option, Some, None);
+import "../lib/grid.hnd" (grid, to_indexed);
+import "../lib/number.hnd" (modulo, floor_div);
+import "../types/board.hnd" (board_size, generic_render_item);
+import "../types/coord.hnd" (coord, add_coord, create_coord, create_full_coord, create_move_coord, eq_ints, invert);
+import "../types/current_frame.hnd" (current_frame, create_current_frame, inc, dec, get_current_frame);
+import "../types/last_action.hnd" (last_action, Split, Teleported);
+import "../types/player.hnd" (player, default_player);
+import "../types/tile.hnd" (tile, default_tile);
+import "../types/tile_action.hnd" (tile_action, NoOp, Teleport);
+import "./board.hnd" (board_size_from_board, get_tile_by_coord, board_from_array);
+
+let move_division = 64;
+
+let speed_const = 20;
+
+let change_frame_if_moving p: player -> player =
+  if p.direction.x < 0 then
+    { ...p, current_frame: dec p.current_frame }
+  else if p.direction.x > 0 then
+    { ...p, current_frame: inc p.current_frame }
+  else if p.direction.y < 0 then
+    { ...p, current_frame: dec p.current_frame }
+  else if p.direction.y > 0 then
+    { ...p, current_frame: inc p.current_frame }
+  else
+    p;
+
+let is_stationary c: coord -> bool =
+  c.x == 0 && c.y == 0 && c.offset_x == 0 && c.offset_y == 0;
+
+let reset_direction_when_stationary p: player -> player =
+  if is_stationary p.coords then
+    { ...p, old_direction: create_coord 0 0 }
+  else
+    p;
+
+let increment_player_frame p: player -> player =
+  reset_direction_when_stationary (change_frame_if_moving p);
+
+-- floor (1 / 64 * moveSpeed * 20 * timePassed) in the original. There are
+-- no Numbers here, and a 64th is exact in a Number, so dividing the whole
+-- numbers and rounding down gives the same answer.
+let calc_move_amount move_speed time_passed: int -> int -> int =
+  floor_div (move_speed * speed_const * time_passed) move_division;
+
+let increment_player_direction time_passed p: int -> player -> player =
+  (
+    let move_amount = calc_move_amount p.player_type.move_speed time_passed;
+    let fall_amount = calc_move_amount p.player_type.fall_speed time_passed;
+    let new_coords =
+      if p.falling then
+        add_coord p.coords (create_move_coord fall_amount (create_coord 0 1))
+      else
+        add_coord p.coords (create_move_coord move_amount p.direction);
+    { ...p, coords: new_coords }
+  );
+
+let map_coords f p: (coord -> coord) -> player -> player =
+  { ...p, coords: f p.coords };
+
+let rec correct_tile_overflow c: coord -> coord =
+  if c.offset_x >= move_division then
+    create_coord (c.x + 1) c.y
+  else if c.offset_x <= -1 * move_division then
+    create_coord (c.x - 1) c.y
+  else if c.offset_y >= move_division then
+    correct_tile_overflow (create_coord c.x (c.y + 1))
+  else if c.offset_y <= -1 * move_division then
+    correct_tile_overflow (create_coord c.x (c.y - 1))
+  else
+    c;
+
+let correct_player_overflow p: player -> player =
+  (
+    let moved = map_coords correct_tile_overflow p;
+    if moved.coords == p.coords then p else { ...moved, last_action: None }
+  );
+
+let correct_map_overflow size c: board_size -> coord -> coord =
+  { ...c, x: modulo c.x size.width, y: modulo c.y size.height };
+
+let correct_player_map_overflow board p: grid<tile> -> player -> player =
+  map_coords (correct_map_overflow (board_size_from_board board)) p;
+
+let check_floor_below_player board p: grid<tile> -> player -> player =
+  (
+    let can_fall = not p.player_type.flying;
+    let below_tile =
+      get_tile_by_coord board (add_coord p.coords (create_coord 0 1));
+    let breakable = below_tile.breakable && p.falling;
+    let hollow = below_tile.background;
+    { ...p, falling: can_fall && (breakable || hollow) }
+  );
+
+let player_has_moved old new: player -> player -> bool =
+  old.coords != new.coords;
+
+let mark_player_if_moved old new: player -> player -> player =
+  { ...new, moved: player_has_moved old new };
+
+let check_player_direction board p: grid<tile> -> player -> player =
+  (
+    let next_tile = get_tile_by_coord board (add_coord p.coords p.direction);
+    {
+      ...p,
+      direction: if next_tile.background || p.falling then
+        p.direction
+      else
+        invert p.direction
+    }
+  );
+
+-- filterFunc in the original. == has to know what it compares where it is
+-- written, so the test is a named function with a signature, not a lambda.
+let is_other_teleport c item: coord -> generic_render_item<tile> -> bool =
+  item.value.action == Teleport && not (eq_ints c item.x item.y);
+
+let get_all_teleports c board: coord -> grid<tile> -> list<generic_render_item<tile>> =
+  filter (is_other_teleport c) (to_indexed board);
+
+let check_movement_tile board p: grid<tile> -> player -> player =
+  if p.last_action == Some Teleported then
+    p
+  else if (get_tile_by_coord board p.coords).action == Teleport then
+    match first (get_all_teleports p.coords board) with {
+      Some render_tile ->
+        {
+          ...p,
+          coords: create_coord render_tile.x render_tile.y,
+          last_action: Some Teleported
+        },
+      None -> p
+    }
+  else
+    p;
+
+-- The original composes these right to left with <<<, so the first applied
+-- is incrementPlayerDirection and the last markPlayerIfMoved.
+let move_player board time_passed p: grid<tile> -> int -> player -> player =
+  mark_player_if_moved p (
+    correct_player_map_overflow board (
+      increment_player_frame
+        (
+          check_player_direction board (
+            check_floor_below_player board (
+              check_movement_tile
+                board
+                (correct_player_overflow (increment_player_direction time_passed p))
+            )
+          )
+        )
+    )
+  );
+
+let move_players board i players: grid<tile> -> int -> list<player> -> list<player> =
+  map (move_player board i) players;
+
+-- The spec's fixtures.
+let bg_tile: tile = { ...default_tile, background: true, breakable: false };
+let breakable: tile = { ...default_tile, background: false, breakable: true };
+let teleport: tile = { ...default_tile, action: Teleport };
+let empty: tile = { ...default_tile, background: false, breakable: false };
+let flying_player: player =
+  {
+    ...default_player,
+    player_type: { ...default_player.player_type, flying: true }
+  };
+test "Movement / incrementPlayerFrame" =
+  (
+    perform equal {
+      title: "Frame does not change when play is stationary",
+      got: (increment_player_frame default_player).current_frame,
+      want: default_player.current_frame
+    };
+    perform equal {
+      title: "Wipes old direction when stopped",
+      got: increment_player_frame {
+        ...default_player,
+        old_direction: create_coord 1 0
+      },
+      want: default_player
+    };
+    perform equal {
+      title: "Decreases current frame when moving left",
+      got: get_current_frame (
+        increment_player_frame {
+          ...default_player,
+          direction: create_coord (-1) 0,
+          current_frame: create_current_frame 18
+        }
+      ).current_frame,
+      want: 17
+    };
+    perform equal {
+      title: "Increases current frame when moving right",
+      got: get_current_frame (
+        increment_player_frame {
+          ...default_player,
+          direction: create_coord 1 0,
+          current_frame: dec (create_current_frame 18)
+        }
+      ).current_frame,
+      want: 0
+    };
+    perform equal {
+      title: "Decreases current frame when moving up",
+      got: get_current_frame (
+        increment_player_frame {
+          ...default_player,
+          direction: create_coord 0 (-1),
+          current_frame: create_current_frame 18
+        }
+      ).current_frame,
+      want: 17
+    };
+    perform equal {
+      title: "Increases current frame when moving down",
+      got: get_current_frame (
+        increment_player_frame {
+          ...default_player,
+          direction: create_coord 0 1,
+          current_frame: dec (create_current_frame 18)
+        }
+      ).current_frame,
+      want: 0
+    }
+  );
+test "Movement / calcMoveAmount" =
+  (
+    perform equal { title: "Does one", got: calc_move_amount 10 10, want: 31 };
+    perform equal {
+      title: "Does another",
+      got: calc_move_amount 10 20,
+      want: 62
+    };
+    perform equal {
+      title: "Checks that no timePassed does not break it",
+      got: calc_move_amount 10 0,
+      want: 0
+    };
+    perform equal {
+      title: "Checks that no moveSpeed does not break it",
+      got: calc_move_amount 0 10,
+      want: 0
+    }
+  );
+-- The original names this describe calcMoveAmount a second time. It checks
+-- incrementPlayerDirection.
+test "Movement / calcMoveAmount (incrementPlayerDirection)" =
+  (
+    let left =
+      {
+        ...default_player,
+        direction: create_coord (-1) 0,
+        coords: create_coord 2 2
+      };
+    perform equal {
+      title: "Moves left",
+      got: (increment_player_direction 100 left).coords.offset_x,
+      want: -1 * calc_move_amount left.player_type.move_speed 100
+    };
+    let right =
+      {
+        ...default_player,
+        direction: create_coord 1 0,
+        coords: create_coord 2 2
+      };
+    perform equal {
+      title: "Moves right",
+      got: (increment_player_direction 100 right).coords.offset_x,
+      want: calc_move_amount right.player_type.move_speed 100
+    };
+    let up =
+      {
+        ...default_player,
+        direction: create_coord 0 (-1),
+        coords: create_coord 2 2
+      };
+    perform equal {
+      title: "Moves up",
+      got: (increment_player_direction 100 up).coords.offset_y,
+      want: -1 * calc_move_amount up.player_type.move_speed 100
+    };
+    let down =
+      {
+        ...default_player,
+        direction: create_coord 0 1,
+        coords: create_coord 2 2
+      };
+    perform equal {
+      title: "Moves down",
+      got: (increment_player_direction 100 down).coords.offset_y,
+      want: calc_move_amount down.player_type.move_speed 100
+    };
+    let still =
+      {
+        ...default_player,
+        direction: create_coord 0 1,
+        coords: create_coord 2 2,
+        player_type: { ...default_player.player_type, move_speed: 0 }
+      };
+    perform equal {
+      title: "Egg with no speed stays still",
+      got: (increment_player_direction 100 still).coords.offset_y,
+      want: 0
+    };
+    let falling =
+      {
+        ...default_player,
+        direction: create_coord 1 0,
+        coords: create_coord 2 2,
+        falling: true
+      };
+    perform equal {
+      title: "Falls downwards",
+      got: (increment_player_direction 100 falling).coords.offset_y,
+      want: calc_move_amount falling.player_type.fall_speed 100
+    };
+    let heavy =
+      {
+        ...default_player,
+        direction: create_coord 1 0,
+        coords: create_coord 2 2,
+        falling: true,
+        player_type: {
+          ...default_player.player_type,
+          move_speed: 0,
+          fall_speed: 20
+        }
+      };
+    perform equal {
+      title: "Egg with no move speed still falls downwards",
+      got: (increment_player_direction 100 heavy).coords.offset_y,
+      want: calc_move_amount heavy.player_type.fall_speed 100
+    }
+  );
+test "Movement / correctTileOverflow" =
+  (
+    perform equal {
+      title: "Overflow remains the same when within boundary",
+      got: correct_tile_overflow (create_full_coord 1 0 54 0),
+      want: create_full_coord 1 0 54 0
+    };
+    perform equal {
+      title: "Moves right when overflowing there",
+      got: correct_tile_overflow (create_full_coord 0 0 150 0),
+      want: create_full_coord 1 0 0 0
+    };
+    perform equal {
+      title: "Moves left when overflowing there",
+      got: correct_tile_overflow (create_full_coord 3 0 (-150) 0),
+      want: create_full_coord 2 0 0 0
+    };
+    perform equal {
+      title: "Moves up when overflowing there",
+      got: correct_tile_overflow (create_full_coord 0 4 0 (-150)),
+      want: create_full_coord 0 3 0 0
+    };
+    perform equal {
+      title: "Moves down when overflowing there",
+      got: correct_tile_overflow (create_full_coord 0 4 0 150),
+      want: create_full_coord 0 5 0 0
+    }
+  );
+test "Movement / correctPlayerOverflow" =
+  perform equal {
+    title: "Resets lastAction when moving tiles",
+    got: (
+      correct_player_overflow {
+        ...default_player,
+        coords: create_full_coord 1 1 150 0,
+        last_action: Some Teleported
+      }
+    ).last_action,
+    want: None
+  };
+test "Movement / correctPlayerMapOverflow" =
+  (
+    let test_map =
+      board_from_array (two (two bg_tile bg_tile) (two bg_tile bg_tile));
+    let inside = { ...default_player, coords: create_full_coord 0 0 19 20 };
+    perform equal {
+      title: "Does nothing when inside map",
+      got: (correct_player_map_overflow test_map inside).coords,
+      want: inside.coords
+    };
+    perform equal {
+      title: "Corrects when off left hand side of map",
+      got: (
+        correct_player_map_overflow test_map {
+          ...default_player,
+          coords: create_full_coord (-1) 0 95 23
+        }
+      ).coords,
+      want: create_full_coord 1 0 95 23
+    };
+    perform equal {
+      title: "Corrects when off right hand side of map",
+      got: (
+        correct_player_map_overflow test_map {
+          ...default_player,
+          coords: create_full_coord 2 0 10 20
+        }
+      ).coords,
+      want: create_full_coord 0 0 10 20
+    };
+    perform equal {
+      title: "Corrects when off top of map",
+      got: (
+        correct_player_map_overflow test_map {
+          ...default_player,
+          coords: create_full_coord 0 (-1) 12 22
+        }
+      ).coords,
+      want: create_full_coord 0 1 12 22
+    };
+    perform equal {
+      title: "Corrects when off bottom of map",
+      got: (
+        correct_player_map_overflow test_map {
+          ...default_player,
+          coords: create_coord 0 2
+        }
+      ).coords,
+      want: create_coord 0 0
+    }
+  );
+test "Movement / checkFloorBelowPlayer" =
+  (
+    perform equal {
+      title: "Fall through breakable block",
+      got: (
+        check_floor_below_player
+          (board_from_array (two (one bg_tile) (one breakable)))
+          { ...default_player, falling: true }
+      ).falling,
+      want: true
+    };
+    perform equal {
+      title: "Don't fall through floor",
+      got: (
+        check_floor_below_player
+          (board_from_array (two (one bg_tile) (one empty)))
+          { ...default_player, falling: true }
+      ).falling,
+      want: false
+    };
+    perform equal {
+      title: "Non-flying players fall downwards",
+      got: (
+        check_floor_below_player
+          (board_from_array (two (one bg_tile) (one bg_tile)))
+          { ...default_player, falling: false }
+      ).falling,
+      want: true
+    };
+    perform equal {
+      title: "Flying players don't fall through floor",
+      got: (
+        check_floor_below_player
+          (board_from_array (two (one bg_tile) (one bg_tile)))
+          { ...flying_player, falling: true }
+      ).falling,
+      want: false
+    }
+  );
+test "Movement / playerHasMoved" =
+  (
+    perform equal {
+      title: "Sees we have not moved",
+      got: player_has_moved default_player default_player,
+      want: false
+    };
+    perform equal {
+      title: "Sees we have moved",
+      got: player_has_moved default_player {
+        ...default_player,
+        coords: create_coord 5 6
+      },
+      want: true
+    }
+  );
+test "Movement / markPlayerIfMoved" =
+  (
+    perform equal {
+      title: "Sees we have not moved",
+      got: (mark_player_if_moved default_player default_player).moved,
+      want: false
+    };
+    perform equal {
+      title: "Sees we have moved",
+      got: (
+        mark_player_if_moved default_player {
+          ...default_player,
+          coords: create_coord 5 6
+        }
+      ).moved,
+      want: true
+    }
+  );
+test "Movement / checkPlayerDirection" =
+  (
+    let open = board_from_array (one (three bg_tile bg_tile bg_tile));
+    let wall_left = board_from_array (one (three empty bg_tile bg_tile));
+    let wall_right = board_from_array (one (three bg_tile bg_tile empty));
+    let going_left =
+      {
+        ...default_player,
+        coords: create_coord 1 0,
+        direction: create_coord (-1) 0
+      };
+    perform equal {
+      title: "Continues in the same direction when there are no obstacles",
+      got: check_player_direction open going_left,
+      want: going_left
+    };
+    perform equal {
+      title: "Bounces off a wall to the left",
+      got: check_player_direction wall_left going_left,
+      want: { ...going_left, direction: create_coord 1 0 }
+    };
+    let falling_left = { ...going_left, falling: true };
+    perform equal {
+      title: "Does not bounce off a wall to the left when falling",
+      got: check_player_direction wall_left falling_left,
+      want: falling_left
+    };
+    let going_right =
+      {
+        ...default_player,
+        coords: create_coord 1 0,
+        direction: create_coord 1 0
+      };
+    perform equal {
+      title: "Bounces off a wall to the right",
+      got: check_player_direction wall_right going_right,
+      want: { ...going_right, direction: create_coord (-1) 0 }
+    };
+    let flying_up =
+      {
+        ...flying_player,
+        coords: create_coord 0 1,
+        direction: create_coord 0 (-1)
+      };
+    perform equal {
+      title: "Flying player bounce off wall above",
+      got: check_player_direction wall_left flying_up,
+      want: { ...flying_up, direction: create_coord 0 1 }
+    };
+    let flying_down =
+      {
+        ...flying_player,
+        coords: create_coord 0 1,
+        direction: create_coord 0 1
+      };
+    perform equal {
+      title: "Flying player bounce off floor below",
+      got: check_player_direction wall_left flying_down,
+      want: { ...flying_down, direction: create_coord 0 (-1) }
+    }
+  );
+test "Movement / checkMovementTile" =
+  (
+    let at_start = { ...default_player, coords: create_coord 0 0 };
+    perform equal {
+      title: "Does nothing on normal tile",
+      got: check_movement_tile
+        (board_from_array (one (two empty empty)))
+        at_start,
+      want: at_start
+    };
+    perform equal {
+      title: "Stays in place when only one teleport",
+      got: check_movement_tile
+        (board_from_array (one (two teleport empty)))
+        at_start,
+      want: at_start
+    };
+    perform equal {
+      title: "Moves to other teleport tile",
+      got: check_movement_tile
+        (board_from_array (one (two teleport teleport)))
+        at_start,
+      want: {
+        ...default_player,
+        coords: create_coord 1 0,
+        last_action: Some Teleported
+      }
+    };
+    let teleported = { ...at_start, last_action: Some Teleported };
+    perform equal {
+      title: "Does not move when last action was teleports",
+      got: check_movement_tile
+        (board_from_array (one (two teleport teleport)))
+        teleported,
+      want: teleported
+    }
+  );

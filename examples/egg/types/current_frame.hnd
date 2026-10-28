@@ -1,0 +1,49 @@
+-- Egg.Types.CurrentFrame: which frame of its sprite a player shows, counting
+-- round from zero to one below the maximum.
+import "../lib/text.hnd" (show_int);
+
+type current_frame = { maximum: int, current: int }
+
+-- CurrentFrame's Show, typo and all.
+let show_current_frame f: current_frame -> string =
+  "Frame " ++ show_int f.current ++ ", maxiumum " ++ show_int f.maximum;
+
+let create_current_frame maximum: int -> current_frame =
+  { maximum: maximum, current: 0 };
+
+let inc f: current_frame -> current_frame =
+  if f.current + 1 >= f.maximum then
+    { maximum: f.maximum, current: 0 }
+  else
+    { maximum: f.maximum, current: f.current + 1 };
+
+let dec f: current_frame -> current_frame =
+  if f.current - 1 < 0 then
+    { maximum: f.maximum, current: f.maximum - 1 }
+  else
+    { maximum: f.maximum, current: f.current - 1 };
+
+let get_current_frame f: current_frame -> int = f.current;
+test "current frame" =
+  (
+    perform equal {
+      title: "inc",
+      got: get_current_frame (inc (create_current_frame 3)),
+      want: 1
+    };
+    perform equal {
+      title: "inc goes round",
+      got: get_current_frame (inc (inc (inc (create_current_frame 3)))),
+      want: 0
+    };
+    perform equal {
+      title: "dec goes round",
+      got: get_current_frame (dec (create_current_frame 3)),
+      want: 2
+    };
+    perform equal {
+      title: "show",
+      got: show_current_frame (create_current_frame 18),
+      want: "Frame 0, maxiumum 18"
+    }
+  );

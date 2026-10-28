@@ -1,0 +1,76 @@
+-- Egg.Logic.CreatePlayers: the players a board starts with, one for each
+-- tile that makes one.
+import "../lib/list.hnd" (list, Cons, Nil, present, map_with_index, size, first);
+import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/grid.hnd" (grid, to_indexed, set, repeat);
+import "../lib/map.hnd" (table, lookup);
+import "../types/board.hnd" (generic_render_item);
+import "../types/coord.hnd" (coord, create_coord);
+import "../types/current_frame.hnd" (create_current_frame);
+import "../types/player.hnd" (player);
+import "../types/player_type.hnd" (player_kind, Egg, BlueEgg, player_type);
+import "../types/tile.hnd" (tile, empty_tile);
+import "../data/player_types.hnd" (player_types);
+
+let get_player_type_by_kind kind: player_kind -> option<player_type> =
+  lookup player_types kind;
+
+let create_player i c t: int -> coord -> player_type -> player =
+  {
+    player_type: t,
+    coords: c,
+    direction: create_coord 1 0,
+    old_direction: create_coord 0 0,
+    current_frame: create_current_frame t.frames,
+    id: i,
+    falling: false,
+    stop: false,
+    last_action: None,
+    moved: false
+  };
+
+let create_player_from_tile i item: int -> generic_render_item<tile> -> option<player> =
+  match item.value.create_player with {
+    Some kind ->
+      map_option (create_player i (create_coord item.x item.y)) (
+        get_player_type_by_kind
+          kind
+      ),
+    None -> None
+  };
+
+-- A player's id is where its tile is in the board, counting every tile.
+let get_players_from_board board: grid<tile> -> list<player> =
+  present (map_with_index create_player_from_tile (to_indexed board));
+
+let change_player_kind p kind: player -> player_kind -> player =
+  match get_player_type_by_kind kind with {
+    Some t -> { ...p, player_type: t },
+    None -> p
+  };
+-- Not in the original's specs.
+test "players from a board" =
+  (
+    let cup = { ...empty_tile, create_player: Some Egg };
+    let board = set (repeat 3 3 empty_tile) 1 1 cup;
+    let players = get_players_from_board board;
+    perform equal { title: "one player", got: size players, want: 1 };
+    perform equal {
+      title: "where its tile is",
+      got: map_option (\p -> p.coords) (first players),
+      want: Some (create_coord 1 1)
+    };
+    perform equal {
+      title: "numbered by where its tile is",
+      got: map_option (\p -> p.id) (first players),
+      want: Some 4
+    };
+    perform equal {
+      title: "changing kind",
+      got: map_option (\p -> (change_player_kind p BlueEgg).player_type.kind) (
+        first
+          players
+      ),
+      want: Some BlueEgg
+    }
+  );
