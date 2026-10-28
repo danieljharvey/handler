@@ -1,0 +1,216 @@
+-- Egg.Logic.Collisions: two eggs that meet become one bigger egg.
+-- PureScript's Tuple is a record { first, second } here.
+import "../lib/list.hnd" (list, Cons, Nil, filter, concat_map, append, any_of, map_with_index, one, two, three);
+import "../lib/option.hnd" (option, Some, None);
+import "../lib/number.hnd" (max, negate);
+import "../types/coord.hnd" (coord, difference, total_x, total_y, create_coord, create_full_coord);
+import "../types/last_action.hnd" (last_action, Split, Teleported);
+import "../types/player.hnd" (player, default_player);
+import "../types/player_type.hnd" (player_kind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, player_value, value_to_player, default_player_type);
+import "../data/player_types.hnd" (get_player_type);
+
+type pair<a> = { first: a, second: a }
+
+let collision_distance = 30;
+
+let always_positive i: int -> int = if i < 0 then negate i else i;
+
+let just_split p: player -> bool = p.last_action == Some Split;
+
+let is_collidable p: player -> bool = p.player_type.kind != SilverEgg;
+
+let highest_distance a b: coord -> coord -> int =
+  (
+    let distance = difference a b;
+    max
+      (always_positive (total_x distance))
+      (always_positive (total_y distance))
+  );
+
+let check_collision a b: player -> player -> bool =
+  a != b && highest_distance a.coords b.coords < collision_distance && is_collidable
+    a && is_collidable b && not (just_split a) && not (just_split b);
+
+-- zipWithIndex in the original: each item with where it is.
+let zip_with_index items =
+  map_with_index (\i -> \x -> { index: i, value: x }) items;
+
+-- Every pair of items where the first comes before the second. The original
+-- asks for Eq, and never uses it.
+let unique_pairs items =
+  (
+    let indexed = zip_with_index items;
+    concat_map
+      (
+        \a -> concat_map
+          (
+            \b -> if a.index < b.index then
+              Cons { head: { first: a.value, second: b.value }, tail: Nil }
+            else
+              Nil
+          )
+          indexed
+      )
+      indexed
+  );
+
+let collided_pairs players: list<player> -> list<pair<player>> =
+  filter (\p -> check_collision p.first p.second) (unique_pairs players);
+
+let in_pair c p: player -> pair<player> -> bool = c == p.first || c == p.second;
+
+let in_pairs pairs p: list<pair<player>> -> player -> bool =
+  any_of pairs (in_pair p);
+
+let remove_collided pairs players: list<pair<player>> -> list<player> -> list<player> =
+  filter (\p -> not (in_pairs pairs p)) players;
+
+let get_new_kinds a b: player_kind -> player_kind -> option<player_kind> =
+  value_to_player (player_value a + player_value b);
+
+let combine_players p: pair<player> -> list<player> =
+  match get_new_kinds p.first.player_type.kind p.second.player_type.kind with {
+    Some k -> one { ...p.first, player_type: get_player_type k },
+    None -> two p.first p.second
+  };
+
+let check_all_collisions players: list<player> -> list<player> =
+  (
+    let pairs = collided_pairs players;
+    append (remove_collided pairs players) (concat_map combine_players pairs)
+  );
+
+let create_test_player i c kind: int -> coord -> player_kind -> player =
+  { ...default_player, id: i, coords: c, player_type: get_player_type kind };
+test "Collisions / checkAllCollisions" =
+  (
+    perform equal {
+      title: "List of one players returns list",
+      got: check_all_collisions (one default_player),
+      want: one default_player
+    };
+    let first_player = create_test_player 1 (create_coord 1 1) Egg;
+    let second_player = create_test_player 2 (create_coord 20 20) RedEgg;
+    let third_player = create_test_player 3 (create_coord 20 20) RedEgg;
+    let combined = { ...second_player, player_type: get_player_type YellowEgg };
+    perform equal {
+      title: "Combines two players, leaves one",
+      got: check_all_collisions (three first_player second_player third_player),
+      want: two first_player combined
+    }
+  );
+test "Collisions / uniquePairs" =
+  (
+    let other_player = { ...default_player, id: 100 };
+    let another_player = { ...default_player, id: 101 };
+    perform equal {
+      title: "No pairs with one item",
+      got: unique_pairs (one default_player),
+      want: Nil
+    };
+    perform equal {
+      title: "One unique pair with two items",
+      got: unique_pairs (two default_player other_player),
+      want: one { first: default_player, second: other_player }
+    };
+    perform equal {
+      title: "Three unique pairs with three items",
+      got: unique_pairs (three default_player other_player another_player),
+      want: three
+        { first: default_player, second: other_player }
+        { first: default_player, second: another_player }
+        { first: other_player, second: another_player }
+    }
+  );
+test "Collisions / checkCollision" =
+  (
+    perform equal {
+      title: "Ignores same player collision",
+      got: check_collision default_player default_player,
+      want: false
+    };
+    perform equal {
+      title: "Identifies two players in the same tile",
+      got: check_collision default_player { ...default_player, id: 100 },
+      want: true
+    };
+    perform equal {
+      title: "Identifies two players are too far apart",
+      got: check_collision
+        (create_test_player 1 (create_full_coord 5 5 1 0) Egg)
+        { ...default_player, id: 2, coords: create_full_coord 6 5 (-30) 0 },
+      want: false
+    };
+    perform equal {
+      title: "Close enough to collide on RHS",
+      got: check_collision
+        { ...default_player, id: 1, coords: create_full_coord 5 5 20 0 }
+        { ...default_player, id: 2, coords: create_full_coord 6 5 (-20) 0 },
+      want: true
+    };
+    perform equal {
+      title: "Close enough to collide on LHS",
+      got: check_collision
+        { ...default_player, id: 1, coords: create_full_coord 6 5 (-40) 0 }
+        { ...default_player, id: 2, coords: create_full_coord 5 5 0 0 },
+      want: true
+    };
+    perform equal {
+      title: "Ignores collision with Silver Egg",
+      got: check_collision default_player {
+        ...default_player,
+        player_type: { ...default_player_type, kind: SilverEgg }
+      },
+      want: false
+    };
+    perform equal {
+      title: "Ignores collision with just split player",
+      got: check_collision default_player {
+        ...default_player,
+        last_action: Some Split
+      },
+      want: false
+    }
+  );
+test "Collisions / removeCollided" =
+  (
+    let first_player =
+      { ...default_player, id: 1, coords: create_full_coord 6 5 (-40) 0 };
+    let second_player =
+      { ...default_player, id: 2, coords: create_full_coord 5 5 0 0 };
+    perform equal {
+      title: "Removes none if no players",
+      got: remove_collided Nil Nil,
+      want: Nil
+    };
+    perform equal {
+      title: "Removes none if no collisions",
+      got: remove_collided Nil (two first_player second_player),
+      want: two first_player second_player
+    };
+    perform equal {
+      title: "Removes subjects of collision",
+      got: remove_collided
+        (one { first: first_player, second: second_player })
+        (two first_player second_player),
+      want: Nil
+    }
+  );
+test "Collisions / combinePlayers" =
+  (
+    perform equal {
+      title: "Creates a new player",
+      got: combine_players {
+        first: create_test_player 1 (create_coord 100 100) Egg,
+        second: create_test_player 2 (create_coord 6 6) Egg
+      },
+      want: one (create_test_player 1 (create_coord 100 100) RedEgg)
+    };
+    let first_player = create_test_player 1 (create_coord 100 100) YellowEgg;
+    let second_player = create_test_player 2 (create_coord 6 6) YellowEgg;
+    perform equal {
+      title: "Returns players as no new one found",
+      got: combine_players { first: first_player, second: second_player },
+      want: two first_player second_player
+    }
+  );

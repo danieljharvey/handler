@@ -35,9 +35,20 @@ unify ann left right = do
     -- Two names are the same type only when they are the same name. That is
     -- what stops a type that mentions itself from unfolding for ever, and it
     -- makes two unrelated names fail at once rather than by walking.
+    --
+    -- A name that only renames another name, @type ints = list<int>@, is
+    -- that name, so it is looked under before two names are called
+    -- different. resolve refuses an alias that stands for itself, so the
+    -- renaming always ends.
     go (TypeNamed a as) (TypeNamed b bs)
       | a == b, length as == length bs = zipWithM_ (unify ann) as bs
-      | otherwise = throwType (TypeMismatch ann (TypeNamed a as) (TypeNamed b bs))
+      | otherwise = do
+          underA <- renaming a as
+          underB <- renaming b bs
+          case (underA, underB) of
+            (Just a', _) -> unify ann a' (TypeNamed b bs)
+            (_, Just b') -> unify ann (TypeNamed a as) b'
+            _ -> throwType (TypeMismatch ann (TypeNamed a as) (TypeNamed b bs))
     -- A name against a shape: look under the name, with its arguments put
     -- in. The shape is finite, so each step of this uses one up.
     go (TypeNamed a as) ty = withUnfolded ann a as (\a' -> unify ann a' ty)
@@ -57,6 +68,14 @@ unify ann left right = do
       toB' <- zonkType toB
       unify ann toA' toB'
     go a b = throwType (TypeMismatch ann a b)
+
+-- | What a name stands for, when that is only another name.
+renaming :: TyName -> [Type] -> Infer (Maybe Type)
+renaming name args = do
+  found <- unfold name args
+  pure $ case found of
+    Just named@(TypeNamed {}) -> Just named
+    _ -> Nothing
 
 -- | Do something with what a name stands for.
 withUnfolded :: Span -> TyName -> [Type] -> (Type -> Infer ()) -> Infer ()

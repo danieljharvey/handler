@@ -1,0 +1,130 @@
+-- Reading a level back into its board of tile ids. The levels themselves
+-- are in levels.hnd, written out from the original's JSON.
+import "./levels.hnd" (level, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19, level20, level21, level22);
+import "../lib/list.hnd" (list, Cons, Nil, find, all_of, size);
+import "../lib/grid.hnd" (grid, get, from_rows);
+import "../lib/option.hnd" (option, Some, None);
+
+let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+-- Where a one-character string is in the alphabet, which is the tile's id.
+let rec place_in text c at =
+  if at >= length text then
+    -1
+  else if take (drop text at) 1 == c then
+    at
+  else
+    place_in text c (at + 1);
+
+let tile_id c = place_in alphabet c 0;
+
+let rec cells text =
+  if length text == 0 then
+    Nil
+  else
+    Cons { head: tile_id (take text 1), tail: cells (drop text 1) };
+
+let rec rows text width =
+  if length text == 0 then
+    Nil
+  else
+    Cons { head: cells (take text width), tail: rows (drop text width) width };
+
+-- The board as a grid of tile ids, rows in the order the level has them.
+let decode l = { width: l.width, height: l.height, rows: rows l.tiles l.width };
+
+let levels =
+  Cons {
+    head: level1,
+    tail: Cons {
+      head: level2,
+      tail: Cons {
+        head: level3,
+        tail: Cons {
+          head: level4,
+          tail: Cons {
+            head: level5,
+            tail: Cons {
+              head: level6,
+              tail: Cons {
+                head: level7,
+                tail: Cons {
+                  head: level8,
+                  tail: Cons {
+                    head: level9,
+                    tail: Cons {
+                      head: level10,
+                      tail: Cons {
+                        head: level11,
+                        tail: Cons {
+                          head: level12,
+                          tail: Cons {
+                            head: level13,
+                            tail: Cons {
+                              head: level14,
+                              tail: Cons {
+                                head: level15,
+                                tail: Cons {
+                                  head: level16,
+                                  tail: Cons {
+                                    head: level17,
+                                    tail: Cons {
+                                      head: level18,
+                                      tail: Cons {
+                                        head: level19,
+                                        tail: Cons {
+                                          head: level20,
+                                          tail: Cons {
+                                            head: level21,
+                                            tail: Cons {
+                                              head: level22,
+                                              tail: Nil
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+
+let numbered n: int -> option<level> = find (\l -> l.id == n) levels;
+test "level one" =
+  (
+    let board = decode level1;
+    perform equal { title: "width", got: board.width, want: 14 };
+    perform equal { title: "height", got: board.height, want: 14 };
+    perform equal { title: "a tile", got: get board 3 1, want: Some 12 };
+    perform equal { title: "the corner", got: get board 0 0, want: Some 2 }
+  );
+test "every level" =
+  (
+    perform equal { title: "twenty of them", got: size levels, want: 22 };
+    perform check {
+      title: "each is a rectangle of its size",
+      ok: all_of levels (
+        \l -> match from_rows (rows l.tiles l.width) with {
+          Some g -> g.width == l.width && g.height == l.height,
+          None -> false
+        }
+      )
+    };
+    perform check {
+      title: "no tile is unknown",
+      ok: all_of levels (\l -> place_in l.tiles "?" 0 == -1)
+    }
+  );

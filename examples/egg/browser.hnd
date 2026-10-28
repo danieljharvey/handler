@@ -1,0 +1,143 @@
+-- It Is The Egg, in a browser. The rules and the loop are the terminal's;
+-- this sends each frame to the page as tiles and sprites, which the page
+-- draws on a canvas with the original's pictures. See web/.
+--
+-- The board is drawn the way the original draws it. It is turned back by
+-- rotate_angle, and the page turns the whole canvas forward by the angle
+-- frame gives, so a turn animates and the eggs stay upright.
+import "./lib/list.hnd" (list, map, fold_left);
+import "./lib/option.hnd" (option, Some, None);
+import "./lib/grid.hnd" (grid, to_indexed);
+import "./game.hnd" (start, play);
+import "./logic/map.hnd" (rotate_board, rotate_player, rotate_offset);
+import "./logic/board.hnd" (board_size_from_board);
+import "./logic/render_map.hnd" (add_edge_players);
+import "./types/board.hnd" (board_size);
+import "./types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
+import "./types/coord.hnd" (add_coord, total_x, total_y);
+import "./types/game_state.hnd" (game_state);
+import "./types/player.hnd" (player);
+import "./types/render_angle.hnd" (render_angle, increase);
+import "./types/resource_url.hnd" (show_resource_url);
+import "./types/tile.hnd" (tile);
+
+-- square is a tile at a place on the board. sprite is a player at a place in
+-- pixels, and which of its picture's frames to show. frame ends the frame.
+effect canvas {
+  square: { x: int, y: int, img: string } -> unit,
+  sprite: { x: int, y: int, img: string, frame: int } -> unit,
+  frame: { level: int, score: int, angle: int, width: int, height: int } -> unit
+}
+effect keys { key: unit -> int }
+effect clock { sleep: int -> unit }
+
+let board_for_render angle board: render_angle -> grid<tile> -> grid<tile> =
+  if angle == 90 then
+    rotate_board AntiClockwise board
+  else if angle == 180 then
+    rotate_board AntiClockwise (rotate_board AntiClockwise board)
+  else if angle == 270 then
+    rotate_board Clockwise board
+  else
+    board;
+
+-- A player turned with the board, the part of a tile it is into as well.
+let turn_player size turn p: board_size -> clockwise -> player -> player =
+  (
+    let rotated = rotate_player size turn p;
+    {
+      ...rotated,
+      coords: add_coord rotated.coords (rotate_offset turn p.coords)
+    }
+  );
+
+let player_for_render angle size p: render_angle -> board_size -> player -> player =
+  if angle == 90 then
+    turn_player size AntiClockwise p
+  else if angle == 180 then
+    turn_player size AntiClockwise (turn_player size AntiClockwise p)
+  else if angle == 270 then
+    turn_player size Clockwise p
+  else
+    p;
+
+let show n gs: int -> game_state -> unit =
+  (
+    let board = board_for_render gs.rotate_angle gs.board;
+    let size = board_size_from_board gs.board;
+    fold_left
+      (
+        \u -> \item -> if item.value.draw_me then
+          perform square {
+            x: item.x,
+            y: item.y,
+            img: show_resource_url item.value.img
+          }
+        else
+          ()
+      )
+      ()
+      (to_indexed board);
+    fold_left
+      (
+        \u -> \p -> perform sprite {
+          x: total_x p.coords,
+          y: total_y p.coords,
+          img: show_resource_url p.player_type.img,
+          frame: p.current_frame.current
+        }
+      )
+      ()
+      (
+        add_edge_players board (
+          map
+            (player_for_render gs.rotate_angle size)
+            gs.players
+        )
+      );
+    perform frame {
+      level: n,
+      score: gs.score,
+      angle: increase gs.render_angle gs.rotate_angle,
+      width: board.width,
+      height: board.height
+    }
+  );
+
+let wait ms: int -> unit = perform sleep ms;
+let read u: unit -> int = perform key ();
+
+-- The first frame of the first level, and then quit. Level 1 is fourteen
+-- tiles square and starts with one egg.
+test "the first frame" =
+  match start 1 with {
+    None -> perform check { title: "it starts", ok: false },
+    Some gs ->
+      let drawn =
+        handle
+          (
+            handle
+              (
+                handle
+                  play show wait read 1 gs
+                with canvas(seen = { squares: 0, sprites: 0, frames: 0, width: 0 }) {
+                  return score -> seen,
+                  square t k -> k () { ...seen, squares: seen.squares + 1 },
+                  sprite p k -> k () { ...seen, sprites: seen.sprites + 1 },
+                  frame f k ->
+                    k () { ...seen, frames: seen.frames + 1, width: f.width }
+                }
+              )
+            with clock {
+              sleep ms k -> k ()
+            }
+          )
+        with keys {
+          key u k -> k 5
+        };
+      perform equal { title: "one frame", got: drawn.frames, want: 1 };
+      perform equal { title: "fourteen wide", got: drawn.width, want: 14 };
+      perform equal { title: "one egg", got: drawn.sprites, want: 1 };
+      perform check { title: "some tiles", ok: drawn.squares > 0 }
+  };
+match start 1 with { Some gs -> play show wait read 1 gs, None -> 0 }

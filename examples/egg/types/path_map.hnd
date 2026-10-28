@@ -1,0 +1,25 @@
+-- Egg.Types.PathMap: where a path may go, a grid<bool> where true is open.
+-- It has no name of its own: an alias of grid<bool> is another type (GAPS.md).
+import "../lib/option.hnd" (option, Some, None, with_default);
+import "../lib/grid.hnd" (grid, get, repeat);
+import "./board.hnd" (board_size);
+import "./coord.hnd" (small_coord);
+
+let get_map_size path_map: grid<bool> -> board_size =
+  { width: path_map.width, height: path_map.height };
+
+let check_square path_map c: grid<bool> -> small_coord -> bool =
+  with_default false (get path_map c.x c.y);
+
+let create_empty i: int -> grid<bool> = repeat i i true;
+test "a path map" =
+  (
+    let m = create_empty 2;
+    perform check { title: "inside", ok: check_square m { x: 1, y: 1 } };
+    perform check { title: "outside", ok: not (check_square m { x: 2, y: 0 }) };
+    perform equal {
+      title: "size",
+      got: get_map_size m,
+      want: { width: 2, height: 2 }
+    }
+  );

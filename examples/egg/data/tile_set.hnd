@@ -1,0 +1,324 @@
+-- Egg.Data.TileSet: every tile the levels are made of, by id.
+import "../lib/list.hnd" (list, Cons, Nil, map);
+import "../lib/option.hnd" (option, Some, None);
+import "../lib/map.hnd" (table, values, lookup);
+import "../types/player_type.hnd" (player_kind, Egg, SilverEgg, Blade, FindBlade);
+import "../types/resource_url.hnd" (resource_url, TileResource);
+import "../types/tile.hnd" (tile, default_tile, empty_tile);
+import "../types/tile_action.hnd" (tile_action, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, switch_colour, Pink, Green);
+
+let same_id a b: int -> int -> bool = a == b;
+
+-- A table written out, not built by from_list: a binding that calls a
+-- function runs something, and a file another imports may not (GAPS.md).
+let tiles: table<int, tile> =
+  {
+    same: same_id,
+    entries: Cons {
+      head: { key: 1, value: empty_tile },
+      tail: Cons {
+        head: {
+          key: 2,
+          value: {
+            ...default_tile,
+            background: false,
+            id: 2,
+            img: TileResource "fabric",
+            title: "Fabric"
+          }
+        },
+        tail: Cons {
+          head: {
+            key: 3,
+            value: {
+              ...default_tile,
+              background: true,
+              action: Collectable 1,
+              front_layer: true,
+              id: 3,
+              img: TileResource "cacti",
+              title: "Cacti"
+            }
+          },
+          tail: Cons {
+            head: {
+              key: 4,
+              value: {
+                ...default_tile,
+                background: true,
+                action: Collectable 10,
+                front_layer: true,
+                id: 4,
+                img: TileResource "plant",
+                title: "Plant"
+              }
+            },
+            tail: Cons {
+              head: {
+                key: 5,
+                value: {
+                  ...default_tile,
+                  background: false,
+                  breakable: true,
+                  id: 5,
+                  img: TileResource "crate",
+                  title: "Crate"
+                }
+              },
+              tail: Cons {
+                head: {
+                  key: 8,
+                  value: {
+                    ...default_tile,
+                    background: false,
+                    id: 8,
+                    img: TileResource "work-surface-2",
+                    title: "Work surface 2"
+                  }
+                },
+                tail: Cons {
+                  head: {
+                    key: 9,
+                    value: {
+                      ...default_tile,
+                      background: false,
+                      id: 9,
+                      img: TileResource "work-surface-3",
+                      title: "Work surface 3"
+                    }
+                  },
+                  tail: Cons {
+                    head: {
+                      key: 10,
+                      value: {
+                        ...default_tile,
+                        background: false,
+                        id: 10,
+                        img: TileResource "work-surface-4",
+                        title: "Work surface 4"
+                      }
+                    },
+                    tail: Cons {
+                      head: {
+                        key: 11,
+                        value: {
+                          ...default_tile,
+                          background: false,
+                          id: 11,
+                          img: TileResource "tile",
+                          title: "Tiles"
+                        }
+                      },
+                      tail: Cons {
+                        head: {
+                          key: 12,
+                          value: {
+                            ...default_tile,
+                            action: CompleteLevel,
+                            background: true,
+                            create_player: Some Egg,
+                            front_layer: true,
+                            id: 12,
+                            img: TileResource "egg-cup",
+                            title: "Egg Cup"
+                          }
+                        },
+                        tail: Cons {
+                          head: {
+                            key: 13,
+                            value: {
+                              ...default_tile,
+                              background: true,
+                              action: Collectable 100,
+                              dont_add: true,
+                              front_layer: true,
+                              id: 13,
+                              img: TileResource "toast",
+                              title: "Toast"
+                            }
+                          },
+                          tail: Cons {
+                            head: {
+                              key: 14,
+                              value: {
+                                ...default_tile,
+                                action: Teleport,
+                                background: true,
+                                front_layer: true,
+                                id: 14,
+                                img: TileResource "door",
+                                title: "Door"
+                              }
+                            },
+                            tail: Cons {
+                              head: {
+                                key: 15,
+                                value: {
+                                  ...default_tile,
+                                  background: true,
+                                  front_layer: true,
+                                  id: 15,
+                                  img: TileResource "pink-door-open",
+                                  title: "Pink door open"
+                                }
+                              },
+                              tail: Cons {
+                                head: {
+                                  key: 16,
+                                  value: {
+                                    ...default_tile,
+                                    background: false,
+                                    id: 16,
+                                    img: TileResource "pink-door",
+                                    title: "Pink door closed"
+                                  }
+                                },
+                                tail: Cons {
+                                  head: {
+                                    key: 17,
+                                    value: {
+                                      ...default_tile,
+                                      action: Switch Pink,
+                                      background: true,
+                                      front_layer: true,
+                                      id: 17,
+                                      img: TileResource "pink-switch",
+                                      title: "Pink door switch"
+                                    }
+                                  },
+                                  tail: Cons {
+                                    head: {
+                                      key: 18,
+                                      value: {
+                                        ...default_tile,
+                                        background: true,
+                                        front_layer: true,
+                                        id: 18,
+                                        img: TileResource "green-door-open",
+                                        title: "Green door open"
+                                      }
+                                    },
+                                    tail: Cons {
+                                      head: {
+                                        key: 19,
+                                        value: {
+                                          ...default_tile,
+                                          background: false,
+                                          id: 19,
+                                          img: TileResource "green-door",
+                                          title: "Green door closed"
+                                        }
+                                      },
+                                      tail: Cons {
+                                        head: {
+                                          key: 20,
+                                          value: {
+                                            ...default_tile,
+                                            action: Switch Green,
+                                            background: true,
+                                            front_layer: true,
+                                            id: 20,
+                                            img: TileResource "green-switch",
+                                            title: "Green door switch"
+                                          }
+                                        },
+                                        tail: Cons {
+                                          head: {
+                                            key: 21,
+                                            value: {
+                                              ...default_tile,
+                                              background: true,
+                                              create_player: Some SilverEgg,
+                                              front_layer: true,
+                                              id: 21,
+                                              img: TileResource "silver-egg-cup",
+                                              title: "Silver Egg Cup"
+                                            }
+                                          },
+                                          tail: Cons {
+                                            head: {
+                                              key: 22,
+                                              value: {
+                                                ...default_tile,
+                                                background: true,
+                                                create_player: Some Blade,
+                                                front_layer: true,
+                                                id: 22,
+                                                img: TileResource "blade-egg-cup",
+                                                title: "Blade egg cup"
+                                              }
+                                            },
+                                            tail: Cons {
+                                              head: {
+                                                key: 23,
+                                                value: {
+                                                  ...default_tile,
+                                                  background: true,
+                                                  create_player: Some FindBlade,
+                                                  front_layer: true,
+                                                  id: 23,
+                                                  img: TileResource "find-blade-egg-cup",
+                                                  title: "Find-blade egg cup"
+                                                }
+                                              },
+                                              tail: Cons {
+                                                head: {
+                                                  key: 24,
+                                                  value: {
+                                                    ...default_tile,
+                                                    background: true,
+                                                    id: 24,
+                                                    action: SplitEggs,
+                                                    front_layer: true,
+                                                    img: TileResource "egg-splitter",
+                                                    title: "It is the egg splitter"
+                                                  }
+                                                },
+                                                tail: Nil
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+
+let tile_resources u: unit -> list<resource_url> =
+  map (\t -> t.img) (values tiles);
+test "the tile set" =
+  (
+    perform equal {
+      title: "the egg cup",
+      got: match lookup tiles 12 with { Some t -> t.title, None -> "" },
+      want: "Egg Cup"
+    };
+    perform equal {
+      title: "no tile 6",
+      got: match lookup tiles 6 with { Some t -> t.title, None -> "" },
+      want: ""
+    };
+    perform equal {
+      title: "a resource for each",
+      got: match tile_resources () with {
+        Nil -> TileResource "",
+        Cons c -> c.head
+      },
+      want: TileResource "sky"
+    }
+  );

@@ -1,0 +1,299 @@
+-- Egg.Logic.PathFinder: the way a seeking blade finds its way to an egg.
+-- The JavaScript left in a comment at the end of the original is not ported.
+import "../lib/list.hnd" (list, Cons, Nil, map, filter, concat, any_of, present, sort_by, first, size, reverse, nth, last, two);
+import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/grid.hnd" (grid, get);
+import "../lib/number.hnd" (modulo);
+import "../types/board.hnd" (board_size);
+import "../types/coord.hnd" (coord, small_coord, add_small_coord, same_small_coord, from_coord, to_coord, direction_coord, create_coord);
+import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
+import "../types/path_list.hnd" (path_entry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
+
+let rec overflow max num: int -> int -> int =
+  if num < 0 then
+    overflow max (max + num)
+  else if num < max then
+    num
+  else
+    modulo num max;
+
+let wrap_coord size c: board_size -> small_coord -> small_coord =
+  { x: overflow size.width c.x, y: overflow size.height c.y };
+
+-- The four squares round c that are open and not in a path already. found
+-- says whether a square is in one.
+let find_adjacent_by path_map found c: grid<bool> -> (small_coord -> bool) -> small_coord -> list<small_coord> =
+  (
+    let item at =
+      if check_square path_map at && not (found at) then
+        Cons { head: at, tail: Nil }
+      else
+        Nil;
+    concat (
+      Cons {
+        head: item (add_small_coord c { x: -1, y: 0 }),
+        tail: Cons {
+          head: item (add_small_coord c { x: 1, y: 0 }),
+          tail: Cons {
+            head: item (add_small_coord c { x: 0, y: -1 }),
+            tail: Cons {
+              head: item (add_small_coord c { x: 0, y: 1 }),
+              tail: Nil
+            }
+          }
+        }
+      }
+    )
+  );
+
+-- findAdjacent as the original has it, with the squares found as a list.
+let find_adjacent path_map previous c: grid<bool> -> list<small_coord> -> small_coord -> list<small_coord> =
+  find_adjacent_by path_map (\at -> any_of previous (same_small_coord at)) c;
+
+-- What the original's iteratePathList asks of getPreviouslyFound is only
+-- whether a square is in it, and asking a list of every square of every path
+-- is too slow for a test's step budget on a 20 by 20 board (GAPS.md). So each
+-- square on the grid is numbered row by row, the numbers are sorted, and the
+-- squares are marked on a grid in one pass, where a square is looked up. The
+-- answer is the same: a square off the grid is never open, so it is never
+-- looked up, and it is left out.
+let rec drop_below n cells: int -> list<int> -> list<int> =
+  match cells with {
+    Nil -> Nil,
+    Cons c -> if c.head < n then drop_below n c.tail else cells
+  };
+
+let rec mark_cells n count cells: int -> int -> list<int> -> list<bool> =
+  if count == 0 then
+    Nil
+  else
+    (
+      let ahead = drop_below n cells;
+      let here = match ahead with { Nil -> false, Cons c -> c.head == n };
+      Cons { head: here, tail: mark_cells (n + 1) (count - 1) ahead }
+    );
+
+let rec mark_rows y width height cells: int -> int -> int -> list<int> -> list<list<bool>> =
+  if y >= height then
+    Nil
+  else
+    Cons {
+      head: mark_cells (y * width) width cells,
+      tail: mark_rows (y + 1) width height (drop_below ((y + 1) * width) cells)
+    };
+
+let ascending a b: int -> int -> bool = a < b;
+
+let found_grid path_map coords: grid<bool> -> list<small_coord> -> grid<bool> =
+  (
+    let on_grid =
+      filter
+        (
+          \c -> c.x >= 0 && c.y >= 0 && c.x < path_map.width && c.y
+            < path_map.height
+        )
+        coords;
+    let cells =
+      sort_by ascending (map (\c -> c.y * path_map.width + c.x) on_grid);
+    {
+      width: path_map.width,
+      height: path_map.height,
+      rows: mark_rows 0 path_map.width path_map.height cells
+    }
+  );
+
+let item_list_to_new_list_by path_map found items: grid<bool> -> (small_coord -> bool) -> list<small_coord> -> list<path_entry> =
+  match items with {
+    Nil -> Nil,
+    Cons { head, tail } ->
+      fold_map_path_list item_to_list (
+        map
+          (\i -> Cons { head: i, tail: items })
+          (find_adjacent_by path_map found head)
+      )
+  };
+
+-- itemListToNewList as the original has it.
+let item_list_to_new_list path_map previous items: grid<bool> -> list<small_coord> -> list<small_coord> -> list<path_entry> =
+  item_list_to_new_list_by
+    path_map
+    (\at -> any_of previous (same_small_coord at))
+    items;
+
+let iterate_path_list path_map items: grid<bool> -> list<path_entry> -> list<path_entry> =
+  (
+    let found = found_grid path_map (concat (list_to_items items));
+    fold_map_path_list
+      (
+        item_list_to_new_list_by path_map (
+          \at -> with_default false (
+            get
+              found
+              at.x
+              at.y
+          )
+        )
+      )
+      (list_to_items items)
+  );
+
+-- iteratively search through available spaces for seek
+-- limit stops us recursing forever
+let rec seek_until path_map seek limit paths: grid<bool> -> small_coord -> int -> list<path_entry> -> option<list<small_coord>> =
+  if not (is_key seek paths) && limit > 0 then
+    seek_until path_map seek (limit - 1) (iterate_path_list path_map paths)
+  else if is_key seek paths then
+    lookup seek paths
+  else
+    None;
+
+let list_to_direction path: list<small_coord> -> coord =
+  (
+    let current =
+      match last path with { Some c -> to_coord c, None -> create_coord 0 0 };
+    let second_last =
+      with_default current (map_option to_coord (nth (reverse path) 1));
+    direction_coord current second_last
+  );
+
+-- compareNEALengths: the shorter path first.
+let shorter_first a b: list<small_coord> -> list<small_coord> -> bool =
+  size a < size b;
+
+-- pass a map, a list of possible locations, a current location
+-- and it will return a direction towards the closest one (if any)
+let choose_direction path_map targets current: grid<bool> -> list<coord> -> coord -> option<coord> =
+  (
+    let limit = (get_map_size path_map).width;
+    let initial = singleton (from_coord current);
+    let possibilities =
+      present (
+        map
+          (\c -> seek_until path_map (from_coord c) limit initial)
+          targets
+      );
+    map_option list_to_direction (first (sort_by shorter_first possibilities))
+  );
+
+let is_found o: option<list<small_coord>> -> bool =
+  match o with { Some -> true, None -> false };
+test "PathFinder / overflow" =
+  (
+    perform equal { title: "Is fine within range", got: overflow 10 0, want: 0 };
+    perform equal {
+      title: "Goes under fine within range",
+      got: overflow 10 (-1),
+      want: 9
+    };
+    perform equal {
+      title: "Goes under multiple times fine within range",
+      got: overflow 10 (-11),
+      want: 9
+    };
+    perform equal { title: "Goes back over", got: overflow 10 11, want: 1 }
+  );
+test "PathFinder / wrapValue" =
+  perform equal {
+    title: "Wraps height and width under",
+    got: wrap_coord { width: 2, height: 2 } { x: -1, y: 4 },
+    want: { x: 1, y: 0 }
+  };
+test "PathFinder / iteratePathList" =
+  (
+    let initial = singleton { x: 1, y: 1 };
+    perform equal {
+      title: "Does one round",
+      got: list_length (iterate_path_list (create_empty 3) initial),
+      want: 4
+    };
+    perform equal {
+      title: "Items are limited by number of squares",
+      got: list_length (
+        iterate_path_list (create_empty 3) (
+          iterate_path_list
+            (create_empty 3)
+            initial
+        )
+      ),
+      want: 4
+    };
+    perform equal {
+      title: "Items are limited by number of squares (5 by 5)",
+      got: list_length (
+        iterate_path_list (create_empty 5) (
+          iterate_path_list
+            (create_empty 5)
+            initial
+        )
+      ),
+      want: 6
+    }
+  );
+test "PathFinder / seekUntil: Does not finds because limit" =
+  perform equal {
+    title: "Does not finds because limit",
+    got: seek_until (create_empty 20) { x: 0, y: 0 } 2 (
+      singleton {
+        x: 10,
+        y: 10
+      }
+    ),
+    want: None
+  };
+test "PathFinder / seekUntil: Does find because small board" =
+  perform check {
+    title: "Does find because small board",
+    ok: is_found (
+      seek_until (create_empty 10) { x: 0, y: 0 } 10 (
+        singleton {
+          x: 5,
+          y: 5
+        }
+      )
+    )
+  };
+test "PathFinder / seekUntil: Finds in big board" =
+  perform check {
+    title: "Finds in big board",
+    ok: is_found (
+      seek_until (create_empty 20) { x: 0, y: 0 } 20 (
+        singleton {
+          x: 10,
+          y: 10
+        }
+      )
+    )
+  };
+test "PathFinder / seekUntil: Finds across border" =
+  perform check {
+    title: "Finds across border",
+    ok: is_found (
+      seek_until (create_empty 3) { x: 2, y: 2 } 5 (
+        singleton {
+          x: 0,
+          y: 0
+        }
+      )
+    )
+  };
+test "PathFinder / seekUntil: Finds across border other way" =
+  perform check {
+    title: "Finds across border other way",
+    ok: is_found (
+      seek_until (create_empty 3) { x: 0, y: 0 } 5 (
+        singleton {
+          x: 2,
+          y: 2
+        }
+      )
+    )
+  };
+test "PathFinder / chooseDirection" =
+  perform equal {
+    title: "Does something sensible",
+    got: choose_direction
+      (create_empty 8)
+      (two (create_coord 2 0) (create_coord 7 7))
+      (create_coord 2 2),
+    want: Some (create_coord 0 (-1))
+  };

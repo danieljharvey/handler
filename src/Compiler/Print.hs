@@ -692,6 +692,10 @@ asTestedArm :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span, Expr 
 asTestedArm env held body = do
   If condition taken rest <- Just (exprBody remainder)
   said <- literalsOf condition
+  -- Only a name the pattern binds can be written as a literal in it. A test
+  -- of anything else, such as a parameter of the function the match is in,
+  -- stays an if: folding it in would drop the test.
+  if M.keysSet said `S.isSubsetOf` patternNames held body then Just () else Nothing
   -- Nothing but the tests may read the payload itself, or the pattern would
   -- drop a name this arm still needs. The arms after it read it again, which
   -- is why only this arm's body is asked.
@@ -859,6 +863,19 @@ fieldsOf env (Identifier name) = run
                       | otherwise = label <> ": " <> spelled
                  in (entry : more, final)
       _ -> ([], e)
+
+-- | The names an arm's pattern binds: the payload's own, and every field's,
+-- however deep the pattern takes the record apart.
+patternNames :: Identifier -> Expr Span -> S.Set Text
+patternNames (Identifier name) = go (S.singleton name)
+  where
+    go bound e = case exprBody e of
+      Let (Identifier held) Nothing value inner
+        | Field record _ <- exprBody value,
+          Var (Identifier from) <- exprBody record,
+          from `S.member` bound ->
+            go (S.insert held bound) inner
+      _ -> bound
 
 -- | The label, when this expression reads a field of that record.
 fieldOf :: Text -> Expr Span -> Maybe String

@@ -1,0 +1,12 @@
+-- An arm may test a field against a literal, as Cons { head: 0 }. A test of a
+-- name the pattern does not bind, here the n the function takes, is not one,
+-- and the printer keeps it an if. It once folded the test into the pattern,
+-- which dropped it.
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+
+let rec nth xs n =
+  match xs with {
+    Nil -> 0,
+    Cons { head, tail } -> if n == 0 then head else nth tail (n - 1)
+  };
+nth (Cons { head: 5, tail: Cons { head: 6, tail: Nil } }) 1

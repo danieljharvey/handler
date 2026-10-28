@@ -1,0 +1,170 @@
+-- Egg.Logic.RenderMap: which squares need drawing again after a frame, and
+-- the copies of a player half off one edge that are drawn at the other. It
+-- serves drawing, but nothing in it is the browser's, so a terminal can use
+-- it too.
+import "../lib/list.hnd" (list, Cons, Nil, map, filter, fold_right, concat_map, append, range, one, two);
+import "../lib/option.hnd" (option, Some, None, with_default);
+import "../lib/grid.hnd" (grid, get, set, repeat, to_indexed, zip_cells);
+import "../lib/number.hnd" (modulo);
+import "../types/board.hnd" (board_size, generic_render_item, empty_board);
+import "../types/coord.hnd" (coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y);
+import "../types/game_state.hnd" (game_state, create_game_state);
+import "../types/player.hnd" (player, default_player);
+import "../types/tile.hnd" (tile, tile_size);
+import "./board.hnd" (board_size_from_board);
+
+let needs_full_refresh old new: game_state -> game_state -> bool =
+  old.rotate_angle != new.rotate_angle || old.turns == 0;
+
+let fill_whole_board value board: bool -> grid<tile> -> grid<bool> =
+  repeat board.width board.height value;
+
+let blank_render_map board: grid<tile> -> grid<bool> =
+  fill_whole_board false board;
+
+let tile_changed a b: tile -> tile -> bool = a != b;
+
+-- Matrix.zipWith gives Nothing for two sizes, and then nothing is marked.
+let create_render_map before after: grid<tile> -> grid<tile> -> grid<bool> =
+  if before.width == after.width && before.height == after.height then
+    zip_cells tile_changed before after
+  else
+    blank_render_map before;
+
+-- The squares round a player, and the player's own, wrapping at the edges.
+let get_player_coord_list rmap p: grid<bool> -> player -> list<coord> =
+  concat_map
+    (
+      \xs -> map
+        (\ys -> create_coord (modulo xs rmap.width) (modulo ys rmap.height))
+        (range (p.coords.y - 1) (p.coords.y + 1))
+    )
+    (range (p.coords.x - 1) (p.coords.x + 1));
+
+let add_player_to_render_map p rmap: player -> grid<bool> -> grid<bool> =
+  fold_right (\c -> \marked -> set marked c.x c.y true) rmap (
+    get_player_coord_list
+      rmap
+      p
+  );
+
+let add_players_to_render_map players rmap: list<player> -> grid<bool> -> grid<bool> =
+  fold_right add_player_to_render_map rmap players;
+
+let game_states_to_render_map old new: game_state -> game_state -> grid<bool> =
+  if needs_full_refresh old new then
+    fill_whole_board true new.board
+  else
+    add_players_to_render_map new.players (
+      add_players_to_render_map
+        old.players
+        (create_render_map old.board new.board)
+    );
+
+let get_render_list rmap: grid<bool> -> list<coord> =
+  map (\item -> create_coord item.x item.y) (
+    filter (\item -> item.value) (
+      to_indexed
+        rmap
+    )
+  );
+
+let should_draw rmap c: grid<bool> -> coord -> bool =
+  with_default false (get rmap c.x c.y);
+
+let should_draw_item rmap item: grid<bool> -> generic_render_item<tile> -> bool =
+  should_draw rmap (create_coord item.x item.y) && item.value.draw_me;
+
+let build_render_array rmap board: grid<bool> -> grid<tile> -> list<generic_render_item<tile>> =
+  filter (\item -> should_draw rmap (create_coord item.x item.y)) (
+    to_indexed
+      board
+  );
+
+let add_players size p: board_size -> player -> list<player> =
+  (
+    let height = size.height - 1;
+    let width = size.width - 1;
+    let left =
+      if total_x p.coords < 0 then
+        one { ...p, coords: add_coord p.coords (create_coord (width + 1) 0) }
+      else
+        Nil;
+    let right =
+      if total_x p.coords > width * tile_size then
+        one {
+          ...p,
+          coords: add_coord p.coords (invert (create_coord (width + 1) 0))
+        }
+      else
+        Nil;
+    let top =
+      if total_y p.coords < 0 then
+        one { ...p, coords: add_coord p.coords (create_coord 0 (height + 1)) }
+      else
+        Nil;
+    let bottom =
+      if total_y p.coords > height * tile_size then
+        one {
+          ...p,
+          coords: add_coord p.coords (invert (create_coord 0 (height + 1)))
+        }
+      else
+        Nil;
+    Cons { head: p, tail: append left (append right (append top bottom)) }
+  );
+
+-- when a player is on the edge of the map, add a duplicate on other side for rendering
+let add_edge_players board players: grid<tile> -> list<player> -> list<player> =
+  concat_map (add_players (board_size_from_board board)) players;
+test "RenderMap" =
+  (
+    let test_board = empty_board 3;
+    let game_state = create_game_state test_board;
+    let rotated = { ...game_state, rotate_angle: 90 };
+    perform equal {
+      title: "Render all after rotate",
+      got: game_states_to_render_map game_state rotated,
+      want: fill_whole_board true test_board
+    }
+  );
+test "RenderMap / addEdgePlayers" =
+  (
+    let test_board = empty_board 3;
+    let on_left = { ...default_player, coords: create_full_coord 0 0 (-30) 0 };
+    perform equal {
+      title: "Duplicate on left",
+      got: add_edge_players test_board (one on_left),
+      want: two on_left {
+        ...default_player,
+        coords: create_full_coord 3 0 (-30) 0
+      }
+    };
+    let on_right = { ...default_player, coords: create_full_coord 3 0 30 0 };
+    perform equal {
+      title: "Duplicate on right",
+      got: add_edge_players test_board (one on_right),
+      want: two on_right {
+        ...default_player,
+        coords: create_full_coord 0 0 30 0
+      }
+    };
+    let on_top = { ...default_player, coords: create_full_coord 0 0 0 (-30) };
+    perform equal {
+      title: "Duplicate on top",
+      got: add_edge_players test_board (one on_top),
+      want: two on_top {
+        ...default_player,
+        coords: create_full_coord 0 3 0 (-30)
+      }
+    };
+    let on_bottom = { ...default_player, coords: create_full_coord 0 3 0 30 };
+    perform equal {
+      title: "Duplicate on bottom",
+      got: add_edge_players test_board (one on_bottom),
+      want: two on_bottom {
+        ...default_player,
+        coords: create_full_coord 0 0 0 30
+      }
+    }
+  );

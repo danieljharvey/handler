@@ -1,0 +1,121 @@
+-- A grid of cells, row by row. PureScript's Matrix becomes this.
+import "./list.hnd" (list, Cons, Nil, map, map_with_index, concat, nth, size, all_of, zip_with, range, first);
+import "./option.hnd" (option, Some, None);
+
+type grid<a> = { width: int, height: int, rows: list<list<a>> }
+
+let repeat width height value =
+  {
+    width: width,
+    height: height,
+    rows: map (\y -> map (\x -> value) (range 1 width)) (range 1 height)
+  };
+
+-- None when the rows are not all one length, the way Matrix.fromArray says.
+let from_rows rows =
+  (
+    let width = match first rows with { Some row -> size row, None -> 0 };
+    if all_of rows (\row -> size row == width) then
+      Some { width: width, height: size rows, rows: rows }
+    else
+      None
+  );
+
+let get g x y =
+  if x < 0 || y < 0 || x >= g.width || y >= g.height then
+    None
+  else
+    match nth g.rows y with { Some row -> nth row x, None -> None };
+
+let indexed_map f g =
+  {
+    width: g.width,
+    height: g.height,
+    rows: map_with_index
+      (\y -> \row -> map_with_index (\x -> \value -> f x y value) row)
+      g.rows
+  };
+
+let set g x y value: grid<a> -> int -> int -> a -> grid<a> =
+  indexed_map
+    (\cx -> \cy -> \held -> if cx == x && cy == y then value else held)
+    g;
+
+-- Every cell with where it is, row by row.
+let to_indexed g =
+  concat (
+    map_with_index
+      (
+        \y -> \row -> map_with_index
+          (\x -> \value -> { x: x, y: y, value: value })
+          row
+      )
+      g.rows
+  );
+
+let zip_cells f a b =
+  {
+    width: a.width,
+    height: a.height,
+    rows: zip_with (\ra -> \rb -> zip_with f ra rb) a.rows b.rows
+  };
+
+test "a grid" =
+  (
+    let g = repeat 3 2 0;
+    perform equal { title: "width", got: g.width, want: 3 };
+    perform equal { title: "height", got: g.height, want: 2 };
+    perform equal { title: "a cell", got: get g 2 1, want: Some 0 };
+    perform equal { title: "off the edge", got: get g 3 0, want: None };
+    perform equal { title: "below zero", got: get g (-1) 0, want: None }
+  );
+test "set and indexed" =
+  (
+    let g = set (repeat 2 2 0) 1 0 7;
+    perform equal { title: "the cell set", got: get g 1 0, want: Some 7 };
+    perform equal { title: "another cell", got: get g 0 1, want: Some 0 };
+    perform equal {
+      title: "to_indexed",
+      got: to_indexed g,
+      want: Cons {
+        head: { x: 0, y: 0, value: 0 },
+        tail: Cons {
+          head: { x: 1, y: 0, value: 7 },
+          tail: Cons {
+            head: { x: 0, y: 1, value: 0 },
+            tail: Cons { head: { x: 1, y: 1, value: 0 }, tail: Nil }
+          }
+        }
+      }
+    }
+  );
+let map_option_width o = match o with { Some g -> g.width, None -> -1 };
+test "from_rows" =
+  (
+    let row = Cons { head: 1, tail: Cons { head: 2, tail: Nil } };
+    let short = Cons { head: 3, tail: Nil };
+    perform equal {
+      title: "even rows",
+      got: map_option_width (
+        from_rows (
+          Cons {
+            head: row,
+            tail: Cons { head: row, tail: Nil }
+          }
+        )
+      ),
+      want: 2
+    };
+    perform equal {
+      title: "ragged rows",
+      got: map_option_width (
+        from_rows (
+          Cons {
+            head: row,
+            tail: Cons { head: short, tail: Nil }
+          }
+        )
+      ),
+      want: -1
+    }
+  );

@@ -1154,6 +1154,64 @@ end.
 A test runs what the typechecker built now, not the tree as written, which
 is what found that a test with a spread in it stopped.
 
+## It is the egg
+
+Playable in a terminal, `just egg`, and in a browser, `just egg-web`. A port of
+`danieljharvey/it-is-the-purescript-egg`, a puzzle game
+written in PureScript, to this language: roll eggs round a board that turns,
+merge them, and get them back to the egg cup. It is the second real program,
+and five times the size of snake.
+
+**What there is to port.** About 1,600 lines of rules, 600 of browser
+rendering, 2,000 of tests, and twenty levels as JSON. The rules use `Maybe`,
+`Array`, `Matrix`, `Map` and `Tuple`, and `Eq` and `Show` instances. None of
+those exist here: the game brings its own lists, `option`, grid and map, `==`
+already compares a record or a variant, and a `Show` is a function.
+
+**Terminal first.** The board is drawn as text, the way snake's is, with the
+snake host. Sprites on a canvas come after, and need a host that runs a frame
+loop in a browser, which a component that never returns does not fit.
+
+**Every spec comes across.** Each PureScript spec becomes tests beside the
+code it checks, so the port is checked by the original's own tests, and the
+test feature gets its largest use.
+
+**The levels become source.** A script reads each JSON level once and writes
+a `.hnd` file for it. The language does not read JSON, and the game does not
+need it to.
+
+**The same rule as snake.** What the game needs is built when it needs it,
+and goes into this roadmap.
+
+### The order to build it
+
+1. The game's own library: lists, `option`, a grid and an integer map, with
+   tests.
+2. Its types and data: tiles, player kinds, coordinates.
+3. The rules, a module at a time in the order they depend on each other:
+   `Board`, `Movement`, `PlayerTypes`, `Collisions`, `Map`, `Action`,
+   `CreatePlayers`, `TakeTurn`, `PathFinder`, each with its spec.
+4. The levels, written out from their JSON.
+5. A terminal renderer and a loop, and `just egg`.
+
+All five are done. `examples/egg/main.hnd` draws each tile as two
+characters, reads the arrow keys, and goes on to the next level when one is
+won. Snake's host became `examples/terminal-host.mjs`, which both games use.
+The port's gaps are in `examples/egg/GAPS.md`. One was a compiler bug: a
+record holding a function was not generalised, so every caller's effects
+were joined (gap 14, now fixed).
+
+**The browser.** `examples/egg/browser.hnd` plays the same loop, which is in
+`game.hnd` now and takes the drawing, the clock and the keys as three
+functions. It sends each frame as tiles and sprites through a `canvas`
+effect, and `examples/egg/web` draws them with the original's pictures,
+turned the way the original turns them. The game still never returns, so it
+runs in a worker that sleeps and reads keys through shared memory, as the
+terminal host does. A browser gives a page shared memory only when it is
+cross-origin isolated, so `web/serve.mjs` sends the two headers that ask for
+it. A game that returned after each frame would not need the worker; that
+needs an export that takes the state and gives it back.
+
 ## Work done once, by hash
 
 Not started. The compiler should never do the same work twice: not a

@@ -1,0 +1,27 @@
+-- Egg.Types.InputEvent: what the player pressed.
+import "../lib/text.hnd" (show_int);
+
+type input_event =
+  < ResizeWindow: { width: int, height: int }
+  , KeyPress: string
+  , LeftArrow
+  , RightArrow
+  , Pause
+  >
+
+-- InputEvent's Show.
+let show_input_event e: input_event -> string =
+  match e with {
+    ResizeWindow { width, height } ->
+      "ResizeWindow " ++ show_int width ++ ", " ++ show_int height,
+    KeyPress s -> "KeyPress " ++ s,
+    LeftArrow -> "LeftArrow",
+    RightArrow -> "RightArrow",
+    Pause -> "Pause"
+  };
+test "show" =
+  perform equal {
+    title: "resize",
+    got: show_input_event (ResizeWindow { width: 3, height: 4 }),
+    want: "ResizeWindow 3, 4"
+  };

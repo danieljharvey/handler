@@ -1,0 +1,107 @@
+-- Egg.Types.PathList: the paths found so far, one for each place a path ends.
+-- A path is a list of small coords, newest first, and is never empty.
+--
+-- PureScript keeps them in a Data.Map, which is ordered by key, and the path
+-- finder's answers depend on that order: it is the order the paths are tried
+-- in, and the union keeps the left path of two the same length. So this is a
+-- list of entries kept sorted by key, the way Data.Map keeps them, and not
+-- the game's table, which keeps the order things were put in. It has no
+-- name of its own: see GAPS.md, an alias of list<path_entry> is another type.
+import "../lib/list.hnd" (list, Cons, Nil, map, find, any_of, concat, size, nub_by, fold_right);
+import "../lib/option.hnd" (option, Some, None, map_option);
+import "./coord.hnd" (small_coord, small_coord_before, same_small_coord);
+
+type path_entry = { key: small_coord, value: list<small_coord> }
+
+-- The shorter of two paths, the left one when they are the same length.
+let shorter a b: list<small_coord> -> list<small_coord> -> list<small_coord> =
+  if size b < size a then b else a;
+
+-- PathList's Semigroup: Data.Map's unionWith, keeping the shorter path.
+let rec append_path_list a b: list<path_entry> -> list<path_entry> -> list<path_entry> =
+  match a with {
+    Nil -> b,
+    Cons l ->
+      match b with {
+        Nil -> a,
+        Cons r ->
+          if small_coord_before l.head.key r.head.key then
+            Cons { head: l.head, tail: append_path_list l.tail b }
+          else if small_coord_before r.head.key l.head.key then
+            Cons { head: r.head, tail: append_path_list a r.tail }
+          else
+            Cons {
+              head: {
+                key: l.head.key,
+                value: shorter l.head.value r.head.value
+              },
+              tail: append_path_list l.tail r.tail
+            }
+      }
+  };
+
+-- PathList's Monoid.
+let empty_path_list: list<path_entry> = Nil;
+
+-- foldMap for a PathList: f on each item, and the answers joined.
+let fold_map_path_list f xs =
+  fold_right (\x -> \acc -> append_path_list (f x) acc) Nil xs;
+
+-- A path is filed under where it ends, which is its head.
+let item_to_list arr: list<small_coord> -> list<path_entry> =
+  match arr with {
+    Nil -> Nil,
+    Cons { head, tail } -> Cons { head: { key: head, value: arr }, tail: Nil }
+  };
+
+let list_to_items p: list<path_entry> -> list<list<small_coord>> =
+  map (\e -> e.value) p;
+
+let list_length p: list<path_entry> -> int = size p;
+
+let is_key c p: small_coord -> list<path_entry> -> bool =
+  any_of p (\e -> same_small_coord e.key c);
+
+let lookup c p: small_coord -> list<path_entry> -> option<list<small_coord>> =
+  map_option (\e -> e.value) (find (\e -> same_small_coord e.key c) p);
+
+let get_previously_found p: list<path_entry> -> list<small_coord> =
+  nub_by same_small_coord (concat (list_to_items p));
+
+-- starting point for any path finding
+let singleton c: small_coord -> list<path_entry> =
+  Cons { head: { key: c, value: Cons { head: c, tail: Nil } }, tail: Nil };
+
+let a = { x: 0, y: 0 };
+let b = { x: 1, y: 0 };
+let c = { x: 0, y: 1 };
+test "a path list" =
+  (
+    let joined = append_path_list (singleton b) (singleton a);
+    perform equal { title: "two keys", got: list_length joined, want: 2 };
+    perform equal {
+      title: "kept in key order",
+      got: map (\e -> e.key) joined,
+      want: Cons { head: a, tail: Cons { head: b, tail: Nil } }
+    };
+    perform check { title: "is_key", ok: is_key b joined };
+    perform check { title: "not a key", ok: not (is_key c joined) };
+    perform equal {
+      title: "the shorter path wins",
+      got: lookup a (
+        append_path_list
+          (item_to_list (Cons { head: a, tail: Cons { head: c, tail: Nil } }))
+          (singleton a)
+      ),
+      want: Some (Cons { head: a, tail: Nil })
+    };
+    perform equal {
+      title: "previously found, once each",
+      got: get_previously_found (
+        append_path_list
+          (item_to_list (Cons { head: b, tail: Cons { head: a, tail: Nil } }))
+          (singleton a)
+      ),
+      want: Cons { head: a, tail: Cons { head: b, tail: Nil } }
+    }
+  );

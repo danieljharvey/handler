@@ -1,0 +1,20 @@
+-- Egg.Types.RenderAngle: how far round the board is drawn, in degrees.
+-- PureScript's newtype over Int is the int itself. toRadians and
+-- RenderAngleRad are left out: they turn the angle into a Number for the
+-- canvas, and only the browser draws with one.
+type render_angle = int
+
+let invert_angle angle: render_angle -> render_angle = -1 * angle;
+
+-- RenderAngle's Semigroup.
+let increase a b: render_angle -> render_angle -> render_angle =
+  (let total = a + b; if total > 359 then total - 360 else total);
+
+let decrease a b: render_angle -> render_angle -> render_angle =
+  (let total = a - b; if total < 0 then total + 360 else total);
+test "angles" =
+  (
+    perform equal { title: "increase", got: increase 270 90, want: 0 };
+    perform equal { title: "decrease", got: decrease 0 90, want: 270 };
+    perform equal { title: "invert", got: invert_angle 90, want: -90 }
+  );

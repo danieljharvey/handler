@@ -1,0 +1,83 @@
+-- Egg.Types.PlayerType: the kinds of egg and blade, and what each one is.
+import "../lib/option.hnd" (option, Some, None);
+import "./resource_url.hnd" (resource_url, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
+
+type player_kind =
+  < Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade >
+
+-- type_ in the original. A kind is what the type says the player is.
+type player_type =
+  { frames: int
+  , img: resource_url
+  , multiplier: int
+  , title: string
+  , kind: player_kind
+  , fall_speed: int
+  , move_speed: int
+  , flying: bool
+  , move_pattern: string
+  }
+
+-- PlayerKind's Show.
+let show_player_kind k: player_kind -> string =
+  match k with {
+    Egg -> "Egg",
+    RedEgg -> "Red Egg",
+    BlueEgg -> "Blue Egg",
+    YellowEgg -> "Yellow Egg",
+    RainbowEgg -> "Rainbow Egg",
+    SilverEgg -> "Silver Egg",
+    Blade -> "Blade",
+    FindBlade -> "Find Blade"
+  };
+
+-- What an egg is worth when two merge. Only the plain coloured eggs are.
+let player_value k: player_kind -> int =
+  match k with {
+    Egg -> 1,
+    RedEgg -> 2,
+    BlueEgg -> 3,
+    YellowEgg -> 4,
+    RainbowEgg -> 0,
+    SilverEgg -> 0,
+    Blade -> 0,
+    FindBlade -> 0
+  };
+
+let value_to_player n: int -> option<player_kind> =
+  match n with {
+    1 -> Some Egg,
+    2 -> Some RedEgg,
+    3 -> Some BlueEgg,
+    4 -> Some YellowEgg,
+    other -> None
+  };
+
+let default_player_type =
+  {
+    frames: 18,
+    img: SpriteResource "egg-sprite",
+    multiplier: 1,
+    title: "The Egg",
+    kind: Egg,
+    fall_speed: 1,
+    move_speed: 1,
+    flying: false,
+    move_pattern: "normal"
+  };
+test "values" =
+  (
+    perform equal { title: "an egg", got: player_value Egg, want: 1 };
+    perform equal { title: "a blade", got: player_value Blade, want: 0 };
+    perform equal {
+      title: "back to a kind",
+      got: value_to_player 4,
+      want: Some YellowEgg
+    };
+    perform equal { title: "no kind", got: value_to_player 5, want: None };
+    perform equal {
+      title: "show",
+      got: show_player_kind FindBlade,
+      want: "Find Blade"
+    }
+  );

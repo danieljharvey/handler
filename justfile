@@ -57,7 +57,16 @@ component file dir:
 # Play snake in a terminal. The game is examples/snake, built as a component,
 # turned into JavaScript by jco, and run by its host in Node.
 snake:
-	dir=$(mktemp -d); just component examples/snake/main.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation sync -o "$dir/js" > /dev/null && node examples/snake/host.mjs "$dir/js"
+	dir=$(mktemp -d); just component examples/snake/main.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation sync -o "$dir/js" > /dev/null && node examples/terminal-host.mjs "$dir/js"
+
+# Play It Is The Egg in a terminal, the same way. The game is examples/egg.
+egg:
+	dir=$(mktemp -d); just component examples/egg/main.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation sync -o "$dir/js" > /dev/null && node examples/terminal-host.mjs "$dir/js"
+
+# Serve It Is The Egg to a browser, with the original's pictures. jco's
+# async output loads the game in a worker; see examples/egg/web/serve.mjs.
+egg-web port="8080":
+	dir=$(mktemp -d); just component examples/egg/browser.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation async -o "$dir/js" > /dev/null && node examples/egg/web/serve.mjs "$dir/js" {{port}}
 
 # Record the output of every case file that has none, or whose output changed.
 # Read the diff before you accept it.
