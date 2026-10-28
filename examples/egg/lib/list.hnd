@@ -1,0 +1,229 @@
+-- A list, and the functions the game uses on one. PureScript's Array and
+-- List both become this.
+--
+-- Nothing here compares two elements, because == has to know what it
+-- compares where it is written. A function that would, takes a test instead.
+import "./option.hnd" (option, Some, None);
+
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+
+let rec map f xs =
+  match xs with {
+    Nil -> Nil,
+    Cons { head, tail } -> Cons { head: f head, tail: map f tail }
+  };
+
+let rec filter keep xs =
+  match xs with {
+    Nil -> Nil,
+    Cons { head, tail } ->
+      if keep head then
+        Cons { head: head, tail: filter keep tail }
+      else
+        filter keep tail
+  };
+
+let rec fold_right f start xs =
+  match xs with {
+    Nil -> start,
+    Cons { head, tail } -> f head (fold_right f start tail)
+  };
+
+let rec fold_left f start xs =
+  match xs with {
+    Nil -> start,
+    Cons { head, tail } -> fold_left f (f start head) tail
+  };
+
+let append xs ys =
+  fold_right (\x -> \rest -> Cons { head: x, tail: rest }) ys xs;
+
+let concat xss = fold_right append Nil xss;
+
+let concat_map f xs = concat (map f xs);
+
+let size xs = fold_left (\n -> \x -> n + 1) 0 xs;
+
+let reverse xs = fold_left (\done -> \x -> Cons { head: x, tail: done }) Nil xs;
+
+let first xs = match xs with { Nil -> None, Cons { head, tail } -> Some head };
+
+let rec find keep xs =
+  match xs with {
+    Nil -> None,
+    Cons { head, tail } -> if keep head then Some head else find keep tail
+  };
+
+let rec any_of xs keep =
+  match xs with {
+    Nil -> false,
+    Cons { head, tail } -> keep head || any_of tail keep
+  };
+
+let all_of xs keep = not (any_of xs (\x -> not (keep x)));
+
+let rec nth xs n =
+  match xs with {
+    Nil -> None,
+    Cons { head, tail } -> if n == 0 then Some head else nth tail (n - 1)
+  };
+
+-- Every number from low to high, both included, the way Data.Array.range
+-- counts.
+let rec range low high =
+  if low > high then Nil else Cons { head: low, tail: range (low + 1) high };
+
+let rec zip_with f xs ys =
+  match xs with {
+    Nil -> Nil,
+    Cons a ->
+      match ys with {
+        Nil -> Nil,
+        Cons b -> Cons { head: f a.head b.head, tail: zip_with f a.tail b.tail }
+      }
+  };
+
+let rec map_from f n xs =
+  match xs with {
+    Nil -> Nil,
+    Cons { head, tail } ->
+      Cons { head: f n head, tail: map_from f (n + 1) tail }
+  };
+
+-- f is given each element's place, counting from zero.
+let map_with_index f xs = map_from f 0 xs;
+
+-- The values the options hold, in order. PureScript calls it catMaybes.
+let present xs =
+  fold_right
+    (
+      \o -> \rest -> match o with {
+        Some held -> Cons { head: held, tail: rest },
+        None -> rest
+      }
+    )
+    Nil
+    xs;
+
+let rec insert_by before x xs =
+  match xs with {
+    Nil -> Cons { head: x, tail: Nil },
+    Cons { head, tail } ->
+      if before x head then
+        Cons { head: x, tail: xs }
+      else
+        Cons { head: head, tail: insert_by before x tail }
+  };
+
+-- A stable sort: before a b says a goes first.
+let sort_by before xs = fold_right (insert_by before) Nil (reverse xs);
+
+-- A list written out, for the tests.
+let one x = Cons { head: x, tail: Nil };
+let two x y = Cons { head: x, tail: one y };
+let three x y z = Cons { head: x, tail: two y z };
+test "map, filter and the folds" =
+  (
+    let xs = range 1 4;
+    perform equal {
+      title: "map",
+      got: map (\x -> x * 10) (range 1 3),
+      want: three 10 20 30
+    };
+    perform equal {
+      title: "filter",
+      got: filter (\x -> x % 2 == 0) xs,
+      want: two 2 4
+    };
+    perform equal {
+      title: "fold_left",
+      got: fold_left (\a -> \x -> a * 10 + x) 0 xs,
+      want: 1234
+    };
+    perform equal {
+      title: "fold_right",
+      got: fold_right (\x -> \a -> a * 10 + x) 0 xs,
+      want: 4321
+    }
+  );
+test "putting lists together" =
+  (
+    perform equal {
+      title: "append",
+      got: append (two 1 2) (one 3),
+      want: three 1 2 3
+    };
+    perform equal {
+      title: "concat",
+      got: concat (two (one 1) (two 2 3)),
+      want: three 1 2 3
+    };
+    perform equal {
+      title: "concat_map",
+      got: concat_map (\x -> two x x) (two 1 2),
+      want: Cons { head: 1, tail: three 1 2 2 }
+    };
+    perform equal {
+      title: "reverse",
+      got: reverse (three 1 2 3),
+      want: three 3 2 1
+    }
+  );
+test "looking in a list" =
+  (
+    perform equal { title: "size", got: size (three 7 8 9), want: 3 };
+    perform equal { title: "first", got: first (two 5 6), want: Some 5 };
+    perform equal {
+      title: "first of none",
+      got: first (filter (\x -> x > 9) (one 1)),
+      want: None
+    };
+    perform equal {
+      title: "find",
+      got: find (\x -> x > 1) (three 1 2 3),
+      want: Some 2
+    };
+    perform equal { title: "nth", got: nth (three 4 5 6) 2, want: Some 6 };
+    perform equal {
+      title: "nth past the end",
+      got: nth (three 4 5 6) 3,
+      want: None
+    };
+    perform check { title: "any_of", ok: any_of (three 1 2 3) (\x -> x == 2) };
+    perform check { title: "all_of", ok: all_of (three 1 2 3) (\x -> x > 0) }
+  );
+test "ranges, zips and sorting" =
+  (
+    perform equal { title: "range", got: range 2 4, want: three 2 3 4 };
+    perform equal { title: "an empty range", got: range 3 2, want: Nil };
+    perform equal {
+      title: "zip_with",
+      got: zip_with (\a -> \b -> a + b) (three 1 2 3) (two 10 20),
+      want: two 11 22
+    };
+    perform equal {
+      title: "map_with_index",
+      got: map_with_index (\i -> \x -> i * x) (three 5 5 5),
+      want: three 0 5 10
+    };
+    perform equal {
+      title: "present",
+      got: present (three (Some 1) None (Some 3)),
+      want: two 1 3
+    };
+    perform equal {
+      title: "sort_by",
+      got: sort_by (\a -> \b -> a < b) (three 3 1 2),
+      want: three 1 2 3
+    };
+    perform equal {
+      title: "sort_by keeps order",
+      got: sort_by (\a -> \b -> a.k < b.k) (
+        three
+          { k: 1, v: "a" }
+          { k: 0, v: "b" }
+          { k: 1, v: "c" }
+      ),
+      want: three { k: 0, v: "b" } { k: 1, v: "a" } { k: 1, v: "c" }
+    }
+  );

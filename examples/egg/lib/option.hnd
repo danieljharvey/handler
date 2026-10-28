@@ -1,0 +1,18 @@
+-- A value that may not be there. PureScript calls it Maybe.
+type option<a> = < Some: a, None >
+
+let with_default fallback o =
+  match o with { Some held -> held, None -> fallback };
+
+let map_option f o = match o with { Some held -> Some (f held), None -> None };
+test "with_default" =
+  (
+    perform equal { title: "some", got: with_default 0 (Some 3), want: 3 };
+    perform equal { title: "none", got: with_default 0 None, want: 0 }
+  );
+test "map_option" =
+  perform equal {
+    title: "doubled",
+    got: map_option (\x -> x * 2) (Some 4),
+    want: Some 8
+  };

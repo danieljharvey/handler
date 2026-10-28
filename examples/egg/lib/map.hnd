@@ -1,0 +1,92 @@
+-- A map from keys to values. PureScript's Data.Map becomes this.
+--
+-- A map carries the test that says two keys are the same. == has to know
+-- what it compares where it is written, and nothing here knows what a key
+-- is, so whoever makes a map says how to compare its keys.
+import "./list.hnd" (list, Cons, Nil, map, find, any_of, filter, fold_left, append);
+import "./option.hnd" (option, Some, None, map_option);
+
+type entry<k, v> = { key: k, value: v }
+
+type table<k, v> = { same: k -> k -> bool, entries: list<entry<k, v>> }
+
+let empty same = { same: same, entries: Nil };
+
+let lookup m k =
+  map_option (\e -> e.value) (find (\e -> m.same e.key k) m.entries);
+
+let member m k = any_of m.entries (\e -> m.same e.key k);
+
+-- A key already there keeps its place and takes the new value.
+let insert m k v =
+  if member m k then
+    {
+      same: m.same,
+      entries: map
+        (\e -> if m.same e.key k then { key: k, value: v } else e)
+        m.entries
+    }
+  else
+    {
+      same: m.same,
+      entries: append m.entries (Cons { head: { key: k, value: v }, tail: Nil })
+    };
+
+let singleton same k v = insert (empty same) k v;
+
+let from_list same pairs =
+  fold_left (\m -> \e -> insert m e.key e.value) (empty same) pairs;
+
+let values m = map (\e -> e.value) m.entries;
+
+-- Every key of both. Where both have one, f joins the two values.
+let union_with f a b =
+  fold_left
+    (
+      \m -> \e -> match lookup m e.key with {
+        Some held -> insert m e.key (f held e.value),
+        None -> insert m e.key e.value
+      }
+    )
+    a
+    b.entries;
+
+let same_int a b: int -> int -> bool = a == b;
+test "lookup and insert" =
+  (
+    let m = insert (insert (empty same_int) 1 "one") 2 "two";
+    perform equal { title: "there", got: lookup m 2, want: Some "two" };
+    perform equal { title: "not there", got: lookup m 3, want: None };
+    perform equal {
+      title: "replaced",
+      got: lookup (insert m 1 "uno") 1,
+      want: Some "uno"
+    };
+    perform check { title: "member", ok: member m 1 };
+    perform equal {
+      title: "values keep their order",
+      got: values (insert m 1 "uno"),
+      want: Cons { head: "uno", tail: Cons { head: "two", tail: Nil } }
+    }
+  );
+test "from_list and union_with" =
+  (
+    let a =
+      from_list same_int (
+        Cons {
+          head: { key: 1, value: 10 },
+          tail: Cons { head: { key: 2, value: 20 }, tail: Nil }
+        }
+      );
+    let b = singleton same_int 2 5;
+    perform equal {
+      title: "joined",
+      got: lookup (union_with (\x -> \y -> x + y) a b) 2,
+      want: Some 25
+    };
+    perform equal {
+      title: "kept",
+      got: lookup (union_with (\x -> \y -> x + y) a b) 1,
+      want: Some 10
+    }
+  );
