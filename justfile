@@ -1,14 +1,15 @@
 format: format-cases
 	ormolu --mode inplace $(find . -name '*.hs')
 
-# Rewrite every case file in the layout Compiler.Print gives. A case that is
-# meant to fail to parse has no tree to print, so it is left as it is.
+# Rewrite every case file and every example in the layout Compiler.Print
+# gives. A case that is meant to fail to parse has no tree to print, so it is
+# left as it is.
 #
-# PrintSpec fails while a case file and its printed form differ, which is
-# what sends you here.
+# PrintSpec and ExamplesSpec fail while a file and its printed form differ,
+# which is what sends you here.
 format-cases:
 	cabal build -v0 exe:compiler
-	tmp=$(mktemp); printer=$(cabal list-bin -v0 exe:compiler); for file in $(find test/cases -name '*.hnd'); do "$printer" --format "$file" 2>/dev/null > "$tmp" && cp "$tmp" "$file"; done; rm "$tmp"
+	tmp=$(mktemp); printer=$(cabal list-bin -v0 exe:compiler); for file in $(find test/cases examples -name '*.hnd'); do "$printer" --format "$file" 2>/dev/null > "$tmp" && cp "$tmp" "$file"; done; rm "$tmp"
 
 # watchexec reruns build-and-test when a source file changes.
 watch:
@@ -81,10 +82,10 @@ grammar:
 	cd tree-sitter-handler && tree-sitter generate
 
 # The grammar has to read every case file the compiler reads, the files a
-# case imports as well. A file the
+# case imports as well, and every example. A file the
 # compiler rejects for its syntax is rejected here too, and there are four.
 grammar-check:
-	cd tree-sitter-handler && tree-sitter parse --quiet --stat $(find ../test/cases/passing -name '*.hnd')
+	cd tree-sitter-handler && tree-sitter parse --quiet --stat $(find ../test/cases/passing ../examples -name '*.hnd')
 
 # Compile the parser Neovim loads, and install it with its queries.
 #
