@@ -1,0 +1,12 @@
+package handler:program;
+
+interface sink {
+  record rec-x-name { x: s32, name: string }
+  record rec-items-rows-count { items: list<rec-x-name>, rows: list<list<s32>>, count: s32 }
+  discard: func(v: rec-items-rows-count);
+}
+
+world program {
+  import sink;
+  export run: func() -> list<s32>;
+}

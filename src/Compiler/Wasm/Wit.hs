@@ -153,6 +153,7 @@ declarationsIn types = foldl add []
       TRecord fields ->
         let deeper = foldl add seen (map snd fields)
          in keep deeper (DeclaredRecord (recordName types fields) fields)
+      TArray held -> add seen held
       _ -> seen
     keep seen one
       | declaredName one `elem` map declaredName seen = seen
@@ -190,6 +191,7 @@ nameByShape types ty = case ty of
          ] of
       (found : _) -> TNamed found []
       [] -> TRecord [(field, nameByShape types field') | (field, field') <- fields]
+  TArray held -> TArray (nameByShape types held)
   other -> other
   where
     table = tableOf types
@@ -211,6 +213,7 @@ sameShape table left right = erase mempty left == erase mempty right
               (expand table name args)
       TRecord fields -> TRecord [(field, erase seen ty') | (field, ty') <- fields]
       TVariant cases -> TVariant [(c, erase seen ty') | (c, ty') <- cases]
+      TArray held -> TArray (erase seen held)
       TFun from to -> TFun (erase seen from) (erase seen to)
       other -> other
 

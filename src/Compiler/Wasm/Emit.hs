@@ -30,7 +30,7 @@ import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
-import Compiler.Wasm.Abi (crosses, fieldOffsets, flatWidth, sizeOf)
+import Compiler.Wasm.Abi (alignOf, crosses, fieldOffsets, flatWidth, sizeOf)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
@@ -42,6 +42,7 @@ import Data.List (elemIndex, nub, sort)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 
 -- | A piece of the module's text.
@@ -139,7 +140,9 @@ emitModule host answer program =
       <> [literalGlobals program]
       <> [dataSegments program]
       <> [declareFuncs]
+      <> [codeTable program]
       <> [B.stringUtf8 helpers]
+      <> [listFunctions host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
       <> [hostDispatch host program]
       <> [entry host answer program]
@@ -190,14 +193,16 @@ entry host answer program =
           "    " <> storeInto program TString "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
-      -- A record is wider than one word, so it goes through memory: write it
-      -- down and hand back where.
-      (_, TRecord fields) ->
-        [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) (TRecord fields)) <> ")))",
-          "    " <> storeInto program (TRecord fields) "(local.get $answer)" "(local.get $at)",
-          "    (local.get $at)"
-        ]
+      -- A record or a list is wider than one word, so it goes through
+      -- memory: write it down and hand back where.
+      (_, wide@(TRecord _)) -> throughMemory wide
+      (_, wide@(TArray _)) -> throughMemory wide
       (_, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
+    throughMemory wide =
+      [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) wide) <> ")))",
+        "    " <> storeInto program wide "(local.get $answer)" "(local.get $at)",
+        "    (local.get $at)"
+      ]
 
 -------------------------------------------------------------------------------
 -- laying a value out
@@ -213,6 +218,9 @@ flatten program ty value = case ty of
     maybe "" (\inner -> flatten program inner value) (expand (mpTypes program) name args)
   TUnit -> ""
   TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
+  -- A list's values are written into memory, and it flattens to where and
+  -- how many, the way a string does.
+  TArray held -> " (call " <> lowerList program held <> " " <> value <> ") (global.get $lastLen)"
   TRecord fields ->
     mconcat
       [ flatten program fieldType (fieldOf program name value)
@@ -233,6 +241,17 @@ storeInto program ty value at = case ty of
     "(i32.store "
       <> at
       <> " (call $lowerString "
+      <> value
+      <> "))"
+      <> "(i32.store (i32.add "
+      <> at
+      <> " (i32.const 4)) (global.get $lastLen))"
+  TArray held ->
+    "(i32.store "
+      <> at
+      <> " (call "
+      <> lowerList program held
+      <> " "
       <> value
       <> "))"
       <> "(i32.store (i32.add "
@@ -264,6 +283,14 @@ loadFrom program ty at = case ty of
       <> ") (i32.load (i32.add "
       <> at
       <> " (i32.const 4))))"
+  TArray held ->
+    "(call "
+      <> liftList program held
+      <> " (i32.load "
+      <> at
+      <> ") (i32.load (i32.add "
+      <> at
+      <> " (i32.const 4))))"
   -- A record holds its fields in label order wherever it came from, so the
   -- host's order is only where to read them.
   TRecord fields ->
@@ -277,6 +304,79 @@ loadFrom program ty at = case ty of
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> boxAs program ty ("(i32.load " <> at <> ")")
+
+-- | The function that writes a list of this type into memory, and the one
+-- that reads one back. Each is named by the type of what the list holds,
+-- so whoever calls one needs nothing but the type.
+lowerList :: MachineProgram -> Ty -> Wat
+lowerList program held = "$lowerList_" <> B.stringUtf8 (spelled program held)
+
+liftList :: MachineProgram -> Ty -> Wat
+liftList program held = "$liftList_" <> B.stringUtf8 (spelled program held)
+
+-- | A type as part of a WAT name, with every declared name looked up.
+spelled :: MachineProgram -> Ty -> String
+spelled program = \case
+  TNamed name args -> maybe "unit" (spelled program) (expand (mpTypes program) name args)
+  TInt -> "s32"
+  TBool -> "bool"
+  TString -> "string"
+  TArray held -> "list<" <> spelled program held <> ">"
+  TRecord fields ->
+    "rec<" <> concatMap (\(Label name, ty) -> T.unpack name <> ":" <> spelled program ty <> ".") fields <> ">"
+  _ -> "unit"
+
+-- | The two functions for every type a list at the boundary holds: the ones
+-- the imports take and give, the answer, and a list inside any of those.
+--
+-- A list is written by a loop, so it cannot be written in place the way a
+-- record is. The heap that holds it is put back after each call to an
+-- import, with everything else the call wrote.
+listFunctions :: Host -> Answer -> MachineProgram -> Wat
+listFunctions Wasi _ _ = ""
+listFunctions (Component imported) answer program =
+  unlinesB (concatMap pair (nubOn (spelled program) (concatMap held crossing)))
+  where
+    crossing =
+      answer : concat [[opParam sig, opResult sig] | (_, _, _, sig) <- importedOperations imported program]
+    held = \case
+      TNamed name args -> maybe [] held (expand (mpTypes program) name args)
+      TArray inner -> held inner <> [inner]
+      TRecord fields -> concatMap (held . snd) fields
+      _ -> []
+    nubOn key = M.elems . M.fromList . map (\ty -> (key ty, ty))
+    pair ty =
+      let size = sizeOf (mpTypes program) ty
+          at index = "(i32.add (local.get $at) (i32.mul " <> index <> " (i32.const " <> int size <> ")))"
+       in [ "  (func " <> lowerList program ty <> " (param $xs (ref eq)) (result i32)",
+            "    (local $a (ref $Array)) (local $i i32) (local $n i32) (local $at i32)",
+            "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
+            "    (local.set $n (array.len (local.get $a)))",
+            "    (local.set $at (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const "
+              <> int (alignOf (mpTypes program) ty)
+              <> ") (i32.mul (local.get $n) (i32.const "
+              <> int size
+              <> "))))",
+            "    (block $done (loop $each",
+            "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
+            "      " <> storeInto program ty "(array.get $Array (local.get $a) (local.get $i))" (at "(local.get $i)"),
+            "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+            "      (br $each)))",
+            -- Last, because writing a string inside sets it too.
+            "    (global.set $lastLen (local.get $n))",
+            "    (local.get $at))",
+            "  (func " <> liftList program ty <> " (param $at i32) (param $n i32) (result (ref eq))",
+            "    (local $out (ref $Array)) (local $i i32)",
+            "    (if (i32.eqz (local.get $n)) (then (return (array.new_fixed $Array 0))))",
+            "    (local.set $out (array.new $Array " <> loadFrom program ty "(local.get $at)" <> " (local.get $n)))",
+            "    (local.set $i (i32.const 1))",
+            "    (block $done (loop $each",
+            "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
+            "      (array.set $Array (local.get $out) (local.get $i) " <> loadFrom program ty (at "(local.get $i)") <> ")",
+            "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+            "      (br $each)))",
+            "    (local.get $out))"
+          ]
 
 tagOf :: Wat -> Wat
 tagOf value =
@@ -491,6 +591,33 @@ signatureOf imported program effect operation =
 
 blockName :: BlockId -> Wat
 blockName (BlockId n) = "$b" <> int n
+
+-- | A block's code as a value, which a closure, a return frame and a handler
+-- hold.
+--
+-- It is read from a table and not made with @ref.func@ where it is used.
+-- wasmtime makes each @ref.func@ a call into its runtime with a hash lookup,
+-- and a closure or a return frame is made for nearly every call, so that was
+-- most of a native tick. A table is read in place. A global for each block
+-- would be read in place too, but wasmtime looks at every global each time
+-- it collects, and there are hundreds.
+codeRef :: BlockId -> Wat
+codeRef (BlockId n) = "(ref.as_non_null (table.get $code (i32.const " <> int n <> ")))"
+
+-- | The table of code, by block number, with each block that has the shared
+-- signature in its place. Only those are ever held as a value, and the rest
+-- of the table is null.
+codeTable :: MachineProgram -> Wat
+codeTable program =
+  unlinesB $
+    [ "  (table $code " <> int size <> " (ref null $Code))"
+    ]
+      <> [ "  (elem (table $code) (i32.const " <> int n <> ") (ref $Code) (ref.func " <> blockName blockId <> "))"
+         | (blockId@(BlockId n), block) <- M.toList (mpBlocks program),
+           isNothing (bDirect block)
+         ]
+  where
+    size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
 
 -------------------------------------------------------------------------------
 -- string literals
@@ -962,9 +1089,9 @@ emitBody scope indent body = case body of
   -- the new frame's tail, so nothing is lost.
   BPush blockId captures rest ->
     line
-      ( "(local.set $k (struct.new $Return (i32.const 0) (local.get $k) (call $nearest (local.get $k)) (ref.func "
-          <> blockName blockId
-          <> ") "
+      ( "(local.set $k (struct.new $Return (i32.const 0) (local.get $k) (call $nearest (local.get $k)) "
+          <> codeRef blockId
+          <> " "
           <> env captures
           <> "))"
       )
@@ -1046,9 +1173,9 @@ emitBody scope indent body = case body of
       <> line "    (unreachable))"
       <> line "  (else"
       <> line
-        ( "    (local.set $k (struct.new $Return (i32.const 0) (local.get $k) (call $nearest (local.get $k)) (ref.func "
-            <> blockName frame
-            <> ") "
+        ( "    (local.set $k (struct.new $Return (i32.const 0) (local.get $k) (call $nearest (local.get $k)) "
+            <> codeRef frame
+            <> " "
             <> env captures
             <> "))"
         )
@@ -1078,7 +1205,7 @@ emitBody scope indent body = case body of
     line text = B.string7 (replicate indent ' ') <> text <> "\n"
     setLocal value = "(local.set $l" <> int slot <> " " <> value <> ")"
     closure blockId captures =
-      "(struct.new $Closure (ref.func " <> blockName blockId <> ") " <> env captures <> ")"
+      "(struct.new $Closure " <> codeRef blockId <> " " <> env captures <> ")"
     env = valueArray scope
     -- A call of an entry that takes every argument. The callee says which
     -- of its parameters are numbers.
@@ -1402,9 +1529,9 @@ operand scope = \case
   -- A member of a recursive group. Every member takes the same environment,
   -- so this is the one this block already holds.
   OCode blockId ->
-    "(struct.new $Closure (ref.func "
-      <> blockName blockId
-      <> ") (local.get $env))"
+    "(struct.new $Closure "
+      <> codeRef blockId
+      <> " (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> int index <> "))"
   OLocal index -> "(ref.as_non_null (local.get $l" <> int index <> "))"
@@ -1498,9 +1625,9 @@ mark :: Scope -> MHandler -> Wat
 mark scope handler =
   "(struct.new $Mark (i32.const 1) (local.get $k) (call $nearest (local.get $k)) (i32.const "
     <> int (effectNumber tables (mhEffect handler))
-    <> ") (ref.func "
-    <> blockName returnBlock
     <> ") "
+    <> codeRef returnBlock
+    <> " "
     <> envOf returnCaptures
     <> " (array.new_fixed $Clauses "
     <> int (length (mhClauses handler))
@@ -1513,9 +1640,9 @@ mark scope handler =
     clause (operation, blockId, captures) =
       " (struct.new $Clause (i32.const "
         <> int (operationNumber tables operation)
-        <> ") (ref.func "
-        <> blockName blockId
         <> ") "
+        <> codeRef blockId
+        <> " "
         <> envOf captures
         <> (if operation `elem` mhInPlace handler then " (i32.const 1)" else " (i32.const 0)")
         <> ")"
