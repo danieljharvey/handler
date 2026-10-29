@@ -1,0 +1,385 @@
+-- | Inlining, and what inlining leaves behind.
+--
+-- A call of a known function that is small, or called once, becomes a copy
+-- of its body. The copy has fresh names, its parameter is the argument, and
+-- its types are the ones at the call: a generic function called at @int@
+-- has an @int@ body, so the machine can keep its numbers plain.
+--
+-- Then what is left is cleaned up, round after round, until a round
+-- changes nothing:
+--
+-- * a @let@ of an atom is that atom wherever the name is used;
+-- * a binding nothing reads goes, when building it can do nothing;
+-- * a @match@ on a variant built where it can be seen takes its arm, a
+--   field of a record built where it can be seen is that field, and an
+--   @if@ on a literal is its branch;
+-- * an operator on literals is its answer;
+-- * an operator, or a field read, that is worked out again in sight of the
+--   first is the first answer;
+-- * a @match@ on a name bound to an @if@ or a @match@, which reads the name
+--   and nothing else does, goes into each way out of it, when one of them
+--   builds a variant the copy of the match can see.
+--
+-- Copying a body moves where it runs, not when: the call ran it there, and
+-- so does the copy. A perform in it finds the same handler. Only a function
+-- bound by a plain @let@ is copied, so nothing copies itself for ever.
+module Compiler.Core.Simplify (simplify, freshen, highest, substitute) where
+
+import Compiler.Core.Free (freeVars)
+import Compiler.Core.Types
+import Compiler.Typecheck.Types (Subst (..), Type (..), applyType)
+import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isArrayPrim)
+import Control.Monad.State (State, evalState, get, put)
+import Data.Foldable (toList)
+import Data.Map qualified as M
+import Data.Maybe (fromMaybe)
+
+simplify :: CoreProgram Ann -> CoreProgram Ann
+simplify program =
+  program {cpBody = evalState (rounds (8 :: Int) (cpBody program)) (1 + highest (cpBody program))}
+  where
+    rounds 0 body = pure body
+    rounds n body = do
+      -- A name made by a copy in this round was not there to be counted,
+      -- so it counts as read until the next round counts it.
+      start <- get
+      body' <- walk mempty mempty (uses body) start body
+      if body' == body then pure body else rounds (n - 1) body'
+
+-- | A body no bigger than this is copied wherever it is called. One called
+-- once is copied whatever its size, and the original goes.
+small :: Int
+small = 24
+
+type Supply = State Int
+
+fresh :: Name -> Supply Name
+fresh name = do
+  next <- get
+  put (next + 1)
+  pure name {nameUnique = next}
+
+highest :: Core a -> Int
+highest core = maximum (0 : map nameUnique (binders core <> toList (freeVars core)))
+
+-- | Every name a term binds.
+binders :: Core a -> [Name]
+binders (Core _ body) = here <> concatMap binders (toList body)
+  where
+    here = case body of
+      CLam param _ -> [param]
+      CLet name _ _ -> [name]
+      CLetRec group _ -> concat [[name, param] | (name, param, _) <- group]
+      CMatch _ arms -> [bound | (_, bound, _) <- arms]
+      CHandle _ handler ->
+        maybe [] (pure . fst) (chState handler)
+          <> [fst (chReturn handler)]
+          <> concat [[ccParam c, ccContinuation c] | c <- chClauses handler]
+      _ -> []
+
+-- | How many times each name is read.
+uses :: Core a -> M.Map Name Int
+uses (Core _ body) = M.unionsWith (+) (here : map uses (toList body))
+  where
+    here = M.fromListWith (+) [(name, 1) | name <- read' body]
+    read' = \case
+      CAtom atom -> atoms [atom]
+      CApp fn arg -> atoms [fn, arg]
+      CCall fn args -> fn : atoms args
+      CPrim _ args -> atoms args
+      CRecord fields -> atoms (map snd fields)
+      CField record _ -> atoms [record]
+      CVariant _ payload -> atoms [payload]
+      CMatch subject _ -> atoms [subject]
+      CIf condition _ _ -> atoms [condition]
+      CPerform _ _ arg -> atoms [arg]
+      CAnswerHolding _ value next -> atoms [value, next]
+      CHandle _ handler -> atoms (map snd (toList (chState handler)))
+      _ -> []
+    atoms list = [name | AVar name <- list]
+
+-- | What a name is known to be bound to: only things building which can
+-- do nothing, so knowing them is safe wherever the name is in scope.
+type Known = M.Map Name (Core Ann)
+
+-- | The name that holds what each operator and field read worked out.
+type Seen = M.Map (Core ()) Name
+
+walk :: Known -> Seen -> M.Map Name Int -> Int -> Core Ann -> Supply (Core Ann)
+walk known seen counts start (Core ann body) = case body of
+  CLet name bound rest -> do
+    bound' <- walk known seen counts start bound
+    case coreBody bound' of
+      -- A name for an atom is that atom.
+      CAtom atom -> walk known seen counts start (substitute (M.singleton name atom) rest)
+      -- A match on a branch, read nowhere else, goes into each way out of
+      -- the branch, where what it matches on can be seen.
+      _
+        | readCount name == 1,
+          Just (matched, outer) <- matchOn name rest,
+          size matched <= small,
+          any isVariant (tails bound') -> do
+            pushed <- intoTails name matched bound'
+            walk known seen counts start (outer pushed)
+        | readCount name == 0 && pure' bound' -> walk known seen counts start rest
+        -- The same operator on the same operands is the answer it gave.
+        | worthReusing bound',
+          Just earlier <- M.lookup (() <$ bound') seen ->
+            walk known seen counts start (substitute (M.singleton name (AVar earlier)) rest)
+        | otherwise -> do
+            let known' = if worthKnowing bound' then M.insert name bound' known else known
+                seen' = if worthReusing bound' then M.insert (() <$ bound') name seen else seen
+            Core ann . CLet name bound' <$> walk known' seen' counts start rest
+  CLetRec group rest
+    | all (\(name, _, _) -> readCount name == 0) group -> walk known seen counts start rest
+    | otherwise -> do
+        group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start lambda) group
+        -- A function alone in its group is known to the rest, so a call
+        -- that gives it a known function can have a copy of its own.
+        let known' = case group' of
+              [one@(name, _, _)] -> M.insert name (Core ann (CLetRec [one] (Core ann (CAtom (ALit LUnit))))) known
+              _ -> known
+        Core ann . CLetRec group' <$> walk known' seen counts start rest
+  -- A recursive function given a known function, which every call of
+  -- itself passes on unchanged: a copy of it with that function in place
+  -- of the parameter, so each call of it in the copy is a known call.
+  CApp (AVar fn) (AVar given)
+    | Just (Core _ (CLetRec [(self, param, Core lambdaAnn (CLam next inner))] _)) <- M.lookup fn known,
+      self == fn,
+      Just (Core _ (CLam _ _)) <- M.lookup given known,
+      passesOn self param inner,
+      size inner <= large -> do
+        let assign = instantiate (nameType fn) (nameType given) (annType ann)
+        copy <- fresh fn {nameType = annType ann}
+        lambda <- freshen (M.singleton param (AVar given)) assign (Core lambdaAnn (CLam next inner))
+        case lambda of
+          Core _ (CLam next' inner') ->
+            walk known seen counts start $
+              Core ann (CLetRec [(copy, next', callsOf self given copy inner')] (Core ann (CAtom (AVar copy))))
+          _ -> pure (Core ann body)
+  CApp (AVar fn) arg
+    | Just (Core _ (CLam param lambda)) <- M.lookup fn known,
+      readCount fn == 1 || size lambda <= small -> do
+        let assign = instantiate (nameType fn) (atomType arg) (annType ann)
+        copy <- freshen (M.singleton param arg) assign lambda
+        walk known seen counts start copy
+  CMatch (AVar subject) arms
+    | Just (Core _ (CVariant label payload)) <- M.lookup subject known,
+      ((_, bound, chosen) : _) <- [arm | arm@(armLabel, _, _) <- arms, armLabel == label] ->
+        walk known seen counts start (substitute (M.singleton bound payload) chosen)
+  CField (AVar record) label
+    | Just (Core _ (CRecord fields)) <- M.lookup record known,
+      Just atom <- lookup label fields ->
+        pure (Core ann (CAtom atom))
+  CIf (ALit (LBool True)) this _ -> walk known seen counts start this
+  CIf (ALit (LBool False)) _ that -> walk known seen counts start that
+  CPrim op args
+    | not (isArrayPrim op),
+      Just literals <- traverse literal args,
+      Just answer <- applyPrim op (map ComparedLit literals) ->
+        pure (Core ann (CAtom (ALit answer)))
+  _ -> Core ann <$> traverse (walk known seen counts start) body
+  where
+    readCount name
+      | nameUnique name >= start = 2
+      | otherwise = M.findWithDefault 0 name counts
+    literal = \case
+      ALit lit -> Just lit
+      AVar _ -> Nothing
+
+-- | The match on a name a let goes straight on to, and what to put in its
+-- place: either all of what follows, or the bound half of the next let.
+matchOn :: Name -> Core Ann -> Maybe (Core Ann, Core Ann -> Core Ann)
+matchOn name rest = case coreBody rest of
+  CMatch (AVar subject) _ | subject == name -> Just (rest, id)
+  CLet next matched@(Core _ (CMatch (AVar subject) _)) after
+    | subject == name -> Just (matched, \pushed -> Core (coreAnn rest) (CLet next pushed after))
+  _ -> Nothing
+
+-- | Every way a branch can end.
+tails :: Core a -> [Core a]
+tails core@(Core _ body) = case body of
+  CLet _ _ rest -> tails rest
+  CLetRec _ rest -> tails rest
+  CIf _ this that -> tails this <> tails that
+  CMatch _ arms -> concat [tails chosen | (_, _, chosen) <- arms]
+  _ -> [core]
+
+isVariant :: Core a -> Bool
+isVariant (Core _ body) = case body of
+  CVariant _ _ -> True
+  _ -> False
+
+-- | Each way the branch ends, named and matched on by a copy of the match.
+-- Everything on the way to an end now answers what the match answers.
+intoTails :: Name -> Core Ann -> Core Ann -> Supply (Core Ann)
+intoTails name matched = go
+  where
+    answer ann = ann {annType = annType (coreAnn matched)}
+    go (Core ann body) = case body of
+      CLet bound value rest -> Core (answer ann) . CLet bound value <$> go rest
+      CLetRec group rest -> Core (answer ann) . CLetRec group <$> go rest
+      CIf condition this that -> (\this' that' -> Core (answer ann) (CIf condition this' that')) <$> go this <*> go that
+      CMatch subject arms ->
+        Core (answer ann) . CMatch subject
+          <$> traverse (\(label, bound, chosen) -> (,,) label bound <$> go chosen) arms
+      _ -> do
+        ended <- fresh name
+        copy <- freshen (M.singleton name (AVar ended)) (Subst mempty mempty) matched
+        pure (Core (answer ann) (CLet ended (Core ann body) copy))
+
+-- | Whether building it can do nothing: no perform, no call, nothing that
+-- could fail. Every operator is total, so an operator is one.
+pure' :: Core a -> Bool
+pure' (Core _ body) = case body of
+  CAtom _ -> True
+  CLam _ _ -> True
+  CPrim _ _ -> True
+  CRecord _ -> True
+  CField _ _ -> True
+  CVariant _ _ -> True
+  _ -> False
+
+-- | What is worth working out once, when it is asked for twice. Every
+-- operator answers the same for the same operands, and nothing can change
+-- an array, but building one again is no slower than finding the first.
+worthReusing :: Core a -> Bool
+worthReusing (Core _ body) = case body of
+  CPrim op _ -> not (isArrayPrim op) || op == PSize || op == PGet
+  CField _ _ -> True
+  _ -> False
+
+-- | What is worth knowing a name is bound to.
+worthKnowing :: Core a -> Bool
+worthKnowing (Core _ body) = case body of
+  CLam _ _ -> True
+  CRecord _ -> True
+  CVariant _ _ -> True
+  _ -> False
+
+-- | A recursive function no bigger than this is copied for a known function
+-- it is given.
+large :: Int
+large = 200
+
+-- | Whether a function's body uses its own name only to call itself with
+-- its first parameter, so that parameter is the same in every call.
+passesOn :: Name -> Name -> Core a -> Bool
+passesOn self param body = M.findWithDefault 0 self (uses body) == calls body
+  where
+    calls (Core _ inner) =
+      ( case inner of
+          CApp (AVar fn) (AVar arg) | fn == self && arg == param -> 1
+          _ -> 0
+      )
+        + sum (map calls (toList inner))
+
+-- | In a copy, each call of the function with the known one is the copy.
+callsOf :: Name -> Name -> Name -> Core a -> Core a
+callsOf self given copy (Core ann inner) = Core ann $ case inner of
+  CApp (AVar fn) (AVar arg) | fn == self && arg == given -> CAtom (AVar copy)
+  other -> callsOf self given copy <$> other
+
+size :: Core a -> Int
+size (Core _ body) = 1 + sum (map size (toList body))
+
+atomType :: Atom -> Type
+atomType = \case
+  AVar name -> nameType name
+  ALit lit -> case lit of
+    LInt _ -> TypeInt
+    LBool _ -> TypeBool
+    LString _ -> TypeString
+    LUnit -> TypeUnit
+
+-- | The type variables of a function's own type, as the call uses them: its
+-- parameter is the argument's type, and its result the call's.
+instantiate :: Type -> Type -> Type -> Subst
+instantiate fnType argType resultType = Subst (go mempty pairs) mempty
+  where
+    pairs = case fnType of
+      TypeFun param _ result -> [(param, argType), (result, resultType)]
+      _ -> []
+    go assigned [] = assigned
+    go assigned ((general, specific) : rest) = case (general, specific) of
+      (TypeVar var, _)
+        | M.member var assigned -> go assigned rest
+        | specific == TypeVar var -> go assigned rest
+        | otherwise -> go (M.insert var specific assigned) rest
+      (TypeFun a _ b, TypeFun c _ d) -> go assigned ((a, c) : (b, d) : rest)
+      (TypeRecord xs _, TypeRecord ys _) -> go assigned (matching xs ys <> rest)
+      (TypeVariant xs _, TypeVariant ys _) -> go assigned (matching xs ys <> rest)
+      (TypeNamed a as, TypeNamed b bs) | a == b -> go assigned (zip as bs <> rest)
+      (TypeArray a, TypeArray b) -> go assigned ((a, b) : rest)
+      _ -> go assigned rest
+    matching :: [(Label, Type)] -> [(Label, Type)] -> [(Type, Type)]
+    matching xs ys = [(x, y) | (label, x) <- xs, Just y <- [lookup label ys]]
+
+-- | Put atoms in for names. Every name is unique, so nothing can capture.
+substitute :: M.Map Name Atom -> Core a -> Core a
+substitute assign (Core ann body) = Core ann $ case body of
+  CAtom atom -> CAtom (atom' atom)
+  CApp fn arg -> CApp (atom' fn) (atom' arg)
+  CCall fn args -> CCall (name' fn) (map atom' args)
+  CPrim op args -> CPrim op (map atom' args)
+  CRecord fields -> CRecord [(label, atom' atom) | (label, atom) <- fields]
+  CField record label -> CField (atom' record) label
+  CVariant label payload -> CVariant label (atom' payload)
+  CMatch subject arms -> CMatch (atom' subject) [(label, bound, go chosen) | (label, bound, chosen) <- arms]
+  CIf condition this that -> CIf (atom' condition) (go this) (go that)
+  CPerform effect operation arg -> CPerform effect operation (atom' arg)
+  CAnswerHolding effect value next -> CAnswerHolding effect (atom' value) (atom' next)
+  CHandle inner handler ->
+    CHandle (go inner) (fmap go handler) {chState = fmap atom' <$> chState handler}
+  other -> go <$> other
+  where
+    go = substitute assign
+    atom' = \case
+      AVar name -> fromMaybe (AVar name) (M.lookup name assign)
+      lit -> lit
+    -- A called function is always a name, and only a name is put in for one.
+    name' fn = case M.lookup fn assign of
+      Just (AVar other) -> other
+      _ -> fn
+
+-- | A copy with a fresh name for everything it binds, the atoms put in for
+-- the names given, and the types made specific.
+freshen :: M.Map Name Atom -> Subst -> Core Ann -> Supply (Core Ann)
+freshen given assign core = do
+  renames <- M.fromList <$> traverse (\name -> (,) name <$> fresh (retype name)) (binders core)
+  let renamed = M.map AVar renames <> M.map retypeAtom given
+  pure (retypeAll renames (substitute renamed core))
+  where
+    retype name = name {nameType = applyType assign (nameType name)}
+    retypeAtom = \case
+      AVar name -> AVar name
+      lit -> lit
+    -- Binders are renamed by the map, and every annotation gets the types.
+    retypeAll renames (Core ann body) =
+      Core ann {annType = applyType assign (annType ann)} $ case body of
+        CLam param inner -> CLam (rename param) (retypeAll renames inner)
+        CLet name bound rest -> CLet (rename name) (retypeAll renames bound) (retypeAll renames rest)
+        CLetRec group rest ->
+          CLetRec
+            [(rename name, rename param, retypeAll renames lambda) | (name, param, lambda) <- group]
+            (retypeAll renames rest)
+        CMatch subject arms ->
+          CMatch subject [(label, rename bound, retypeAll renames chosen) | (label, bound, chosen) <- arms]
+        CHandle inner handler ->
+          CHandle
+            (retypeAll renames inner)
+            handler
+              { chState = (\(name, atom) -> (rename name, atom)) <$> chState handler,
+                chReturn = (\(name, ret) -> (rename name, retypeAll renames ret)) (chReturn handler),
+                chClauses =
+                  [ c
+                      { ccParam = rename (ccParam c),
+                        ccContinuation = rename (ccContinuation c),
+                        ccBody = retypeAll renames (ccBody c)
+                      }
+                  | c <- chClauses handler
+                  ]
+              }
+        other -> retypeAll renames <$> other
+      where
+        rename name = fromMaybe name (M.lookup name renames)

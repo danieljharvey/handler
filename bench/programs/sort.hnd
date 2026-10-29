@@ -1,0 +1,19 @@
+-- Merge sort of pseudo-random numbers: allocation, recursion and
+-- comparison. The answer says the list came out in order.
+
+type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+
+let rec randoms n seed acc = if n == 0 then acc else randoms (n - 1) ((seed * 75 + 74) % 65537) (Cons { head: seed % 1000, tail: acc });
+let rec split xs left right = match xs with { Nil -> { left: left, right: right }, Cons c -> split c.tail right (Cons { head: c.head, tail: left }) };
+let rec merge xs ys =
+  match xs with {
+    Nil -> ys,
+    Cons x -> match ys with { Nil -> xs, Cons y -> if x.head <= y.head then Cons { head: x.head, tail: merge x.tail ys } else Cons { head: y.head, tail: merge xs y.tail } }
+  };
+let rec sort xs =
+  match xs with {
+    Nil -> Nil,
+    Cons c -> match c.tail with { Nil -> xs, Cons d -> (let halves = split xs Nil Nil; merge (sort halves.left) (sort halves.right)) }
+  };
+let rec ordered xs count = match xs with { Nil -> count, Cons c -> match c.tail with { Nil -> count + 1, Cons d -> if c.head <= d.head then ordered c.tail (count + 1) else 0 } };
+ordered (sort (randoms {{N}} 7 Nil)) 0

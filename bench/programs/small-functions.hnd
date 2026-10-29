@@ -1,0 +1,10 @@
+-- Small helpers, each called once a step. Inlining them leaves arithmetic,
+-- and the option the last one answers is taken apart where it was built.
+
+let add a b = a + b;
+let inc x = add x 1;
+let is_zero n = n == 0;
+let halve n = if n % 2 == 0 then Some (n / 2) else None;
+let rec go n acc =
+  if is_zero n then acc else go (n - 1) (inc (match halve n with { Some h -> acc + h - h, None -> acc }));
+go {{N}} 0

@@ -1,0 +1,28 @@
+-- A clause that runs in place goes where the perform is, when the compiler
+-- can see which handler the perform reaches. One function called under two
+-- handlers reaches each in turn, the inner of two handlers for one effect
+-- wins, and a continuation handed out of an inner handler reaches the
+-- handler where it is resumed, not the one it was made under.
+effect reader { read: unit -> int }
+effect choose { flip: unit -> bool }
+
+let rec sum n = if n == 0 then 0 else perform read () + sum (n - 1);
+let a = handle sum 3 with reader { read u k -> k 1 };
+let b = handle sum 3 with reader { read u k -> k 10 };
+let c =
+  handle (handle perform read () with reader { read u k -> k 100 }) with reader {
+    read u k -> k 1000
+  };
+let later =
+  handle
+    (
+      handle (let x = perform flip (); perform read ()) with choose {
+        return v -> \u -> v,
+        flip u k -> \u -> k true u
+      }
+    )
+  with reader {
+    read u k -> k 5
+  };
+let d = handle later () with reader { read u k -> k 7 };
+a + b + c + d

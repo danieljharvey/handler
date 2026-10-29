@@ -1,0 +1,17 @@
+-- An operator on the same operands, or a field read from the same record,
+-- is worked out once, and the second time is the first answer. A perform
+-- between the two cannot change it.
+effect reader { read: unit -> int }
+
+let rec go n acc =
+  if n == 0 then
+    acc
+  else
+    (
+      let p = { x: n % 7, y: n };
+      let a = p.x * p.x;
+      let r = perform read ();
+      let b = p.x * p.x;
+      go (n - 1) (acc + a - b + r + p.y % 7)
+    );
+handle go 10 0 with reader { read u k -> k 1 }

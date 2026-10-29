@@ -1,0 +1,19 @@
+-- A small language, evaluated many times: a tree of variants, an
+-- environment searched by name, and a match on every node.
+
+type expr = < Num : int, Var : string, Add : { left : expr, right : expr }, Mul : { left : expr, right : expr }, Let : { name : string, bound : expr, body : expr } >
+type env = < Empty : unit, Bind : { name : string, value : int, rest : env } >
+
+let rec lookup env name = match env with { Empty -> 0, Bind b -> if b.name == name then b.value else lookup b.rest name };
+let rec eval env e =
+  match e with {
+    Num n -> n,
+    Var v -> lookup env v,
+    Add a -> eval env a.left + eval env a.right,
+    Mul m -> eval env m.left * eval env m.right,
+    Let l -> eval (Bind { name: l.name, value: eval env l.bound, rest: env }) l.body
+  };
+-- let a = x + 1 in let b = a * 2 in b + a + x, which is 4x + 3.
+let program = Let { name: "a", bound: Add { left: Var "x", right: Num 1 }, body: Let { name: "b", bound: Mul { left: Var "a", right: Num 2 }, body: Add { left: Var "b", right: Add { left: Var "a", right: Var "x" } } } };
+let rec go n acc = if n == 0 then acc else go (n - 1) (acc + eval (Bind { name: "x", value: n % 10, rest: Empty }) program % 7);
+go {{N}} 0

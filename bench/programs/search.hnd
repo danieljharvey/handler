@@ -1,0 +1,9 @@
+-- A search that stops early by performing, under a handler that answers an
+-- option. Most rounds find what they look for part way through.
+
+effect stop { found : int -> int }
+
+let rec scan i limit target: int -> int -> int -> int = if i == limit then 0 else if i * i % 101 == target then perform found i else scan (i + 1) limit target;
+let search target = handle Some (scan 0 50 target) with stop { found i k -> Some i };
+let rec go n acc = if n == 0 then acc else go (n - 1) (acc + (match search (n % 101) with { Some i -> i % 2, None -> 0 }));
+go {{N}} 0

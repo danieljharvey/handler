@@ -1,0 +1,6 @@
+-- Numbers as text, joined: what every show function does.
+
+let digit n = take (drop "0123456789" n) 1;
+let rec show_positive n = if n < 10 then digit n else show_positive (n / 10) ++ digit (n % 10);
+let rec go n acc = if n == 0 then acc else go (n - 1) (acc + length ("(" ++ show_positive n ++ ", " ++ show_positive (n * 3) ++ ")") - 4);
+go {{N}} 0

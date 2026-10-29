@@ -1,0 +1,15 @@
+-- A board as an array, read and changed the way a game does it: a cell by
+-- its coordinates, an option for a cell off the board, and a copy on set.
+
+let width = 16;
+let cell board x y = if x < 0 || y < 0 || x >= width || y >= width then None else get board (y * width + x);
+let or_zero o = match o with { Some v -> v, None -> 0 };
+let neighbours board x y = or_zero (cell board (x - 1) y) + or_zero (cell board (x + 1) y) + or_zero (cell board x (y - 1)) + or_zero (cell board x (y + 1));
+let rec go n board acc =
+  if n == 0 then acc else (
+    let x = n % width;
+    let y = (n / width) % width;
+    let seen = neighbours board x y;
+    go (n - 1) (set board (y * width + x) 1) (acc + seen)
+  );
+go {{N}} (repeat (width * width) 0) 0

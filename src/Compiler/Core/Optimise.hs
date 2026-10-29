@@ -6,11 +6,17 @@
 module Compiler.Core.Optimise (optimise, flatten) where
 
 import Compiler.Core.Arity (saturate)
+import Compiler.Core.Known (answerKnown)
 import Compiler.Core.Resume (resumeInPlace)
+import Compiler.Core.Simplify (simplify)
 import Compiler.Core.Types
 
-optimise :: CoreProgram a -> CoreProgram a
-optimise program = resumeInPlace (saturate program {cpBody = flatten (cpBody program)})
+optimise :: CoreProgram Ann -> CoreProgram Ann
+optimise program =
+  known {cpBody = flatten (cpBody known)}
+  where
+    known = answerKnown (resumeInPlace (saturate simplified {cpBody = flatten (cpBody simplified)}))
+    simplified = simplify program
 
 -- | Float a binding out of the bound half of a let.
 --
