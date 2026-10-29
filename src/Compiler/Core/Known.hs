@@ -25,11 +25,10 @@
 module Compiler.Core.Known (answerKnown) where
 
 import Compiler.Core.Free (freeVars)
-import Compiler.Core.Simplify (freshen, highest, substitute)
+import Compiler.Core.Simplify (Supply, freshen, runSupply, substitute)
 import Compiler.Core.Types
 import Compiler.Typecheck.Types (Subst (..))
 import Compiler.Types (Effect)
-import Control.Monad.State (State, evalState)
 import Data.Foldable (toList)
 import Data.Map qualified as M
 import Data.Set qualified as S
@@ -40,11 +39,11 @@ type Reached = M.Map Effect (Name, CoreHandler (Core Ann))
 
 answerKnown :: CoreProgram Ann -> CoreProgram Ann
 answerKnown program =
-  program {cpBody = evalState (walk mempty (freeVars body) body) (1 + highest body)}
+  program {cpBody = runSupply body (walk mempty (freeVars body) body)}
   where
     body = cpBody program
 
-walk :: Reached -> S.Set Name -> Core Ann -> State Int (Core Ann)
+walk :: Reached -> S.Set Name -> Core Ann -> Supply (Core Ann)
 walk reached scope (Core ann body) = case body of
   CPerform effect operation arg
     | Just (_, handler) <- M.lookup effect reached,
@@ -81,7 +80,7 @@ walk reached scope (Core ann body) = case body of
 -- | The run of lambdas a recursive function starts with is entered by a
 -- call that gives every argument, and what is under them sees the handlers
 -- the calls see.
-enter :: Reached -> S.Set Name -> Core Ann -> State Int (Core Ann)
+enter :: Reached -> S.Set Name -> Core Ann -> Supply (Core Ann)
 enter reached scope (Core ann body) = case body of
   CLam param inner -> Core ann . CLam param <$> enter reached (S.insert param scope) inner
   _ -> walk reached scope (Core ann body)

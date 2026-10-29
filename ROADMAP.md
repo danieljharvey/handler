@@ -1752,6 +1752,8 @@ What is done, and what it bought against where it started:
 | A perform whose handler is known | `Compiler.Core.Known`, after `Compiler.Core.Resume`. A perform reaches the handler of the `handle` it is in, when no lambda and no other `handle` is between them, and a recursive function sees the handler every call of it sees. When that handler holds nothing and its clause runs in place, the clause body goes where the perform was, and there is no search and no call. Inside another `handle` only that one handler is known, because its clauses can hand a continuation out of both. `perform-shallow` 0.03x under V8 and 0.12x under wasmtime, as fast as `loop`; `perform-deep` 0.21x and 0.53x at 16,000. Nothing in the egg changes: none of its performs reaches a stateless clause that runs in place. |
 | A match on a branch goes into it | A `match` on a name bound to an `if` or a `match`, which nothing else reads, is copied into each way out of the branch, and where one builds a variant the copy takes its arm. The option `small-functions` builds and takes apart is never built now: 0.24x under V8 and 0.33x under wasmtime, as fast as `loop`. |
 | The same work once | An operator, or a field read, worked out again in sight of the first is the first answer. TurboFan already does this, so `cse` is 1.00x under V8; under wasmtime it is 0.71x, because `%` is a call Cranelift does not look into. |
+| A handler's clauses built once | When no clause of a handler captures anything, its array of clauses is the same every time, so a table's element segment builds it when the module starts. One empty environment serves every closure, clause and frame with nothing in it. `search` 0.90x under V8 and 0.88x under wasmtime; `recurse-deep` 0.22x and 0.70x, because each of its frames had an empty environment of its own. |
+| A let in a let's bound half comes first | The simplifier moves a `let` or `let rec` out of the bound half of another, as `flatten` does, so what it binds is known to the rest. A specialised copy is bound that way, so before this nothing after it could see it, and its calls went one argument at a time. A `let rec` that only its own bodies call goes. `closures` 0.37x under V8 and 0.29x under wasmtime. |
 
 With all four, the egg's tick is 0.67x under Node and 0.64x natively.
 
@@ -1791,7 +1793,19 @@ has no strings, 1.4x slower without the flag and the same with it. Even
 then, `loop` and `join` are so small that where their code lands matters:
 removing one unused runtime function made `loop` 1.6x slower, and putting
 it back undid that. A change to `loop` or `join` counts only when their own
-code changed.
+code changed. `generic` is as small: with the same loop, byte for byte, it
+went from 5.5 ms to 9.0 ms when an unused copy of `iterate` was dropped,
+and 9.0 ms is what `loop` takes.
+
+**A function called once is copied once a round.** Floating a `let` out of
+a bound half made more functions known, and the egg took 3 seconds to
+compile, not 0.65. A curried function called once was copied for its first
+argument, the lambda that gave was copied for its second, and both dead
+copies stayed until the next round, inside the body every caller then
+copied in turn: three times bigger at each level, 1.1 million nodes after
+one round. A function copied because it is called once is now copied at
+most once a round, and its binding goes in the same round. The egg compiles
+in 0.45 seconds.
 
 **wasmtime's GC heap starts at nothing.** It grows a little each time it
 runs out, so how often it collects depends on the order things happen to be
