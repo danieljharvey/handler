@@ -69,6 +69,11 @@ egg:
 egg-web port="8080":
 	dir=$(mktemp -d); just component examples/egg/browser.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation async -o "$dir/js" > /dev/null && node examples/egg/web/serve.mjs "$dir/js" {{port}}
 
+# Play It Is The Egg in a window, natively. The same component the browser
+# plays, run by wasmtime and drawn by macroquad; see examples/egg/native.
+egg-native:
+	dir=$(mktemp -d); just component examples/egg/browser.hnd "$dir" > /dev/null && cargo run --release --manifest-path examples/egg/native/Cargo.toml -- "$dir/component.wasm" examples/egg/web
+
 # Record the output of every case file that has none, or whose output changed.
 # Read the diff before you accept it.
 accept:

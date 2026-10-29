@@ -1212,6 +1212,15 @@ cross-origin isolated, so `web/serve.mjs` sends the two headers that ask for
 it. A game that returned after each frame would not need the worker; that
 needs an export that takes the state and gives it back.
 
+**Native.** `just egg-native` plays the same component in a window. A Rust
+host in `examples/egg/native` runs it with wasmtime and draws it with
+macroquad, the way `web/main.js` draws it. The game runs on a thread of its
+own, and the host defines the three imports by name with wasmtime's dynamic
+values, so it does not depend on the WIT a build writes. A tick is 0.62 ms,
+against 0.42 ms for the game's own work under V8 and 1.29 ms with jco's
+glue. V8 runs WasmGC faster than wasmtime does, and wasmtime's calls to the
+host cost much less.
+
 ### What the port fixed
 
 Each of these was found by the port, and each has a case.
