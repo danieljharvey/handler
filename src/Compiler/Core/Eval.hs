@@ -21,8 +21,10 @@ where
 
 import Compiler.Core.Types
 import Compiler.Types
+import Data.Foldable (toList)
 import Data.List (find, intercalate)
 import Data.Map qualified as M
+import Data.Sequence (Seq)
 import Data.Text qualified as T
 
 data CoreValue a
@@ -33,6 +35,7 @@ data CoreValue a
     CVRecClosure (CoreEnv a) [(Name, Name, Core a)] Int
   | CVRecord [(Label, CoreValue a)]
   | CVVariant Label (CoreValue a)
+  | CVArray (Seq (CoreValue a))
   | CVCont (CoreKont a)
   | -- | A continuation of a handler that holds a value, given what to
     -- resume with and waiting for the value to hold next.
@@ -46,6 +49,7 @@ instance Show (CoreValue a) where
   show (CVVariant (Label name) payload) = T.unpack name <> " " <> show payload
   show (CVRecord fields) =
     "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
+  show (CVArray values) = "[" <> intercalate ", " (map show (toList values)) <> "]"
   show (CVCont _) = "CVCont"
   show CVResume {} = "CVResume"
 
@@ -218,7 +222,7 @@ applyAll fnValue values k = case (fnValue, values) of
 
 primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
 primStep env op atoms k =
-  withAtoms env atoms $ \values -> case traverse compared values of
+  withAtoms env atoms $ \values -> if isArrayPrim op then arrayStep values else case traverse compared values of
     Left other -> CoreStuck (wrongOperand other)
     Right operands -> case applyPrim op operands of
       Just answer -> CoreMore (CoreApply (CVLit answer) k)
@@ -229,7 +233,17 @@ primStep env op atoms k =
     compared (CVRecord fields) =
       ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
     compared (CVVariant label payload) = ComparedVariant label <$> compared payload
+    compared (CVArray values) = ComparedArray <$> traverse compared (toList values)
     compared other = Left other
+    arrayStep values = case applyArray asInt asArray op values of
+      Just answer -> CoreMore (CoreApply (answerWith (CVLit . LInt) CVArray CVVariant (CVLit LUnit) answer) k)
+      Nothing -> CoreStuck (show op <> " cannot take " <> show (length values) <> " operands")
+    asInt = \case
+      CVLit (LInt n) -> Just n
+      _ -> Nothing
+    asArray = \case
+      CVArray values -> Just values
+      _ -> Nothing
 
 wrongOperand :: CoreValue a -> String
 wrongOperand value = "cannot use " <> show value <> " as an operand"

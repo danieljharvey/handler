@@ -5,11 +5,12 @@
 -- program in the suite rather than by examples written for it.
 --
 -- Run @just format@ when this fails. It rewrites the files.
-module PrintSpec (printTests) where
+module PrintSpec (printTests, formatted) where
 
 import Compiler.Load (Files, parseFile)
 import Compiler.Print (printProgram)
 import Compiler.Run (Input (..))
+import Compiler.Types (Program, Span)
 import Data.List (sort)
 import Data.Map qualified as M
 import Data.Maybe (catMaybes)
@@ -53,18 +54,21 @@ one dir caseName = do
 --
 -- A case that does not parse has no tree to print, so it is left alone.
 check :: FilePath -> Files -> FilePath -> Assertion
-check dir files file = do
+check dir files file = case parseFile files file of
+  Left _ -> pure ()
+  Right program -> formatted (dir </> file) files file program
+
+-- | A file is what the printer prints for it, and printing that again gives
+-- the same text. The path is what a message calls the file.
+formatted :: FilePath -> Files -> FilePath -> Program Span -> Assertion
+formatted path files file program = do
   let source = M.findWithDefault mempty file files
-      path = dir </> file
-  case parseFile files file of
-    Left _ -> pure ()
-    Right program -> do
-      let printed = printProgram source program
-      assertEqual (path <> " is not formatted. Run `just format`.") (T.unpack source) printed
-      case parseFile (M.insert file (T.pack printed) files) file of
-        Left _ -> assertFailure (path <> ": what the printer wrote does not parse")
-        Right again ->
-          assertEqual
-            (path <> ": printing twice gives something else")
-            printed
-            (printProgram (T.pack printed) again)
+      printed = printProgram source program
+  assertEqual (path <> " is not formatted. Run `just format`.") (T.unpack source) printed
+  case parseFile (M.insert file (T.pack printed) files) file of
+    Left _ -> assertFailure (path <> ": what the printer wrote does not parse")
+    Right again ->
+      assertEqual
+        (path <> ": printing twice gives something else")
+        printed
+        (printProgram (T.pack printed) again)

@@ -6,7 +6,6 @@ let rec show_positive n =
   if n < 10 then digit n else show_positive (n / 10) ++ digit (n % 10);
 
 let show_int n = if n < 0 then "-" ++ show_positive (0 - n) else show_positive n;
-
 test "show_int" =
   (
     perform equal { title: "zero", got: show_int 0, want: "0" };

@@ -1,7 +1,7 @@
 -- Egg.Logic.CreatePlayers: the players a board starts with, one for each
 -- tile that makes one.
 import "../lib/list.hnd" (list, Cons, Nil, present, map_with_index, size, first);
-import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/option.hnd" (with_default, map_option);
 import "../lib/grid.hnd" (grid, to_indexed, set, repeat);
 import "../lib/map.hnd" (table, lookup);
 import "../types/board.hnd" (generic_render_item);

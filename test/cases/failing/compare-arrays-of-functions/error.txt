@@ -1,0 +1,6 @@
+[error]: == cannot compare array<int -{e}-> int>. It walks a record, a variant and an array, but a function has no answer and an open one does not say what it holds
+     ╭──▶ input@5:4-5:12
+     │
+   5 │ if fs == fs then 1 else 0
+     •    ┬───────
+─────╯

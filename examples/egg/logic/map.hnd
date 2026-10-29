@@ -1,8 +1,8 @@
 -- Egg.Logic.Map: turning the board and what is on it. The JavaScript left in
 -- a comment at the end of the original is not ported.
 import "../lib/list.hnd" (list, Cons, Nil, map, find, one, two, three);
-import "../lib/option.hnd" (option, Some, None, with_default, map_option);
-import "../lib/grid.hnd" (grid, indexed_map, to_indexed);
+import "../lib/option.hnd" (with_default, map_option);
+import "../lib/grid.hnd" (grid, indexed_map, to_indexed, get);
 import "../lib/map.hnd" (table, lookup);
 import "../types/board.hnd" (board_size, generic_render_item);
 import "../types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
@@ -42,16 +42,26 @@ let find_array_item c items: coord -> list<generic_render_item<a>> -> option<a> 
       items
   );
 
--- Each cell takes the value that turning puts there.
+-- The cell that turning moves to c: translate_rotation the other way.
+let rotation_source size c turn: board_size -> coord -> clockwise -> coord =
+  match turn with {
+    Clockwise -> { ...c, x: c.y, y: size.width - 1 - c.x },
+    AntiClockwise -> { ...c, x: size.height - 1 - c.y, y: c.x }
+  };
+
+-- Each cell takes the value that turning puts there, and keeps its own when
+-- nothing is turned onto it. The original searches every turned cell for
+-- each cell, which a list makes a walk for each. A cell of the grid is one
+-- lookup, so each cell reads the cell that turns onto it.
 let rotate_board turn board: clockwise -> grid<a> -> grid<a> =
   (
     let size = board_size_from_board board;
-    let items = map (update_render_item size turn) (to_indexed board);
     indexed_map
       (
-        \x -> \y -> \a -> with_default
-          a
-          (find_array_item (create_coord x y) items)
+        \x -> \y -> \a -> (
+          let from = rotation_source size (create_coord x y) turn;
+          with_default a (get board from.x from.y)
+        )
       )
       board
   );

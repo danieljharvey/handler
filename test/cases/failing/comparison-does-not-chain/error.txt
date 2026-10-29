@@ -4,5 +4,5 @@
    3 │ 1 < 2 < 3
      •       ┬
      •
-     │ Note: expecting "&&", "++", "drop", "false", "length", "not", "perform", "take", "true", "||", '"', '%', '(', '*', '+', '-', '.', '/', ';', '_', '{', end of input, integer, lowercase letter, or uppercase letter
+     │ Note: expecting "&&", "++", "drop", "false", "length", "not", "perform", "take", "true", "||", '"', '%', '(', '*', '+', '-', '.', '/', ';', '[', '_', '{', end of input, integer, lowercase letter, or uppercase letter
 ─────╯

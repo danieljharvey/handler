@@ -101,5 +101,7 @@ crosses table = go mempty
       -- A variant would need a discriminant and a payload wide enough for
       -- every case, and the ABI joins those in a way nothing here does yet.
       TVariant _ -> False
+      -- An array would be a WIT list, which nothing here lowers yet.
+      TArray _ -> False
       TVar _ -> False
       TFun {} -> False

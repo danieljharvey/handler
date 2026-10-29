@@ -108,6 +108,8 @@ data Type
     -- agree, which is what makes a type that mentions itself terminate: the
     -- comparison stops at the name.
     TypeNamed TyName [Type]
+  | -- | @array<a>@. See 'Compiler.Types.TArray'.
+    TypeArray Type
   | TypeUnit
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
@@ -226,6 +228,7 @@ applyType subst = go
             -- Nothing else can be in a tail, so leave it as it is.
             _ -> TypeVariant applied tailVar
     go (TypeNamed name args) = TypeNamed name (map go args)
+    go (TypeArray held) = TypeArray (go held)
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
     -- What a tail is bound to, past every variable that only renames it. A
@@ -409,6 +412,7 @@ fromSurface assign = \case
     (\built -> TypeVariant (sortFields built) Nothing)
       <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) cases
   TNamed name args -> TypeNamed name <$> traverse (fromSurface assign) args
+  TArray held -> TypeArray <$> fromSurface assign held
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->

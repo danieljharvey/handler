@@ -3,7 +3,7 @@
 -- written out as source in ../levels, and what is left here is turning a
 -- board of tile ids into a level.
 import "../lib/list.hnd" (list, Cons, Nil, map, all_of, filter, size);
-import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/option.hnd" (with_default, map_option);
 import "../lib/grid.hnd" (grid, indexed_map, from_rows, get);
 import "../lib/map.hnd" (table, lookup);
 import "../types/board.hnd" (board_size);
@@ -11,7 +11,7 @@ import "../types/level.hnd" (level, json_level);
 import "../types/tile.hnd" (tile, json_tile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
 import "../levels/levels.hnd" (level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19);
-import "../levels/level.hnd" (decode);
+import "../levels/level.hnd" (rows);
 
 let get_tile_by_id tile_map i: table<int, tile> -> int -> tile =
   with_default empty_tile (lookup tile_map i);
@@ -39,7 +39,7 @@ let convert tile_map json: table<int, tile> -> json_level -> option<level> =
       }
   };
 
-let is_space c: string -> bool = c == " " || c == "\n" || c == "\t" || c == "";
+let is_space c: string -> bool = c == " " || c == "\n" || c == "\t" || c == "\n";
 
 let rec trim_start s: string -> string =
   if length s > 0 && is_space (take s 1) then trim_start (drop s 1) else s;
@@ -56,7 +56,7 @@ let clean_string s: string -> string = trim_end (trim_start s);
 -- A level as ../levels has it, as the JSON level it was written from.
 let to_json_level l: { id: int, width: int, height: int, tiles: string } -> json_level =
   {
-    board: map (\row -> map (\i -> { id: i }) row) (decode l).rows,
+    board: map (\row -> map (\i -> { id: i }) row) (rows l.tiles l.width),
     board_size: { width: l.width, height: l.height },
     level_id: l.id
   };

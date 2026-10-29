@@ -6,7 +6,6 @@
 -- rotate_angle, and the page turns the whole canvas forward by the angle
 -- frame gives, so a turn animates and the eggs stay upright.
 import "./lib/list.hnd" (list, map, fold_left);
-import "./lib/option.hnd" (option, Some, None);
 import "./lib/grid.hnd" (grid, to_indexed);
 import "./game.hnd" (start, play);
 import "./logic/map.hnd" (rotate_board, rotate_player, rotate_offset);

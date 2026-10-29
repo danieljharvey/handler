@@ -443,6 +443,7 @@ signatureVars (Expr at body) = here <> foldMap signatureVars body
       TVar v -> [v]
       TNamed _ args -> concatMap tyVars args
       TFun from to -> tyVars from <> tyVars to
+      TArray inner -> tyVars inner
       TRecord fields -> concatMap (tyVars . snd) fields
       TVariant cases -> concatMap (tyVars . snd) cases
       _ -> []
@@ -510,6 +511,8 @@ ownModule file resolved depCount depTypes depEffects depValues =
     suffix unitId = "#" <> maybe "" (T.pack . take 8 . renderHash) (M.lookup unitId hashOf)
     numbered = zip (map UnitId [0 ..]) (unitList units)
     isOwn n = not (T.elem '#' n)
+    -- Option is every program's, so no file exports it.
+    isOwnType n = isOwn n && TyName n /= tdName optionType
     -- Every name asked about is one this file declares, so a unit has it.
     unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of
       (unitId : _) -> unitId
@@ -519,13 +522,13 @@ ownModule file resolved depCount depTypes depEffects depValues =
       M.fromList
         [ (TyName n, TyName (n <> suffix (unitOf (RefType (TyName n)))))
         | TypeDecl {tdName = TyName n} <- pTypes resolved,
-          isOwn n
+          isOwnType n
         ]
     caseNames =
       M.fromList
         [ (Label c, Label (c <> suffix (unitOf (RefType (TyName t)))))
         | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- pTypes resolved,
-          isOwn t,
+          isOwnType t,
           (Label c, _) <- cases
         ]
     effectNames =
@@ -543,7 +546,7 @@ ownModule file resolved depCount depTypes depEffects depValues =
         ]
     globals = Renames typeNames caseNames effectNames operationNames
 
-    ownTypes = [renameTypeDecl globals d | d <- pTypes resolved, isOwn (unTyName (tdName d))]
+    ownTypes = [renameTypeDecl globals d | d <- pTypes resolved, isOwnType (unTyName (tdName d))]
     ownEffects =
       [ (renameEffectDecl globals d) {edFile = Just file}
       | d <- pDecls resolved,
@@ -571,7 +574,7 @@ ownModule file resolved depCount depTypes depEffects depValues =
       [(n, ExType new) | (TyName n, new) <- M.toList typeNames]
         <> [ (c, ExCase new (payload == TUnit))
            | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- pTypes resolved,
-             isOwn t,
+             isOwnType t,
              (Label c, payload) <- cases,
              Just new <- [M.lookup (Label c) caseNames]
            ]
@@ -677,6 +680,7 @@ renameTy r params = go
       TRecord fields -> TRecord [(f, go t) | (f, t) <- fields]
       TVariant cases -> TVariant [(look (rCases r) c, go t) | (c, t) <- cases]
       TFun from to -> TFun (go from) (go to)
+      TArray inner -> TArray (go inner)
       other -> other
 
 renameTypeDecl :: Renames -> TypeDecl -> TypeDecl

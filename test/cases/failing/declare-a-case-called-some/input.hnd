@@ -1,0 +1,4 @@
+-- Some is a case of option, which every program has.
+type found = < Some: int, Nothing >
+
+1

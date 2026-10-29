@@ -1,64 +1,96 @@
 -- A grid of cells, row by row. PureScript's Matrix becomes this.
-import "./list.hnd" (list, Cons, Nil, map, map_with_index, concat, nth, size, all_of, zip_with, range, first);
-import "./option.hnd" (option, Some, None);
+--
+-- The cells are one array, the first row first, so the cell at x and y is
+-- at y * width + x and a lookup is one step. A function here that has the
+-- name of a built-in uses the built-in in its own body, because a binding
+-- is not in scope in what it binds.
+import "./list.hnd" (list, Cons, Nil, map, concat, size as list_size, all_of, first);
+import "./array.hnd" (from_list, indexed_map as indexed_map_array, zip_with as zip_with_array);
 
-type grid<a> = { width: int, height: int, rows: list<list<a>> }
+type grid<a> = { width: int, height: int, cells: array<a> }
 
-let repeat width height value =
-  {
-    width: width,
-    height: height,
-    rows: map (\y -> map (\x -> value) (range 1 width)) (range 1 height)
-  };
+let repeat width height value: int -> int -> a -> grid<a> =
+  { width: width, height: height, cells: repeat (width * height) value };
 
 -- None when the rows are not all one length, the way Matrix.fromArray says.
-let from_rows rows =
+let from_rows rows: list<list<a>> -> option<grid<a>> =
   (
-    let width = match first rows with { Some row -> size row, None -> 0 };
-    if all_of rows (\row -> size row == width) then
-      Some { width: width, height: size rows, rows: rows }
+    let width = match first rows with { Some row -> list_size row, None -> 0 };
+    if all_of rows (\row -> list_size row == width) then
+      Some {
+        width: width,
+        height: list_size rows,
+        cells: from_list (concat rows)
+      }
     else
       None
   );
 
-let get g x y =
-  if x < 0 || y < 0 || x >= g.width || y >= g.height then
-    None
-  else
-    match nth g.rows y with { Some row -> nth row x, None -> None };
+-- The built-in get, under a name the grid's own get below does not hide.
+let at xs i: array<a> -> int -> option<a> = get xs i;
 
-let indexed_map f g =
+let on_grid g x y: grid<a> -> int -> int -> bool =
+  x >= 0 && y >= 0 && x < g.width && y < g.height;
+
+let get g x y: grid<a> -> int -> int -> option<a> =
+  if on_grid g x y then get g.cells (y * g.width + x) else None;
+
+let indexed_map f g: (int -> int -> a -> b) -> grid<a> -> grid<b> =
   {
     width: g.width,
     height: g.height,
-    rows: map_with_index
-      (\y -> \row -> map_with_index (\x -> \value -> f x y value) row)
-      g.rows
+    cells: indexed_map_array
+      (\i -> \value -> f (i % g.width) (i / g.width) value)
+      g.cells
   };
 
+-- A cell off the grid changes nothing, the way Matrix.set says.
 let set g x y value: grid<a> -> int -> int -> a -> grid<a> =
-  indexed_map
-    (\cx -> \cy -> \held -> if cx == x && cy == y then value else held)
+  if on_grid g x y then
+    { ...g, cells: set g.cells (y * g.width + x) value }
+  else
     g;
 
--- Every cell with where it is, row by row.
-let to_indexed g =
-  concat (
-    map_with_index
-      (
-        \y -> \row -> map_with_index
-          (\x -> \value -> { x: x, y: y, value: value })
-          row
-      )
-      g.rows
-  );
-
-let zip_cells f a b =
-  {
-    width: a.width,
-    height: a.height,
-    rows: zip_with (\ra -> \rb -> zip_with f ra rb) a.rows b.rows
+-- The cells from i down to 0, with where each is, put in front of done.
+let rec indexed_from g i done =
+  match at g.cells i with {
+    Some value ->
+      indexed_from g (i - 1) (
+        Cons {
+          head: { x: i % g.width, y: i / g.width, value: value },
+          tail: done
+        }
+      ),
+    None -> done
   };
+
+-- Every cell with where it is, row by row.
+let to_indexed g: grid<a> -> list<{ x: int, y: int, value: a }> =
+  indexed_from g (size g.cells - 1) Nil;
+
+-- The cells of row y from x down to 0, put in front of done.
+let rec row_from g y x done =
+  match get g x y with {
+    Some value -> row_from g y (x - 1) (Cons { head: value, tail: done }),
+    None -> done
+  };
+
+let rec rows_from g y done =
+  if y < 0 then
+    done
+  else
+    rows_from g (y - 1) (
+      Cons {
+        head: row_from g y (g.width - 1) Nil,
+        tail: done
+      }
+    );
+
+-- The rows, the first row first.
+let to_rows g: grid<a> -> list<list<a>> = rows_from g (g.height - 1) Nil;
+
+let zip_cells f a b: (a -> b -> c) -> grid<a> -> grid<b> -> grid<c> =
+  { width: a.width, height: a.height, cells: zip_with_array f a.cells b.cells };
 
 test "a grid" =
   (
@@ -67,13 +99,26 @@ test "a grid" =
     perform equal { title: "height", got: g.height, want: 2 };
     perform equal { title: "a cell", got: get g 2 1, want: Some 0 };
     perform equal { title: "off the edge", got: get g 3 0, want: None };
-    perform equal { title: "below zero", got: get g (-1) 0, want: None }
+    perform equal { title: "below zero", got: get g (-1) 0, want: None };
+    perform equal { title: "past the end of a row", got: get g 3 0, want: None }
   );
 test "set and indexed" =
   (
     let g = set (repeat 2 2 0) 1 0 7;
     perform equal { title: "the cell set", got: get g 1 0, want: Some 7 };
     perform equal { title: "another cell", got: get g 0 1, want: Some 0 };
+    perform equal { title: "set off the grid", got: set g 2 0 9, want: g };
+    perform equal {
+      title: "to_rows",
+      got: to_rows g,
+      want: Cons {
+        head: Cons { head: 0, tail: Cons { head: 7, tail: Nil } },
+        tail: Cons {
+          head: Cons { head: 0, tail: Cons { head: 0, tail: Nil } },
+          tail: Nil
+        }
+      }
+    };
     perform equal {
       title: "to_indexed",
       got: to_indexed g,

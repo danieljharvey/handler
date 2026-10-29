@@ -3,7 +3,7 @@
 -- serves drawing, but nothing in it is the browser's, so a terminal can use
 -- it too.
 import "../lib/list.hnd" (list, Cons, Nil, map, filter, fold_right, concat_map, append, range, one, two);
-import "../lib/option.hnd" (option, Some, None, with_default);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (grid, get, set, repeat, to_indexed, zip_cells);
 import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (board_size, generic_render_item, empty_board);

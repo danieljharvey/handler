@@ -1,19 +1,18 @@
 -- Egg.Data.PlayerTypes: what each kind of egg and blade is.
 import "../lib/list.hnd" (list, Cons, Nil, map);
-import "../lib/option.hnd" (option, Some, None, with_default);
+import "../lib/option.hnd" (with_default);
 import "../lib/map.hnd" (table, values, lookup);
 import "../types/player_type.hnd" (player_kind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, player_type, default_player_type);
 import "../types/resource_url.hnd" (resource_url, SpriteResource);
 
 let same_kind a b: player_kind -> player_kind -> bool = a == b;
 
--- A table written out, not built by from_list: a binding that calls a
--- function runs something, and a file another imports may not (GAPS.md).
+-- A table written out.
 let player_types: table<player_kind, player_type> =
   {
     same: same_kind,
-    entries: Cons {
-      head: {
+    entries: [
+      {
         key: Egg,
         value: {
           ...default_player_type,
@@ -24,102 +23,87 @@ let player_types: table<player_kind, player_type> =
           kind: Egg
         }
       },
-      tail: Cons {
-        head: {
-          key: RedEgg,
-          value: {
-            ...default_player_type,
-            frames: 18,
-            img: SpriteResource "egg-sprite-red",
-            multiplier: 2,
-            title: "It is of course the red egg",
-            kind: RedEgg
-          }
-        },
-        tail: Cons {
-          head: {
-            key: BlueEgg,
-            value: {
-              ...default_player_type,
-              frames: 18,
-              img: SpriteResource "egg-sprite-blue",
-              multiplier: 5,
-              title: "It is of course the blue egg",
-              kind: BlueEgg
-            }
-          },
-          tail: Cons {
-            head: {
-              key: YellowEgg,
-              value: {
-                ...default_player_type,
-                frames: 18,
-                img: SpriteResource "egg-sprite-yellow",
-                multiplier: 10,
-                title: "It is of course the yellow egg",
-                kind: YellowEgg
-              }
-            },
-            tail: Cons {
-              head: {
-                key: RainbowEgg,
-                value: {
-                  ...default_player_type,
-                  frames: 18,
-                  img: SpriteResource "egg-rainbow",
-                  multiplier: 1,
-                  title: "It goes without saying that this is the rainbow egg",
-                  kind: RainbowEgg
-                }
-              },
-              tail: Cons {
-                head: {
-                  key: SilverEgg,
-                  value: {
-                    ...default_player_type,
-                    fall_speed: 20,
-                    frames: 1,
-                    img: SpriteResource "silver-egg",
-                    move_speed: 0,
-                    multiplier: 10,
-                    title: "It is of course the silver egg",
-                    kind: SilverEgg
-                  }
-                },
-                tail: Cons {
-                  head: {
-                    key: Blade,
-                    value: {
-                      ...default_player_type,
-                      frames: 18,
-                      img: SpriteResource "blade-sprite",
-                      title: "It is the mean spirited blade",
-                      kind: Blade,
-                      flying: true
-                    }
-                  },
-                  tail: Cons {
-                    head: {
-                      key: FindBlade,
-                      value: {
-                        ...default_player_type,
-                        frames: 18,
-                        img: SpriteResource "find-blade-sprite",
-                        title: "It is the mean spirited blade",
-                        kind: FindBlade,
-                        move_pattern: "seek-egg",
-                        flying: true
-                      }
-                    },
-                    tail: Nil
-                  }
-                }
-              }
-            }
-          }
+      {
+        key: RedEgg,
+        value: {
+          ...default_player_type,
+          frames: 18,
+          img: SpriteResource "egg-sprite-red",
+          multiplier: 2,
+          title: "It is of course the red egg",
+          kind: RedEgg
+        }
+      },
+      {
+        key: BlueEgg,
+        value: {
+          ...default_player_type,
+          frames: 18,
+          img: SpriteResource "egg-sprite-blue",
+          multiplier: 5,
+          title: "It is of course the blue egg",
+          kind: BlueEgg
+        }
+      },
+      {
+        key: YellowEgg,
+        value: {
+          ...default_player_type,
+          frames: 18,
+          img: SpriteResource "egg-sprite-yellow",
+          multiplier: 10,
+          title: "It is of course the yellow egg",
+          kind: YellowEgg
+        }
+      },
+      {
+        key: RainbowEgg,
+        value: {
+          ...default_player_type,
+          frames: 18,
+          img: SpriteResource "egg-rainbow",
+          multiplier: 1,
+          title: "It goes without saying that this is the rainbow egg",
+          kind: RainbowEgg
+        }
+      },
+      {
+        key: SilverEgg,
+        value: {
+          ...default_player_type,
+          fall_speed: 20,
+          frames: 1,
+          img: SpriteResource "silver-egg",
+          move_speed: 0,
+          multiplier: 10,
+          title: "It is of course the silver egg",
+          kind: SilverEgg
+        }
+      },
+      {
+        key: Blade,
+        value: {
+          ...default_player_type,
+          frames: 18,
+          img: SpriteResource "blade-sprite",
+          title: "It is the mean spirited blade",
+          kind: Blade,
+          flying: true
+        }
+      },
+      {
+        key: FindBlade,
+        value: {
+          ...default_player_type,
+          frames: 18,
+          img: SpriteResource "find-blade-sprite",
+          title: "It is the mean spirited blade",
+          kind: FindBlade,
+          move_pattern: "seek-egg",
+          flying: true
         }
       }
-    }
+    ]
   };
 
 let sprite_resources: list<resource_url> =

@@ -1,7 +1,6 @@
 -- Egg.Logic.Collisions: two eggs that meet become one bigger egg.
 -- PureScript's Tuple is a record { first, second } here.
 import "../lib/list.hnd" (list, Cons, Nil, filter, concat_map, append, any_of, map_with_index, one, two, three);
-import "../lib/option.hnd" (option, Some, None);
 import "../lib/number.hnd" (max, negate);
 import "../types/coord.hnd" (coord, difference, total_x, total_y, create_coord, create_full_coord);
 import "../types/last_action.hnd" (last_action, Split, Teleported);

@@ -95,6 +95,7 @@ witType types = \case
   TNamed name args ->
     maybe "unit" (witType types) (expand (typeTable types) name args)
   TVariant _ -> "unit"
+  TArray held -> "list<" <> witType types held <> ">"
   TVar (TyVar name) -> T.unpack name
   TFun {} -> "unit"
 

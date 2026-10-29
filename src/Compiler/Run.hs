@@ -72,6 +72,7 @@ import Compiler.Types
     Span,
     baseName,
   )
+import Data.Foldable (toList)
 import Data.List (intercalate)
 import Data.Map qualified as M
 import Data.Text (Text)
@@ -271,6 +272,7 @@ renderCoreValue (CVRecord fields) =
   "{"
     <> intercalate ", " [T.unpack name <> ": " <> renderCoreValue v | (Label name, v) <- fields]
     <> "}"
+renderCoreValue (CVArray values) = "[" <> intercalate ", " (map renderCoreValue (toList values)) <> "]"
 renderCoreValue (CVCont _) = "<continuation>"
 renderCoreValue CVResume {} = "<continuation>"
 
@@ -283,6 +285,7 @@ renderMachineValue (MRecord fields) =
   "{"
     <> intercalate ", " [T.unpack name <> ": " <> renderMachineValue v | (Label name, v) <- fields]
     <> "}"
+renderMachineValue (MArray values) = "[" <> intercalate ", " (map renderMachineValue (toList values)) <> "]"
 renderMachineValue (MCont _) = "<continuation>"
 renderMachineValue MResume {} = "<continuation>"
 

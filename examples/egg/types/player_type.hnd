@@ -1,5 +1,4 @@
 -- Egg.Types.PlayerType: the kinds of egg and blade, and what each one is.
-import "../lib/option.hnd" (option, Some, None);
 import "./resource_url.hnd" (resource_url, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
 
 type player_kind =

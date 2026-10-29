@@ -17,7 +17,9 @@ where
 
 import Compiler.Types
 import Data.List (find, intercalate)
+import Data.Foldable (toList)
 import Data.Map qualified as M
+import Data.Sequence (Seq)
 import Data.Text qualified as T
 
 -------------------------------------------------------------------------------
@@ -37,6 +39,7 @@ data Value a
     VRecClosure (Env a) [RecBinding (Expr a)] Int
   | VRecord [(Label, Value a)]
   | VVariant Label (Value a)
+  | VArray (Seq (Value a))
   | VCont (Kont a)
   | -- | A continuation of a handler that holds a value, given what to
     -- resume with but not yet the value to hold next.
@@ -50,6 +53,7 @@ instance Show (Value a) where
   show (VVariant (Label name) payload) = T.unpack name <> " " <> show payload
   show (VRecord fields) =
     "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
+  show (VArray values) = "[" <> intercalate ", " (map show (toList values)) <> "]"
   show (VCont _) = "VCont"
   show VResume {} = "VResume"
 
@@ -129,6 +133,7 @@ renderValue VRecClosure {} = "<function>"
 renderValue (VVariant (Label name) payload) = T.unpack (baseName name) <> " " <> renderValue payload
 renderValue (VRecord fields) =
   "{" <> intercalate ", " [T.unpack name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
+renderValue (VArray values) = "[" <> intercalate ", " (map renderValue (toList values)) <> "]"
 renderValue (VCont _) = "<continuation>"
 renderValue VResume {} = "<continuation>"
 
@@ -140,6 +145,7 @@ compared (VLit lit) = Right (ComparedLit lit)
 compared (VRecord fields) =
   ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
 compared (VVariant label payload) = ComparedVariant label <$> compared payload
+compared (VArray values) = ComparedArray <$> traverse compared (toList values)
 compared other = Left other
 
 -- | A host writes the text of a string, not the way it is written in source.
@@ -213,18 +219,14 @@ step (Apply val (FLet identifier env body : k)) =
 -- Making the closures performs nothing, so there is no frame and no step.
 step (Eval (Expr _ (LetRec group letBody)) env k) =
   More (Eval letBody (bindGroup env group) k)
--- Left to right, the same order an application uses. Every operator has at
--- least one operand, so the first one always starts.
+-- Left to right, the same order an application uses. An operator with no
+-- operands, which only @[]@ is, runs at once.
 step (Eval (Expr _ (Prim op operands)) env k) = case operands of
   (first : rest) -> More (Eval first env (FPrim op [] env rest : k))
-  [] -> Stuck (ExpectedIntValue (VLit LUnit))
+  [] -> runPrim op [] k
 step (Apply value (FPrim op done env rest : k)) = case rest of
   (next : more) -> More (Eval next env (FPrim op (value : done) env more : k))
-  [] -> case traverse compared (reverse (value : done)) of
-    Left other -> Stuck (ExpectedIntValue other)
-    Right operands
-      | Just answer <- applyPrim op operands -> More (Apply (VLit answer) k)
-      | otherwise -> Stuck (ExpectedIntValue value)
+  [] -> runPrim op (reverse (value : done)) k
 -- A record runs its fields left to right, as written.
 step (Eval (Expr _ (Record fields)) env k) = case fields of
   [] -> More (Apply (VRecord []) k)
@@ -256,6 +258,25 @@ step (Apply val (FIf env this that : k)) =
     VLit (LBool True) -> More (Eval this env k)
     VLit (LBool False) -> More (Eval that env k)
     other -> Stuck (ExpectedBoolValue other)
+
+-- | Run an operator on its operands, all of them values now.
+runPrim :: PrimOp -> [Value a] -> Kont a -> Step a
+runPrim op operands k
+  | isArrayPrim op = case applyArray asInt asArray op operands of
+      Just answer -> More (Apply (answerWith (VLit . LInt) VArray VVariant (VLit LUnit) answer) k)
+      Nothing -> Stuck (ExpectedIntValue (VLit LUnit))
+  | otherwise = case traverse compared operands of
+      Left other -> Stuck (ExpectedIntValue other)
+      Right ready
+        | Just answer <- applyPrim op ready -> More (Apply (VLit answer) k)
+        | otherwise -> Stuck (ExpectedIntValue (VLit LUnit))
+  where
+    asInt = \case
+      VLit (LInt n) -> Just n
+      _ -> Nothing
+    asArray = \case
+      VArray values -> Just values
+      _ -> Nothing
 
 -- | The name a handler holds its value under, bound to that value.
 withHeld :: Handler e -> Maybe (Value a) -> Env a -> Env a

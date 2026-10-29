@@ -295,6 +295,7 @@ module.exports = grammar({
       $.unit,
       $.parenthesized,
       $.record,
+      $.array,
       $.variant,
       $.perform,
       $.string_prim,
@@ -309,6 +310,9 @@ module.exports = grammar({
     parenthesized: $ => seq('(', $.block, ')'),
 
     record: $ => seq('{', sepEnd(',', choice($.field_value, $.spread)), '}'),
+
+    // @[1, 2, 3]@. Every value is one type, which the compiler checks.
+    array: $ => seq('[', sepEnd(',', $._expression), ']'),
 
     // @...g@ copies the fields of g. The compiler takes one in a record, and
     // a field written replaces the one it copies.

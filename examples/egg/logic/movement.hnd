@@ -1,6 +1,5 @@
 -- Egg.Logic.Movement: how a player moves across the board in one frame.
 import "../lib/list.hnd" (list, Cons, Nil, map, filter, first, one, two, three);
-import "../lib/option.hnd" (option, Some, None);
 import "../lib/grid.hnd" (grid, to_indexed);
 import "../lib/number.hnd" (modulo, floor_div);
 import "../types/board.hnd" (board_size, generic_render_item);

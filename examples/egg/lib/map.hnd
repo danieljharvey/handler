@@ -3,41 +3,49 @@
 -- A map carries the test that says two keys are the same. == has to know
 -- what it compares where it is written, and nothing here knows what a key
 -- is, so whoever makes a map says how to compare its keys.
-import "./list.hnd" (list, Cons, Nil, map, find, any_of, filter, fold_left, append);
-import "./option.hnd" (option, Some, None, map_option);
+--
+-- The entries are an array, so a map written out is a record of values,
+-- and a record of values is generalised like a function is.
+import "./list.hnd" (list, Cons, Nil, fold_left);
+import "./array.hnd" (to_list, map as map_array);
 
 type entry<k, v> = { key: k, value: v }
 
-type table<k, v> = { same: k -> k -> bool, entries: list<entry<k, v>> }
+type table<k, v> = { same: k -> k -> bool, entries: array<entry<k, v>> }
 
-let empty same = { same: same, entries: Nil };
+let empty same = { same: same, entries: [] };
+
+-- Where the first entry for k is, from i on, or -1.
+let rec place_from m k i =
+  match get m.entries i with {
+    Some e -> if m.same e.key k then i else place_from m k (i + 1),
+    None -> -1
+  };
+
+let place m k = place_from m k 0;
 
 let lookup m k =
-  map_option (\e -> e.value) (find (\e -> m.same e.key k) m.entries);
+  match get m.entries (place m k) with { Some e -> Some e.value, None -> None };
 
-let member m k = any_of m.entries (\e -> m.same e.key k);
+let member m k = place m k >= 0;
 
 -- A key already there keeps its place and takes the new value.
-let insert m k v =
-  if member m k then
-    {
-      same: m.same,
-      entries: map
-        (\e -> if m.same e.key k then { key: k, value: v } else e)
-        m.entries
-    }
-  else
-    {
-      same: m.same,
-      entries: append m.entries (Cons { head: { key: k, value: v }, tail: Nil })
-    };
+let insert m k v: table<k, v> -> k -> v -> table<k, v> =
+  (
+    let at = place m k;
+    let made = { key: k, value: v };
+    if at >= 0 then
+      { ...m, entries: set m.entries at made }
+    else
+      { ...m, entries: push m.entries made }
+  );
 
 let singleton same k v = insert (empty same) k v;
 
 let from_list same pairs =
   fold_left (\m -> \e -> insert m e.key e.value) (empty same) pairs;
 
-let values m = map (\e -> e.value) m.entries;
+let values m = to_list (map_array (\e -> e.value) m.entries);
 
 -- Every key of both. Where both have one, f joins the two values.
 let union_with f a b =
@@ -49,7 +57,7 @@ let union_with f a b =
       }
     )
     a
-    b.entries;
+    (to_list b.entries);
 
 let same_int a b: int -> int -> bool = a == b;
 test "lookup and insert" =

@@ -6,9 +6,9 @@
 -- in, and the union keeps the left path of two the same length. So this is a
 -- list of entries kept sorted by key, the way Data.Map keeps them, and not
 -- the game's table, which keeps the order things were put in. It has no
--- name of its own: see GAPS.md, an alias of list<path_entry> is another type.
+-- name of its own, and is written out as list<path_entry> where it is used.
 import "../lib/list.hnd" (list, Cons, Nil, map, find, any_of, concat, size, nub_by, fold_right);
-import "../lib/option.hnd" (option, Some, None, map_option);
+import "../lib/option.hnd" (map_option);
 import "./coord.hnd" (small_coord, small_coord_before, same_small_coord);
 
 type path_entry = { key: small_coord, value: list<small_coord> }

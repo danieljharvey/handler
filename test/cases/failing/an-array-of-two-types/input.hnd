@@ -1,0 +1,2 @@
+-- Every value an array holds is one type.
+size [1, "two"]

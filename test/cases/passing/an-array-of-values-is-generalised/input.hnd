@@ -1,0 +1,14 @@
+-- An array built only from values is generalised, the way a record is. If
+-- it were not, the functions in it would keep one effect row for every use,
+-- and use_ping would need the pong handler too, because use_pong calls one.
+effect pinger { ping: unit -> int }
+
+effect ponger { pong: unit -> int }
+
+let steps = [\x -> x + 1, \x -> x * 2];
+let first steps x = match get steps 0 with { Some f -> f x, None -> x };
+let use_ping u = first steps (perform ping ());
+let use_pong u = first steps (perform pong ());
+let pinged = handle use_ping () with pinger { ping u k -> k 10 };
+let ponged = handle use_pong () with ponger { pong u k -> k 20 };
+pinged + ponged

@@ -4,7 +4,6 @@
 -- that carries a type variable is never flat, whatever the variable turns
 -- out to be, because code that does not know builds it the same way.
 type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
-type option<a> = < None, Some: a >
 
 let r = { head: 1, tail: Nil };
 let shared = Cons r;
