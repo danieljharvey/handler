@@ -1,7 +1,7 @@
 -- Egg.Types.Board. PureScript's Matrix is the game's grid, so a Board is a
 -- grid<tile> and a RenderMap a grid<bool>. Neither has a name of its own
--- here: an alias that names another named type is a different type to the
--- typechecker (see GAPS.md), so they are written out where they are used.
+-- here: they are written out where they are used, because the port was
+-- written while an alias of a named type was a different type.
 -- RenderItem is generic_render_item<tile>, RenderArray a list of those, and
 -- JSONBoard a list<list<json_tile>>.
 import "../lib/grid.hnd" (grid, repeat);

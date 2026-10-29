@@ -3,7 +3,6 @@
 --
 -- Nothing here compares two elements, because == has to know what it
 -- compares where it is written. A function that would, takes a test instead.
-import "./option.hnd" (option, Some, None);
 
 type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 

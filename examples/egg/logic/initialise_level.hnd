@@ -1,7 +1,6 @@
 -- Egg.Logic.InitialiseLevel: a game ready to play on a board.
 import "../lib/list.hnd" (list, size);
 import "../lib/grid.hnd" (grid, set, repeat);
-import "../lib/option.hnd" (option, Some);
 import "../types/player_type.hnd" (player_kind, Blade);
 import "../types/outcome.hnd" (outcome, KeepPlaying);
 import "../types/game_state.hnd" (game_state, create_game_state);

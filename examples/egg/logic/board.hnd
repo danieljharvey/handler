@@ -2,7 +2,7 @@
 -- createTileTranslation are left out: they make the canvas's
 -- TranslateTransform, a pair of Numbers, and only the browser draws.
 import "../lib/list.hnd" (list, Cons, Nil);
-import "../lib/option.hnd" (option, Some, None, with_default);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (grid, get, set, from_rows);
 import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (board_size, generic_render_item);
@@ -27,7 +27,7 @@ let replace_tile board c t: grid<tile> -> coord -> tile -> grid<tile> =
 
 -- Ragged rows make an empty board, the way Matrix.fromArray says.
 let board_from_array tiles: list<list<tile>> -> grid<tile> =
-  with_default { width: 0, height: 0, rows: Nil } (from_rows tiles);
+  with_default { width: 0, height: 0, cells: [] } (from_rows tiles);
 
 let render_item_to_coord item: generic_render_item<tile> -> coord =
   create_coord item.x item.y;

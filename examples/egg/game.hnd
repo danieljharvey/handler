@@ -1,7 +1,6 @@
 -- What every front end shares: how a level starts, what a key means, and the
 -- loop that plays the levels one after another. The front end gives the loop
 -- three functions, so this file performs nothing of its own.
-import "./lib/option.hnd" (option, Some, None);
 import "./levels/level.hnd" (numbered);
 import "./data/tile_set.hnd" (tiles);
 import "./logic/load_level.hnd" (convert, to_json_level);

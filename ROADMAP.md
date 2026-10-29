@@ -1113,8 +1113,9 @@ writing and playing it found, in the order it found it:
 - its rules have tests beside them, and `--test examples/snake` passes.
   Done;
 - `just test` builds the game, so a change that breaks it is found. Done:
-  `test/SnakeSpec.hs` runs every test the game holds and builds it to a
-  component and its world;
+  `test/ExamplesSpec.hs` runs every test the game holds and builds it to a
+  component and its world. It now does the same for every example, and
+  checks that each file is in the printer's layout;
 - every gap it found is in this roadmap, fixed or with a reason it is not.
   Done, all of them.
 
@@ -1197,9 +1198,8 @@ and goes into this roadmap.
 All five are done. `examples/egg/main.hnd` draws each tile as two
 characters, reads the arrow keys, and goes on to the next level when one is
 won. Snake's host became `examples/terminal-host.mjs`, which both games use.
-The port's gaps are in `examples/egg/GAPS.md`. One was a compiler bug: a
-record holding a function was not generalised, so every caller's effects
-were joined (gap 14, now fixed).
+The gaps still open are in `examples/egg/GAPS.md`. What the port found and
+the compiler now fixes is below, under "What the port fixed".
 
 **The browser.** `examples/egg/browser.hnd` plays the same loop, which is in
 `game.hnd` now and takes the drawing, the clock and the keys as three
@@ -1211,6 +1211,153 @@ terminal host does. A browser gives a page shared memory only when it is
 cross-origin isolated, so `web/serve.mjs` sends the two headers that ask for
 it. A game that returned after each frame would not need the worker; that
 needs an export that takes the state and gives it back.
+
+### What the port fixed
+
+Each of these was found by the port, and each has a case.
+
+- **An alias of a named type is that type.** `type intbox = box<int>` was a
+  different type from `box<int>`, and only in one direction. A name that
+  only renames another is now unfolded before two names count as different.
+  The port still writes out `grid<tile>` and the like, 108 places, because
+  it was written before the fix.
+  `test/cases/passing/an-alias-of-a-named-type-is-that-type`.
+- **A record built only from values is generalised.** A tile table is a
+  record with a function in it, and it kept one effect row for every use,
+  so every caller's effects were joined until the play loop made the row
+  contain itself: "cannot build an infinite effect row".
+  `test/cases/passing/a-record-of-values-is-generalised`.
+- **A library binding may call a function that performs nothing.** A call
+  counted as running something, so a library could hold no constant built
+  by calls and a test could use none. The typechecker now says whether a
+  call performs, and a library binding that does is an error that names the
+  effect. `test/cases/passing/a-library-constant-built-by-calls`.
+- **A match on cases may end with `_`.** It stands for every case the arms
+  before it do not name, binds nothing, and needs a declared type. The
+  last arm for a case that is named still takes every value of it.
+  `test/cases/passing/a-wildcard-arm-covers-the-rest`.
+- **The equality message says a signature fixes it.** A lambda passed to a
+  generic function is read before the argument that would type it, so
+  `nub_by (\a -> \b -> a.k == b.k) xs` is refused. Reading the argument
+  first is not done.
+- **A case or a type a file forgot to import is an error that says where it
+  is.** A case name not in scope became a new open variant, and a type name
+  not in scope in a signature a type variable, and the error was a page of
+  types or a variable that could not be what the body needs. Now the loader
+  names the case or type and the file to import it from, when a file the
+  importer reaches defines it. A name nobody declares is still a variant or
+  a variable, and a longer variable that the body contradicts says no type
+  has its name. `test/cases/failing/import-a-case-it-does-not-import` and
+  `import-a-type-it-does-not-import`.
+- **A type or an effect may come between bindings.** One after a `let` did
+  not parse. When a type comes late the file is read again knowing every
+  type's cases, so a case with no payload used above its type takes no
+  argument. `test/cases/passing/a-type-after-a-binding`.
+
+## An array, and option built in
+
+```
+let row = [Wall, Floor, Floor];
+let cells: array<tile> = set row 2 Egg;
+match get cells 5 with { Some t -> t, None -> Wall }
+```
+
+The egg showed what a list costs. A lookup in its grid walks to the row and
+then to the cell, the path finder had to be written again to fit the step
+budget, and the tile set is a nest of 320 lines of `Cons`. An array is read
+by position, and a literal writes one in a line.
+
+**Immutable for now.** No operation changes an array. `set` and `push` give
+back a copy, so a continuation resumed twice sees the same array both times,
+the way it sees the same record. An array that changes in place needs a
+decision about what a resumed continuation sees, and nothing needs one yet.
+
+**`option` is built in.** `get` answers whether the index is there, and
+`option` is the type that says so. A type a program declares cannot be what
+a built-in operation answers, so `option<a> = < Some: a, None >` is now every
+program's, the way the effect `test` is. It needs no import, and a program
+may not declare a type called `option` or a case called `Some` or `None`. It
+is still an alias, so a match on one and `==` need nothing new. The egg's
+`lib/option.hnd` keeps only `with_default` and `map_option`.
+
+**The operations.**
+
+| Written | Type | At an edge |
+| --- | --- | --- |
+| `[a, b, c]`, `[]` | `array<a>` | |
+| `size xs` | `array<a> -> int` | |
+| `get xs i` | `array<a> -> int -> option<a>` | `None` below 0 or past the end |
+| `set xs i v` | `array<a> -> int -> a -> array<a>` | the same array below 0 or past the end |
+| `push xs v` | `array<a> -> a -> array<a>` | |
+| `slice xs from to` | `array<a> -> int -> int -> array<a>` | each end clamped, so `to < from` is `[]` |
+| `append xs ys` | `array<a> -> array<a> -> array<a>` | |
+| `repeat n v` | `int -> a -> array<a>` | `[]` below 1 |
+
+No operation fails, for the reason dividing by zero does not: every machine
+gives the same answer, and none has a runtime error to report. `==`
+compares two arrays value by value, when what they hold can be compared.
+
+**They are functions, not keywords.** Ten files declare an operation
+called `get`, and 12 bind one of the seven names, so a keyword would break
+them. A
+name the program does not bind is the built-in function: resolve makes it a
+lambda for each operand around the operator, so `get xs` is a value like any
+other. A binding of the name hides it, the way it hides any name.
+`test/cases/passing/a-built-in-function-a-binding-hides`.
+
+**One definition of what each does.** `Compiler.Types.applyArray` says what
+every operation answers, the way `applyPrim` does for the scalar ones. Each
+of the three reference machines says how it sees an int and an array in its
+own values, and builds its own value from the answer. WasmGC has a native
+array, so `$Array` is a GC array of values, a literal is one
+`array.new_fixed`, and each operation is a runtime function that copies.
+Its slots are mutable only because `array.copy` writes into a new one.
+
+**Not yet.** An array does not cross the component boundary. WIT has
+`list<T>`, and the lowering is what the egg's canvas effect wants, to send
+a frame in one call and not one per tile. A higher-order built-in, `map` or
+a `make n f`, would have to call a function that may perform, which is a
+continuation inside an operator. These are library functions over `get`
+and `size` for now.
+
+**The egg uses it.** A grid is one array, row after row, behind the same
+functions, so a cell is one lookup and not a walk to the row and then to
+the cell. The tile set, the player types and the level list are array
+literals, not nests of `Cons`. A table keeps its entries in an array. That
+needed one change to the language: an array literal of values is a value,
+so it is generalised the way a record of values is. Without that, the tile
+table's function kept one effect row for every use, and the browser build
+failed with "cannot build an infinite effect row".
+`test/cases/passing/an-array-of-values-is-generalised`.
+
+`lib/array.hnd` has what the built-ins do not: `from_list`, `to_list`, `map`,
+`indexed_map` and `zip_with`. Nothing changes an array, so each builds the
+two halves and joins them, and building n values copies about n log n.
+
+The array exposed a search the port had copied from the original. Turning
+the board searched every turned cell for each cell, 38,000 comparisons on
+a 14 by 14 board, and the browser build turns the board on every frame to
+draw it. Each cell now reads the cell that turns onto it, one lookup.
+
+| Measured, with no cache | Lists | Arrays |
+| --- | --- | --- |
+| A tick, the game's own work | 0.80 ms | 0.42 ms |
+| A tick, with jco's glue | 1.71 ms | 1.29 ms |
+| `--test examples/egg` | 2.92 s | 3.27 s |
+
+The tick is the browser build with drawing stubbed and no sleep, the median
+of 600 ticks with five turns. "The game's own work" leaves out the glue's
+`process.env` read on each host call. Most of the gain is the turn: the
+grid lookups were not where a tick spent its time.
+
+The tests are about 10% slower. The extra time is spread over every file,
+one or two hundredths of a second each, and `lib/array.hnd`'s own tests
+add 0.07 s. With the cache off, every file loads its imports again, and
+many now import `lib/array.hnd`. The reference machine runs the tests, and
+building an array from a list takes it more steps than building a list.
+The path finder's found squares were a grid built from a list on every
+round, which made its file slower, 0.46 s to 0.60 s. They are a sorted
+array searched by halving now, and the file takes 0.36 s.
 
 ## Work done once, by hash
 

@@ -1,6 +1,6 @@
 -- Egg.Types.PathMap: where a path may go, a grid<bool> where true is open.
--- It has no name of its own: an alias of grid<bool> is another type (GAPS.md).
-import "../lib/option.hnd" (option, Some, None, with_default);
+-- It has no name of its own, and is written out as grid<bool> where it is used.
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (grid, get, repeat);
 import "./board.hnd" (board_size);
 import "./coord.hnd" (small_coord);

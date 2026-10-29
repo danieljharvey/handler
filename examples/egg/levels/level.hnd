@@ -3,7 +3,7 @@
 import "./levels.hnd" (level, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19, level20, level21, level22);
 import "../lib/list.hnd" (list, Cons, Nil, find, all_of, size);
 import "../lib/grid.hnd" (grid, get, from_rows);
-import "../lib/option.hnd" (option, Some, None);
+import "../lib/array.hnd" (from_list, to_list);
 
 let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -31,76 +31,34 @@ let rec rows text width =
     Cons { head: cells (take text width), tail: rows (drop text width) width };
 
 -- The board as a grid of tile ids, rows in the order the level has them.
-let decode l = { width: l.width, height: l.height, rows: rows l.tiles l.width };
+let decode l =
+  { width: l.width, height: l.height, cells: from_list (cells l.tiles) };
 
 let levels =
-  Cons {
-    head: level1,
-    tail: Cons {
-      head: level2,
-      tail: Cons {
-        head: level3,
-        tail: Cons {
-          head: level4,
-          tail: Cons {
-            head: level5,
-            tail: Cons {
-              head: level6,
-              tail: Cons {
-                head: level7,
-                tail: Cons {
-                  head: level8,
-                  tail: Cons {
-                    head: level9,
-                    tail: Cons {
-                      head: level10,
-                      tail: Cons {
-                        head: level11,
-                        tail: Cons {
-                          head: level12,
-                          tail: Cons {
-                            head: level13,
-                            tail: Cons {
-                              head: level14,
-                              tail: Cons {
-                                head: level15,
-                                tail: Cons {
-                                  head: level16,
-                                  tail: Cons {
-                                    head: level17,
-                                    tail: Cons {
-                                      head: level18,
-                                      tail: Cons {
-                                        head: level19,
-                                        tail: Cons {
-                                          head: level20,
-                                          tail: Cons {
-                                            head: level21,
-                                            tail: Cons {
-                                              head: level22,
-                                              tail: Nil
-                                            }
-                                          }
-                                        }
-                                      }
-                                    }
-                                  }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  };
+  to_list [
+    level1,
+    level2,
+    level3,
+    level4,
+    level5,
+    level6,
+    level7,
+    level8,
+    level9,
+    level10,
+    level11,
+    level12,
+    level13,
+    level14,
+    level15,
+    level16,
+    level17,
+    level18,
+    level19,
+    level20,
+    level21,
+    level22
+  ];
 
 let numbered n: int -> option<level> = find (\l -> l.id == n) levels;
 test "level one" =

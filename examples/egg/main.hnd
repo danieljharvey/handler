@@ -2,8 +2,7 @@
 -- draws the board as text and plays the levels one after another. Left and
 -- right turn the board; q quits. What it answers is the score.
 import "./lib/list.hnd" (list, Cons, Nil, map, find, fold_left);
-import "./lib/option.hnd" (option, Some, None);
-import "./lib/grid.hnd" (grid, get, set, to_indexed, indexed_map);
+import "./lib/grid.hnd" (grid, get, set, to_indexed, indexed_map, to_rows);
 import "./lib/text.hnd" (show_int);
 import "./game.hnd" (start, play);
 import "./types/game_state.hnd" (game_state);
@@ -90,7 +89,7 @@ let render gs: game_state -> string =
         )
         cells
         gs.players;
-    rows_text drawn.rows ++ "score " ++ show_int gs.score
+    rows_text (to_rows drawn) ++ "score " ++ show_int gs.score
   );
 
 -- The terminal's three functions for the loop.

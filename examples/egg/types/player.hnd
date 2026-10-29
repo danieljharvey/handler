@@ -1,6 +1,5 @@
 -- Egg.Types.Player: an egg or a blade on the board.
 --
-import "../lib/option.hnd" (option, Some, None);
 import "./coord.hnd" (coord, create_coord);
 import "./current_frame.hnd" (current_frame, create_current_frame);
 import "./last_action.hnd" (last_action);

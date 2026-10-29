@@ -2,7 +2,7 @@
 -- action to go back to: the screen size it also set is the browser's, and
 -- the game state here has none.
 import "../lib/list.hnd" (list, Cons, Nil, map, filter, size, fold_right, first);
-import "../lib/option.hnd" (option, Some, None, with_default, map_option);
+import "../lib/option.hnd" (with_default, map_option);
 import "../lib/grid.hnd" (grid, set, to_indexed);
 import "../lib/map.hnd" (table, lookup);
 import "../types/action.hnd" (action, Paused, Playing, Turning, Resize);

@@ -1,5 +1,5 @@
--- A value that may not be there. PureScript calls it Maybe.
-type option<a> = < Some: a, None >
+-- What to do with a value that may not be there. The type, option, is
+-- built in. PureScript calls it Maybe.
 
 let with_default fallback o =
   match o with { Some held -> held, None -> fallback };
