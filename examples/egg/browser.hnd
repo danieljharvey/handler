@@ -5,7 +5,8 @@
 -- The board is drawn the way the original draws it. It is turned back by
 -- rotate_angle, and the page turns the whole canvas forward by the angle
 -- frame gives, so a turn animates and the eggs stay upright.
-import "./lib/list.hnd" (list, map, fold_left);
+import "./lib/list.hnd" (list, map, filter);
+import "./lib/array.hnd" (from_list);
 import "./lib/grid.hnd" (grid, to_indexed);
 import "./game.hnd" (start, play);
 import "./logic/map.hnd" (rotate_board, rotate_player, rotate_offset);
@@ -20,12 +21,19 @@ import "./types/render_angle.hnd" (render_angle, increase);
 import "./types/resource_url.hnd" (show_resource_url);
 import "./types/tile.hnd" (tile);
 
--- square is a tile at a place on the board. sprite is a player at a place in
--- pixels, and which of its picture's frames to show. frame ends the frame.
+-- A frame is one call: each tile at a place on the board, each player at a
+-- place in pixels with which of its picture's frames to show, and what the
+-- frame is. An array crosses as one list, so a frame is one trip to the host
+-- and not one for each tile.
 effect canvas {
-  square: { x: int, y: int, img: string } -> unit,
-  sprite: { x: int, y: int, img: string, frame: int } -> unit,
-  frame: { level: int, score: int, angle: int, width: int, height: int } -> unit
+  frame: { squares: array<{ x: int, y: int, img: string }>
+  , sprites: array<{ x: int, y: int, img: string, frame: int }>
+  , level: int
+  , score: int
+  , angle: int
+  , width: int
+  , height: int
+  } -> unit
 }
 effect keys { key: unit -> int }
 effect clock { sleep: int -> unit }
@@ -64,37 +72,30 @@ let show n gs: int -> game_state -> unit =
   (
     let board = board_for_render gs.rotate_angle gs.board;
     let size = board_size_from_board gs.board;
-    fold_left
-      (
-        \u -> \item -> if item.value.draw_me then
-          perform square {
-            x: item.x,
-            y: item.y,
-            img: show_resource_url item.value.img
+    let squares =
+      map
+        (\item -> { x: item.x, y: item.y, img: show_resource_url item.value.img })
+        (filter (\item -> item.value.draw_me) (to_indexed board));
+    let sprites =
+      map
+        (
+          \p -> {
+            x: total_x p.coords,
+            y: total_y p.coords,
+            img: show_resource_url p.player_type.img,
+            frame: p.current_frame.current
           }
-        else
-          ()
-      )
-      ()
-      (to_indexed board);
-    fold_left
-      (
-        \u -> \p -> perform sprite {
-          x: total_x p.coords,
-          y: total_y p.coords,
-          img: show_resource_url p.player_type.img,
-          frame: p.current_frame.current
-        }
-      )
-      ()
-      (
-        add_edge_players board (
-          map
-            (player_for_render gs.rotate_angle size)
-            gs.players
         )
-      );
+        (
+          add_edge_players board (
+            map
+              (player_for_render gs.rotate_angle size)
+              gs.players
+          )
+        );
     perform frame {
+      squares: from_list squares,
+      sprites: from_list sprites,
       level: n,
       score: gs.score,
       angle: increase gs.render_angle gs.rotate_angle,
@@ -121,10 +122,13 @@ test "the first frame" =
                   play show wait read 1 gs
                 with canvas(seen = { squares: 0, sprites: 0, frames: 0, width: 0 }) {
                   return score -> seen,
-                  square t k -> k () { ...seen, squares: seen.squares + 1 },
-                  sprite p k -> k () { ...seen, sprites: seen.sprites + 1 },
                   frame f k ->
-                    k () { ...seen, frames: seen.frames + 1, width: f.width }
+                    k () {
+                      squares: seen.squares + size f.squares,
+                      sprites: seen.sprites + size f.sprites,
+                      frames: seen.frames + 1,
+                      width: f.width
+                    }
                 }
               )
             with clock {

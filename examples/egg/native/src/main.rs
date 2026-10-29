@@ -6,13 +6,15 @@
 //! with macroquad the way `web/main.js` draws it on a canvas.
 //!
 //! The game never returns, so it runs on a thread of its own, the way it runs
-//! in a worker in a browser. `square` and `sprite` collect a frame and
-//! `frame` hands it to the window. `key` takes the last key the window saw.
+//! in a worker in a browser. `frame` is a whole frame, its tiles and sprites
+//! as two lists, and it goes to the window. `key` takes the last key the window saw.
 //! `sleep` waits until a time `ms` after the last one it woke at, so the time
 //! the game spends between two sleeps does not make the game slower.
 //!
-//! The imports are defined by name, with wasmtime's dynamic values, so this
-//! does not depend on the WIT file the compiler writes for each build.
+//! The imports are defined by name, with a Rust type for the record a frame
+//! is. wasmtime checks it against the component when it links, so this needs
+//! no WIT file from the build, and a frame that changes shape is an error
+//! before the game starts.
 
 use macroquad::prelude::*;
 use std::collections::HashMap;
@@ -20,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use wasmtime::component::{Component, Linker, Val};
-use wasmtime::{Config, Engine, Result, Store, bail, format_err};
+use wasmtime::component::{Component, ComponentType, Lift, Linker};
+use wasmtime::{Config, Engine, Result, Store, format_err};
 
 /// A tile is 64 pixels, the size of the original's pictures.
 const TILE: f32 = 64.0;
@@ -32,7 +34,8 @@ const RIGHT: i32 = 4;
 const QUIT: i32 = 5;
 
 /// A tile at a place on the board, in tiles.
-#[derive(Clone)]
+#[derive(Clone, ComponentType, Lift)]
+#[component(record)]
 struct Square {
     x: i32,
     y: i32,
@@ -41,7 +44,8 @@ struct Square {
 
 /// A player at a place on the board, in pixels, and which frame of its
 /// picture to show.
-#[derive(Clone)]
+#[derive(Clone, ComponentType, Lift)]
+#[component(record)]
 struct Sprite {
     x: i32,
     y: i32,
@@ -49,20 +53,17 @@ struct Sprite {
     frame: i32,
 }
 
-#[derive(Clone, Copy)]
-struct Info {
+/// One frame, its fields in the order the world declares them.
+#[derive(Clone, ComponentType, Lift)]
+#[component(record)]
+struct Frame {
+    squares: Vec<Square>,
+    sprites: Vec<Sprite>,
     level: i32,
     score: i32,
     angle: i32,
     width: i32,
     height: i32,
-}
-
-#[derive(Clone)]
-struct Frame {
-    squares: Vec<Square>,
-    sprites: Vec<Sprite>,
-    info: Info,
 }
 
 /// Keys pressed at set ticks, for a bench: the ones `tickbench.mjs` in the
@@ -86,42 +87,6 @@ struct Shared {
     ended: Mutex<Option<std::result::Result<i32, String>>>,
 }
 
-/// What the game's store holds: the frame being collected.
-#[derive(Default)]
-struct Host {
-    squares: Vec<Square>,
-    sprites: Vec<Sprite>,
-}
-
-fn field<'a>(value: &'a Val, name: &str) -> Result<&'a Val> {
-    match value {
-        Val::Record(fields) => fields
-            .iter()
-            .find(|(label, _)| label == name)
-            .map(|(_, held)| held)
-            .ok_or_else(|| format_err!("no field {name}")),
-        _ => bail!("not a record"),
-    }
-}
-
-fn int(value: &Val, name: &str) -> Result<i32> {
-    match field(value, name)? {
-        Val::S32(n) => Ok(*n),
-        _ => bail!("{name} is not an s32"),
-    }
-}
-
-fn text(value: &Val, name: &str) -> Result<String> {
-    match field(value, name)? {
-        Val::String(s) => Ok(s.clone()),
-        _ => bail!("{name} is not a string"),
-    }
-}
-
-fn first(params: &[Val]) -> Result<&Val> {
-    params.first().ok_or_else(|| format_err!("no argument"))
-}
-
 /// Run the game to its end, and give back its score.
 ///
 /// With a bench, the game does not sleep, the keys are 'BENCH_KEYS', it
@@ -136,65 +101,30 @@ fn play(component: &Path, shared: Arc<Shared>, bench: Option<u32>) -> Result<i32
     let engine = Engine::new(&config)?;
     let component = Component::from_file(&engine, component)
         .map_err(|e| format_err!("reading {}: {e}", component.display()))?;
-    let mut linker = Linker::<Host>::new(&engine);
+    let mut linker = Linker::<()>::new(&engine);
 
-    let mut canvas = linker.instance("handler:program/canvas")?;
-    canvas.func_new("square", |mut store, _, params, _| {
-        let tile = first(params)?;
-        let square = Square {
-            x: int(tile, "x")?,
-            y: int(tile, "y")?,
-            img: text(tile, "img")?,
-        };
-        store.data_mut().squares.push(square);
-        Ok(())
-    })?;
-    canvas.func_new("sprite", |mut store, _, params, _| {
-        let player = first(params)?;
-        let sprite = Sprite {
-            x: int(player, "x")?,
-            y: int(player, "y")?,
-            img: text(player, "img")?,
-            frame: int(player, "frame")?,
-        };
-        store.data_mut().sprites.push(sprite);
-        Ok(())
-    })?;
     let frames = shared.clone();
     let ticks = Arc::new(Mutex::new(Vec::<Duration>::new()));
     let last_frame = Mutex::new(Instant::now());
     let timed = ticks.clone();
-    canvas.func_new("frame", move |mut store, _, params, _| {
-        let now = Instant::now();
-        timed
-            .lock()
-            .unwrap()
-            .push(now - std::mem::replace(&mut *last_frame.lock().unwrap(), now));
-        let info = first(params)?;
-        let info = Info {
-            level: int(info, "level")?,
-            score: int(info, "score")?,
-            angle: int(info, "angle")?,
-            width: int(info, "width")?,
-            height: int(info, "height")?,
-        };
-        let host = store.data_mut();
-        let frame = Frame {
-            squares: std::mem::take(&mut host.squares),
-            sprites: std::mem::take(&mut host.sprites),
-            info,
-        };
-        *frames.latest.lock().unwrap() = Some(frame);
-        Ok(())
-    })?;
+    linker.instance("handler:program/canvas")?.func_wrap(
+        "frame",
+        move |_, (frame,): (Frame,)| {
+            let now = Instant::now();
+            let previous = std::mem::replace(&mut *last_frame.lock().unwrap(), now);
+            timed.lock().unwrap().push(now - previous);
+            *frames.latest.lock().unwrap() = Some(frame);
+            Ok(())
+        },
+    )?;
 
     let keys = shared.clone();
     let reads = AtomicI32::new(0);
     linker
         .instance("handler:program/keys")?
-        .func_new("key", move |_, _, _, results| {
+        .func_wrap("key", move |_, (): ()| {
             let pressed = keys.key.swap(0, Ordering::SeqCst);
-            results[0] = Val::S32(match bench {
+            let key = match bench {
                 None => pressed,
                 Some(total) => {
                     let n = reads.fetch_add(1, Ordering::SeqCst) as u32 + 1;
@@ -208,18 +138,14 @@ fn play(component: &Path, shared: Arc<Shared>, bench: Option<u32>) -> Result<i32
                         scheduled.unwrap_or(0)
                     }
                 }
-            });
-            Ok(())
+            };
+            Ok((key,))
         })?;
 
     let wake = Mutex::new(Instant::now());
     linker
         .instance("handler:program/clock")?
-        .func_new("sleep", move |_, _, params, _| {
-            let ms = match first(params)? {
-                Val::S32(ms) => *ms,
-                _ => bail!("sleep takes an s32"),
-            };
+        .func_wrap("sleep", move |_, (ms,): (i32,)| {
             if bench.is_some() {
                 return Ok(());
             }
@@ -230,7 +156,7 @@ fn play(component: &Path, shared: Arc<Shared>, bench: Option<u32>) -> Result<i32
             Ok(())
         })?;
 
-    let mut store = Store::new(&engine, Host::default());
+    let mut store = Store::new(&engine, ());
     let instance = linker.instantiate(&mut store, &component)?;
     let run = instance.get_typed_func::<(), (i32,)>(&mut store, "run")?;
     let (score,) = run.call(&mut store, ())?;
@@ -277,8 +203,8 @@ impl Pictures {
 /// player turned back by the angle so it stays upright when the whole board
 /// is turned forward.
 fn draw_board(frame: &Frame, pictures: &mut Pictures, target: &RenderTarget) {
-    let width = frame.info.width as f32 * TILE;
-    let height = frame.info.height as f32 * TILE;
+    let width = frame.width as f32 * TILE;
+    let height = frame.height as f32 * TILE;
     let mut camera = Camera2D::from_display_rect(Rect::new(0.0, 0.0, width, height));
     camera.render_target = Some(target.clone());
     set_camera(&camera);
@@ -293,7 +219,7 @@ fn draw_board(frame: &Frame, pictures: &mut Pictures, target: &RenderTarget) {
             );
         }
     }
-    let turn = (frame.info.angle as f32).to_radians();
+    let turn = (frame.angle as f32).to_radians();
     for sprite in &frame.sprites {
         let Some(picture) = pictures.get(&sprite.img) else {
             continue;
@@ -413,12 +339,12 @@ async fn main() {
             (Some(Ok(score)), _) => format!("The end · Score {score}"),
             (Some(Err(why)), _) => format!("The game stopped: {why}"),
             (None, Some(frame)) => {
-                format!("Level {} · Score {}", frame.info.level, frame.info.score)
+                format!("Level {} · Score {}", frame.level, frame.score)
             }
             (None, None) => "Loading".to_owned(),
         };
         if let Some(frame) = &last {
-            let (w, h) = (frame.info.width, frame.info.height);
+            let (w, h) = (frame.width, frame.height);
             if !matches!(&board, Some((_, bw, bh)) if *bw == w && *bh == h) {
                 let target = render_target(
                     (w.max(1) as f32 * TILE) as u32,
@@ -436,7 +362,7 @@ async fn main() {
                 WHITE,
                 DrawTextureParams {
                     dest_size: Some(vec2(side, side)),
-                    rotation: (frame.info.angle as f32).to_radians(),
+                    rotation: (frame.angle as f32).to_radians(),
                     // A render target's texture is upside down.
                     flip_y: true,
                     ..Default::default()
