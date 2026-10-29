@@ -142,6 +142,7 @@ emitModule host answer program =
       <> [codeTable program]
       <> [staticTable program]
       <> [stringTable program]
+      <> [clauseTable program tables]
       <> [B.stringUtf8 helpers]
       <> [listFunctions host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
@@ -424,7 +425,8 @@ data Tables = Tables
     tShapes :: M.Map [Label] Int,
     tFlat :: M.Map Label [Label],
     tEffects :: M.Map Effect Int,
-    tOperations :: M.Map Operation Int
+    tOperations :: M.Map Operation Int,
+    tClauseSets :: M.Map ClauseSet Int
   }
 
 tablesOf :: MachineProgram -> Tables
@@ -435,7 +437,8 @@ tablesOf program =
       tShapes = numbered (recordShapes program),
       tFlat = flatCases program,
       tEffects = effectNumbers (mpDecls program),
-      tOperations = operationNumbers (mpDecls program)
+      tOperations = operationNumbers (mpDecls program),
+      tClauseSets = numbered (clauseSets program)
     }
   where
     -- Each list has no repeats, so a position is a number.
@@ -633,7 +636,7 @@ staticTable program =
              <> int n
              <> ") (ref $Closure) (struct.new $Closure (ref.func "
              <> blockName blockId
-             <> ") (array.new_fixed $Env 0)))"
+             <> ") (global.get $noEnv)))"
          | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
          ]
   where
@@ -782,6 +785,67 @@ stringTable program =
          ]
   where
     literals = stringLiterals program
+
+-------------------------------------------------------------------------------
+-- handlers that capture nothing
+-------------------------------------------------------------------------------
+
+-- | A handler's clauses, when none of them captures anything: each one's
+-- operation, its code, and whether it runs in place.
+type ClauseSet = [(Operation, BlockId, Bool)]
+
+-- | Every such set of clauses the program installs, in a fixed order.
+clauseSets :: MachineProgram -> [ClauseSet]
+clauseSets program = nub [set | handler <- foldMap (ofBody . bBody) (M.elems (mpBlocks program)), Just set <- [clauseSet handler]]
+  where
+    ofBody body = case body of
+      BMark handler rest -> handler : ofBody rest
+      BClosure _ _ _ rest -> ofBody rest
+      BPrim _ _ _ rest -> ofBody rest
+      BRecord _ _ rest -> ofBody rest
+      BField _ _ _ rest -> ofBody rest
+      BVariant _ _ _ rest -> ofBody rest
+      BMatch _ arms -> foldMap (\(_, _, chosen) -> ofBody chosen) arms
+      BIf _ this that -> ofBody this <> ofBody that
+      BPush _ _ rest -> ofBody rest
+      BPureCall _ _ _ _ _ rest -> ofBody rest
+      BJoin _ bound _ rest -> ofBody bound <> ofBody rest
+      _ -> []
+
+clauseSet :: MHandler -> Maybe ClauseSet
+clauseSet handler
+  | all (\(_, _, captures) -> null captures) (mhClauses handler) =
+      Just [(operation, blockId, operation `elem` mhInPlace handler) | (operation, blockId, _) <- mhClauses handler]
+  | otherwise = Nothing
+
+-- | The clauses of a handler that captures nothing are the same every time
+-- it is installed, so the module builds them once when it starts, the way
+-- it builds a closure that captures nothing. One empty environment serves
+-- every closure and clause that has nothing in it: nothing changes an
+-- environment once it is built.
+clauseTable :: MachineProgram -> Tables -> Wat
+clauseTable program tables =
+  unlinesB $
+    ["  (global $noEnv (ref $Env) (array.new_fixed $Env 0))"]
+      <> ["  (table $clauseSets " <> int (length sets) <> " (ref null $Clauses))" | not (null sets)]
+      <> [ "  (elem (table $clauseSets) (i32.const "
+             <> int index
+             <> ") (ref $Clauses) (array.new_fixed $Clauses "
+             <> int (length set)
+             <> foldMap clause set
+             <> "))"
+         | (index, set) <- zip [(0 :: Int) ..] sets
+         ]
+  where
+    sets = clauseSets program
+    clause (operation, blockId, inPlace) =
+      " (struct.new $Clause (i32.const "
+        <> int (operationNumber tables operation)
+        <> ") (ref.func "
+        <> blockName blockId
+        <> ") (global.get $noEnv) (i32.const "
+        <> (if inPlace then "1" else "0")
+        <> "))"
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -1406,6 +1470,7 @@ frameCost block = 64 + 16 * (2 * localCount (bBody block) + 5 + length (bArgs bl
 
 -- | The values an environment holds, as one fixed array.
 valueArray :: Scope -> [Operand] -> Wat
+valueArray _ [] = "(global.get $noEnv)"
 valueArray scope captures =
   "(array.new_fixed $Env "
     <> int (length captures)
@@ -1667,14 +1732,20 @@ mark scope handler =
     <> codeRef returnBlock
     <> " "
     <> envOf returnCaptures
-    <> " (array.new_fixed $Clauses "
-    <> int (length (mhClauses handler))
-    <> foldMap clause (mhClauses handler)
-    <> ") "
+    <> " "
+    <> clauses
+    <> " "
     <> maybe "(ref.null eq)" (operand scope) (mhState handler)
     <> " (i32.const 0))"
   where
     (returnBlock, returnCaptures) = mhReturn handler
+    clauses = case clauseSet handler >>= (`M.lookup` tClauseSets tables) of
+      Just index -> "(ref.as_non_null (table.get $clauseSets (i32.const " <> int index <> ")))"
+      Nothing ->
+        "(array.new_fixed $Clauses "
+          <> int (length (mhClauses handler))
+          <> foldMap clause (mhClauses handler)
+          <> ")"
     clause (operation, blockId, captures) =
       " (struct.new $Clause (i32.const "
         <> int (operationNumber tables operation)

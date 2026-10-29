@@ -141,6 +141,8 @@ rewrite known = go
                   then chase fn n (args <> [next]) x rest
                   else Nothing
         | uses t bound == 0 -> Core ann . CLet x bound <$> chase fn n args t rest
+      CLetRec group rest
+        | all (\(_, _, lambdaBody) -> uses t lambdaBody == 0) group -> Core ann . CLetRec group <$> chase fn n args t rest
       -- One branch uses it, so that is the branch it moves into.
       CIf condition this that
         | uses t this == 0 -> Core ann . CIf condition this <$> chase fn n args t that

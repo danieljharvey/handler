@@ -9,7 +9,10 @@
 -- changes nothing:
 --
 -- * a @let@ of an atom is that atom wherever the name is used;
--- * a binding nothing reads goes, when building it can do nothing;
+-- * a binding nothing reads goes, when building it can do nothing, and so
+--   does a @let rec@ only its own bodies call;
+-- * a @let@ inside the bound half of a @let@ comes first, so the rest can
+--   see what it binds;
 -- * a @match@ on a variant built where it can be seen takes its arm, a
 --   field of a record built where it can be seen is that field, and an
 --   @if@ on a literal is its branch;
@@ -23,26 +26,28 @@
 -- Copying a body moves where it runs, not when: the call ran it there, and
 -- so does the copy. A perform in it finds the same handler. Only a function
 -- bound by a plain @let@ is copied, so nothing copies itself for ever.
-module Compiler.Core.Simplify (simplify, freshen, highest, substitute) where
+module Compiler.Core.Simplify (simplify, Supply, runSupply, freshen, substitute) where
 
 import Compiler.Core.Free (freeVars)
 import Compiler.Core.Types
 import Compiler.Typecheck.Types (Subst (..), Type (..), applyType)
 import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isArrayPrim)
-import Control.Monad.State (State, evalState, get, put)
+import Control.Monad.State.Strict (State, evalState, gets, modify)
 import Data.Foldable (toList)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as S
 
 simplify :: CoreProgram Ann -> CoreProgram Ann
 simplify program =
-  program {cpBody = evalState (rounds (8 :: Int) (cpBody program)) (1 + highest (cpBody program))}
+  program {cpBody = runSupply (cpBody program) (rounds (8 :: Int) (cpBody program))}
   where
     rounds 0 body = pure body
     rounds n body = do
       -- A name made by a copy in this round was not there to be counted,
       -- so it counts as read until the next round counts it.
-      start <- get
+      start <- gets next
+      modify (\supplied -> supplied {spent = mempty})
       body' <- walk mempty mempty (uses body) start body
       if body' == body then pure body else rounds (n - 1) body'
 
@@ -51,13 +56,26 @@ simplify program =
 small :: Int
 small = 24
 
-type Supply = State Int
+-- | Fresh names, and the functions called once that a round has copied.
+type Supply = State Supplied
+
+data Supplied = Supplied
+  { next :: Int,
+    -- | A function called once is copied once. Its one call can be inside
+    -- something copied many times, and each copy of that would otherwise
+    -- copy the function again.
+    spent :: S.Set Name
+  }
+
+-- | Run with names above every name a term has.
+runSupply :: Core a -> Supply b -> b
+runSupply core run = evalState run (Supplied (1 + highest core) mempty)
 
 fresh :: Name -> Supply Name
 fresh name = do
-  next <- get
-  put (next + 1)
-  pure name {nameUnique = next}
+  unique <- gets next
+  modify (\supplied -> supplied {next = unique + 1})
+  pure name {nameUnique = unique}
 
 highest :: Core a -> Int
 highest core = maximum (0 : map nameUnique (binders core <> toList (freeVars core)))
@@ -109,29 +127,10 @@ walk :: Known -> Seen -> M.Map Name Int -> Int -> Core Ann -> Supply (Core Ann)
 walk known seen counts start (Core ann body) = case body of
   CLet name bound rest -> do
     bound' <- walk known seen counts start bound
-    case coreBody bound' of
-      -- A name for an atom is that atom.
-      CAtom atom -> walk known seen counts start (substitute (M.singleton name atom) rest)
-      -- A match on a branch, read nowhere else, goes into each way out of
-      -- the branch, where what it matches on can be seen.
-      _
-        | readCount name == 1,
-          Just (matched, outer) <- matchOn name rest,
-          size matched <= small,
-          any isVariant (tails bound') -> do
-            pushed <- intoTails name matched bound'
-            walk known seen counts start (outer pushed)
-        | readCount name == 0 && pure' bound' -> walk known seen counts start rest
-        -- The same operator on the same operands is the answer it gave.
-        | worthReusing bound',
-          Just earlier <- M.lookup (() <$ bound') seen ->
-            walk known seen counts start (substitute (M.singleton name (AVar earlier)) rest)
-        | otherwise -> do
-            let known' = if worthKnowing bound' then M.insert name bound' known else known
-                seen' = if worthReusing bound' then M.insert (() <$ bound') name seen else seen
-            Core ann . CLet name bound' <$> walk known' seen' counts start rest
+    bind known seen name bound' rest
   CLetRec group rest
-    | all (\(name, _, _) -> readCount name == 0) group -> walk known seen counts start rest
+    -- A group only its own bodies call is never called.
+    | all (\(name, _, _) -> nameUnique name < start && readCount name == M.findWithDefault 0 name inside) group -> walk known seen counts start rest
     | otherwise -> do
         group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start lambda) group
         -- A function alone in its group is known to the rest, so a call
@@ -158,11 +157,15 @@ walk known seen counts start (Core ann body) = case body of
               Core ann (CLetRec [(copy, next', callsOf self given copy inner')] (Core ann (CAtom (AVar copy))))
           _ -> pure (Core ann body)
   CApp (AVar fn) arg
-    | Just (Core _ (CLam param lambda)) <- M.lookup fn known,
-      readCount fn == 1 || size lambda <= small -> do
-        let assign = instantiate (nameType fn) (atomType arg) (annType ann)
-        copy <- freshen (M.singleton param arg) assign lambda
-        walk known seen counts start copy
+    | Just (Core _ (CLam param lambda)) <- M.lookup fn known -> do
+        once <- gets (not . S.member fn . spent)
+        if size lambda <= small || (readCount fn == 1 && once)
+          then do
+            modify (\supplied -> supplied {spent = S.insert fn (spent supplied)})
+            let assign = instantiate (nameType fn) (atomType arg) (annType ann)
+            copy <- freshen (M.singleton param arg) assign lambda
+            walk known seen counts start copy
+          else Core ann <$> traverse (walk known seen counts start) body
   CMatch (AVar subject) arms
     | Just (Core _ (CVariant label payload)) <- M.lookup subject known,
       ((_, bound, chosen) : _) <- [arm | arm@(armLabel, _, _) <- arms, armLabel == label] ->
@@ -180,6 +183,50 @@ walk known seen counts start (Core ann body) = case body of
         pure (Core ann (CAtom (ALit answer)))
   _ -> Core ann <$> traverse (walk known seen counts start) body
   where
+    -- What a let does once its bound half is simplified.
+    bind knownHere seenHere name bound' rest = case coreBody bound' of
+      -- A name for an atom is that atom.
+      CAtom atom -> walk knownHere seenHere counts start (substitute (M.singleton name atom) rest)
+      -- A binding inside the bound half comes first, so what it binds is
+      -- known to the rest. It is simplified already, so only the rest is
+      -- walked. See 'Compiler.Core.Optimise.flatten'.
+      CLet inner first second -> do
+        let knownThere = if worthKnowing first then M.insert inner first knownHere else knownHere
+            seenThere = if worthReusing first then M.insert (() <$ first) inner seenHere else seenHere
+        Core ann . CLet inner first <$> bind knownThere seenThere name second rest
+      CLetRec group second -> do
+        let knownThere = case group of
+              [one@(self, _, _)] -> M.insert self (Core ann (CLetRec [one] (Core ann (CAtom (ALit LUnit))))) knownHere
+              _ -> knownHere
+        Core ann . CLetRec group <$> bind knownThere seenHere name second rest
+      -- A match on a branch, read nowhere else, goes into each way out of
+      -- the branch, where what it matches on can be seen.
+      _
+        | readCount name == 1,
+          Just (matched, outer) <- matchOn name rest,
+          size matched <= small,
+          any isVariant (tails bound') -> do
+            pushed <- intoTails name matched bound'
+            walk knownHere seenHere counts start (outer pushed)
+        | readCount name == 0 && pure' bound' -> walk knownHere seenHere counts start rest
+        -- The same operator on the same operands is the answer it gave.
+        | worthReusing bound',
+          Just earlier <- M.lookup (() <$ bound') seenHere ->
+            walk knownHere seenHere counts start (substitute (M.singleton name (AVar earlier)) rest)
+        | otherwise -> do
+            let knownThere = if worthKnowing bound' then M.insert name bound' knownHere else knownHere
+                seenThere = if worthReusing bound' then M.insert (() <$ bound') name seenHere else seenHere
+            rest' <- walk knownThere seenThere counts start rest
+            -- Its one call is a copy now, so nothing else can need it, and
+            -- a caller copied later would copy it too.
+            copied <- gets (S.member name . spent)
+            pure $
+              if copied && readCount name == 1 && pure' bound'
+                then rest'
+                else Core ann (CLet name bound' rest')
+    inside = case body of
+      CLetRec group _ -> M.unionsWith (+) [uses lambda | (_, _, lambda) <- group]
+      _ -> mempty
     readCount name
       | nameUnique name >= start = 2
       | otherwise = M.findWithDefault 0 name counts
