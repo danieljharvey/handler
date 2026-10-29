@@ -26,7 +26,7 @@
 -- Copying a body moves where it runs, not when: the call ran it there, and
 -- so does the copy. A perform in it finds the same handler. Only a function
 -- bound by a plain @let@ is copied, so nothing copies itself for ever.
-module Compiler.Core.Simplify (simplify, Supply, runSupply, freshen, substitute) where
+module Compiler.Core.Simplify (simplify, Supply, runSupply, fresh, freshen, substitute) where
 
 import Compiler.Core.Free (freeVars)
 import Compiler.Core.Types
@@ -208,6 +208,14 @@ walk known seen counts start (Core ann body) = case body of
           any isVariant (tails bound') -> do
             pushed <- intoTails name matched bound'
             walk knownHere seenHere counts start (outer pushed)
+        -- A handler that answers a function of a state, applied straight
+        -- away to the first one, holds the state instead.
+        | readCount name == 1,
+          CHandle handled handler <- coreBody bound',
+          Just (applied, outer) <- appliedTo name rest,
+          CApp _ first <- coreBody applied,
+          Just held <- holding handler first ->
+            walk knownHere seenHere counts start (outer (Core (coreAnn applied) (CHandle handled held)))
         | readCount name == 0 && pure' bound' -> walk knownHere seenHere counts start rest
         -- The same operator on the same operands is the answer it gave.
         | worthReusing bound',
@@ -242,6 +250,37 @@ matchOn name rest = case coreBody rest of
   CLet next matched@(Core _ (CMatch (AVar subject) _)) after
     | subject == name -> Just (matched, \pushed -> Core (coreAnn rest) (CLet next pushed after))
   _ -> Nothing
+
+-- | The application of a name a let goes straight on to, and what to put
+-- in its place, the way 'matchOn' finds a match.
+appliedTo :: Name -> Core Ann -> Maybe (Core Ann, Core Ann -> Core Ann)
+appliedTo name rest = case coreBody rest of
+  CApp (AVar fn) _ | fn == name -> Just (rest, id)
+  CLet next applied@(Core _ (CApp (AVar fn) _)) after
+    | fn == name -> Just (applied, \handled -> Core (coreAnn rest) (CLet next handled after))
+  _ -> Nothing
+
+-- | A handler whose clauses each answer a function of the state, given its
+-- first state: the same handler holding the state, each clause the body
+-- of its function.
+--
+-- That is the same program. Each function a clause answers is applied to
+-- the state as soon as it is answered: to the first state by the call
+-- that started the handler, and to the next one by the clause that
+-- resumed, as @k v s@. A held handler runs the body then, with that state.
+-- Its @k v@ is a function of the next state too, so a clause that hands
+-- @k v@ on unapplied means the same thing.
+holding :: CoreHandler (Core Ann) -> Atom -> Maybe (CoreHandler (Core Ann))
+holding handler first = case (chState handler, chReturn handler) of
+  (Nothing, (result, Core _ (CLam state answer))) -> do
+    clauses <- traverse (clause state) (chClauses handler)
+    pure handler {chState = Just (state, first), chReturn = (result, answer), chClauses = clauses}
+  _ -> Nothing
+  where
+    clause state one = case ccBody one of
+      Core _ (CLam param body) ->
+        Just one {ccBody = substitute (M.singleton param (AVar state)) body}
+      _ -> Nothing
 
 -- | Every way a branch can end.
 tails :: Core a -> [Core a]
