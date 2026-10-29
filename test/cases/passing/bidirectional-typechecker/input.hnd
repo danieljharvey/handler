@@ -15,8 +15,6 @@ type expr =
 
 type ty = < TyInt, TyBool >
 
-type option<a> = < Some: a, None >
-
 type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
 
 type binding = { var: string, ty: ty }

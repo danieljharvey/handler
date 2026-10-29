@@ -24,6 +24,8 @@ module Compiler.Types
     ImportItem (..),
     TestDecl (..),
     testEffect,
+    optionType,
+    builtinNullary,
     importedAs,
     baseName,
     wildcardCase,
@@ -46,8 +48,13 @@ module Compiler.Types
     PrimOp (..),
     primOperandTypes,
     primResultType,
+    isArrayPrim,
+    builtinFunctions,
     Compared (..),
     applyPrim,
+    ArrayAnswer (..),
+    applyArray,
+    answerWith,
     printedForm,
     isHostPrint,
     hostReads,
@@ -57,6 +64,8 @@ where
 
 import Data.List (sortOn)
 import Data.Map qualified as M
+import Data.Sequence (Seq)
+import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -320,6 +329,7 @@ substituteTy assign = go
       TRecord fields -> TRecord [(label, go ty) | (label, ty) <- fields]
       TVariant cases -> TVariant [(label, go ty) | (label, ty) <- cases]
       TNamed name args -> TNamed name (map go args)
+      TArray held -> TArray (go held)
       TFun from to -> TFun (go from) (go to)
       other -> other
 
@@ -373,6 +383,26 @@ testEffect =
         ],
       edFile = Nothing
     }
+
+-- | @type option<a> = < Some: a, None >@, which every program has.
+--
+-- It is built in so that a built-in operation can answer one: @get@ on an
+-- array answers @None@ for an index that is not there. It is an alias like
+-- any other, so a match on it and @==@ need nothing new. Nothing a program
+-- declares may take its name or its cases.
+optionType :: TypeDecl
+optionType =
+  TypeDecl
+    { tdSpan = Span 0 0,
+      tdName = TyName "option",
+      tdParams = [TyVar "a"],
+      tdType = TVariant [(Label "Some", TVar (TyVar "a")), (Label "None", TUnit)]
+    }
+
+-- | The built-in cases that take no argument. The parser has to know them
+-- before it reads a body, the way it knows a declared one.
+builtinNullary :: [Label]
+builtinNullary = [held | TVariant cases <- [tdType optionType], (held, TUnit) <- cases]
 
 -- | @import "./list.hnd" (list, Cons, Nil, length as size);@
 --
@@ -435,6 +465,10 @@ data Ty
     -- stay a finite tree. What the name stands for is in the program's
     -- 'TypeTable', and 'expand' is what puts the arguments in.
     TNamed TyName [Ty]
+  | -- | @array<int>@. Built in, and not a declared type: no alias could say
+    -- what one is, because a value of it is one block of values a machine
+    -- reads by position.
+    TArray Ty
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
@@ -485,6 +519,28 @@ data PrimOp
   | -- | @drop s n@. Everything after the first @n@ characters, or nothing
     -- when @n@ is bigger than the string.
     PDrop
+  | -- | @[a, b, c]@. Any number of operands, all of one type, and the array
+    -- that holds them in order.
+    PArray
+  | -- | @size xs@. How many values the array holds.
+    PSize
+  | -- | @get xs i@. @Some@ of the value at @i@, counting from 0, or @None@
+    -- when there is none there.
+    PGet
+  | -- | @set xs i v@. A copy with @v@ at @i@. An index that is not there
+    -- gives back the array as it was.
+    PSet
+  | -- | @push xs v@. A copy with @v@ after the last value.
+    PPush
+  | -- | @slice xs from to@. The values from @from@ up to and not including
+    -- @to@. Each end is clamped to the array, the way @take@ clamps, so it
+    -- never fails.
+    PSlice
+  | -- | @append xs ys@. The values of both, @xs@ first.
+    PAppend
+  | -- | @repeat n v@. An array of @n@ copies of @v@, or none when @n@ is
+    -- below one.
+    PRepeat
   deriving (Eq, Ord, Show)
 
 -- | What an operator takes, one type for each operand. The length of the
@@ -492,11 +548,25 @@ data PrimOp
 --
 -- @==@ has no answer here. It compares two values of any one scalar type,
 -- and the typechecker decides which where the comparison is written.
+--
+-- @[a, b, c]@ has no answer either. It takes any number of operands, and
+-- the typechecker makes them one type.
+--
+-- An array operator's @a@ is one type in every operand and the result, so
+-- the typechecker gives it one fresh variable for the whole operator.
 primOperandTypes :: PrimOp -> Maybe [Ty]
 primOperandTypes = \case
   PConcat -> Just [TString, TString]
   PEq -> Nothing
   PNotEq -> Nothing
+  PArray -> Nothing
+  PSize -> Just [arrayOf]
+  PGet -> Just [arrayOf, TInt]
+  PSet -> Just [arrayOf, TInt, element]
+  PPush -> Just [arrayOf, element]
+  PSlice -> Just [arrayOf, TInt, TInt]
+  PAppend -> Just [arrayOf, arrayOf]
+  PRepeat -> Just [TInt, element]
   PNot -> Just [TBool]
   -- A string is taken apart by a character count, so the two operands are
   -- not the same type. That is why this answers a list and not one type.
@@ -525,7 +595,50 @@ primResultType = \case
   PLength -> TInt
   PTake -> TString
   PDrop -> TString
+  PArray -> arrayOf
+  PSize -> TInt
+  PGet -> TNamed (tdName optionType) [element]
+  PSet -> arrayOf
+  PPush -> arrayOf
+  PSlice -> arrayOf
+  PAppend -> arrayOf
+  PRepeat -> arrayOf
 
+-- | What an array operator's @a@ is called in its signature.
+element :: Ty
+element = TVar (TyVar "a")
+
+arrayOf :: Ty
+arrayOf = TArray element
+
+-- | Whether an operator works on arrays. These are not run by 'applyPrim',
+-- because what an array holds may be anything, a function too.
+isArrayPrim :: PrimOp -> Bool
+isArrayPrim = \case
+  PArray -> True
+  PSize -> True
+  PGet -> True
+  PSet -> True
+  PPush -> True
+  PSlice -> True
+  PAppend -> True
+  PRepeat -> True
+  _ -> False
+
+-- | The array operators a program calls as functions, by the name it calls
+-- them. A binding of the same name hides one, so adding one breaks no
+-- program that already uses the name.
+builtinFunctions :: M.Map Identifier PrimOp
+builtinFunctions =
+  M.fromList
+    [ (Identifier "size", PSize),
+      (Identifier "get", PGet),
+      (Identifier "set", PSet),
+      (Identifier "push", PPush),
+      (Identifier "slice", PSlice),
+      (Identifier "append", PAppend),
+      (Identifier "repeat", PRepeat)
+    ]
 -- | The effect label. Handlers match on this.
 newtype Effect = Effect Text
   deriving newtype (Eq, Ord, Show)
@@ -611,6 +724,7 @@ data Compared
   = ComparedLit Lit
   | ComparedRecord [(Label, Compared)]
   | ComparedVariant Label Compared
+  | ComparedArray [Compared]
   deriving (Eq, Ord, Show)
 
 -- | Run an operator on its operands.
@@ -654,3 +768,54 @@ applyPrim op operands = case operands of
     PGreaterEq -> Just (LBool (a >= b))
     _ -> Nothing
   _ -> Nothing
+
+-- | What an array operator gives back, in a form every machine can build
+-- its own value from.
+data ArrayAnswer v
+  = AnswerInt Int
+  | AnswerArray (Seq v)
+  | AnswerSome v
+  | AnswerNone
+  deriving (Eq, Show)
+
+-- | Run an array operator on its operands.
+--
+-- One definition, because every machine runs these and they have to agree,
+-- the way 'applyPrim' is one. A machine says how to see an int and an array
+-- in its own values, and builds its own value from the answer.
+--
+-- Nothing fails. An index that is not there is @None@ for @get@ and no
+-- change for @set@, and @slice@ clamps both ends. 'Nothing' is an operand
+-- of the wrong shape, which the typechecker rules out.
+applyArray :: (v -> Maybe Int) -> (v -> Maybe (Seq v)) -> PrimOp -> [v] -> Maybe (ArrayAnswer v)
+applyArray asInt asArray op operands = case (op, operands) of
+  (PArray, _) -> Just (AnswerArray (Seq.fromList operands))
+  (PSize, [xs]) -> AnswerInt . Seq.length <$> asArray xs
+  (PGet, [xs, i]) -> do
+    values <- asArray xs
+    at <- asInt i
+    pure (maybe AnswerNone AnswerSome (Seq.lookup at values))
+  (PSet, [xs, i, v]) -> do
+    values <- asArray xs
+    at <- asInt i
+    pure (AnswerArray (Seq.update at v values))
+  (PPush, [xs, v]) -> AnswerArray . (Seq.|> v) <$> asArray xs
+  (PSlice, [xs, from, to]) -> do
+    values <- asArray xs
+    start <- clamp values <$> asInt from
+    end <- clamp values <$> asInt to
+    pure (AnswerArray (Seq.take (end - start) (Seq.drop start values)))
+  (PAppend, [xs, ys]) -> (\a b -> AnswerArray (a <> b)) <$> asArray xs <*> asArray ys
+  (PRepeat, [n, v]) -> (\count -> AnswerArray (Seq.replicate (max 0 count) v)) <$> asInt n
+  _ -> Nothing
+  where
+    clamp values = max 0 . min (Seq.length values)
+
+-- | A machine's own value for an answer, given how it builds an int, an
+-- array and a variant, and what its unit is.
+answerWith :: (Int -> v) -> (Seq v -> v) -> (Label -> v -> v) -> v -> ArrayAnswer v -> v
+answerWith int array variant unit = \case
+  AnswerInt n -> int n
+  AnswerArray values -> array values
+  AnswerSome v -> variant (Label "Some") v
+  AnswerNone -> variant (Label "None") unit

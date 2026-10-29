@@ -42,6 +42,10 @@ import Compiler.Types
     baseName,
     expand,
     mergeSpan,
+    builtinFunctions,
+    builtinNullary,
+    primOperandTypes,
+    optionType,
     testEffect,
     wildcardCase,
   )
@@ -132,6 +136,9 @@ data ResolveError
     ImportsNeedFiles Span
   | -- | A name the test effect has. Every program has that effect.
     ReservedName Span Text
+  | -- | A type with the name of a built-in one, or a case with a name the
+    -- built-in @option@ has.
+    BuiltInName Span Text
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -158,6 +165,7 @@ resolveSpan = \case
   TypeArity s _ _ _ -> s
   ImportsNeedFiles s -> s
   ReservedName s _ -> s
+  BuiltInName s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -189,6 +197,9 @@ resolveMessage = \case
   UnknownTypeName _ (TyName t) -> "no type named " <> named t <> " is declared"
   ImportsNeedFiles _ -> "this file imports another, so it has to be read with the files it imports"
   ReservedName _ n -> T.unpack n <> " is part of the effect test, which every program has"
+  BuiltInName _ n
+    | n `elem` ["option", "array"] -> T.unpack n <> " is built in, so a program may not declare it"
+    | otherwise -> T.unpack n <> " is a case of option, which is built in"
   TypeArity _ (TyName t) wanted given ->
     named t
       <> " takes "
@@ -262,7 +273,7 @@ parseSyntax nullary input = do
   if null late then pure program else once (nullary <> nullaryCases (pTypes program))
   where
     once known =
-      case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) known of
+      case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) (S.fromList builtinNullary <> known) of
         Left err -> Left (syntaxError err)
         Right program -> Right program
 
@@ -418,6 +429,7 @@ atomTypeParser =
     toType "bool" [] = TBool
     toType "string" [] = TString
     toType "unit" [] = TUnit
+    toType "array" [held] = TArray held
     -- A bare name may still be a parameter, so it stays a variable until
     -- resolve knows what is declared. A name with arguments can only be a
     -- declared type: there are no higher-kinded parameters.
@@ -1331,6 +1343,7 @@ headParser =
   choice
     [ parensParser,
       recordParser,
+      spanned arrayParser,
       spanned (variantParser),
       performParser,
       stringPrimParser,
@@ -1340,6 +1353,12 @@ headParser =
       spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)
     ]
+
+-- | @[1, 2, 3]@, or @[]@. The values run left to right, the way an
+-- operator's operands do, because an array is an operator with as many
+-- operands as it has values.
+arrayParser :: Parser (ExprF (Expr Span))
+arrayParser = Prim PArray <$> between (symbol "[") (symbol "]") (exprParser `sepEndBy` symbol ",")
 
 -- | @Ok 1@, or @Nil@ for a case that carries nothing.
 --
@@ -1421,6 +1440,14 @@ resolve program = do
   traverse_
     (\o -> Left (ReservedName (opSpan o) (unOperation (opName o))))
     [o | d <- written, o <- edOps d, opName o `elem` map opName (edOps testEffect)]
+  -- So is option, and nothing the program declares may take its name or
+  -- the name of one of its cases.
+  traverse_
+    (\t -> Left (BuiltInName (tdSpan t) (unTyName (tdName t))))
+    [t | t <- ownTypes, tdName t `elem` [tdName optionType, TyName "array"]]
+  traverse_
+    (\(t, Label c) -> Left (BuiltInName (tdSpan t) c))
+    [(t, c) | t <- ownTypes, TVariant cases <- [tdType t], (c, _) <- cases, c `elem` builtinCases]
   table <- declaredTypes types
   let named =
         [ t {tdType = maybe (tdType t) snd (M.lookup (tdName t) table)}
@@ -1437,11 +1464,21 @@ resolve program = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
-  body' <- go table cases effects operations body
-  tests <- traverse (\t -> (\b -> t {testBody = b}) <$> go table cases effects operations (testBody t)) (pTests program)
+  body' <- builtins mempty <$> go table cases effects operations body
+  tests <-
+    traverse
+      (\t -> (\b -> t {testBody = builtins (boundAbove (testSpan t)) b}) <$> go table cases effects operations (testBody t))
+      (pTests program)
   pure program {pTypes = named, pDecls = referred, pBody = body', pTests = tests}
   where
-    types = pTypes program
+    -- A test sees the bindings of the block above it, so a name one of
+    -- those binds hides a built-in function there.
+    boundAbove at = S.fromList [n | (start, n) <- topBindings body, start < spanStart at]
+    -- What the file declares, and option after it.
+    ownTypes = filter (/= optionType) (pTypes program)
+    types = ownTypes <> [optionType]
+    builtinCases = [c | TVariant cases <- [tdType optionType], (c, _) <- cases]
+    unTyName (TyName t) = t
     body = pBody program
     -- What the file declares, and the effect every program has after it.
     -- After, so the numbers the declared operations get do not move.
@@ -1472,6 +1509,7 @@ resolve program = do
         | M.member (TyName spelled) table -> TNamed (TyName spelled) []
       TNamed found args -> TNamed found (map (refer table held) args)
       TFun from to -> TFun (refer table held from) (refer table held to)
+      TArray inner -> TArray (refer table held inner)
       TRecord fields -> TRecord [(f, refer table held t) | (f, t) <- fields]
       TVariant cases -> TVariant [(c, refer table held t) | (c, t) <- cases]
       other -> other
@@ -1554,6 +1592,57 @@ resolve program = do
           Handle <$> walk inner <*> traverse walk handler
         walkF _ other = traverse walk other
 
+-- | A name the program does not bind, that is a built-in function, becomes
+-- that function: a lambda for each operand, around the operator.
+--
+-- So a built-in function is a value like any other, and @map (get xs) indexes@
+-- needs nothing new: it is a function waiting for its index. A binding of the same name hides one, the way it hides
+-- any name, so a program that already used the name is not changed.
+builtins :: S.Set Identifier -> Expr Span -> Expr Span
+builtins bound (Expr ann body) = Expr ann $ case body of
+  Var v
+    | not (S.member v bound),
+      Just op <- M.lookup v builtinFunctions ->
+        builtinFunction op
+  Lambda x inner -> Lambda x (builtins (S.insert x bound) inner)
+  Let x said value rest -> Let x said (go value) (builtins (S.insert x bound) rest)
+  LetRec group rest ->
+    let inner = bound <> S.fromList (map rbName group)
+     in LetRec
+          [b {rbBody = builtins (S.insert (rbParam b) inner) (rbBody b)} | b <- group]
+          (builtins inner rest)
+  Match subject arms ->
+    Match (go subject) [arm {armBody = builtins (S.insert (armBind arm) bound) (armBody arm)} | arm <- arms]
+  Handle inner handler -> Handle (go inner) (inHandler handler)
+  other -> fmap go other
+  where
+    go = builtins bound
+    -- What a handler holds is worked out outside it, and its name is in
+    -- scope in every clause and in the return clause.
+    inHandler handler =
+      handler
+        { hState = fmap go <$> hState handler,
+          hReturn = (\(x, e) -> (x, builtins (S.insert x held) e)) <$> hReturn handler,
+          hClauses =
+            [ c {cBody = builtins (held <> S.fromList [cParam c, cContinuation c]) (cBody c)}
+            | c <- hClauses handler
+            ]
+        }
+      where
+        held = maybe bound ((`S.insert` bound) . fst) (hState handler)
+    builtinFunction op =
+      let params = [Identifier ("operand" <> T.pack (show n)) | n <- [1 .. maybe 0 length (primOperandTypes op)]]
+          at = Expr ann
+       in exprBody (foldr (\x inner -> at (Lambda x inner)) (at (Prim op (map (at . Var) params))) params)
+
+-- | The names a block binds before its first statement that is not a
+-- binding, each with where its binding starts.
+topBindings :: Expr Span -> [(Int, Identifier)]
+topBindings (Expr at body) = case body of
+  Let x _ _ rest -> (spanStart at, x) : topBindings rest
+  LetRec group rest -> [(spanStart at, rbName b) | b <- group] <> topBindings rest
+  _ -> []
+
 -- | Check the declared types and turn every mention of one into a reference.
 --
 -- A type may mention itself, so long as the mention is __guarded__: it sits
@@ -1589,6 +1678,7 @@ declaredTypes types = do
         | TyName spelled `S.member` declared -> TNamed (TyName spelled) []
       TNamed found args -> TNamed found (map (referenced held) args)
       TFun from to -> TFun (referenced held from) (referenced held to)
+      TArray inner -> TArray (referenced held inner)
       TRecord fields -> TRecord [(f, referenced held t) | (f, t) <- fields]
       TVariant cases -> TVariant [(c, referenced held t) | (c, t) <- cases]
       other -> other
@@ -1609,7 +1699,9 @@ declaredTypes types = do
                 Just body -> walk (S.insert found seen) wanted body
                 Nothing -> Right ()
           TFun from to -> walk seen wanted from >> walk seen wanted to
-          -- A field or a case guards what is inside it.
+          -- A field or a case guards what is inside it, and so does an
+          -- array, which may be empty.
+          TArray _ -> Right ()
           TRecord _ -> Right ()
           TVariant _ -> Right ()
           _ -> Right ()
@@ -1636,6 +1728,7 @@ checkArities table at = go
               Left (TypeArity at found (length params) (length args))
           | otherwise -> mapM_ go args
       TFun from to -> go from >> go to
+      TArray inner -> go inner
       TRecord fields -> mapM_ (go . snd) fields
       TVariant cases -> mapM_ (go . snd) cases
       _ -> Right ()
@@ -1664,6 +1757,8 @@ inhabited table = settle mempty
       TRecord fields -> all (ok known . snd) fields
       TVariant cases -> any (ok known . snd) cases
       TFun _ _ -> True
+      -- An empty array is one, whatever it would hold.
+      TArray _ -> True
       _ -> True
 
 -- | A match must have an arm for every case of its variant, and no others.

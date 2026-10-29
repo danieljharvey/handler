@@ -1,0 +1,18 @@
+pass: what an array does / push
+pass: what an array does / set
+pass: what an array does / set past the end
+pass: what an array does / set below zero
+pass: what an array does / get
+pass: what an array does / get past the end
+pass: what an array does / get below zero
+pass: what an array does / append
+pass: what an array does / append to nothing
+pass: what an array does / slice
+pass: what an array does / slice clamps
+pass: what an array does / slice backwards
+pass: what an array does / repeat
+pass: what an array does / repeat none
+pass: what an array does / size
+pass: what an array does / two arrays differ
+pass: what an array does / a longer one differs
+pass: what an array does / words

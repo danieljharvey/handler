@@ -1,0 +1,7 @@
+-- option needs no declaration and no import. None takes no argument, and
+-- option<int> in a signature is the built-in type.
+let first_even n: int -> option<int> = if n % 2 == 0 then Some n else None;
+
+let or_zero o = match o with { Some n -> n, None -> 0 };
+
+or_zero (first_even 4) + or_zero (first_even 3)

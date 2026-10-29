@@ -22,7 +22,7 @@ data Rep
   | RBool
   | RUnit
   | RString
-  | -- | A record, a variant or a function.
+  | -- | A record, a variant, an array or a function.
     RRef
   | -- | A type variable: any of the above.
     RAny
@@ -42,6 +42,7 @@ repOf table = \case
   TypeRecord {} -> RRef
   TypeVariant {} -> RRef
   TypeFun {} -> RRef
+  TypeArray _ -> RRef
   TypeNamed name args -> case M.lookup name table of
     Nothing -> RAny
     Just (params, body) -> surfaceRep table (M.fromList (zip params args)) body
@@ -56,6 +57,7 @@ surfaceRep table assign = \case
   TRecord _ -> RRef
   TVariant _ -> RRef
   TFun _ _ -> RRef
+  TArray _ -> RRef
   -- A name inside a body has surface arguments, which can mention the outer
   -- parameters. Expanding it puts those in, and the outer ones stay for the
   -- assignment to answer.

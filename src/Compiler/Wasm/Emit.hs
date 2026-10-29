@@ -1283,6 +1283,8 @@ labels :: MachineProgram -> [Label]
 labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
   where
     ofBody body = case body of
+      -- get builds an option, so both of its cases need a number.
+      BPrim PGet _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim _ _ _ rest -> ofBody rest
       BClosure _ _ _ rest -> ofBody rest
       BRecord fields _ rest -> map fst fields <> ofBody rest
@@ -1302,7 +1304,8 @@ answersNumber = \case
   PConcat -> False
   PTake -> False
   PDrop -> False
-  _ -> True
+  PSize -> True
+  op -> not (isArrayPrim op)
 
 -- | A primitive that answers an int or a bool, as an @i32@.
 --
@@ -1325,6 +1328,7 @@ numberPrim scope op given = case (op, given) of
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
   (PLength, [string]) -> "(call $charLength " <> operand scope string <> ")"
+  (PSize, [xs]) -> "(array.len (ref.cast (ref $Array) " <> operand scope xs <> "))"
   (_, [left, right]) ->
     "(" <> primInstruction op <> " " <> intOperand scope left <> " " <> intOperand scope right <> ")"
   _ -> "(unreachable)"
@@ -1344,6 +1348,26 @@ valuePrim scope op given = case (op, given) of
   (PConcat, [left, right]) -> "(call $concat " <> operand scope left <> " " <> operand scope right <> ")"
   (PTake, [string, n]) -> "(call $takeChars " <> operand scope string <> " " <> intOperand scope n <> ")"
   (PDrop, [string, n]) -> "(call $dropChars " <> operand scope string <> " " <> intOperand scope n <> ")"
+  -- An array is a GC array of values, and a literal is one instruction.
+  (PArray, values) ->
+    "(array.new_fixed $Array " <> int (length values) <> foldMap ((" " <>) . operand scope) values <> ")"
+  -- @get@ answers an option, so it is given the two tags to build one with.
+  (PGet, [xs, i]) ->
+    "(call $arrayGet "
+      <> operand scope xs
+      <> " "
+      <> intOperand scope i
+      <> " (i32.const "
+      <> int (labelNumber (scTables scope) (Label "Some"))
+      <> ") (i32.const "
+      <> int (labelNumber (scTables scope) (Label "None"))
+      <> "))"
+  (PSet, [xs, i, v]) -> "(call $arraySet " <> operand scope xs <> " " <> intOperand scope i <> " " <> operand scope v <> ")"
+  (PPush, [xs, v]) -> "(call $arrayPush " <> operand scope xs <> " " <> operand scope v <> ")"
+  (PSlice, [xs, from, to]) ->
+    "(call $arraySlice " <> operand scope xs <> " " <> intOperand scope from <> " " <> intOperand scope to <> ")"
+  (PAppend, [xs, ys]) -> "(call $arrayAppend " <> operand scope xs <> " " <> operand scope ys <> ")"
+  (PRepeat, [n, v]) -> "(call $arrayRepeat " <> intOperand scope n <> " " <> operand scope v <> ")"
   _ -> "(unreachable)"
 
 -- | Where a block finds a value, as an expression.
@@ -1461,6 +1485,14 @@ primInstruction = \case
   PLength -> "unreachable"
   PTake -> "unreachable"
   PDrop -> "unreachable"
+  PArray -> "unreachable"
+  PSize -> "unreachable"
+  PGet -> "unreachable"
+  PSet -> "unreachable"
+  PPush -> "unreachable"
+  PSlice -> "unreachable"
+  PAppend -> "unreachable"
+  PRepeat -> "unreachable"
 
 mark :: Scope -> MHandler -> Wat
 mark scope handler =

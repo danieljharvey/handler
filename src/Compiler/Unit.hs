@@ -220,6 +220,7 @@ tyNames = \case
   TVariant cases -> foldMap (tyNames . snd) cases
   TNamed name args -> S.insert name (foldMap tyNames args)
   TFun from to -> tyNames from <> tyNames to
+  TArray inner -> tyNames inner
   TInt -> mempty
   TBool -> mempty
   TString -> mempty
@@ -534,6 +535,7 @@ encTy = \case
   TNamed (TyName n) args -> B.char7 'n' <> encText n <> encList encTy args
   TVar v -> B.char7 'a' <> encTyVar v
   TFun from to -> B.char7 'f' <> encTy from <> encTy to
+  TArray inner -> B.char7 'l' <> encTy inner
 
 encList :: (x -> B.Builder) -> [x] -> B.Builder
 encList one xs = B.intDec (length xs) <> B.char7 ':' <> foldMap one xs

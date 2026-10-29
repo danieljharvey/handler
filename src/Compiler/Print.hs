@@ -24,6 +24,7 @@ module Compiler.Print (printProgram, printExpr, printType, comments) where
 
 import Compiler.Types
   ( Arm (..),
+    builtinFunctions,
     Clause (..),
     Effect (..),
     EffectDecl (..),
@@ -231,6 +232,7 @@ printType col level ty = case ty of
   TNamed (TyName name) [] -> T.unpack name
   TNamed (TyName name) args ->
     T.unpack name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
+  TArray held -> "array<" <> printType col 0 held <> ">"
   TRecord [] -> "{}"
   TVariant [] -> "<>"
   TRecord fields -> group col (listShape fieldText col "{" "}" fields)
@@ -434,6 +436,7 @@ expr env flat home col level e = case exprBody e of
               )
               arguments
      in wrap (level > 6) home (breakable flat col shape)
+  Prim PArray values -> breakable flat col (arrayShape env flat home col values)
   -- @length s@, @take s n@ and @drop s n@ are written as a keyword and its
   -- atoms, so they print the way an application does. Every operand is an
   -- atom, so the flat form is the only one it needs.
@@ -607,6 +610,19 @@ recordShape env flat home col fields inner
     field one (opening, held) =
       let at = if one then col + 2 + length opening else home + 2
        in opening <> expr env (one || flat) at (at + length opening) 0 held
+
+-- | @[1, 2, 3]@ on one line, or one value to a line the way a record breaks.
+arrayShape :: Env -> Bool -> Int -> Int -> [Expr Span] -> Bool -> String
+arrayShape _ _ _ _ [] _ = "[]"
+arrayShape env flat home col values inner
+  | inner = "[" <> intercalate ", " (map (expr env True home (col + 1) 0) values) <> "]"
+  | otherwise =
+      "[\n"
+        <> pad (home + 2)
+        <> intercalate (",\n" <> pad (home + 2)) (map (expr env flat (home + 2) (home + 2) 0) values)
+        <> "\n"
+        <> pad home
+        <> "]"
 
 ifShape :: Env -> Bool -> Int -> Int -> Expr Span -> Expr Span -> Expr Span -> Bool -> String
 ifShape env flat home col condition this that inner
@@ -972,6 +988,16 @@ precedenceOf = \case
   PLength -> Nothing
   PTake -> Nothing
   PDrop -> Nothing
+  -- An array is written in brackets, and the rest are functions the parser
+  -- never makes a node for.
+  PArray -> Nothing
+  PSize -> Nothing
+  PGet -> Nothing
+  PSet -> Nothing
+  PPush -> Nothing
+  PSlice -> Nothing
+  PAppend -> Nothing
+  PRepeat -> Nothing
 
 -- | The keyword a prefix operator is written with.
 keywordText :: PrimOp -> String
@@ -1000,6 +1026,7 @@ operatorText = \case
   PLength -> "length"
   PTake -> "take"
   PDrop -> "drop"
+  other -> maybe "" (\(Identifier name) -> T.unpack name) (lookup other [(op, n) | (n, op) <- M.toList builtinFunctions])
 
 literalText :: Lit -> String
 literalText = \case

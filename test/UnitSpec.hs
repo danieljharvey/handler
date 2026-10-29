@@ -9,7 +9,7 @@
 module UnitSpec (unitTests) where
 
 import Compiler.Typecheck (CacheStats (..), emptyTypeCache, typecheckCached)
-import Compiler.Types (Effect (..), Expr (..), Identifier (..), Program (..), Span (..))
+import Compiler.Types (Effect (..), Expr (..), Identifier (..), Program (..), Span (..), TyName (..))
 import Compiler.Unit
 import Data.ByteString qualified as BS
 import Data.List (sort, (\\))
@@ -156,9 +156,10 @@ examples =
                   <> "type forest = < Empty, More: { first: tree, rest: forest } >\n"
                   <> "type alone = { x: int }\n"
                   <> "1"
+        -- The first is option, which every program has.
         assertEqual
-          "two units"
-          [2, 1]
+          "option, then the two groups"
+          [1, 2, 1]
           [length decls | Unit (UnitTypes decls) _ <- units],
       testCase "a statement that runs something ends the units" $ do
         let units =
@@ -170,7 +171,7 @@ examples =
                   <> "b 1"
         assertEqual
           "the effects and a"
-          [[RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefValue (Identifier "a")]]
+          [[RefType (TyName "option")], [RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefValue (Identifier "a")]]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do
         let units =

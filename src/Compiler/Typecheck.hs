@@ -145,6 +145,7 @@ surfaceVars = \case
   TRecord fields -> foldMap (surfaceVars . snd) fields
   TVariant cases -> foldMap (surfaceVars . snd) cases
   TNamed _ args -> foldMap surfaceVars args
+  TArray held -> surfaceVars held
   TUnit -> mempty
   TVar var -> S.singleton var
   TFun from to -> surfaceVars from <> surfaceVars to
@@ -196,6 +197,7 @@ typeFree = \case
   TypeVariant cases tailVar ->
     foldMap (typeFree . snd) cases <> maybe mempty S.singleton tailVar
   TypeNamed _ args -> foldMap typeFree args
+  TypeArray held -> typeFree held
   TypeUnit -> mempty
   -- A row carries the arguments of every label it has, so a type variable
   -- can be free inside one.
@@ -217,6 +219,7 @@ rowFreeOfType = \case
   TypeRecord fields _ -> foldMap (rowFreeOfType . snd) fields
   TypeVariant cases _ -> foldMap (rowFreeOfType . snd) cases
   TypeNamed _ args -> foldMap rowFreeOfType args
+  TypeArray held -> rowFreeOfType held
   TypeUnit -> mempty
   TypeFun from row to ->
     rowFreeOfType from <> rowFreeOfRow row <> rowFreeOfType to
@@ -282,6 +285,7 @@ toSurface = \case
   TypeVariant cases Nothing ->
     TVariant <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) cases
   TypeNamed name args -> TNamed name <$> traverse toSurface args
+  TypeArray held -> TArray <$> toSurface held
   _ -> Nothing
 
 -------------------------------------------------------------------------------
@@ -627,6 +631,7 @@ canonicalScheme (Scheme _ _ ty) =
       TypeRecord fields tailVar -> TypeRecord (map (fmap renameType) fields) (var <$> tailVar)
       TypeVariant cases tailVar -> TypeVariant (map (fmap renameType) cases) (var <$> tailVar)
       TypeNamed name args -> TypeNamed name (map renameType args)
+      TypeArray held -> TypeArray (renameType held)
       TypeFun from row to -> TypeFun (renameType from) (renameRow row) (renameType to)
       other -> other
     renameRow = \case
@@ -640,6 +645,7 @@ schemeRefs = S.toList . go . schemeType
   where
     go = \case
       TypeNamed name args -> S.insert (RefType name) (foldMap go args)
+      TypeArray held -> go held
       TypeRecord fields _ -> foldMap (go . snd) fields
       TypeVariant cases _ -> foldMap (go . snd) cases
       TypeFun from row to -> go from <> goRow row <> go to
@@ -826,15 +832,25 @@ infer ops env (Expr ann body) = case body of
   -- The operator decides what each operand takes and what comes back.
   Prim op operands -> do
     inferred <- traverse (infer ops env) operands
+    -- An array operator's a is one type wherever its signature says it.
+    element <- freshType
+    let assign = M.singleton (TyVar "a") element
     case primOperandTypes op of
       -- The operator names the type of each operand, in order.
       Just surfaces ->
         sequence_
           [ do
-              wanted <- fromSurface mempty surface
+              wanted <- fromSurface assign surface
               unify (exprAnn operand) wanted (typeOf operand')
           | (surface, operand, (operand', _)) <- zip3 surfaces operands inferred
           ]
+      -- Every value an array is written with is one type.
+      Nothing
+        | op == PArray ->
+            sequence_
+              [ unify (exprAnn operand) element (typeOf operand')
+              | (operand, (operand', _)) <- zip operands inferred
+              ]
       -- @==@ takes the type it is given, so the operands match each other.
       -- Which type that is has to be known here, the way a field read has to
       -- know its record.
@@ -848,7 +864,7 @@ infer ops env (Expr ann body) = case body of
         _ -> pure ()
     row <- freshRow
     traverse_ (\(_, operandRow) -> unifyRow ann operandRow row) inferred
-    result <- fromSurface mempty (primResultType op)
+    result <- fromSurface assign (primResultType op)
     pure (node ann result [] (Prim op (map fst inferred)), row)
   -- One branch runs, but either may, so both share a type and a row.
   If condition this that -> do
@@ -953,6 +969,8 @@ comparable ann = go mempty
         TypeUnit -> pure True
         TypeRecord fields Nothing -> and <$> traverse (go seen . snd) fields
         TypeVariant cases Nothing -> and <$> traverse (go seen . snd) cases
+        -- Two arrays are equal when they hold equal values in the same order.
+        TypeArray held -> go seen held
         TypeNamed name args
           | name `S.member` seen -> pure True
           | otherwise -> do
@@ -1167,8 +1185,8 @@ envTypeFree env = do
 
 -- | Only these may be generalised.
 --
--- A record or a case built only from values is a value too: building it
--- runs nothing, and there is nothing in the language it could share that a
+-- A record, a case or an array built only from values is a value too:
+-- building it runs nothing, and there is nothing in the language it could share that a
 -- later use could change. Without that, a record holding a function kept one
 -- effect row for every use of it, and every function that called the field
 -- had its effects joined to every other's through it.
@@ -1180,6 +1198,8 @@ isValue (Expr _ body) = case body of
   Record fields -> all (isValue . snd) fields
   Spread base fields -> isValue base && all (isValue . snd) fields
   Variant _ payload -> isValue payload
+  -- Nothing changes an array, so it shares nothing a later use could change.
+  Prim PArray values -> all isValue values
   _ -> False
 
 -- | Applying a function absorbs the arrow's row back into the current one.
@@ -1321,6 +1341,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
       TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
       TypeNamed _ args -> foldMap rigidsOf args
+      TypeArray held -> rigidsOf held
       TypeFun from row to -> rigidsOf from <> rigidsOfRow row <> rigidsOf to
     rigidsOfRow row = case row of
       RowExtend _ args rest -> foldMap rigidsOf args <> rigidsOfRow rest
@@ -1398,7 +1419,7 @@ typeErrorMessage = \case
   NotComparable _ other ->
     "== cannot compare "
       <> renderOne other
-      <> ". It walks a record and a variant, but a function has no answer"
+      <> ". It walks a record, a variant and an array, but a function has no answer"
       <> " and an open one does not say what it holds"
   UnknownCase _ (Label name) -> "no variant declares the case " <> T.unpack name
   UnknownType _ (TyName name) -> "no type named " <> T.unpack name <> " is declared"
@@ -1487,6 +1508,7 @@ renderType names@(Names typeNames _) = \case
   TypeNamed (TyName name) [] -> T.unpack (baseName name)
   TypeNamed (TyName name) args ->
     T.unpack (baseName name) <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
+  TypeArray held -> "array<" <> renderType names held <> ">"
   TypeUnit -> "unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
@@ -1531,6 +1553,7 @@ typeVarsInOrder = \case
   TypeVariant cases tailVar ->
     concatMap (typeVarsInOrder . snd) cases <> maybe [] pure tailVar
   TypeNamed _ args -> concatMap typeVarsInOrder args
+  TypeArray held -> typeVarsInOrder held
   TypeUnit -> []
   TypeFun from row to ->
     typeVarsInOrder from <> typeVarsOfRowInOrder row <> typeVarsInOrder to
@@ -1552,6 +1575,7 @@ rowVarsOfTypeInOrder = \case
   TypeRecord fields _ -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeVariant cases _ -> concatMap (rowVarsOfTypeInOrder . snd) cases
   TypeNamed _ args -> concatMap rowVarsOfTypeInOrder args
+  TypeArray held -> rowVarsOfTypeInOrder held
   TypeUnit -> []
   TypeFun from row to ->
     rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to

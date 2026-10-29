@@ -1,0 +1,6 @@
+[error]: cannot match int with string
+     ╭──▶ input@2:10-2:15
+     │
+   2 │ size [1, "two"]
+     •          ┬────
+─────╯

@@ -27,6 +27,7 @@ where
 
 import Compiler.Machine.Types
 import Compiler.Types
+import Data.Foldable (toList)
 import Data.List (find, intercalate)
 import Data.Map qualified as M
 import Data.Sequence (Seq, (|>))
@@ -38,6 +39,7 @@ data MValue
   | MClosure BlockId (Seq MValue)
   | MRecord [(Label, MValue)]
   | MVariant Label MValue
+  | MArray (Seq MValue)
   | MCont MKont
   | -- | A continuation of a handler that holds a value, given what to
     -- resume with and waiting for the value to hold next.
@@ -50,6 +52,7 @@ instance Show MValue where
   show (MVariant (Label name) payload) = T.unpack name <> " " <> show payload
   show (MRecord fields) =
     "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
+  show (MArray values) = "[" <> intercalate ", " (map show (toList values)) <> "]"
   show (MCont _) = "MCont"
   show MResume {} = "MResume"
 
@@ -135,6 +138,7 @@ compared (MLit lit) = Right (ComparedLit lit)
 compared (MRecord fields) =
   ComparedRecord <$> traverse (\(label, held) -> (,) label <$> compared held) fields
 compared (MVariant label payload) = ComparedVariant label <$> compared payload
+compared (MArray values) = ComparedArray <$> traverse compared (toList values)
 compared other = Left other
 
 printed :: MValue -> String
@@ -143,6 +147,12 @@ printed other = show other
 
 machineStep :: MachineProgram -> MState -> MStep
 machineStep program (MExec body act k) = case body of
+  BPrim op operands _ rest
+    | isArrayPrim op -> withAll act operands $ \values ->
+        case applyArray asInt asArray op values of
+          Just answer ->
+            MMore (MExec rest (pushLocal (answerWith (MLit . LInt) MArray MVariant (MLit LUnit) answer) act) k)
+          Nothing -> MStuck (show op <> " cannot take " <> show (length values) <> " operands")
   BPrim op operands _ rest -> withAll act operands $ \values ->
     case traverse compared values of
       Left other -> MStuck ("cannot use " <> show other <> " as an operand")
@@ -337,3 +347,14 @@ splitAtHandler effect operation = go []
       where
         findClause = find (\(op, _, _) -> op == operation) . rhClauses
     go acc (frame : rest) = go (frame : acc) rest
+
+-- | How an array operator sees an int and an array.
+asInt :: MValue -> Maybe Int
+asInt = \case
+  MLit (LInt n) -> Just n
+  _ -> Nothing
+
+asArray :: MValue -> Maybe (Seq MValue)
+asArray = \case
+  MArray values -> Just values
+  _ -> Nothing

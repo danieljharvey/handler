@@ -61,6 +61,7 @@ unify ann left right = do
     go (TypeRecord leftFields leftTail) (TypeRecord rightFields rightTail) =
       unifyRowed ann TypeRecord (leftFields, leftTail) (rightFields, rightTail)
     go TypeUnit TypeUnit = pure ()
+    go (TypeArray a) (TypeArray b) = unify ann a b
     go (TypeFun fromA rowA toA) (TypeFun fromB rowB toB) = do
       unify ann fromA fromB
       unifyRow ann rowA rowB
@@ -232,6 +233,7 @@ occursType var = go
     -- An argument may hold the variable, so @a := list<a>@ is caught here
     -- the way it is inside a record.
     go (TypeNamed _ args) = any go args
+    go (TypeArray held) = go held
     go (TypeRecord fields tailVar) = any (go . snd) fields || tailVar == Just var
     -- A tail is a variable too, so an infinite variant is caught here.
     go (TypeVariant cases tailVar) = any (go . snd) cases || tailVar == Just var

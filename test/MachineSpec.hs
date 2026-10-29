@@ -232,11 +232,11 @@ typeFaults program =
           ]
 
     primFaults block locals op operands ty =
-      expect ("what " <> show op <> " answers") (surfaceRep (primResultType op)) (Just (rep ty))
+      expectSome ("what " <> show op <> " answers") (surfaceRep (primResultType op)) (Just (rep ty))
         <> case primOperandTypes op of
           Just wanted ->
             concat
-              [ expect ("an operand of " <> show op) (surfaceRep want) (repAt block locals given)
+              [ expectSome ("an operand of " <> show op) (surfaceRep want) (repAt block locals given)
               | (want, given) <- zip wanted operands
               ]
           -- @==@ takes any one type the typechecker could name.
@@ -245,6 +245,9 @@ typeFaults program =
               | left /= right || left == RAny ->
                   ["== compares " <> show left <> " with " <> show right]
             _ -> []
+
+    -- An array operator's a is any type, so it may be any rep.
+    expectSome what = maybe (const []) (expect what)
 
     expect what wanted = \case
       Just found
@@ -271,8 +274,9 @@ typeFaults program =
       LUnit -> TypeUnit
 
     surfaceRep = \case
-      TInt -> RInt
-      TBool -> RBool
-      TString -> RString
-      TUnit -> RUnit
-      _ -> RRef
+      TInt -> Just RInt
+      TBool -> Just RBool
+      TString -> Just RString
+      TUnit -> Just RUnit
+      TVar _ -> Nothing
+      _ -> Just RRef

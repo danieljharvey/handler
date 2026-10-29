@@ -75,6 +75,8 @@
   ")"
   "{"
   "}"
+  "["
+  "]"
 ] @punctuation.bracket
 
 (variant_type ["<" ">"] @punctuation.bracket)

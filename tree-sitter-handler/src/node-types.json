@@ -8,6 +8,10 @@
         "required": true,
         "types": [
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "boolean",
             "named": true
           },
@@ -59,6 +63,10 @@
         "types": [
           {
             "type": "application",
+            "named": true
+          },
+          {
+            "type": "array",
             "named": true
           },
           {
@@ -214,6 +222,89 @@
     }
   },
   {
+    "type": "array",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "application",
+          "named": true
+        },
+        {
+          "type": "array",
+          "named": true
+        },
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "field_access",
+          "named": true
+        },
+        {
+          "type": "handle",
+          "named": true
+        },
+        {
+          "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "match",
+          "named": true
+        },
+        {
+          "type": "name",
+          "named": true
+        },
+        {
+          "type": "parenthesized",
+          "named": true
+        },
+        {
+          "type": "perform",
+          "named": true
+        },
+        {
+          "type": "record",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_prim",
+          "named": true
+        },
+        {
+          "type": "unit",
+          "named": true
+        },
+        {
+          "type": "variant",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "binary_expression",
     "named": true,
     "fields": {
@@ -223,6 +314,10 @@
         "types": [
           {
             "type": "application",
+            "named": true
+          },
+          {
+            "type": "array",
             "named": true
           },
           {
@@ -343,6 +438,10 @@
         "types": [
           {
             "type": "application",
+            "named": true
+          },
+          {
+            "type": "array",
             "named": true
           },
           {
@@ -468,6 +567,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -545,6 +648,10 @@
       "types": [
         {
           "type": "application",
+          "named": true
+        },
+        {
+          "type": "array",
           "named": true
         },
         {
@@ -788,6 +895,10 @@
         "required": true,
         "types": [
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "boolean",
             "named": true
           },
@@ -958,6 +1069,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -1073,6 +1188,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -1181,6 +1300,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -1271,6 +1394,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -1345,6 +1472,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -1416,6 +1547,10 @@
         "types": [
           {
             "type": "application",
+            "named": true
+          },
+          {
+            "type": "array",
             "named": true
           },
           {
@@ -1570,6 +1705,10 @@
           "named": true
         },
         {
+          "type": "array",
+          "named": true
+        },
+        {
           "type": "binary_expression",
           "named": true
         },
@@ -1646,6 +1785,10 @@
       "types": [
         {
           "type": "application",
+          "named": true
+        },
+        {
+          "type": "array",
           "named": true
         },
         {
@@ -1745,6 +1888,10 @@
         "types": [
           {
             "type": "application",
+            "named": true
+          },
+          {
+            "type": "array",
             "named": true
           },
           {
@@ -1987,6 +2134,10 @@
         "required": true,
         "types": [
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "boolean",
             "named": true
           },
@@ -2169,6 +2320,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -2299,6 +2454,10 @@
             "named": true
           },
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "binary_expression",
             "named": true
           },
@@ -2390,6 +2549,10 @@
         "required": true,
         "types": [
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "boolean",
             "named": true
           },
@@ -2439,6 +2602,10 @@
         "multiple": false,
         "required": false,
         "types": [
+          {
+            "type": "array",
+            "named": true
+          },
           {
             "type": "boolean",
             "named": true
@@ -2497,6 +2664,10 @@
         "types": [
           {
             "type": "application",
+            "named": true
+          },
+          {
+            "type": "array",
             "named": true
           },
           {
@@ -2680,6 +2851,10 @@
         "required": false,
         "types": [
           {
+            "type": "array",
+            "named": true
+          },
+          {
             "type": "boolean",
             "named": true
           },
@@ -2835,7 +3010,15 @@
     "named": false
   },
   {
+    "type": "[",
+    "named": false
+  },
+  {
     "type": "\\",
+    "named": false
+  },
+  {
+    "type": "]",
     "named": false
   },
   {
