@@ -25,6 +25,7 @@ import Compiler.Types
     Identifier (..),
     ImportDecl (..),
     ImportItem (..),
+    ImportKind (..),
     Label (..),
     Lit (..),
     OpSig (..),
@@ -506,6 +507,10 @@ programParser = do
 -- @as@ is a word only here, so a program can still bind a name @as@. A name
 -- and what it is called here are the same kind of name: a constructor
 -- stays a constructor.
+--
+-- A lower case name may say which namespace it means, with the keyword that
+-- declares that kind of name: @type list@, @effect state@, @perform get@ or
+-- @let size@.
 importParser :: Parser ImportDecl
 importParser = do
   start <- getOffset
@@ -521,14 +526,21 @@ importParser = do
     parensList item = between (symbol "(") (symbol ")") (item `sepEndBy` symbol ",")
     itemParser = do
       start <- getOffset
-      (written, same) <-
+      (kind, written, same) <-
         choice
-          [ (\(Label l) -> (l, (\(Label a) -> a) <$> constructor)) <$> constructor,
-            (\n -> (n, name)) <$> name
+          [ (\(Label l) -> (Nothing, l, (\(Label a) -> a) <$> constructor)) <$> constructor,
+            (\k n -> (k, n, name)) <$> optional kindParser <*> name
           ]
       alias <- optional (keyword "as" *> same)
       end <- getOffset
-      pure (ImportItem (Span start end) written alias)
+      pure (ImportItem (Span start end) kind written alias)
+    kindParser =
+      choice
+        [ KindType <$ keyword "type",
+          KindEffect <$ keyword "effect",
+          KindOperation <$ keyword "perform",
+          KindValue <$ keyword "let"
+        ]
 
 -- | The cases a declaration gives a unit payload.
 --
@@ -540,7 +552,7 @@ nullaryCases :: [TypeDecl] -> S.Set Label
 nullaryCases types =
   S.fromList
     [ held
-    | TypeDecl _ _ _ (TVariant cases) <- types,
+    | TypeDecl _ _ _ (TVariant cases) _ <- types,
       (held, TUnit) <- cases
     ]
 
@@ -558,7 +570,7 @@ typeDeclParser = do
   _ <- symbol "="
   tdType <- typeParser
   end <- getOffset
-  pure TypeDecl {tdSpan = Span start end, tdName, tdParams, tdType}
+  pure TypeDecl {tdSpan = Span start end, tdName, tdParams, tdType, tdFile = Nothing}
 
 typeParamParser :: Parser TyVar
 typeParamParser = TyVar <$> name
@@ -1523,12 +1535,12 @@ resolve program = do
         Nothing -> Right (M.fromList (allCases named))
     allCases named =
       [ (name', map fst variantCases)
-      | TypeDecl _ _ _ (TVariant variantCases) <- named,
+      | TypeDecl _ _ _ (TVariant variantCases) _ <- named,
         (name', _) <- variantCases
       ]
     spanOf named wanted =
       case [ at
-           | TypeDecl at _ _ (TVariant variantCases) <- named,
+           | TypeDecl at _ _ (TVariant variantCases) _ <- named,
              wanted `elem` map fst variantCases
            ] of
         (at : _) -> at

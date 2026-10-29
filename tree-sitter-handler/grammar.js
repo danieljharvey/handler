@@ -53,9 +53,14 @@ module.exports = grammar({
       ';',
     ),
 
-    // A name and what it is called here are the same kind of name.
+    // A name and what it is called here are the same kind of name. A lower
+    // case one may say which namespace it means.
     import_item: $ => choice(
-      seq(field('name', $.name), optional(seq('as', field('alias', $.name)))),
+      seq(
+        optional(field('kind', choice('type', 'effect', 'perform', 'let'))),
+        field('name', $.name),
+        optional(seq('as', field('alias', $.name))),
+      ),
       seq(field('name', $.constructor), optional(seq('as', field('alias', $.constructor)))),
     ),
 

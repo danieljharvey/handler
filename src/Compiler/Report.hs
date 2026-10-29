@@ -11,7 +11,7 @@
 -- time it is written, so a test asks for 'Plain'.
 module Compiler.Report (Colour (..), report, reportAt) where
 
-import Compiler.Types (Span (..))
+import Compiler.Types (Span (..), locateSpan, sourceFiles)
 import Data.Char (isSpace)
 import Data.List (dropWhileEnd, isSuffixOf)
 import Data.Text (Text)
@@ -54,13 +54,17 @@ report colour source message marked notes = unlabelled $ case colour of
   where
     styled = reAnnotate defaultStyle document
     document = prettyDiagnostic WithUnicode (TabSize 2) diagnostic
+    -- A message about a library's code points into the library. See
+    -- 'joinSources'.
+    files = sourceFiles fileName source
     diagnostic =
       addReport
-        (addFile (mempty :: Diagnostic String) fileName (T.unpack source))
+        (foldl (\d (name, _, text) -> addFile d name (T.unpack text)) (mempty :: Diagnostic String) files)
         (Err Nothing message (zipWith marker [0 :: Int ..] marked) (map Note notes))
     marker index (at, said)
-      | index == 0 = (positionOf source at, This said)
-      | otherwise = (positionOf source at, Where said)
+      | index == 0 = (located at, This said)
+      | otherwise = (located at, Where said)
+    located at = let (name, text, local) = locateSpan fileName source at in positionOf name text local
 
 -- | Drop the arm under a span that has nothing to say, and every trailing
 -- space with it.
@@ -84,9 +88,9 @@ unlabelled = unlines . map (dropWhileEnd isSpace) . filter (not . stub) . lines
 --
 -- An empty span marks nothing, so the end is then pushed on by one column.
 -- That is what happens at the end of the input, where no token is left.
-positionOf :: Text -> Span -> Position
-positionOf source (Span start end) =
-  Position (lineColumn source from) (lineColumn source to) fileName
+positionOf :: FilePath -> Text -> Span -> Position
+positionOf name source (Span start end) =
+  Position (lineColumn source from) (lineColumn source to) name
   where
     -- The end of the input is past the last character, and there is no line
     -- there to mark. Point at the last character there is instead.

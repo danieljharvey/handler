@@ -1,0 +1,6 @@
+[error]: no effect declares the operation equal
+     ╭──▶ expect.hnd@4:3-4:50
+     │
+   4 │   perform equal { title: title, got: a, want: b };
+     •   ┬──────────────────────────────────────────────
+─────╯

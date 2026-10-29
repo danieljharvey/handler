@@ -10,6 +10,9 @@ module Compiler.Types
     mergeSpan,
     renderPosition,
     renderPositionIn,
+    sourceFiles,
+    locateSpan,
+    joinSources,
     Expr (..),
     ExprF (..),
     Handler (..),
@@ -22,6 +25,8 @@ module Compiler.Types
     Program (..),
     ImportDecl (..),
     ImportItem (..),
+    ImportKind (..),
+    kindKeyword,
     TestDecl (..),
     testEffect,
     optionType,
@@ -94,13 +99,62 @@ renderPosition :: Text -> Span -> String
 renderPosition = renderPositionIn "input"
 
 -- | The same, in a file called something else.
+--
+-- A span in another file of the build is shown in that file. See
+-- 'joinSources'.
 renderPositionIn :: String -> Text -> Span -> String
-renderPositionIn file source (Span start _) =
+renderPositionIn label whole span' =
   file <> ":" <> show line <> ":" <> show column
   where
+    (file, source, Span start _) = locateSpan label whole span'
     prefix = T.take start source
     line = T.count "\n" prefix + 1
     column = T.length (T.takeWhileEnd (/= '\n') prefix) + 1
+
+-- | The text messages are rendered against: the file a build starts from,
+-- then every other file of the build, each after a marker line that names
+-- it and says where its spans start.
+--
+-- The code of a library has its spans moved on by a number that belongs to
+-- its file, the same in every build. So a message about it, made anywhere,
+-- points into the right file, nothing that renders a message needs to know
+-- there are several, and a cache keyed by spans finds a library's units in
+-- every build that imports it.
+joinSources :: Text -> [(FilePath, Int, Text)] -> Text
+joinSources entry others =
+  entry
+    <> T.concat
+      [ T.singleton marker <> T.pack path <> "\t" <> T.pack (show base) <> "\n" <> text
+      | (path, base, text) <- others
+      ]
+
+-- | What starts the marker line of each file after the first. No source
+-- file holds it.
+marker :: Char
+marker = '\0'
+
+-- | The files of a joined text: each one's name, where its spans start, and
+-- its text. The first is the one a build starts from, and has the name it
+-- is given.
+sourceFiles :: String -> Text -> [(String, Int, Text)]
+sourceFiles label whole = case T.splitOn (T.singleton marker) whole of
+  [] -> [(label, 0, whole)]
+  (entry : others) -> (label, 0, entry) : map file others
+  where
+    file chunk =
+      let (header, after) = T.breakOn "\n" chunk
+          (path, base) = T.breakOn "\t" header
+       in (T.unpack path, read (T.unpack (T.drop 1 base)), T.drop 1 after)
+
+-- | Which file of a joined text a span is in, that file's text, and the span
+-- within it. It is the file whose spans start nearest below it.
+locateSpan :: String -> Text -> Span -> (String, Text, Span)
+locateSpan label whole span'@(Span start end) =
+  case [file | file@(_, base, _) <- sourceFiles label whole, base <= start] of
+    [] -> (label, whole, span')
+    found ->
+      let (name, base, text) = foldr1 (\a@(_, x, _) b@(_, y, _) -> if x >= y then a else b) found
+       in (name, text, Span (start - base) (end - base))
 
 -------------------------------------------------------------------------------
 -- syntax
@@ -259,7 +313,11 @@ data TypeDecl = TypeDecl
     -- scope in the body and nowhere else, so it hides a declared type of
     -- the same name.
     tdParams :: [TyVar],
-    tdType :: Ty
+    tdType :: Ty,
+    -- | The file that declares it, when that is not the file a build starts
+    -- from, the way 'edFile' is. A world names a type by it only when two
+    -- types it carries have one name.
+    tdFile :: Maybe FilePath
   }
   deriving (Eq, Ord, Show)
 
@@ -396,7 +454,8 @@ optionType =
     { tdSpan = Span 0 0,
       tdName = TyName "option",
       tdParams = [TyVar "a"],
-      tdType = TVariant [(Label "Some", TVar (TyVar "a")), (Label "None", TUnit)]
+      tdType = TVariant [(Label "Some", TVar (TyVar "a")), (Label "None", TUnit)],
+      tdFile = Nothing
     }
 
 -- | The built-in cases that take no argument. The parser has to know them
@@ -420,10 +479,27 @@ data ImportDecl = ImportDecl
 
 data ImportItem = ImportItem
   { iiSpan :: Span,
+    -- | Which namespace the item names, when it says. With none it names
+    -- every one the other file has the name in.
+    iiKind :: Maybe ImportKind,
     iiName :: Text,
     iiAlias :: Maybe Text
   }
   deriving (Eq, Ord, Show)
+
+-- | @import "./x.hnd" (type list, effect state, perform get, let size);@
+--
+-- Each is the keyword that declares or binds that kind of name. A name with
+-- a capital is a case and nothing else, so a case needs none.
+data ImportKind = KindType | KindEffect | KindOperation | KindValue
+  deriving (Eq, Ord, Show)
+
+kindKeyword :: ImportKind -> Text
+kindKeyword = \case
+  KindType -> "type"
+  KindEffect -> "effect"
+  KindOperation -> "perform"
+  KindValue -> "let"
 
 -- | The name an item has in the importing file.
 importedAs :: ImportItem -> Text
@@ -432,7 +508,7 @@ importedAs item = maybe (iiName item) id (iiAlias item)
 -- | A name without the part linking adds.
 --
 -- Linking files gives what one file defines a name the source cannot
--- write, @list#acc04cea@, so it never meets a name another file wrote. What
+-- write, @list#acc04cea51f2b7d3@, so it never meets a name another file wrote. What
 -- reaches a person, or a host that knows an operation by name, is the part
 -- before the @#@.
 -- | The case a @_@ arm stands for, in a match on cases. It is no name a

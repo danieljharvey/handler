@@ -1,0 +1,6 @@
+[error]: point.hnd has no effect called point
+     ╭──▶ input@2:23-2:35
+     │
+   2 │ import "./point.hnd" (effect point);
+     •                       ┬───────────
+─────╯
