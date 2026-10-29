@@ -67,6 +67,7 @@ library
                     , Compiler.Core.Free
                     , Compiler.Core.Arity
                     , Compiler.Core.Known
+                    , Compiler.Core.Fields
                     , Compiler.Core.Optimise
                     , Compiler.Core.Simplify
                     , Compiler.Core.Resume

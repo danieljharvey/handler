@@ -1,0 +1,15 @@
+-- A function that only reads fields of a record it is given takes those
+-- fields instead. One record is handed on unchanged, one is read for a
+-- single field of three, one is also used whole so it stays a record, and
+-- a function also used as a value is left as it is.
+let rec walk n p limits =
+  if n == 0 then
+    p.x * 100 + p.y + limits.top
+  else
+    walk (n - 1) { x: p.x + 1, y: p.y + limits.step } limits;
+let rec keep n p = if n == 0 then p else keep (n - 1) { x: p.x + p.y, y: p.y };
+let rec count n acc =
+  if n == 0 then acc.x + acc.y else count (n - 1) { x: acc.x + 1, y: acc.y };
+let rec use f k = if k == 0 then f 3 { x: 0, y: 0 } else use f (k - 1);
+let kept = keep 4 { x: 1, y: 2 };
+walk 5 { x: 1, y: 0 } { top: 7, step: 3, name: "unused" } + kept.x + use count 2

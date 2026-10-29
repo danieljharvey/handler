@@ -1754,6 +1754,8 @@ What is done, and what it bought against where it started:
 | The same work once | An operator, or a field read, worked out again in sight of the first is the first answer. TurboFan already does this, so `cse` is 1.00x under V8; under wasmtime it is 0.71x, because `%` is a call Cranelift does not look into. |
 | A handler's clauses built once | When no clause of a handler captures anything, its array of clauses is the same every time, so a table's element segment builds it when the module starts. One empty environment serves every closure, clause and frame with nothing in it. `search` 0.90x under V8 and 0.88x under wasmtime; `recurse-deep` 0.22x and 0.70x, because each of its frames had an empty environment of its own. |
 | A let in a let's bound half comes first | The simplifier moves a `let` or `let rec` out of the bound half of another, as `flatten` does, so what it binds is known to the rest. A specialised copy is bound that way, so before this nothing after it could see it, and its calls went one argument at a time. A `let rec` that only its own bodies call goes. `closures` 0.37x under V8 and 0.29x under wasmtime. |
+| A handler that answers a function of a state holds it | `handle .. with { return x -> \s -> .., get u k -> \s -> k s s, .. } first`, where every clause is a lambda of the state and the handler is applied straight away, becomes the same handler holding `first`, each clause the body of its lambda. Each function a clause answers was applied to the state at once anyway, and a held handler's `k v` is a function of the next state too. The clauses then run in place. `state` 0.30x under V8 and 0.26x under wasmtime, the same as `state-held`. |
+| A record a function takes apart is passed as its fields | `Compiler.Core.Fields`, after `Compiler.Core.Arity`, and the simplifier runs again after it. A `let rec` function every use of which is a call with every argument, that only reads fields of a parameter or hands it on to itself in the same place, takes those fields instead, and each call reads them from what it would have passed. A record built at the call is then never built. `record-return` 0.20x under V8 and 0.18x under wasmtime, as fast as `loop`. |
 
 With all four, the egg's tick is 0.67x under Node and 0.64x natively.
 
@@ -1833,7 +1835,7 @@ is strict. What is left, against this pipeline:
 | GHC | Here | Worth it |
 | --- | --- | --- |
 | Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | Done. |
-| Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | Done, for every function a call can see. The body is written twice, once per entry: 4% more Wasm over the corpus. |
+| Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | Done, for every function a call can see. The body is written twice, once per entry: 4% more Wasm over the corpus. A record parameter the function only takes apart is passed as its fields. |
 | Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | Done. A join inside the bound half of another still pushes the outer frame. |
 | Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Done, as a table, not globals: wasmtime looks at every global when it collects. |
 | Inlining and beta reduction | A small function or one used once is copied to where it is called. A lambda is a value, so this is safe across a handler. A `let rec` is never inlined into itself. | Done, for a function bound by a plain `let`. |
@@ -1860,6 +1862,9 @@ they answer a function that resumes later, so they do not resume last, and
 every get and put still captures. What `state` wants is a handler that holds
 a value of its own, which is a change to the language: a parameter on the
 handler, threaded by the runtime instead of by a closure per operation.
+The simplifier now turns the first form into the second when the handler
+is applied straight away to its first state, so `state` runs as fast as
+`state-held` without the program changing.
 
 That is in the language now. `handle e with state(s = 0) { get u k -> k s s,
 put v k -> k () v, return x -> { value: x, state: s } }` is `runState`:

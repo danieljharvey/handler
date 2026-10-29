@@ -6,6 +6,7 @@
 module Compiler.Core.Optimise (optimise, flatten) where
 
 import Compiler.Core.Arity (saturate)
+import Compiler.Core.Fields (passFields)
 import Compiler.Core.Known (answerKnown)
 import Compiler.Core.Resume (resumeInPlace)
 import Compiler.Core.Simplify (simplify)
@@ -15,7 +16,9 @@ optimise :: CoreProgram Ann -> CoreProgram Ann
 optimise program =
   known {cpBody = flatten (cpBody known)}
   where
-    known = answerKnown (resumeInPlace (saturate simplified {cpBody = flatten (cpBody simplified)}))
+    known = answerKnown (resumeInPlace fielded)
+    -- Passing fields leaves records built where the simplifier can see them.
+    fielded = simplify (passFields (saturate simplified {cpBody = flatten (cpBody simplified)}))
     simplified = simplify program
 
 -- | Float a binding out of the bound half of a let.
