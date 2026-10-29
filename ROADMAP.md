@@ -1212,11 +1212,36 @@ cross-origin isolated, so `web/serve.mjs` sends the two headers that ask for
 it. A game that returned after each frame would not need the worker; that
 needs an export that takes the state and gives it back.
 
+**A frame is one call.** The `canvas` effect had a call for each tile and
+each sprite, about 165 a frame, and the egg now sends one `frame` with the
+tiles and the sprites as two arrays.
+
+| A tick, median | A call per tile | A call per frame | And code from a table |
+| --- | --- | --- | --- |
+| Node, with jco's glue | 1.34 ms | 0.19 ms | 0.20 ms |
+| Node, the game's own work | 0.43 ms | 0.18 ms | 0.18 ms |
+| wasmtime, native | 0.64 ms | 0.72 ms | 0.49 ms |
+
+Under Node a tick is seven times faster. Natively a call per frame was a
+little slower, and the boundary was not why. wasmtime 47 makes each
+`ref.func` a call into its runtime with a hash lookup, and the code made one
+for every closure and every return frame. Building the two arrays makes
+more closures, so the native host lost there what it saved in calls.
+
+**A block's code comes from a table.** Every block with the shared
+signature has its place in one table, `$code`, by its number, and a
+closure, a return frame and a handler read it from there. A global for each
+block took the `ref.func` calls away too, but only took the tick to 0.66
+ms: wasmtime looks at every global each time it collects, and there were
+650 of them. The table took it to 0.49 ms. V8 makes a `ref.func` cheap
+already, so Node is the same either way.
+
 **Native.** `just egg-native` plays the same component in a window. A Rust
 host in `examples/egg/native` runs it with wasmtime and draws it with
 macroquad, the way `web/main.js` draws it. The game runs on a thread of its
-own, and the host defines the three imports by name with wasmtime's dynamic
-values, so it does not depend on the WIT a build writes. A tick is 0.62 ms,
+own, and the host defines the three imports by name, with a Rust type for
+the record a frame is. wasmtime checks that type when it links, so the host
+needs no WIT from the build. A tick is 0.62 ms,
 against 0.42 ms for the game's own work under V8 and 1.29 ms with jco's
 glue. V8 runs WasmGC faster than wasmtime does, and wasmtime's calls to the
 host cost much less.
@@ -1322,12 +1347,18 @@ array, so `$Array` is a GC array of values, a literal is one
 `array.new_fixed`, and each operation is a runtime function that copies.
 Its slots are mutable only because `array.copy` writes into a new one.
 
-**Not yet.** An array does not cross the component boundary. WIT has
-`list<T>`, and the lowering is what the egg's canvas effect wants, to send
-a frame in one call and not one per tile. A higher-order built-in, `map` or
-a `make n f`, would have to call a function that may perform, which is a
-continuation inside an operator. These are library functions over `get`
-and `size` for now.
+**An array crosses the boundary** as a WIT `list`, both ways. Like a
+string, it flattens to a pointer and a length, and its values go one after
+another in linear memory, a record in full and a string copied out. A loop
+writes it, so the module has a `$lowerList` and a `$liftList` for each type
+a list at the boundary holds, named by that type. Each call to an import
+takes back the memory the call used, as it does for a string.
+`test/cases/passing/an-array-crosses-the-boundary` sends lists of records
+with strings, and a list of lists, and answers with a list.
+
+**Not yet.** A higher-order built-in, `map` or a `make n f`, would have to
+call a function that may perform, which is a continuation inside an
+operator. These are library functions over `get` and `size` for now.
 
 **The egg uses it.** A grid is one array, row after row, behind the same
 functions, so a cell is one lookup and not a walk to the row and then to

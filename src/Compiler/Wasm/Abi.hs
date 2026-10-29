@@ -4,7 +4,8 @@
 -- depends on how many machine words the value needs.
 --
 -- * A __parameter__ is flattened. A record becomes its fields, in order, and
---   a string becomes a pointer and a length. Nothing touches memory.
+--   a string or a list becomes a pointer and a length. Only what a string or
+--   a list holds goes into memory.
 -- * A __result__ wider than one word goes through linear memory. An export
 --   writes the value and hands back where it put it; an import is handed a
 --   pointer and writes into that.
@@ -31,6 +32,7 @@ flatWidth table = \case
   TVariant _ -> 0
   TUnit -> 0
   TString -> 2
+  TArray _ -> 2
   TRecord fields -> sum (map (flatWidth table . snd) fields)
   _ -> 1
 
@@ -41,6 +43,7 @@ sizeOf table ty = case ty of
   TVariant _ -> 0
   TUnit -> 0
   TString -> 8
+  TArray _ -> 8
   TRecord fields -> roundUp (alignOf table ty) (end (fieldOffsets table fields))
   _ -> 4
   where
@@ -53,6 +56,7 @@ alignOf table = \case
   TVariant _ -> 1
   TUnit -> 1
   TString -> 4
+  TArray _ -> 4
   TRecord [] -> 1
   TRecord fields -> maximum (map (alignOf table . snd) fields)
   _ -> 4
@@ -101,7 +105,16 @@ crosses table = go mempty
       -- A variant would need a discriminant and a payload wide enough for
       -- every case, and the ABI joins those in a way nothing here does yet.
       TVariant _ -> False
-      -- An array would be a WIT list, which nothing here lowers yet.
-      TArray _ -> False
+      -- An array is a WIT list: a pointer and a length, with its values one
+      -- after another in memory. A record in one is in memory, so it is not
+      -- flattened and its width does not count.
+      TArray held -> go seen held || inMemory seen held
       TVar _ -> False
       TFun {} -> False
+    -- A record too wide to flatten can still be written into memory.
+    inMemory seen = \case
+      TRecord fields -> all (\(_, ty) -> go seen ty || inMemory seen ty) fields
+      TNamed name args
+        | name `S.member` seen -> False
+        | otherwise -> maybe False (inMemory (S.insert name seen)) (expand table name args)
+      _ -> False
