@@ -1,0 +1,8 @@
+-- Importing an effect imports its operations too, under the names its file
+-- gave them, because a handler for it has to name every one.
+import "./counter.hnd" (counter);
+
+handle (perform reset 10; perform next () + perform next ()) with counter(n = 0) {
+  next u k -> k n (n + 1),
+  reset start k -> k () start
+}

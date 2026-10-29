@@ -13,6 +13,7 @@ module Compiler.Run
     runCached,
     runTests,
     preparedTests,
+    preparedTestsCached,
     runViaCore,
     runViaOptimisedCore,
     runViaMachine,
@@ -43,7 +44,7 @@ import Compiler.Core.Eval
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
-import Compiler.Load (Files, LoadError (..), link, linkAny, renderLoadError)
+import Compiler.Load (Files, LoadError (..), joinedSource, linkAnyCached, linkCached, renderLoadError)
 import Compiler.Machine.Eval
   ( MState,
     MStep (..),
@@ -117,17 +118,23 @@ data Input = Input
 single :: Text -> Input
 single source = Input "input.hnd" (M.singleton "input.hnd" source)
 
--- | The text of the file a build starts from. A message about it is
--- rendered against this.
+-- | The text a message about the build is rendered against: the file it
+-- starts from, then every file it reads, so a message about a library's
+-- code points into the library. See 'Compiler.Types.joinSources'. It is
+-- not a program, so nothing parses or prints it.
 entrySource :: Input -> Text
-entrySource input = M.findWithDefault mempty (inputEntry input) (inputFiles input)
+entrySource input = joinedSource (inputFiles input) (inputEntry input)
 
--- | Every file of the build as one program, or what is wrong with them.
-linked :: Input -> Either Outcome (Program Span)
-linked input = case link (inputFiles input) (inputEntry input) of
+-- | Every file of the build as one program, or what is wrong with them,
+-- and the cache with what typechecking the libraries added to it.
+linked :: TypeCache -> Input -> Either Outcome (Program Span, TypeCache)
+linked cache input = loadOutcome (linkCached cache (inputFiles input) (inputEntry input))
+
+loadOutcome :: Either LoadError a -> Either Outcome a
+loadOutcome = \case
   Left (EntryFailed err) -> Left (Failed (ParseFailed err))
   Left err -> Left (Failed (LoadFailed err))
-  Right program -> Right program
+  Right done -> Right done
 
 -- | Parse the source, typecheck it, then run it with the host print handler
 -- installed.
@@ -138,10 +145,10 @@ run = checked evaluate
 -- cache back for the next run. A program that does not parse leaves the
 -- cache as it was, so one bad keystroke does not empty it.
 runCached :: TypeCache -> Input -> (Outcome, TypeCache, Maybe CacheStats)
-runCached cache input = case linked input of
+runCached cache input = case linked cache input of
   Left failed -> (failed, cache, Nothing)
-  Right program ->
-    let (result, cache', stats) = typecheckCached cache program
+  Right (program, fromLibraries) ->
+    let (result, cache', stats) = typecheckCached fromLibraries program
      in case result of
           Left err -> (Failed (TypeFailed err), cache', Just stats)
           Right (typed, _, _) -> case prepareTests cache' program of
@@ -190,12 +197,12 @@ checked continue input =
 -- boundary, and the effects when it has to declare them as imports.
 frontEnd :: Input -> Either Outcome (Program Typed, Type, [Import])
 frontEnd input = do
-  program <- linked input
-  case typecheckCached emptyTypeCache program of
+  (program, cache) <- linked emptyTypeCache input
+  case typecheckCached cache program of
     (Left err, _, _) -> Left (Failed (TypeFailed err))
     -- Every build checks the tests, so one that no longer typechecks is
     -- found by the next build and not by the next run of them.
-    (Right typed, cache, _) -> case prepareTests cache program of
+    (Right typed, cache', _) -> case prepareTests cache' program of
       Left err -> Left (Failed (TestFailed err))
       Right _ -> Right typed
 
@@ -208,16 +215,19 @@ runTests input = map runTest <$> preparedTests input
 -- A library file has tests too, and no expression to run, so this links a
 -- file whichever it is.
 preparedTests :: Input -> Either Outcome [Prepared]
-preparedTests input = do
-  program <- case linkAny (inputFiles input) (inputEntry input) of
-    Left (EntryFailed err) -> Left (Failed (ParseFailed err))
-    Left err -> Left (Failed (LoadFailed err))
-    Right program -> Right program
-  case typecheckCached emptyTypeCache program of
-    (Left err, _, _) -> Left (Failed (TypeFailed err))
-    (Right _, cache, _) -> case prepareTests cache program of
-      Left err -> Left (Failed (TestFailed err))
-      Right prepared -> Right prepared
+preparedTests = fst . preparedTestsCached emptyTypeCache
+
+-- | The same, from a cache and giving it back, so the files of a folder
+-- check each library they share once between them.
+preparedTestsCached :: TypeCache -> Input -> (Either Outcome [Prepared], TypeCache)
+preparedTestsCached cache input =
+  case loadOutcome (linkAnyCached cache (inputFiles input) (inputEntry input)) of
+    Left failed -> (Left failed, cache)
+    Right (program, fromLibraries) -> case typecheckCached fromLibraries program of
+      (Left err, cache', _) -> (Left (Failed (TypeFailed err)), cache')
+      (Right _, cache', _) -> case prepareTests cache' program of
+        Left err -> (Left (Failed (TestFailed err)), cache')
+        Right prepared -> (Right prepared, cache')
 
 -- | The reference machine reads the tree as the parser made it, so it sees
 -- only the spans.

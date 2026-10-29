@@ -1,0 +1,4 @@
+-- Gathers what other files define, so a program imports it from one place.
+-- A file passes on what it imports, under the name it imports it as.
+import "./numbers.hnd" (double, triple as thrice);
+import "./counter.hnd" (counter);

@@ -2380,7 +2380,7 @@ starts from is called `input` in a message wherever it is, as it always was.
 See `test/cases/failing/import-library-type-error`.
 
 **What a library defines is named after its unit's hash.** Once a library
-resolves, each unit of its own gets `name#` and the first eight hex digits
+resolves, each unit of its own gets `name#` and the first sixteen hex digits
 of its hash. A case and an operation take the hash of the declaration that
 has them. A unit's hash takes in what it imports by the names those already
 have, and those names hold their hashes, so the hash covers everything
@@ -2413,17 +2413,42 @@ links what the file imports first. `PrintSpec` checks every `.hnd` file in a
 case, a library as much as the entry, and `just format-cases` formats them
 all.
 
-**What is not done.**
+**What was not done, and is now.** Each has a case.
 
-| Gap | What it costs |
-| --- | --- |
-| Two imported types with one base name, both at the boundary | A WIT record is named by its type's name alone, so it gets the same name twice. Nothing reports it yet. An effect is named by its file: see "A world names an effect by its file". |
-| Importing an effect imports none of its operations | A file that handles an imported effect has to import every operation by name. |
-| No re-export | A file can only export what it defines itself. |
-| A name in several namespaces | An import of it brings in every one. |
-| Each library is typechecked again in each build, and its units again in every program that imports it | Nothing caches across files yet. That is step 5's work, and on disk. |
-| A run-time error inside a library | The reference machine renders it against the entry file's text, so the place it points at is wrong. Only a stuck machine reports a span, and a program that typechecks does not get stuck. |
-| Eight hex digits | 32 bits of hash in a name. A clash needs about 65,000 definitions in one program. |
+- **An effect brings its operations.** `import "./counter.hnd" (counter)`
+  imports `next` and `reset` too, under the names their file gave them,
+  because a handler for the effect has to name every one.
+  `test/cases/passing/import-an-effect-brings-its-operations`.
+- **An import may say its namespace**, with the keyword that declares that
+  kind of name: `type point`, `effect state`, `perform get`, `let size`. An
+  item with none still means every namespace that has the name, so no file
+  changed. `import-a-name-in-one-namespace`, and
+  `failing/import-a-kind-the-file-does-not-have`.
+- **A file passes on what it imports.** A file may import from another
+  anything that file imports, under the name it imports it as, so one file
+  can gather what others define. A name means one thing in a file, so this
+  adds no clash. The hint for a case or a type a file forgot still names the
+  file that defines it. `import-what-a-file-imports`.
+- **Two types with one name at the boundary.** A world names a type after
+  its file as well when another type of the program has its name, the way
+  it names every imported effect: `flat-point` and `deep-point`. Before, it
+  wrote one record for both, the wrong shape for one of them.
+  `two-imported-types-with-one-name-cross`.
+- **A message about a library's code points into the library.** Each file
+  has a base, from the hash of its path, and a library's code has its spans
+  moved on by it before it is resolved. The text a message is rendered
+  against is every file of the build, each after a line that names it and
+  gives its base, so `Compiler.Report` finds the file a span is in. No
+  error type changed. `failing/an-error-in-a-library-points-into-it`.
+- **A library's units are checked once a build.** The loader carries one
+  type cache, and a library is checked as an importer sees it: renamed,
+  each binding wrapped round the next, starting at its own code. So an
+  importer finds every unit of it in the cache. `--test` on a folder passes
+  one cache from file to file. `--test examples/egg` with no disk cache went
+  from 3.44 s to 2.91 s, and its `main.hnd` from 0.50 s to 0.40 s. The cache
+  is still in memory only.
+- **Sixteen hex digits.** 64 bits of hash in a name, so a clash needs about
+  four billion definitions in one program.
 
 ### What the back end costs
 

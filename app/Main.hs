@@ -22,7 +22,7 @@ import Compiler.Load (link, parseFile, readFiles, relabel, renderLoadError, tidy
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, render, run, runCached)
+import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, preparedTestsCached, render, run, runCached)
 import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestCached)
 import Compiler.Typecheck
   ( CacheStats (..),
@@ -60,7 +60,7 @@ import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
-import Control.Monad (forM, unless)
+import Control.Monad (foldM, forM, unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -130,9 +130,10 @@ main = do
     ["--format", path] -> do
       input <- inputFor path
       let source = entrySource input
+          written = M.findWithDefault mempty (inputEntry input) (inputFiles input)
       case parseFile (inputFiles input) (inputEntry input) of
         Left err -> die (renderLoadError source err)
-        Right program -> putStr (printProgram source program)
+        Right program -> putStr (printProgram written program)
     -- What a library defines is shown under the name the whole program
     -- knows it by.
     ["--units", path] -> do
@@ -165,18 +166,10 @@ main = do
 testFolder :: FilePath -> IO Bool
 testFolder dir = do
   paths <- filesUnder dir
-  results <- forM paths $ \path -> do
-    input <- inputFor path
-    let source = entrySource input
-    case preparedTests input of
-      Left outcome -> do
-        putStr ("-- " <> path <> "\n" <> relabel path (render source outcome))
-        pure (False, 0, 0)
-      Right [] -> pure (True, 0, 0)
-      Right prepared -> do
-        (runs, found) <- testsKept prepared
-        putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
-        pure (all passed runs, length runs - found, found)
+  -- One cache for the folder: a library several files import is checked
+  -- for the first of them, and found for the rest.
+  (_, backwards) <- foldM one (emptyTypeCache, []) paths
+  let results = reverse backwards
   let total f = sum [f r | r <- results]
   hPutStrLn stderr $
     "-- "
@@ -187,6 +180,21 @@ testFolder dir = do
       <> show (total (\(_, _, found) -> found))
       <> " kept from before"
   pure (and [ok | (ok, _, _) <- results])
+  where
+    one (cache, done) path = do
+      input <- inputFor path
+      let source = entrySource input
+          (checked, cache') = preparedTestsCached cache input
+      result <- case checked of
+        Left outcome -> do
+          putStr ("-- " <> path <> "\n" <> relabel path (render source outcome))
+          pure (False, 0, 0)
+        Right [] -> pure (True, 0, 0)
+        Right prepared -> do
+          (runs, found) <- testsKept prepared
+          putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
+          pure (all passed runs, length runs - found, found)
+      pure (cache', result : done)
 
 -- | Every @.hnd@ file under a folder, in order.
 filesUnder :: FilePath -> IO [FilePath]

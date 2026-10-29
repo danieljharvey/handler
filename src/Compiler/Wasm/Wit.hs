@@ -89,7 +89,7 @@ witType types = \case
   TUnit -> "unit"
   TRecord fields -> recordName types fields
   -- The whole point of an alias: the world says what the program said.
-  TNamed (TyName named) [] -> kebab named
+  TNamed name [] -> typeName types name
   -- WIT has no user-declared generics, so a name with arguments has no WIT
   -- name of its own. It is an alias, so what it stands for goes in instead.
   TNamed name args ->
@@ -107,10 +107,10 @@ witType types = \case
 recordName :: [TypeDecl] -> [(Label, Ty)] -> String
 recordName types fields =
   case [ name
-       | TypeDecl _ (TyName name) [] (TRecord same) <- types,
+       | TypeDecl _ (TyName name) [] (TRecord same) _ <- types,
          same == fields
        ] of
-    (name : _) -> kebab name
+    (name : _) -> typeName types (TyName name)
     [] -> intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
 
 -- | One thing a world has to declare before it can be mentioned.
@@ -140,13 +140,13 @@ declarationsIn types = foldl add []
       TNamed name args
         | not (null args) ->
             maybe seen (add seen) (expand (tableOf types) name args)
-      TNamed name@(TyName named) args -> case expand (tableOf types) name args of
+      TNamed name args -> case expand (tableOf types) name args of
         Just (TRecord fields) ->
           let deeper = foldl add seen (map snd fields)
-           in keep deeper (DeclaredRecord (kebab named) fields)
+           in keep deeper (DeclaredRecord (typeName types name) fields)
         Just inner ->
           let deeper = add seen inner
-           in keep deeper (DeclaredAlias (kebab named) inner)
+           in keep deeper (DeclaredAlias (typeName types name) inner)
         Nothing -> seen
       -- A record nobody named still has to be declared, under a name made
       -- from its labels.
@@ -186,7 +186,7 @@ nameByShape types ty = case ty of
     -- Only an alias with no parameters can name a shape. A parameterised
     -- one stands for a different shape for every argument.
     case [ name
-         | TypeDecl _ name [] shape <- types,
+         | TypeDecl _ name [] shape _ <- types,
            sameShape table shape ty
          ] of
       (found : _) -> TNamed found []
@@ -294,11 +294,31 @@ renderFunction types effect sig = do
 -- @lib-io-writer@. So two files can each declare a @log@ and both reach the
 -- host. The file a build starts from names its own effects alone.
 interfaceName :: EffectDecl -> String
-interfaceName decl = case edFile decl of
-  Nothing -> kebab effect
-  Just path -> intercalate "-" (map fileWord (splitDirectories (dropExtension path))) <> "-" <> kebab effect
+interfaceName decl = fileQualified (edFile decl) (kebab effect)
   where
     Effect effect = edName decl
+
+-- | What WIT calls a declared type: the name its file gave it, or that name
+-- after its file's when another type of the program has the same one. Two
+-- files may each have a @point@, and one world cannot declare two.
+typeName :: [TypeDecl] -> TyName -> String
+typeName types name@(TyName named)
+  | any clashes types = fileQualified (tdFile =<< own) (kebab named)
+  | otherwise = kebab named
+  where
+    clashes d = tdName d /= name && baseOf (tdName d) == baseName named
+    own = case [d | d <- types, tdName d == name] of
+      (d : _) -> Just d
+      [] -> Nothing
+    baseOf (TyName n) = baseName n
+
+-- | A name after the words of the file it comes from, when it comes from
+-- one other than the file a build starts from.
+fileQualified :: Maybe FilePath -> String -> String
+fileQualified file name = case file of
+  Nothing -> name
+  Just path -> intercalate "-" (map fileWord (splitDirectories (dropExtension path))) <> "-" <> name
+  where
     -- A word of a WIT name is lower case letters and digits, and starts with
     -- a letter.
     fileWord ".." = "up"

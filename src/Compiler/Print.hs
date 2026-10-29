@@ -34,6 +34,7 @@ import Compiler.Types
     Identifier (..),
     ImportDecl (..),
     ImportItem (..),
+    kindKeyword,
     Label (..),
     Lit (..),
     OpSig (..),
@@ -143,7 +144,8 @@ importDecl decl =
     <> intercalate ", " (map item (idItems decl))
     <> ");"
   where
-    item one = T.unpack (iiName one <> maybe "" (" as " <>) (iiAlias one))
+    item one =
+      T.unpack (maybe "" ((<> " ") . kindKeyword) (iiKind one) <> iiName one <> maybe "" (" as " <>) (iiAlias one))
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String

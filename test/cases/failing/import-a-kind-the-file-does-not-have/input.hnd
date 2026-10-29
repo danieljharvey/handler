@@ -1,0 +1,4 @@
+-- point.hnd has a type called point and a function, but no effect.
+import "./point.hnd" (effect point);
+
+1

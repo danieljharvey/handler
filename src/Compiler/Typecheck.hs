@@ -103,7 +103,7 @@ caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
   M.fromList
     [ (name, (params, payload, cases))
-    | TypeDecl _ _ params (TVariant cases) <- types,
+    | TypeDecl _ _ params (TVariant cases) _ <- types,
       (name, payload) <- cases
     ]
 

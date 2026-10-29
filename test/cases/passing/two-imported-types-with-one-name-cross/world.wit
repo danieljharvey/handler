@@ -1,0 +1,13 @@
+package handler:program;
+
+interface sink {
+  record flat-point { x: s32, y: s32 }
+  record deep-point { x: s32, y: s32, z: s32 }
+  record rec-near-far { near: flat-point, far: deep-point }
+  discard: func(v: rec-near-far);
+}
+
+world program {
+  import sink;
+  export run: func() -> s32;
+}
