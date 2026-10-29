@@ -1,0 +1,11 @@
+-- Higher-order code: map and fold over a hundred values, each value through
+-- a function the loop does not know.
+
+type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+
+let rec map f xs = match xs with { Nil -> Nil, Cons c -> Cons { head: f c.head, tail: map f c.tail } };
+let rec fold f acc xs = match xs with { Nil -> acc, Cons c -> fold f (f acc c.head) c.tail };
+let rec upto n acc = if n == 0 then acc else upto (n - 1) (Cons { head: 1, tail: acc });
+let ones = upto 100 Nil;
+let rec rounds n acc = if n == 0 then acc else rounds (n - 1) (acc + fold (\a -> \b -> a + b) 0 (map (\x -> x * 2) ones) / 200);
+rounds {{N}} 0

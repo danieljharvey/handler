@@ -1,0 +1,6 @@
+-- A generic loop used at int. Its values are in the form every type shares,
+-- so each int is boxed and taken apart again; a copy for int would not be.
+
+let rec iterate f n x = if n == 0 then x else iterate f (n - 1) (f x);
+let step x: int -> int = x + 1;
+iterate step {{N}} 0

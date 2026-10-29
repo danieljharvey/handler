@@ -109,7 +109,7 @@ nvim:
 # `--save before.json` keeps the times and `--against before.json` compares.
 bench *args:
 	cabal build -v0 exe:compiler
-	node --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}}
+	node --no-liftoff --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}}
 
 # Compare the code we generate now with the code a revision generated.
 #
@@ -128,5 +128,5 @@ bench-against rev *args:
 	(cd "$dir/tree" && cabal build -v0 exe:compiler)
 	before=$(cd "$dir/tree" && cabal list-bin -v0 exe:compiler)
 	cabal build -v0 exe:compiler
-	node --no-warnings=ExperimentalWarning bench/run.mjs "$before" {{args}} --save "$dir/before.json" > /dev/null || true
-	node --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}} --against "$dir/before.json"
+	node --no-liftoff --no-warnings=ExperimentalWarning bench/run.mjs "$before" {{args}} --save "$dir/before.json" > /dev/null || true
+	node --no-liftoff --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}} --against "$dir/before.json"

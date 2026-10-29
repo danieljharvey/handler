@@ -1,0 +1,7 @@
+-- A record built on every step and read only when the step is a multiple of
+-- a hundred. Moving it into that branch saves the allocation the rest of the
+-- time.
+
+let rec go n acc =
+  if n == 0 then acc else (let r = { a: n, b: acc }; go (n - 1) (if n % 100 == 0 then r.b + 1 else acc + 1));
+go {{N}} 0

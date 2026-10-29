@@ -138,9 +138,10 @@ emitModule host answer program =
       <> [hostSection host program]
       <> [B.stringUtf8 types]
       <> [literalGlobals program]
-      <> [dataSegments program]
       <> [declareFuncs]
       <> [codeTable program]
+      <> [staticTable program]
+      <> [stringTable program]
       <> [B.stringUtf8 helpers]
       <> [listFunctions host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
@@ -619,6 +620,39 @@ codeTable program =
   where
     size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
 
+-- | The closures that capture nothing, each built once, by the number of
+-- its block. Building one is a constant expression, so the table's element
+-- segment builds it when the module starts, and a closure made where the
+-- code runs is one read.
+staticTable :: MachineProgram -> Wat
+staticTable program =
+  unlinesB $
+    [ "  (table $static " <> int size <> " (ref null $Closure))"
+    ]
+      <> [ "  (elem (table $static) (i32.const "
+             <> int n
+             <> ") (ref $Closure) (struct.new $Closure (ref.func "
+             <> blockName blockId
+             <> ") (array.new_fixed $Env 0)))"
+         | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
+         ]
+  where
+    size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
+    ofBody body = case body of
+      BClosure blockId [] _ rest -> blockId : ofBody rest
+      BClosure _ _ _ rest -> ofBody rest
+      BPrim _ _ _ rest -> ofBody rest
+      BRecord _ _ rest -> ofBody rest
+      BField _ _ _ rest -> ofBody rest
+      BVariant _ _ _ rest -> ofBody rest
+      BMatch _ arms -> foldMap (\(_, _, chosen) -> ofBody chosen) arms
+      BIf _ this that -> ofBody this <> ofBody that
+      BPush _ _ rest -> ofBody rest
+      BMark _ rest -> ofBody rest
+      BPureCall _ _ _ _ _ rest -> ofBody rest
+      BJoin _ bound _ rest -> ofBody bound <> ofBody rest
+      _ -> []
+
 -------------------------------------------------------------------------------
 -- string literals
 -------------------------------------------------------------------------------
@@ -725,24 +759,29 @@ boxed n
 fitsI31 :: Int -> Bool
 fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 
-dataSegments :: MachineProgram -> Wat
-dataSegments program =
-  unlinesB
-    [ "  (data $str" <> int index <> " " <> quoted text <> ")"
-    | (index, text) <- zip [(0 :: Int) ..] (stringLiterals program)
-    ]
-
--- | A WAT string, written out as its UTF-8 bytes. Any byte but a plain
--- printable ASCII character goes out as a hex escape, so the text is bytes
--- and not guesswork.
-quoted :: Text -> Wat
-quoted text = "\"" <> foldMap escape (BS.unpack (TE.encodeUtf8 text)) <> "\""
+-- | Every string literal, built once when the module starts, by its number.
+-- A string is never written to, so every use can share the one value. Its
+-- bytes are a constant expression, so the table's element segment builds
+-- it, the way the closures that capture nothing are built.
+stringTable :: MachineProgram -> Wat
+stringTable program =
+  unlinesB $
+    ["  (table $strings " <> int (length literals) <> " (ref null $Str))" | not (null literals)]
+      <> [ "  (elem (table $strings) (i32.const "
+             <> int index
+             <> ") (ref $Str) (struct.new $Str (array.new_fixed $Bytes "
+             <> int (BS.length bytes)
+             <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
+             <> ") (i32.const 0) (i32.const "
+             <> int (BS.length bytes)
+             <> ") (i32.const "
+             <> (if BS.all (< 128) bytes then "1" else "0")
+             <> ")))"
+         | (index, text) <- zip [(0 :: Int) ..] literals,
+           let bytes = TE.encodeUtf8 text
+         ]
   where
-    escape byte
-      | byte == 0x22 = "\\\""
-      | byte == 0x5C = "\\\\"
-      | byte >= 0x20 && byte < 0x7F = B.word8 byte
-      | otherwise = "\\" <> B.word8HexFixed byte
+    literals = stringLiterals program
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -1204,6 +1243,9 @@ emitBody scope indent body = case body of
     slot = nextSlot scope
     line text = B.string7 (replicate indent ' ') <> text <> "\n"
     setLocal value = "(local.set $l" <> int slot <> " " <> value <> ")"
+    -- A closure that captures nothing is the same every time, so it is
+    -- built once, when the module starts. See 'staticTable'.
+    closure (BlockId n) [] = "(ref.as_non_null (table.get $static (i32.const " <> int n <> ")))"
     closure blockId captures =
       "(struct.new $Closure " <> codeRef blockId <> " " <> env captures <> ")"
     env = valueArray scope
@@ -1507,11 +1549,7 @@ operand scope = \case
   OLit (LString text) ->
     case M.lookup text (tStrings (scTables scope)) of
       Just index ->
-        "(struct.new $Str (array.new_data $Bytes $str"
-          <> int index
-          <> " (i32.const 0) (i32.const "
-          <> int (BS.length (TE.encodeUtf8 text))
-          <> ")))"
+        "(ref.as_non_null (table.get $strings (i32.const " <> int index <> ")))"
       Nothing -> "(unreachable)"
   OLit lit -> boxed (scalar lit)
   other | Just (r, name) <- rawAt scope other -> case r of

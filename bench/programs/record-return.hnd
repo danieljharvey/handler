@@ -1,0 +1,6 @@
+-- A function that answers a record, called on every step. The record is
+-- built only to be taken apart at once.
+
+let step p = { x: p.x + 1, y: p.y + 2 };
+let rec go n p = if n == 0 then p.x + p.y - 2 * n else go (n - 1) (step p);
+go {{N}} { x: 0, y: 0 }

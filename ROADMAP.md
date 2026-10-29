@@ -1744,6 +1744,17 @@ What is done, and what it bought against where it started:
 | A held value written in place | `k v s` at the end of a clause run in place writes the handler's mark, unless a capture holds it. `state-held` 0.27x under V8, 0.35x under wasmtime. |
 | Flat data | A record is one array, labels first. A case declared to carry a closed record holds the record's fields after its tag, so `Cons` is one allocation, not three, and a record only read as that payload is never built. `list` at a million 0.06x under V8, 0.38x under wasmtime. |
 
+| Static closures | A closure that captures nothing is built once, when the module starts, by the element segment of a `$static` table, and read from there. The bench does not move, because building such a closure was never much of a step. The egg's native tick 0.94x. |
+| A simplifier | `Compiler.Core.Simplify`, before every other Core pass. A known function bound by a plain `let` that is small, or called once, is copied into its call with fresh names and its types made the call's. What that leaves is cleaned up until nothing changes: a `let` of an atom is the atom, a binding nothing reads goes when building it does nothing, a `match` on a variant built in sight takes its arm, a field of a record built in sight is that field, an `if` on a literal is its branch, and an operator on literals is its answer. `float-in` 0.24x under V8 and 0.36x under wasmtime, because its record is never built now; `record-return` 0.45x and 0.63x; `small-functions` 0.71x and 0.53x; `grid` 0.91x and 0.80x. The egg's tick 0.89x under Node and natively. |
+
+| A string is a view | `$Str` holds its bytes, where it starts in them, how many it has, and whether every one is ASCII. `take` and `drop` share the bytes and copy nothing, and in an ASCII string `length`, `take` and `drop` need no scan, because a character is a byte. A literal is built once, by a table's element segment, and two uses of it are one value, so `==` on it is one test. `strings` 0.36x under V8 and 0.51x under wasmtime, `string-drop` at 16,000 0.09x and 0.17x, `interpreter` 0.73x under V8. |
+| A recursive function copied for the function it is given | A function alone in its `let rec` that passes its first parameter on unchanged to every call of itself, given a known lambda, gets a copy with that lambda in place of the parameter, so each call of it inside is a known call the simplifier can copy in. `map f`, `fold f` and `iterate f` are all this. `generic` 0.04x under V8 and 0.03x under wasmtime, as fast as `loop`; `higher-order` 0.12x and 0.11x; `closures` 0.31x and 0.33x. |
+| A perform whose handler is known | `Compiler.Core.Known`, after `Compiler.Core.Resume`. A perform reaches the handler of the `handle` it is in, when no lambda and no other `handle` is between them, and a recursive function sees the handler every call of it sees. When that handler holds nothing and its clause runs in place, the clause body goes where the perform was, and there is no search and no call. Inside another `handle` only that one handler is known, because its clauses can hand a continuation out of both. `perform-shallow` 0.03x under V8 and 0.12x under wasmtime, as fast as `loop`; `perform-deep` 0.21x and 0.53x at 16,000. Nothing in the egg changes: none of its performs reaches a stateless clause that runs in place. |
+| A match on a branch goes into it | A `match` on a name bound to an `if` or a `match`, which nothing else reads, is copied into each way out of the branch, and where one builds a variant the copy takes its arm. The option `small-functions` builds and takes apart is never built now: 0.24x under V8 and 0.33x under wasmtime, as fast as `loop`. |
+| The same work once | An operator, or a field read, worked out again in sight of the first is the first answer. TurboFan already does this, so `cse` is 1.00x under V8; under wasmtime it is 0.71x, because `%` is a call Cranelift does not look into. |
+
+With all four, the egg's tick is 0.67x under Node and 0.64x natively.
+
 The last two together, against the commit before them: `loop` 0.15x under V8
 and 0.08x under wasmtime, `list` 0.52x and 0.07x, `perform-shallow` 0.33x
 and 0.36x. `state` has not moved.
@@ -1764,6 +1775,41 @@ either `+` works on both and the operands decide, falling back to `int` when
 nothing does, the way F# does it, or `i64` gets operators of its own. A
 literal needs a suffix or a type from context either way.
 
+**The bench says what is still slow.** `bench/programs` had a program for
+each optimisation already made, and each was one tight loop. It now has one
+for each still to make (`closures`, `small-functions`, `float-in`,
+`generic`, `record-return`, `cse`) and five written like real code, where no
+one thing dominates: `interpreter`, `sort`, `strings`, `grid` and
+`search`. Against `loop`, ten million steps in 4.9 ms under V8, `generic`
+takes 89 ms for as many steps, and `strings` 770 ms for a million.
+
+**V8 numbers need optimised code, and tiny loops move with layout.** The
+bench runs node with `--no-liftoff` now. Each program is one long call, and
+how much of it ran before V8 optimised its functions depended on the size of
+the module: a change to the string helpers made `small-functions`, which
+has no strings, 1.4x slower without the flag and the same with it. Even
+then, `loop` and `join` are so small that where their code lands matters:
+removing one unused runtime function made `loop` 1.6x slower, and putting
+it back undid that. A change to `loop` or `join` counts only when their own
+code changed.
+
+**wasmtime's GC heap starts at nothing.** It grows a little each time it
+runs out, so how often it collects depends on the order things happen to be
+allocated in. The first simplifier made the egg's native tick 0.47 ms to
+0.77 ms, though it allocated less, by Node's count. With the heap started at
+64 MB both builds were fast, and the simplified one faster: 0.36 ms to 0.32
+ms. The native host starts its heap at 64 MB now. `wasmtime run`, which the
+bench uses, does not, so a change that only moves allocation around can
+move a wasmtime number on its own.
+
+**What effects have to do with inlining.** Nothing, for whether it is right:
+a handler is found by searching out from the perform when it runs, and a
+copied body runs where the call ran. They decide where it pays. A pure
+function runs on the Wasm stack and may have a direct-style worker, and
+copying a pure helper in can make its caller pure too. And a `handle` and
+the code it runs, brought into one function, give every perform inside a
+handler known when the program is compiled. That is the next step.
+
 ### What GHC does, and what carries over
 
 GHC's optimiser is mostly the simplifier run many times over Core, plus a
@@ -1775,24 +1821,25 @@ is strict. What is left, against this pipeline:
 | Arity analysis and eta expansion | A run of lambdas is one function of several arguments. This is the calls item above. | Done. |
 | Worker/wrapper | The worker of that function takes its scalars as plain numbers, and the wrapper is the uniform entry. Strictness is free: every argument is evaluated. | Done, for every function a call can see. The body is written twice, once per entry: 4% more Wasm over the corpus. |
 | Join points | `let x = if c then a else b; rest` pushes a frame for `rest` today, which is a heap allocation. When neither branch performs or calls, `rest` is a jump, not a frame. | Done. A join inside the bound half of another still pushes the outer frame. |
-| Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Cheap to do. |
-| Inlining and beta reduction | A small function or one used once is copied to where it is called. A lambda is a value, so this is safe across a handler. A `let rec` is never inlined into itself. | High, once there is a simplifier to run it in. |
-| Case of known constructor | `match Cons { .. } with ..` picks its arm at compile time, and so does `if true`. Mostly what inlining leaves behind. | With inlining. |
-| Dead code | A pure binding nothing reads is dropped. A perform is never pure. | With inlining. |
+| Static closures | A lambda that captures nothing is built every time. It could be one global, made when the module starts. | Done, as a table, not globals: wasmtime looks at every global when it collects. |
+| Inlining and beta reduction | A small function or one used once is copied to where it is called. A lambda is a value, so this is safe across a handler. A `let rec` is never inlined into itself. | Done, for a function bound by a plain `let`. |
+| Case of known constructor | `match Cons { .. } with ..` picks its arm at compile time, and so does `if true`. Mostly what inlining leaves behind. | Done, with a field of a known record, an operator on literals, and a `match` on an `if` or a `match` whose branches build a variant. |
+| Dead code | A pure binding nothing reads is dropped. A perform is never pure. | Done for what builds a value. A call stays even when it performs nothing, because it might not stop. |
 | Float in | A pure binding moves into the one branch that reads it, so the other branch does not allocate it. Every primitive here is total, so moving one cannot add a failure. | Medium. |
 | Float out, full laziness | A pure binding that depends on nothing inside a lambda moves out of it, so it is built once. Only a value that allocates is worth moving. | Low. Static closures get most of it. |
 | Loopification | A function that calls itself in tail position becomes a loop with plain locals. After direct calls, that call is already a `return_call` to a known function. | After calls. |
-| Specialisation | A polymorphic function used at `int` gets an `int` copy, so its numbers can be plain. Costs code size. | Later. |
-| Common subexpressions | Two equal pure expressions are worked out once. ANF names them both already, so it is a lookup. | Low. |
+| Specialisation | A polymorphic function used at `int` gets an `int` copy, so its numbers can be plain. Costs code size. | Done when inlining copies it, and for a recursive function given a known lambda. |
+| Common subexpressions | Two equal pure expressions are worked out once. ANF names them both already, so it is a lookup. | Done for operators and field reads. |
 | Constructed product result | A function that answers a record answers its fields. Here an answer goes through `$ret` to a frame, so this needs typed frames first. | Not yet. |
 | Rewrite rules, the static argument transformation | Rules need a library to write them in. The transformation helps a recursion that passes one argument unchanged. | No. |
 
 One thing GHC has no reason to do matters here: **a clause that resumes as
 the last thing it does**. That is a function call, not a capture. It is done
 for a clause whose body is pure up to the resume: `Compiler.Core.Resume`
-marks it, and the perform runs it with its own continuation. The search for
-the handler still runs. Koka passes the handler down instead, when the
-handler is known, which would remove that too.
+marks it, and the perform runs it with its own continuation. When the compiler
+can see the handler, the clause body goes where the perform is, and the
+search and the call go too. Koka passes the handler down instead, which
+also works when the handler is known only where the function is called.
 
 `state` was not helped by any of it. Its clauses are `get u k -> \s -> k s s`:
 they answer a function that resumes later, so they do not resume last, and

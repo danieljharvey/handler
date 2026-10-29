@@ -98,6 +98,16 @@ fn play(component: &Path, shared: Arc<Shared>, bench: Option<u32>) -> Result<i32
         .wasm_gc(true)
         .wasm_function_references(true)
         .wasm_tail_call(true);
+    // The GC heap starts at nothing and grows a little each time it runs
+    // out, so a game that allocates every frame collects far more often
+    // than it needs to, and how often depends on the order things happen
+    // to be allocated in. Starting it big enough for the game took a tick
+    // from 0.49 ms to 0.36 ms, and made it steady. EGG_GC_HEAP sets another
+    // size, in bytes.
+    let heap = std::env::var("EGG_GC_HEAP")
+        .ok()
+        .and_then(|n| n.parse::<u64>().ok());
+    config.gc_heap_initial_size(heap.unwrap_or(64 << 20));
     let engine = Engine::new(&config)?;
     let component = Component::from_file(&engine, component)
         .map_err(|e| format_err!("reading {}: {e}", component.display()))?;
