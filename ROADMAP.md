@@ -2099,6 +2099,18 @@ ours that disagreed would give a different answer.
 that, so `ComponentSpec` compares answers as trees and drops such a field on
 both sides.
 
+**An argument wider than sixteen words goes in memory. Done.** The
+canonical ABI flattens at most sixteen words of parameters, `MAX_FLAT_PARAMS`
+in its specification. Past that, the caller writes the argument into memory,
+laid out the way a result is, and passes one pointer. The compiler used to
+refuse anything wider instead, and the check reached answers too, though an
+answer wider than a word always goes through memory. Now `spills` and
+`paramWords` in `Compiler.Wasm.Abi` say when, and the emitter writes the
+argument down with `storeInto`. The platformer's frame found it, at
+seventeen words. `test/cases/passing/record-spread` answers with a record
+that wide, and builds now. `ComponentSpec` has a host that adds up a
+seventeen-field record through the pointer.
+
 **A type and an operation may not share a name. Done.** WIT puts the types
 and the functions of an interface in one namespace, and the types and the
 imports of a world in another. So `light: unit -> light` in one effect, or
