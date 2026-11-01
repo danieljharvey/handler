@@ -124,6 +124,9 @@ data ResolveError
     WildcardUndeclared Span
   | -- | A @_@ arm in a match that names every case already.
     WildcardCoversNothing Span
+  | -- | A case inside a pattern whose variant no type declares, so nothing
+    -- says which values the arms after it get.
+    CaseInPatternUndeclared Span
   | -- | A type alias that stands for itself, directly or through others.
     RecursiveType Span TyName
   | -- | A type no terminating program can produce a value of.
@@ -160,6 +163,7 @@ resolveSpan = \case
   DuplicateArm s _ -> s
   WildcardUndeclared s -> s
   WildcardCoversNothing s -> s
+  CaseInPatternUndeclared s -> s
   RecursiveType s _ -> s
   UninhabitedType s _ -> s
   UnknownTypeName s _ -> s
@@ -188,6 +192,7 @@ resolveMessage = \case
   DuplicateArm _ (Label c) -> "the match has two arms for " <> named c
   WildcardUndeclared _ -> "_ stands for the cases the match does not name, and no type declares these cases, so nothing says which are left"
   WildcardCoversNothing _ -> "every case has an arm already, so the _ arm can never run"
+  CaseInPatternUndeclared _ -> "a case in a pattern needs a type that declares its cases, so the arms after it know what is left"
   RecursiveType _ (TyName t) -> "the type " <> named t <> " stands for itself"
   UninhabitedType _ (TyName t) ->
     "nothing can be a "
@@ -748,6 +753,22 @@ buildMatch ann subject arms = case arms of
     -- reads what the pattern bound. The arms after it sit in the same
     -- bindings, and each one binds its own names again.
     step held entry@(_, _, payload, body) rest = case payload of
+      -- A case in the pattern is a match inside a match, and each match
+      -- that fails goes on to the arms after this one. Those arms are a
+      -- function of a unit, so they are written once however many places
+      -- can fail.
+      Just p
+        | holdsCase p ->
+            let at = patternSpan p
+                miss = madeUp "else" at
+             in Expr
+                  at
+                  ( Let
+                      miss
+                      Nothing
+                      (Expr at (Lambda (madeUp "unit" at) rest))
+                      (tryPattern miss held p body)
+                  )
       Just p
         | Just condition <- patternTests (Expr (patternSpan p) (Var held)) p ->
             bindPattern
@@ -784,6 +805,15 @@ buildMatch ann subject arms = case arms of
             "the last arm for a case has to take every value of it, so it cannot test one"
       | otherwise = pure ()
 
+    -- A case in a pattern needs an arm after it for what it does not
+    -- match, and the last arm of a match on a value has none.
+    noCase offset pattern
+      | holdsCase pattern =
+          failAt
+            offset
+            "a case in a pattern can only be in an arm that names a case, with an arm for the same case after it"
+      | otherwise = pure ()
+
     mixed offset =
       failAt
         offset
@@ -815,7 +845,8 @@ buildMatch ann subject arms = case arms of
               failAt
                 offset
                 "the last arm of a match on a value has to bind a name, because a literal does not cover every value"
-        DefaultArm _ pattern body -> do
+        DefaultArm offset pattern body -> do
+          noCase offset pattern
           let held = generated (exprAnn subject)
               rest = bindPattern (Expr (exprAnn subject) (Var held)) pattern body
           pure (Expr ann (Let held Nothing subject (foldr (test held) rest tests)))
@@ -858,30 +889,45 @@ failAt offset message = do
 
 -- | What an arm may bind.
 --
--- Both of these always match, so a variant arm stays irrefutable and the
--- check that every case has an arm is unchanged. A literal is not here: it
--- is a test, and 'buildMatch' holds it.
+-- A name and a record always match. A literal and a case may fail, which is
+-- what makes an arm a test rather than a binding.
 data Pattern
   = PName Span Identifier
   | -- | @{ head, tail }@, or @{ head: h }@ to name it something else.
     PFields Span [(Label, Pattern)]
-  | -- | @0@, @"x"@, @true@ or @()@. This one may fail, which is what makes
-    -- an arm a test rather than a binding.
+  | -- | @0@, @"x"@, @true@ or @()@.
     PLit Span (Expr Span)
+  | -- | @Lit 0@ inside a pattern, as in @Add { left: Lit 0 }@. The payload
+    -- is optional, because a case that carries a unit has nothing to name.
+    PCase Span Label (Maybe Pattern)
 
 patternSpan :: Pattern -> Span
 patternSpan = \case
   PName ann _ -> ann
   PFields ann _ -> ann
   PLit ann _ -> ann
+  PCase ann _ _ -> ann
 
 -- | Whether a pattern can fail. One that cannot takes every value its case
 -- holds, so nothing after it in that case could ever run.
+--
+-- A case is refutable even when its variant has only that one case. The
+-- parser does not know the variant, and an arm after it costs nothing.
 refutable :: Pattern -> Bool
 refutable = \case
   PName _ _ -> False
   PLit _ _ -> True
   PFields _ fields -> any (refutable . snd) fields
+  PCase {} -> True
+
+-- | Whether a case is anywhere in a pattern. Such a pattern needs a match
+-- inside a match, so it is desugared by 'tryPattern' and not by an @if@.
+holdsCase :: Pattern -> Bool
+holdsCase = \case
+  PName _ _ -> False
+  PLit _ _ -> False
+  PFields _ fields -> any (holdsCase . snd) fields
+  PCase {} -> True
 
 -- | The name a pattern is reached by. One that names itself keeps its name,
 -- and everything else gets one, so a test and the binding it reads agree.
@@ -905,6 +951,8 @@ patternTests subject = conjoin . walk subject
       PLit ann literal -> [Expr ann (Prim PEq [at, literal])]
       PFields _ fields ->
         concat [walk (reach inner) inner | (_, inner) <- fields]
+      -- 'tryPattern' holds every pattern with a case in it.
+      PCase {} -> []
     reach inner = Expr (patternSpan inner) (Var (binderOf inner))
     -- @a && b@, which is an @if@ the way the parser writes one.
     conjoin [] = Nothing
@@ -912,20 +960,42 @@ patternTests subject = conjoin . walk subject
     conjoin (first : rest) =
       Just (shortCircuit first (False, fromMaybe first (conjoin rest)))
 
+-- | A pattern that needs no brackets after a case name: a name, a literal,
+-- a record, or any pattern in brackets.
 patternParser :: Parser Pattern
-patternParser = do
+patternParser =
+  choice
+    [ do
+        start <- getOffset
+        literal <- literalPatternParser
+        end <- getOffset
+        pure (PLit (Span start end) literal),
+      do
+        start <- getOffset
+        held <- identifier
+        end <- getOffset
+        pure (PName (Span start end) held),
+      do
+        start <- getOffset
+        fields <- braces (fieldPatternParser `sepEndBy1` symbol ",")
+        end <- getOffset
+        pure (PFields (Span start end) fields),
+      between (symbol "(") (symbol ")") innerPatternParser
+    ]
+
+-- | A pattern where a case may stand without brackets: the pattern of a
+-- field, and what brackets hold. @Lit 0@ is a case and its payload.
+innerPatternParser :: Parser Pattern
+innerPatternParser = casePatternParser <|> patternParser
+
+-- | @Lit 0@, @Cons { head, tail }@ or @Nil@ inside a pattern.
+casePatternParser :: Parser Pattern
+casePatternParser = do
   start <- getOffset
-  shape <-
-    choice
-      [ Right <$> literalPatternParser,
-        Left . Left <$> identifier,
-        Left . Right <$> braces (fieldPatternParser `sepEndBy1` symbol ",")
-      ]
+  held <- constructor
+  payload <- optional patternParser
   end <- getOffset
-  pure $ case shape of
-    Left (Left held) -> PName (Span start end) held
-    Left (Right fields) -> PFields (Span start end) fields
-    Right literal -> PLit (Span start end) literal
+  pure (PCase (Span start end) held payload)
 
 -- | @x@ binds the field to its own name. @x = p@ binds it to a pattern.
 fieldPatternParser :: Parser (Label, Pattern)
@@ -933,8 +1003,43 @@ fieldPatternParser = do
   start <- getOffset
   field@(Label spelled) <- fieldLabel
   end <- getOffset
-  pattern <- optional (fieldSeparator *> patternParser)
+  pattern <- optional (fieldSeparator *> innerPatternParser)
   pure (field, fromMaybe (PName (Span start end) (Identifier spelled)) pattern)
+
+-- | Run the body when the pattern matches the name, and call the arms after
+-- it when it does not. A pattern that holds a case is desugared this way.
+--
+-- A record binds all of its fields first and then tries each of them in
+-- turn, so the bindings keep the order the fields were written in, the way
+-- 'bindPattern' does. A literal is an @if@, and a case is a match with an
+-- arm for it and a made-up @_@ arm for the rest. Every way to fail calls
+-- @miss@ with a unit, and 'Compiler.Print' reads the pattern back from that
+-- shape.
+tryPattern :: Identifier -> Identifier -> Pattern -> Expr Span -> Expr Span
+tryPattern miss held pattern success = case pattern of
+  -- The pattern above bound the name already.
+  PName _ _ -> success
+  PLit ann literal ->
+    Expr ann (If (Expr ann (Prim PEq [Expr ann (Var held), literal])) success (missed ann))
+  PFields ann fields ->
+    foldr (bindField ann) (foldr tryField success fields) fields
+  PCase ann armCase payload ->
+    let bound = maybe (madeUp "payload" ann) binderOf payload
+        inside = maybe success (\p -> tryPattern miss bound p success) payload
+     in Expr
+          ann
+          ( Match
+              (Expr ann (Var held))
+              [ Arm {armCase, armBind = bound, armBody = inside},
+                Arm {armCase = wildcardCase, armBind = madeUp "rest" ann, armBody = missed ann}
+              ]
+          )
+  where
+    missed ann = Expr ann (App (Expr ann (Var miss)) (Expr ann (Lit LUnit)))
+    bindField ann (label, inner) rest =
+      let mark = patternSpan inner
+       in Expr ann (Let (binderOf inner) Nothing (Expr mark (Field (Expr mark (Var held)) label)) rest)
+    tryField (_, inner) rest = tryPattern miss (binderOf inner) inner rest
 
 -- | Bind everything a pattern reads, around the body.
 --
@@ -948,6 +1053,8 @@ bindPattern subject pattern body = case pattern of
   PName ann held -> Expr ann (Let held Nothing subject body)
   -- The subject is already a name, and that is what the test reads.
   PLit _ _ -> body
+  -- 'tryPattern' holds every pattern with a case in it.
+  PCase {} -> body
   PFields ann fields -> foldr one body fields
     where
       one (label, inner) rest =
@@ -966,6 +1073,11 @@ bindPattern subject pattern body = case pattern of
 -- start in the same place.
 generated :: Span -> Identifier
 generated (Span start _) = Identifier ("$" <> T.pack (show start))
+
+-- | A made-up name with a word after the offset, for a second name made at
+-- the same place. 'Compiler.Unit' keeps what follows the number.
+madeUp :: Text -> Span -> Identifier
+madeUp word (Span start _) = Identifier ("$" <> T.pack (show start) <> word)
 
 -- | @if cond then this else that@
 ifParser :: Parser (Expr Span)
@@ -1803,11 +1915,22 @@ checkArms ann cases arms = case arms of
 coverRest :: M.Map Label [Label] -> [Arm (Expr Span)] -> Either ResolveError [Arm (Expr Span)]
 coverRest cases arms = case break ((== wildcardCase) . armCase) arms of
   (named@(first : _), [wild]) -> case M.lookup (armCase first) cases of
-    Nothing -> Left (WildcardUndeclared (armSpan wild))
+    Nothing
+      | madeUpArm wild -> Left (CaseInPatternUndeclared (armSpan wild))
+      | otherwise -> Left (WildcardUndeclared (armSpan wild))
     Just declared -> case [c | c <- declared, c `notElem` map armCase named] of
-      [] -> Left (WildcardCoversNothing (armSpan wild))
+      -- A case in a pattern whose variant has only that case always
+      -- matches, so its made-up arm for the rest has nothing to do.
+      []
+        | madeUpArm wild -> Right named
+        | otherwise -> Left (WildcardCoversNothing (armSpan wild))
       rest -> Right (named <> [wild {armCase = c} | c <- rest])
   _ -> Right arms
+  where
+    -- A source @_@ binds @_@. The one 'tryPattern' makes binds a made-up
+    -- name.
+    madeUpArm wild = "$" `T.isPrefixOf` coerceName (armBind wild)
+    coerceName (Identifier spelled) = spelled
 
 -- | An arm has no span of its own, so point at its body.
 armSpan :: Arm (Expr Span) -> Span

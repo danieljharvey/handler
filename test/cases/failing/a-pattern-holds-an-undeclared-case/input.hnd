@@ -1,0 +1,3 @@
+-- No type declares Lit, so nothing says which values the arms after
+-- Add { left: Lit 0 } get.
+match Add { left: Lit 0 } with { Add { left: Lit 0 } -> 1, Add { left } -> 2 }

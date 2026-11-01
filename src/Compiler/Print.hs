@@ -49,6 +49,7 @@ import Compiler.Types
     TyVar (..),
     TypeDecl (..),
     testEffect,
+    wildcardCase,
   )
 import Data.Char (isSpace)
 import Data.Foldable (toList)
@@ -691,6 +692,8 @@ caseArms env arms =
       -- Folding it would drop what was written in front of it, and a name
       -- for the payload costs one word.
       | not (null (saidBefore env (offsetOf body))) = [plain held body]
+      | Just (pattern, taken, rest) <- asCaseTestedArm env held body =
+          (" " <> pattern, taken) : ofCase held rest
       | otherwise = case asTestedArm env held body of
           Just (pattern, taken, rest) -> (" " <> pattern, taken) : ofCase held rest
           Nothing -> [armPattern env held body]
@@ -730,6 +733,101 @@ asTestedArm env held body = do
   where
     Identifier name = held
     remainder = snd (fieldsOf env held body)
+
+-- | One arm of a case whose pattern holds a case, as its pattern, its body,
+-- and the arms after it.
+--
+-- The parser makes the arms after it a function of a unit, binds the fields,
+-- and then tries each part of the pattern in turn. Every way to fail calls
+-- that function. See 'Parser.tryPattern'.
+asCaseTestedArm :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span, Expr Span)
+asCaseTestedArm env held body = do
+  Let miss@(Identifier missName) Nothing thunk inner <- Just (exprBody body)
+  Lambda _ rest <- Just (exprBody thunk)
+  if made missName then Just () else Nothing
+  (shape, taken) <- Just (readShape env miss held inner)
+  -- What is left is the arm's own body, so nothing made up reads it.
+  if occurs missName taken || occurs heldName taken then Nothing else Just ()
+  case shape of
+    ShapeFields _ -> Just (shapeText shape, taken, rest)
+    ShapeCase {} -> Just ("(" <> shapeText shape <> ")", taken, rest)
+    _ -> Nothing
+  where
+    Identifier heldName = held
+
+-- | A pattern read back from the tree 'Parser.tryPattern' makes.
+data Shape
+  = ShapeName String
+  | ShapeLiteral String
+  | ShapeFields [(String, Shape)]
+  | ShapeCase String (Maybe Shape)
+
+-- | The pattern at a name, and the body it runs when it matches. Only a
+-- made-up name is taken apart, because the parser names every part of a
+-- pattern that tests something.
+readShape :: Env -> Identifier -> Identifier -> Expr Span -> (Shape, Expr Span)
+readShape env miss held e
+  | not (made heldName) = (ShapeName (spell env held), e)
+  | otherwise = case exprBody e of
+      If condition success failure
+        | Prim PEq [left, right] <- exprBody condition,
+          Var found <- exprBody left,
+          found == held,
+          Lit literal <- exprBody right,
+          missed failure ->
+            (ShapeLiteral (literalText literal), success)
+      Match subject [Arm (Label armCase) bound inside, Arm other _ failure]
+        | Var found <- exprBody subject,
+          found == held,
+          other == wildcardCase,
+          missed failure ->
+            let (payload, success) = readShape env miss bound inside
+                Identifier boundName = bound
+                kept = case payload of
+                  -- A made-up name nothing reads is a case with no payload.
+                  ShapeName _ | made boundName -> Nothing
+                  _ -> Just payload
+             in (ShapeCase (T.unpack armCase) kept, success)
+      _ -> case fieldLets e of
+        ([], _) -> (ShapeName (spell env held), e)
+        (fields, remaining) ->
+          let step (done, at) (label, bound) =
+                let (inner, next) = readShape env miss bound at
+                 in (done <> [(label, inner)], next)
+              (shapes, success) = foldl step ([], remaining) fields
+           in (ShapeFields shapes, success)
+  where
+    Identifier heldName = held
+    missed failure = case exprBody failure of
+      App function argument
+        | Var found <- exprBody function,
+          found == miss,
+          Lit LUnit <- exprBody argument ->
+            True
+      _ -> False
+    -- The fields bound off this name, one after another.
+    fieldLets at = case exprBody at of
+      Let bound Nothing value inner
+        | Just label <- fieldOf heldName value ->
+            let (more, remaining) = fieldLets inner in ((label, bound) : more, remaining)
+      _ -> ([], at)
+
+-- | A pattern as the source writes it.
+shapeText :: Shape -> String
+shapeText = \case
+  ShapeName spelled -> spelled
+  ShapeLiteral spelled -> spelled
+  ShapeFields fields -> fieldsText [field label inner | (label, inner) <- fields]
+  ShapeCase name payload -> name <> maybe "" ((" " <>) . payloadText) payload
+  where
+    field label = \case
+      ShapeName spelled | spelled == label -> label
+      inner -> label <> ": " <> shapeText inner
+    -- A case after a case name needs brackets, or it would be read as one
+    -- more argument.
+    payloadText = \case
+      inner@(ShapeCase {}) -> "(" <> shapeText inner <> ")"
+      inner -> shapeText inner
 
 -- | The name each test compares to a literal, and the literal it wrote.
 --
