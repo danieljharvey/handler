@@ -52,6 +52,10 @@
             # on whatever is on PATH.
             pkgs.wasmtime
             pkgs.wasm-tools
+            # wac links a component to the host that serves its imports.
+            # wasm-tools compose did this before it was deprecated, and it
+            # cannot link a component whose world declares a type.
+            pkgs.wac-cli
             # jco turns a component into JavaScript, and Node runs it. Node
             # 22 is the first that runs WasmGC with no flag, and 20 refuses
             # it, so the major version is named here rather than left to

@@ -2100,6 +2100,18 @@ is defined twice. The program still runs. See
 `test/cases/passing/an-operation-and-a-type-share-a-name` and
 `test/cases/passing/an-effect-and-a-type-share-a-name`.
 
+**A name WIT keeps for itself gets a `%`. Done.** A type, a field, a case,
+an effect and an operation alike: `type record` is `record %record`, and
+`effect list` is `interface %list`. Only the world's text has it. The name a
+core module imports is still `handler:program/list`. See
+`test/cases/passing/keywords-cross-as-wit-names`.
+
+**The tests link with `wac plug`.** A type the world declares is a type the
+component imports, and `wasm-tools compose` took it for an instance it had
+to find, so no program with both an import and a declared answer type could
+be linked. Nothing had both until variants crossed. `wac` is in the dev
+shell, and `ComponentSpec` plugs the host in with it.
+
 ## Phase 0 — settle three semantics questions
 
 Each one changes the typing rules. Decide before you write them, not after.
@@ -2509,8 +2521,8 @@ program runs through it. The answer is compared with the reference machine.
 The printed lines are not compared there, because that host throws them away.
 The WASI machine in the golden driver already checks them on every case.
 
-Two notes for later. `wasm-tools compose` is deprecated in favour of `wac`,
-which is not in nixpkgs yet. And a host that really prints would need a
+Two notes for later. `wasm-tools compose` was deprecated in favour of `wac`,
+and the tests use `wac plug` now: see "A variant crosses the boundary". And a host that really prints would need a
 preview1 adapter, which the wasmtime package does not ship, so the host used
 in the tests is a stub.
 

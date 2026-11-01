@@ -223,7 +223,11 @@ checkWorld dir =
       )
     ]
 
--- | Give every imported interface a host that does nothing, then compose.
+-- | Give every imported interface a host that does nothing, then plug it in.
+--
+-- wac does the plugging. @wasm-tools compose@ did, until a world declared a
+-- type: the component imports that type, and compose took it for an
+-- instance it had to find.
 --
 -- Nothing needs a body. An operation that gives a value gives zero, and the
 -- only imported operations in the corpus give unit.
@@ -256,17 +260,18 @@ link host dir table needed interfaces = do
           "-o",
           dir </> "hostcomponent.wasm"
         ]
-      ),
-      ( "compose",
-        [ "compose",
-          dir </> "component.wasm",
-          "-d",
+      )
+    ]
+    `andThen` runTool
+      "wac"
+      ( "plug",
+        [ dir </> "component.wasm",
+          "--plug",
           dir </> "hostcomponent.wasm",
           "-o",
           dir </> "linked.wasm"
         ]
       )
-    ]
 
 -- | An answer with every underscore a hyphen, the way WIT spells a name.
 witSpelling :: String -> String
@@ -308,7 +313,7 @@ answerShape text = case [shape | (shape, "") <- P.readP_to_S (value <* P.skipSpa
       first <- P.satisfy isAsciiUpper
       rest <- P.munch (\c -> isAsciiLower c || isAsciiUpper c || isDigit c || c == '_')
       held <- value
-      pure (ShapeCase (Wit.caseName (Label (T.pack (first : rest)))) (if held == ShapeAtom "()" then Nothing else Just held))
+      pure (ShapeCase (filter (/= '%') (Wit.caseName (Label (T.pack (first : rest))))) (if held == ShapeAtom "()" then Nothing else Just held))
     -- @box({width: 3})@, and @gone@.
     wave = do
       name <- P.munch1 (\c -> isAsciiLower c || isDigit c || c == '-')
@@ -422,7 +427,7 @@ hostWorld :: [(String, [OpSig])] -> String
 hostWorld needed =
   unlines $
     ["package handler:host;", "", "world host {"]
-      <> [ "  export " <> packageName <> "/" <> interface <> ";"
+      <> [ "  export " <> packageName <> "/" <> Wit.escaped interface <> ";"
          | (interface, _) <- needed
          ]
       <> ["}"]
@@ -493,6 +498,14 @@ answers table ty = case flatWidth table ty of
 
 wasmTools :: [String] -> IO (ExitCode, String, String)
 wasmTools args = readProcessWithExitCode "wasm-tools" args ""
+
+-- | One step run by another tool, the way 'runSteps' runs wasm-tools.
+runTool :: String -> (String, [String]) -> IO (Either String ())
+runTool tool (what, args) = do
+  (code, _, err) <- readProcessWithExitCode tool (what : args) ""
+  pure $ case code of
+    ExitFailure _ -> Left (tool <> " " <> what <> ": " <> unwords (take 20 (words err)))
+    ExitSuccess -> Right ()
 
 runSteps :: [(String, [String])] -> IO (Either String ())
 runSteps [] = pure (Right ())
