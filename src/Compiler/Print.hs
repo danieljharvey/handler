@@ -684,9 +684,19 @@ caseArms env arms =
   [ (T.unpack name <> pattern, body)
   | arm <- arms,
     let Label name = armCase arm,
-    (pattern, body) <- ofCase (armBind arm) (armBody arm)
+    (pattern, body) <- fellThrough arm (ofCase (armBind arm) (armBody arm))
   ]
   where
+    -- A case whose arms all test, in a match that ends in _, goes on to the
+    -- body of the _. The parser put that body in as the case's last arm, and
+    -- it is the same expression, spans and all, so it is not written out.
+    fellThrough arm pieces = case (wildcardBody, reverse pieces) of
+      (Just body, ("", last') : earlier@(_ : _))
+        | armCase arm /= wildcardCase, last' == body -> reverse earlier
+      _ -> pieces
+    wildcardBody = case [armBody arm | arm <- arms, armCase arm == wildcardCase] of
+      (body : _) -> Just body
+      [] -> Nothing
     ofCase held body
       -- A statement that carries a comment is not folded into the pattern.
       -- Folding it would drop what was written in front of it, and a name

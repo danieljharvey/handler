@@ -702,22 +702,33 @@ buildMatch ann subject arms = case arms of
     -- resolve pass knows the declaration, so it is what makes those arms.
     | DefaultArm offset pattern body <- last arms -> case pattern of
         PName _ (Identifier "_") -> do
-          named <- caseArmsOf (init arms)
+          named <- caseArmsOf (Just body) (init arms)
           pure (Expr ann (Match subject (named <> [Arm wildcardCase (Identifier "_") body])))
         _ ->
           failAt
             offset
             "the last arm of a match on cases may be _, for the cases it does not name, and it binds nothing"
-    | otherwise -> Expr ann . Match subject <$> caseArmsOf arms
+    | otherwise -> Expr ann . Match subject <$> caseArmsOf Nothing arms
   _ -> valueMatch (init arms) (last arms)
   where
     -- Several arms may name one case, and the group becomes one 'Arm' whose
     -- body tries each pattern in turn. So a case still has exactly one arm by
     -- the time anything else looks, which is what the check that every case
     -- has an arm and the machine both read.
-    caseArmsOf raw = do
+    --
+    -- When the match ends in @_@, a case whose arms all test goes on to the
+    -- body of the @_@ for what they leave, as though it were written as the
+    -- case's last arm. It is the same expression, spans and all, which is
+    -- how 'Compiler.Print' knows not to write it out.
+    caseArmsOf fallback raw = do
       grouped <- traverse onlyCase raw
-      traverse oneCase (groupByCase grouped)
+      traverse (oneCase . withFallback fallback) (groupByCase grouped)
+
+    withFallback (Just body) (armCase, entries)
+      | (offset, _, payload, _) <- last entries,
+        maybe False refutable payload =
+          (armCase, entries <> [(offset, armCase, Nothing, body)])
+    withFallback _ group = group
 
     onlyCase (CaseArm offset held payload body) = pure (offset, held, payload, body)
     onlyCase other = mixed (rawArmOffset other)

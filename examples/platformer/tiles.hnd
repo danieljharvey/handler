@@ -1,0 +1,202 @@
+-- What can sit in a cell, from the platformer's tiles.rs.
+--
+-- tiles.rs keeps two views of a tile: what was painted, and how the physics
+-- sees it. Here a tile is what was painted, and the physics asks it
+-- questions, is_solid and the rest, so there is no second type to keep in
+-- step with the first.
+--
+-- A teleporter and a door are both coloured, and a case name belongs to one
+-- variant, so one colour type serves both. A door only uses Pink and Green.
+type colour = < Blue, Orange, Green, Pink >
+
+type egg_kind = < Normal, Heavy, Sticky, Bouncy, Float >
+
+type enemy_kind = < Saw, Drifter, SawVertical >
+
+type door_state = < Closed, Open >
+
+type tile =
+  < Sky
+  , Ground
+  , Mud
+  , Fabric
+  , Crate
+  , WorkSurface
+  , TableCloth
+  , Cacti
+  , Plant
+  , Goal
+  , Teleport: colour
+  , NightDoor
+  , Door: { colour: colour, state: door_state }
+  , Switch: colour
+  , Plate: colour
+  , PlayerStart: egg_kind
+  , Enemy: enemy_kind
+  , Splitter
+  >
+
+-- One square of a board: its tile, and how many quarter turns clockwise it
+-- was painted at.
+type cell = { tile: tile, turn: int }
+
+let sky = { tile: Sky, turn: 0 };
+
+-- A tile from its character in levels.hnd. convert.mjs has the same table.
+let decode_tile c: string -> tile =
+  match c with {
+    "#" -> Ground,
+    "m" -> Mud,
+    "f" -> Fabric,
+    "c" -> Crate,
+    "w" -> WorkSurface,
+    "t" -> TableCloth,
+    "^" -> Cacti,
+    "p" -> Plant,
+    "G" -> Goal,
+    "N" -> NightDoor,
+    "%" -> Splitter,
+    "1" -> Teleport Blue,
+    "2" -> Teleport Orange,
+    "3" -> Teleport Green,
+    "4" -> Teleport Pink,
+    "d" -> Door { colour: Pink, state: Closed },
+    "D" -> Door { colour: Pink, state: Open },
+    "e" -> Door { colour: Green, state: Closed },
+    "E" -> Door { colour: Green, state: Open },
+    "s" -> Switch Pink,
+    "S" -> Switch Green,
+    "l" -> Plate Pink,
+    "L" -> Plate Green,
+    "@" -> PlayerStart Normal,
+    "H" -> PlayerStart Heavy,
+    "Y" -> PlayerStart Sticky,
+    "b" -> PlayerStart Bouncy,
+    "F" -> PlayerStart Float,
+    "x" -> Enemy Saw,
+    "z" -> Enemy Drifter,
+    "v" -> Enemy SawVertical,
+    other -> Sky
+  };
+
+-- Solid on every side. A crate stops everyone until a heavy egg smashes it,
+-- and a closed door stops everyone until it opens.
+let is_solid t: tile -> bool =
+  match t with {
+    Ground -> true,
+    Mud -> true,
+    Fabric -> true,
+    Crate -> true,
+    WorkSurface -> true,
+    Door { state: Closed } -> true,
+    _ -> false
+  };
+
+let tile_image name = "img/tiles/" ++ name ++ ".png";
+
+let sprite_image name = "img/sprites/" ++ name ++ ".png";
+
+-- The picture a tile is drawn with. Several tiles share one, and 'tint'
+-- tells them apart.
+let image t: tile -> string =
+  match t with {
+    Sky -> tile_image "sky",
+    Ground -> tile_image "tile",
+    Mud -> tile_image "mud",
+    Fabric -> tile_image "fabric",
+    Crate -> tile_image "crate",
+    WorkSurface -> tile_image "work-surface-2",
+    TableCloth -> tile_image "table-cloth",
+    Cacti -> tile_image "cacti",
+    Plant -> tile_image "plant",
+    Goal -> tile_image "egg-cup",
+    Teleport -> tile_image "door",
+    NightDoor -> tile_image "door",
+    Door { colour: Pink, state: Closed } -> tile_image "pink-door",
+    Door { colour: Pink } -> tile_image "pink-door-open",
+    Door { state: Closed } -> tile_image "green-door",
+    Door -> tile_image "green-door-open",
+    Switch (Pink) -> tile_image "pink-switch",
+    Switch -> tile_image "green-switch",
+    Plate (Pink) -> tile_image "pink-switch",
+    Plate -> tile_image "green-switch",
+    PlayerStart -> sprite_image "egg-sprite",
+    Enemy (Drifter) -> sprite_image "find-blade-sprite",
+    Enemy -> sprite_image "blade-sprite",
+    Splitter -> tile_image "egg-splitter"
+  };
+
+-- How a teleporter's colour recolours the door picture, as a CSS filter.
+let colour_tint c: colour -> string =
+  match c with {
+    Blue -> "sepia(1) saturate(7) hue-rotate(175deg)",
+    Orange -> "sepia(1) saturate(7) hue-rotate(-25deg)",
+    Green -> "sepia(1) saturate(6) hue-rotate(70deg)",
+    Pink -> "sepia(1) saturate(9) hue-rotate(280deg)"
+  };
+
+-- How an egg's kind recolours the egg sprite, as a CSS filter.
+let egg_tint k: egg_kind -> string =
+  match k with {
+    Normal -> "",
+    Heavy -> "grayscale(1) brightness(1.15) contrast(1.35)",
+    Sticky -> "sepia(1) saturate(5) hue-rotate(65deg) brightness(1.05)",
+    Bouncy -> "sepia(1) saturate(9) hue-rotate(285deg) brightness(1.1)",
+    Float -> "sepia(1) saturate(3) hue-rotate(170deg) brightness(1.3)"
+  };
+
+-- The recolour a tile is drawn with, from draw_filter in tiles.rs. Empty is
+-- none.
+let tint t: tile -> string =
+  match t with {
+    Enemy (SawVertical) -> "sepia(1) saturate(6) hue-rotate(-40deg)",
+    Teleport c -> colour_tint c,
+    NightDoor -> "sepia(1) saturate(5) hue-rotate(215deg) brightness(0.75)",
+    Door { state: Open } -> "opacity(0.25) saturate(1.5)",
+    Plate -> "saturate(0.3) brightness(1.35)",
+    PlayerStart k -> egg_tint k,
+    _ -> ""
+  };
+test "solid tiles" =
+  (
+    perform check { title: "ground", ok: is_solid Ground };
+    perform check { title: "sky", ok: not (is_solid Sky) };
+    perform check {
+      title: "a closed door",
+      ok: is_solid (Door { colour: Pink, state: Closed })
+    };
+    perform check {
+      title: "an open door",
+      ok: not (is_solid (Door { colour: Pink, state: Open }))
+    };
+    perform check {
+      title: "cacti hurt, but do not hold",
+      ok: not (is_solid Cacti)
+    }
+  );
+test "the character table" =
+  (
+    perform check { title: "ground", ok: decode_tile "#" == Ground };
+    perform check {
+      title: "a green door",
+      ok: decode_tile "e" == Door { colour: Green, state: Closed }
+    };
+    perform check {
+      title: "a heavy egg",
+      ok: decode_tile "H" == PlayerStart Heavy
+    };
+    perform check { title: "anything else", ok: decode_tile "?" == Sky }
+  );
+test "pictures" =
+  (
+    perform equal {
+      title: "an open pink door",
+      got: image (Door { colour: Pink, state: Open }),
+      want: "img/tiles/pink-door-open.png"
+    };
+    perform equal {
+      title: "a closed green door",
+      got: image (Door { colour: Green, state: Closed }),
+      want: "img/tiles/green-door.png"
+    }
+  );

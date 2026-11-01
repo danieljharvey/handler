@@ -1,0 +1,201 @@
+-- The platformer in a browser, so far: the levels in order, the first egg of
+-- each walking and jumping round the torus, and what the tiles it touches do.
+-- See game.hnd.
+--
+-- The host serves three effects. canvas takes a whole frame, the tiles and
+-- the eggs as two lists, so a frame is one trip to the host. keys says what
+-- is held, and clock sleeps between steps. The game steps sixty times a
+-- second; see physics.hnd.
+import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, size as list_size);
+import "../egg/lib/number.hnd" (min);
+import "../egg/lib/array.hnd" (from_list);
+import "../egg/lib/grid.hnd" (to_indexed);
+import "./levels/levels.hnd" (levels, level_data);
+import "./game.hnd" (game, from_level, step, live_eggs);
+import "./physics.hnd" (egg, input, unit);
+import "./tiles.hnd" (cell, image, tint, egg_tint, sprite_image, Sky);
+
+-- A tile to draw, by its cell, and how far it is turned.
+type square = { x: int, y: int, img: string, turn: int, tint: string }
+
+-- An egg to draw, by its top left corner in pixels, with which frame of its
+-- picture to show and which way it faces. active is the egg the player
+-- moves, and layers how many eggs are nested in it, up to five.
+type sprite =
+  { x: int
+  , y: int
+  , img: string
+  , frame: int
+  , facing: int
+  , tint: string
+  , active: bool
+  , layers: int
+  }
+
+-- What a frame says besides its tiles and eggs: the board's size, the
+-- level's name, the score, and whether the night layer is live, an egg has
+-- just died, or the level is won.
+type scene =
+  { squares: array<square>
+  , sprites: array<sprite>
+  , width: int
+  , height: int
+  , name: string
+  , score: int
+  , night: bool
+  , hurt: bool
+  , won: bool
+  }
+
+effect canvas { frame: scene -> unit }
+
+effect keys { held: unit -> input }
+
+effect clock { sleep: int -> unit }
+
+-- The egg sprite has eighteen frames, and plays at eighteen a second, but
+-- only for the egg the player walks.
+let sprite_of active e: bool -> egg -> sprite =
+  {
+    x: e.x / unit,
+    y: e.y / unit,
+    img: sprite_image "egg-sprite",
+    frame: if active && e.vx != 0 then e.anim * 18 / 60 % 18 else 0,
+    facing: e.facing,
+    tint: egg_tint e.kind,
+    active: active,
+    layers: min (list_size e.carried) 5
+  };
+
+-- A tile as the host draws it.
+let square_of at: { x: int, y: int, value: cell } -> square =
+  {
+    x: at.x,
+    y: at.y,
+    img: image at.value.tile,
+    turn: at.value.turn,
+    tint: tint at.value.tile
+  };
+
+let not_sky at: { x: int, y: int, value: cell } -> bool =
+  match at.value.tile with { Sky -> false, _ -> true };
+
+-- Every tile but the sky, which the host draws behind everything, and the
+-- eggs of the live layer.
+let draw name g: string -> game -> scene =
+  {
+    squares: from_list (map square_of (filter not_sky (to_indexed g.board))),
+    sprites: from_list (map (\e -> sprite_of (e == g.active) e) (live_eggs g)),
+    width: g.board.width,
+    height: g.board.height,
+    name: name,
+    score: g.score,
+    night: g.night,
+    hurt: g.hurt > 0,
+    won: g.won
+  };
+
+-- How long a won level stays on the screen: 1.8 seconds.
+let win_hold = 108;
+
+-- A level from its start, with the score so far. After the last level comes
+-- the first again.
+let begin n score: int -> int -> option<{ n: int, level: level_data, game: game }> =
+  (
+    let at = n % size levels;
+    match get levels at with {
+      Some level ->
+        Some {
+          n: at,
+          level: level,
+          game: { ...from_level level, score: score }
+        },
+      None -> None
+    }
+  );
+
+-- Draw, sleep, read the keys, and step. A won level stays won for a while,
+-- and then the next one starts.
+let rec play n level held_for g: int -> level_data -> int -> game -> int =
+  (
+    perform frame (draw level.name g);
+    perform sleep 16;
+    if g.won && held_for >= win_hold then
+      match begin (n + 1) g.score with {
+        Some next -> play next.n next.level 0 next.game,
+        None -> g.score
+      }
+    else
+      play
+        n
+        level
+        (if g.won then held_for + 1 else 0)
+        (step (perform held ()) g)
+  );
+
+let empty =
+  {
+    squares: [],
+    sprites: [],
+    width: 0,
+    height: 0,
+    name: "",
+    score: 0,
+    night: false,
+    hurt: false,
+    won: false
+  };
+
+-- The first frame, and then stop: the canvas clause does not resume.
+let first_frame u: unit -> scene =
+  handle
+    (
+      handle
+        (
+          handle
+            (
+              match begin 0 0 with {
+                Some first -> play first.n first.level 0 first.game,
+                None -> 0
+              }
+            )
+          with canvas {
+            return n -> empty,
+            frame f k -> f
+          }
+        )
+      with keys {
+        held u k -> k { left: false, right: false, jump: false, switch: false }
+      }
+    )
+  with clock {
+    sleep ms k -> k ()
+  };
+
+test "the first frame" =
+  (
+    let seen = first_frame ();
+    perform equal {
+      title: "the first level",
+      got: seen.name,
+      want: "letterbox"
+    };
+    perform equal { title: "thirty wide", got: seen.width, want: 30 };
+    perform equal { title: "sixteen high", got: seen.height, want: 16 };
+    perform check { title: "some tiles", ok: size seen.squares > 100 };
+    perform check { title: "day", ok: not seen.night };
+    -- Level one's first egg is the heavy one, in column 3 of row 13.
+    match get seen.sprites 0 with {
+      Some first ->
+        perform equal {
+          title: "where its start tile is",
+          got: first.x,
+          want: 3 * 32 + 2
+        },
+      None -> perform check { title: "a first egg", ok: false }
+    }
+  );
+match begin 0 0 with {
+  Some first -> play first.n first.level 0 first.game,
+  None -> 0
+}
