@@ -4,5 +4,5 @@
    3 │ handle 1 with console { print_int i k -> k () read_int u k -> k 1 }
      •                                                            ┬
      •
-     │ Note: expecting "!=", "&&", "<=", "==", ">=", "drop", "false", "length", "not", "perform", "take", "true", "||", '"', '%', '(', '*', ',', '.', '/', ';', '<', '>', '[', '_', '{', '}', integer, lowercase letter, or uppercase letter
+     │ Note: expecting "!=", "&&", "++", "<=", "==", ">=", "drop", "false", "length", "not", "perform", "take", "true", "||", '"', '%', '(', '*', '+', ',', '.', '/', ';', '<', '>', '[', '_', '{', '}', integer, lowercase letter, or uppercase letter
 ─────╯
