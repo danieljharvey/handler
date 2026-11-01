@@ -19,10 +19,11 @@ module ComponentSpec (componentTests) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Run (Input, Outcome (..), entrySource, frontEnd, render, run)
+import Compiler.Run (Input, Outcome (..), entrySource, frontEnd, render, run, single)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
-  ( OpSig (..),
+  ( Label (..),
+    OpSig (..),
     Ty (..),
     TypeTable,
     exprAnn,
@@ -33,6 +34,7 @@ import Compiler.Types
   )
 import Compiler.Wasm.Abi (flatWidth)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
+import Compiler.Wasm.Wit qualified as Wit
 import Compiler.Wasm.Wit
   ( functionName,
     packageName,
@@ -42,7 +44,8 @@ import Compiler.Wasm.Wit
     witWorld,
   )
 import Data.ByteString.Builder qualified as B
-import Data.List (sort)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.List (sort, sortOn)
 import Data.Maybe (catMaybes)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -54,6 +57,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Process (readProcessWithExitCode)
 import Test.Tasty
 import Test.Tasty.HUnit
+import Text.ParserCombinators.ReadP qualified as P
 import WasmSpec (wasmTooOld)
 
 passingDir :: FilePath
@@ -67,7 +71,7 @@ componentTests = do
     Nothing -> do
       entries <- sort <$> listDirectory passingDir
       cases <- traverse one entries
-      pure (testGroup "Components" (catMaybes cases))
+      pure (testGroup "Components" (catMaybes cases <> [fromTheHost]))
 
 one :: FilePath -> IO (Maybe TestTree)
 one caseName = do
@@ -88,7 +92,7 @@ one caseName = do
                     answer <- component input
                     -- WIT writes a field's underscore as a hyphen, and
                     -- wasmtime prints the WIT name.
-                    fmap witSpelling answer @?= fmap witSpelling (reference input)
+                    fmap answerShape answer @?= fmap answerShape (reference input)
                   else pure ()
             ]
       else Nothing
@@ -140,7 +144,13 @@ reference input = case run input of
 -------------------------------------------------------------------------------
 
 component :: Input -> IO (Either String String)
-component input = case frontEnd input of
+component = componentWith Nothing
+
+-- | The same, with a host written by hand in place of the one that does
+-- nothing. It is the functions of a core module, and 'link' puts the memory
+-- and the allocator around them.
+componentWith :: Maybe [String] -> Input -> IO (Either String String)
+componentWith host input = case frontEnd input of
   Left outcome -> pure (Left (render (entrySource input) outcome))
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
@@ -169,15 +179,16 @@ component input = case frontEnd input of
             case witInterfaces (pTypes program) (pDecls program) imports of
               Left err -> pure (Left (show err))
               Right interfaces ->
-                build dir (typeTable (pTypes program)) needed interfaces
+                build host dir (typeTable (pTypes program)) needed interfaces
 
 build ::
+  Maybe [String] ->
   FilePath ->
   TypeTable ->
   [(String, [OpSig])] ->
   String ->
   IO (Either String String)
-build dir table needed interfaces =
+build host dir table needed interfaces =
   runSteps
     [ ("assemble", ["parse", dir </> "core.wat", "-o", dir </> "core.wasm"]),
       ( "embed",
@@ -197,7 +208,7 @@ build dir table needed interfaces =
       ("validate", ["validate", "--features=all", dir </> "component.wasm"])
     ]
     `andThen` checkWorld dir
-    `andThen` link dir table needed interfaces
+    `andThen` link host dir table needed interfaces
     `andThen` invoke dir
 
 -- | The component must conform to the world the compiler wrote.
@@ -217,14 +228,14 @@ checkWorld dir =
 -- Nothing needs a body. An operation that gives a value gives zero, and the
 -- only imported operations in the corpus give unit.
 link ::
-  FilePath -> TypeTable -> [(String, [OpSig])] -> String -> IO (Either String ())
-link _ _ [] _ = pure (Right ())
-link dir table needed interfaces = do
+  Maybe [String] -> FilePath -> TypeTable -> [(String, [OpSig])] -> String -> IO (Either String ())
+link _ _ _ [] _ = pure (Right ())
+link host dir table needed interfaces = do
   createDirectoryIfMissing True (dir </> "hostwit" </> "deps")
   -- The same interface text the compiler wrote, so the host cannot drift.
   writeFile (dir </> "hostwit" </> "deps" </> "program.wit") interfaces
   writeFile (dir </> "hostwit" </> "host.wit") (hostWorld needed)
-  writeFile (dir </> "host.wat") (hostModule table needed)
+  writeFile (dir </> "host.wat") (maybe (hostModule table needed) handWritten host)
   runSteps
     [ ("assemble the host", ["parse", dir </> "host.wat", "-o", dir </> "host.wasm"]),
       ( "embed the host",
@@ -261,6 +272,129 @@ link dir table needed interfaces = do
 witSpelling :: String -> String
 witSpelling = map (\c -> if c == '_' then '-' else c)
 
+-- | An answer as a tree both sides can be compared by.
+--
+-- The reference machine writes a case as @Box {width: 3}@ and @None ()@.
+-- wasmtime writes WIT's form, @box({width: 3})@ and @none@, and a record's
+-- fields in the order WIT declared them. Both are read into one shape, with
+-- a record's fields in label order. Text that is neither is compared as it
+-- is, with WIT's spelling of a name.
+answerShape :: String -> Either String Shape
+answerShape text = case [shape | (shape, "") <- P.readP_to_S (value <* P.skipSpaces) text] of
+  (shape : _) -> Right shape
+  [] -> Left (witSpelling text)
+  where
+    value = P.skipSpaces *> (P.choice [string, list, record, unit, written, wave, atom])
+    string = do
+      _ <- P.char '"'
+      body <- P.many (escaped P.+++ (pure <$> P.satisfy (`notElem` ['"', '\\'])))
+      _ <- P.char '"'
+      pure (ShapeAtom ("\"" <> concat body <> "\""))
+    escaped = (\a b -> [a, b]) <$> P.char '\\' <*> P.get
+    list = ShapeList <$> P.between (P.char '[') (P.skipSpaces *> P.char ']') (P.sepBy value (P.skipSpaces *> P.char ','))
+    -- WAVE leaves out a field that is none, so neither side keeps one.
+    record =
+      ShapeRecord . sortOn fst . filter ((/= ShapeCase "none" Nothing) . snd)
+        <$> P.between (P.char '{') (P.skipSpaces *> P.char '}') (P.sepBy field (P.skipSpaces *> P.char ','))
+    field = do
+      P.skipSpaces
+      name <- P.munch1 (\c -> isAsciiLower c || isAsciiUpper c || isDigit c || c == '_' || c == '-')
+      _ <- P.char ':'
+      held <- value
+      pure (witSpelling name, held)
+    unit = ShapeAtom "()" <$ P.string "()"
+    -- @Box {width: 3}@, and @Gone ()@ for a case that carries nothing.
+    written = do
+      first <- P.satisfy isAsciiUpper
+      rest <- P.munch (\c -> isAsciiLower c || isAsciiUpper c || isDigit c || c == '_')
+      held <- value
+      pure (ShapeCase (Wit.caseName (Label (T.pack (first : rest)))) (if held == ShapeAtom "()" then Nothing else Just held))
+    -- @box({width: 3})@, and @gone@.
+    wave = do
+      name <- P.munch1 (\c -> isAsciiLower c || isDigit c || c == '-')
+      if name `elem` ["true", "false"] || any isDigit (take 1 name) then P.pfail else pure ()
+      held <- P.option Nothing (Just <$> P.between (P.char '(') (P.char ')') value)
+      pure (ShapeCase name held)
+    atom = ShapeAtom <$> P.munch1 (\c -> isDigit c || c == '-' || isAsciiLower c)
+
+-- | What 'answerShape' reads.
+data Shape
+  = ShapeAtom String
+  | ShapeList [Shape]
+  | ShapeRecord [(String, Shape)]
+  | ShapeCase String (Maybe Shape)
+  deriving (Eq, Show)
+
+-------------------------------------------------------------------------------
+-- variants the host answers with
+-------------------------------------------------------------------------------
+
+-- | A variant that comes back from the host, and one that goes to it.
+--
+-- The reference machine has no host that answers with a variant, so these
+-- run against a host written by hand, and the answer is what that host
+-- makes the program say. wasmtime lifts and lowers by the canonical ABI, so
+-- a layout of ours that disagrees gives a different answer, or does not run.
+fromTheHost :: TestTree
+fromTheHost =
+  testGroup
+    "Variants and the host"
+    [ testCase "a case with a record comes back laid out flat" $ do
+        answer <-
+          componentWith
+            (Just [pollClick, lightGreen, peekSome])
+            (single (T.pack eventProgram))
+        answer @?= Right "234"
+    , testCase "an enum comes back as one word" $ do
+        answer <- componentWith (Just [pollQuiet, lightGreen, peekNone]) (single (T.pack eventProgram))
+        answer @?= Right "199"
+    , testCase "a variant goes to the host flattened" $ do
+        answer <- componentWith (Just [measure]) (single (T.pack measureProgram))
+        answer @?= Right "384"
+    ]
+  where
+    eventProgram =
+      unlines
+        [ "type event = < Key: string, Click: { x: int, y: int }, Quiet >",
+          "type light = < Red, Amber, Green >",
+          "effect input { poll: unit -> event, signal: unit -> light, peek: unit -> option<int> }",
+          "let colour = match perform signal () with { Red -> 0, Amber -> 100, Green -> 200 };",
+          "let peeked = match perform peek () with { Some n -> n, None -> 0 - 1 };",
+          "match perform poll () with {",
+          "  Click { x, y } -> x * 10 + y + colour + peeked - 7,",
+          "  Key k -> length k,",
+          "  Quiet -> colour + peeked",
+          "}"
+        ]
+    -- event is key(0), click(1), quiet(2). The discriminant is one byte and
+    -- the payload starts at 4, where a click's x is, with y after it.
+    pollClick =
+      export "input" "poll" "(result i32)"
+        "(i32.store8 (i32.const 256) (i32.const 1)) (i32.store (i32.const 260) (i32.const 3)) (i32.store (i32.const 264) (i32.const 4)) (i32.const 256)"
+    pollQuiet =
+      export "input" "poll" "(result i32)" "(i32.store8 (i32.const 256) (i32.const 2)) (i32.const 256)"
+    -- An enum of three is one word: green is 2.
+    lightGreen = export "input" "signal" "(result i32)" "(i32.const 2)"
+    -- option<s32> is none(0), some(1), with the payload at 4.
+    peekSome =
+      export "input" "peek" "(result i32)"
+        "(i32.store8 (i32.const 272) (i32.const 1)) (i32.store (i32.const 276) (i32.const 7)) (i32.const 272)"
+    peekNone = export "input" "peek" "(result i32)" "(i32.store8 (i32.const 272) (i32.const 0)) (i32.const 272)"
+    measureProgram =
+      unlines
+        [ "type shape = < Box: { width: int, height: int }, Dot: int, Gone >",
+          "effect ruler { measure: shape -> int }",
+          "perform measure (Box { width: 3, height: 4 }) + perform measure (Dot 5) + perform measure Gone"
+        ]
+    -- shape flattens to its discriminant and two words. box(0) gives width
+    -- then height, dot(1) its number and a zero. So box 3 4 is 34, dot 5 is
+    -- 150 and gone is 200.
+    measure =
+      export "ruler" "measure" "(param i32 i32 i32) (result i32)"
+        "(i32.add (i32.mul (local.get 0) (i32.const 100)) (i32.add (i32.mul (local.get 1) (i32.const 10)) (local.get 2)))"
+    export interface operation signature body =
+      "  (func (export \"" <> packageName <> "/" <> interface <> "#" <> operation <> "\") " <> signature <> " " <> body <> ")"
+
 -- | Run it and take what it said.
 --
 -- The component answers with the real value now, so there is nothing to
@@ -292,6 +426,11 @@ hostWorld needed =
          | (interface, _) <- needed
          ]
       <> ["}"]
+
+-- | A host with these functions, and the memory and allocator every host
+-- needs.
+handWritten :: [String] -> String
+handWritten functions = unlines (init (lines (hostModule mempty [])) <> functions <> [")"])
 
 -- | A host that does nothing but exist.
 --

@@ -1,0 +1,12 @@
+package handler:program;
+
+interface sink {
+  record rec-width-height { width: s32, height: s32 }
+  variant shape { box(rec-width-height), label(string), gone }
+  discard: func(v: shape);
+}
+
+world program {
+  import sink;
+  export run: func() -> s32;
+}

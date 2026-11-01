@@ -4,9 +4,10 @@
 -- 1 holds the signature of every operation. They meet here. One effect
 -- becomes one interface, and one operation becomes one function in it.
 --
--- Only @s32@ and unit cross the boundary, because the canonical ABI does not
--- carry GC references across. An effect whose signature needs more than that
--- cannot be an import, and 'witWorld' says so.
+-- A number, a bool, a string, unit, and a record, a list or a declared
+-- variant of those cross the boundary. The canonical ABI does not carry GC
+-- references across, so a function cannot. An effect whose signature needs
+-- one cannot be an import, and 'witWorld' says so.
 module Compiler.Wasm.Wit
   ( witWorld,
     WitError (..),
@@ -15,6 +16,7 @@ module Compiler.Wasm.Wit
     recordName,
     witImports,
     witInterfaces,
+    caseName,
     packageName,
     worldName,
     interfaceName,
@@ -25,7 +27,7 @@ where
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
-import Compiler.Wasm.Abi (crosses)
+import Compiler.Wasm.Abi (crosses, nameVariants, witCases)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
 import Data.List (intercalate)
 import Data.Set qualified as S
@@ -58,12 +60,14 @@ renderWitError position = \case
       <> T.unpack operation
       <> " of "
       <> T.unpack effect
-      <> " cannot be an import, because only a number, a string or unit"
-      <> " crosses the boundary"
+      <> " cannot be an import, because what it takes or gives cannot cross"
+      <> " the boundary: a function cannot, and nor can a type that mentions"
+      <> " itself or a variant no type declares"
   AnswerCannotCross ann ->
     position ann
       <> ": the program answers with something the boundary cannot carry."
-      <> " Only a number, a bool, a string or unit can leave a component"
+      <> " A function cannot leave a component, and nor can a type that"
+      <> " mentions itself or a variant no type declares"
 
 -- | What the exported @run@ answers with, as a WIT type.
 --
@@ -90,10 +94,16 @@ witType types = \case
   TRecord fields -> recordName types fields
   -- The whole point of an alias: the world says what the program said.
   TNamed name [] -> typeName types name
+  -- option is WIT's own option.
+  TNamed name [held]
+    | name == tdName optionType -> "option<" <> witType types held <> ">"
   -- WIT has no user-declared generics, so a name with arguments has no WIT
-  -- name of its own. It is an alias, so what it stands for goes in instead.
-  TNamed name args ->
-    maybe "unit" (witType types) (expand (typeTable types) name args)
+  -- name of its own. A variant gets one made from its name and its
+  -- arguments. Anything else is an alias, so what it stands for goes in
+  -- instead.
+  ty@(TNamed name args)
+    | Just _ <- witCases (typeTable types) ty -> variantName types name args
+    | otherwise -> maybe "unit" (witType types) (expand (typeTable types) name args)
   TVariant _ -> "unit"
   TArray held -> "list<" <> witType types held <> ">"
   TVar (TyVar name) -> T.unpack name
@@ -113,16 +123,53 @@ recordName types fields =
     (name : _) -> typeName types (TyName name)
     [] -> intercalate "-" ("rec" : [kebab name | (Label name, _) <- fields])
 
+-- | What WIT calls a variant with arguments: its name, then theirs. WIT has
+-- no generics, so @either<int, string>@ is @either-s32-string@.
+variantName :: [TypeDecl] -> TyName -> [Ty] -> String
+variantName types name args =
+  intercalate "-" (typeName types name : map (map tidy . witType types) args)
+  where
+    tidy c = if isAsciiLower c || isDigit c then c else '-'
+
+-- | A case as WIT writes it: kebab-case, so @KeyDown@ is @key-down@. A case
+-- that would be a WIT keyword, such as @List@, is written @%list@.
+caseName :: Label -> String
+caseName (Label name) = escaped (dropWhile (== '-') (concatMap word (T.unpack (baseName name))))
+  where
+    word c
+      | isAsciiUpper c = ['-', toLower c]
+      | c == '_' = "-"
+      | otherwise = [c]
+
+-- | A name with a @%@ in front when WIT would read it as a keyword.
+escaped :: String -> String
+escaped name
+  | name `elem` witKeywords = '%' : name
+  | otherwise = name
+
+witKeywords :: [String]
+witKeywords =
+  [ "as", "bool", "borrow", "char", "constructor", "enum", "export", "f32",
+    "f64", "flags", "from", "func", "future", "import", "include", "interface",
+    "list", "option", "own", "package", "record", "resource", "result", "s16",
+    "s32", "s64", "s8", "static", "stream", "string", "tuple", "type", "u16",
+    "u32", "u64", "u8", "use", "variant", "with", "world"
+  ]
+
 -- | One thing a world has to declare before it can be mentioned.
 data Declared
   = -- | @record point { x: s32, y: s32 }@
     DeclaredRecord String [(Label, Ty)]
   | -- | @type inches = s32;@
     DeclaredAlias String Ty
+  | -- | @variant shape { box(rec-height-width), dot(s32), gone }@, or an
+    -- @enum@ when no case carries anything.
+    DeclaredVariant String [(Label, Ty)]
 
 declaredName :: Declared -> String
 declaredName (DeclaredRecord name _) = name
 declaredName (DeclaredAlias name _) = name
+declaredName (DeclaredVariant name _) = name
 
 -- | Everything reachable from these types that needs its own line, innermost
 -- first, without repeats. A type has to be declared before whatever mentions
@@ -131,6 +178,14 @@ declarationsIn :: [TypeDecl] -> [Ty] -> [Declared]
 declarationsIn types = foldl add []
   where
     add seen ty = case ty of
+      -- option is WIT's own, so only what it holds is declared.
+      TNamed name [held] | name == tdName optionType -> add seen held
+      -- A declared variant is declared under its name, after what its
+      -- cases carry.
+      TNamed name args
+        | Just cases <- witCases (tableOf types) ty ->
+            let deeper = foldl add seen (map snd cases)
+             in keep deeper (DeclaredVariant (variantName types name args) cases)
       -- A named record is declared under its name, and only under its name.
       -- Walking into it as though nobody had named it would declare it
       -- twice.
@@ -170,6 +225,18 @@ renderDeclared types = \case
       <> intercalate ", " [kebab field <> ": " <> witType types ty | (Label field, ty) <- fields]
       <> " }"
   DeclaredAlias name ty -> "type " <> name <> " = " <> witType types ty <> ";"
+  DeclaredVariant name cases
+    | all ((== TUnit) . snd) cases ->
+        "enum " <> name <> " { " <> intercalate ", " (map (caseName . fst) cases) <> " }"
+    | otherwise ->
+        "variant "
+          <> name
+          <> " { "
+          <> intercalate ", " (map one cases)
+          <> " }"
+    where
+      one (label, TUnit) = caseName label
+      one (label, payload) = caseName label <> "(" <> witType types payload <> ")"
 
 -- | Give a record the name of an alias that stands for it.
 --
@@ -182,6 +249,8 @@ renderDeclared types = \case
 -- true.
 nameByShape :: [TypeDecl] -> Ty -> Ty
 nameByShape types ty = case ty of
+  -- A variant is named by its cases, which belong to one declaration.
+  TVariant _ -> nameVariants table ty
   TRecord fields ->
     -- Only an alias with no parameters can name a shape. A parameterised
     -- one stands for a different shape for every argument.

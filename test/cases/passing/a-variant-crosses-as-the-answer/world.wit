@@ -1,0 +1,7 @@
+package handler:program;
+
+world program {
+  record rec-width-height { width: s32, height: s32 }
+  variant shape { box(rec-width-height), dot(s32), gone }
+  export run: func() -> shape;
+}

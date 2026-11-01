@@ -1,0 +1,2 @@
+-- option is WIT's own option, so it crosses as option<s32>.
+to_int "42"

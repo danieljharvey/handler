@@ -1,0 +1,5 @@
+-- A declared variant crosses the boundary as a WIT variant. A case that
+-- carries nothing is a case with no payload.
+type shape = < Box: { width: int, height: int }, Dot: int, Gone >
+
+Box { width: 3, height: 4 }
