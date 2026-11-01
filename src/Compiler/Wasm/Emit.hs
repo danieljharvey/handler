@@ -1519,6 +1519,8 @@ labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
     ofBody body = case body of
       -- get builds an option, so both of its cases need a number.
       BPrim PGet _ _ rest -> Label "Some" : Label "None" : ofBody rest
+      -- So does to_int.
+      BPrim PToInt _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim _ _ _ rest -> ofBody rest
       BClosure _ _ _ rest -> ofBody rest
       BRecord fields _ rest -> map fst fields <> ofBody rest
@@ -1539,7 +1541,7 @@ answersNumber = \case
   PTake -> False
   PDrop -> False
   PSize -> True
-  op -> not (isArrayPrim op)
+  op -> not (isValuePrim op)
 
 -- | A primitive that answers an int or a bool, as an @i32@.
 --
@@ -1591,6 +1593,15 @@ valuePrim scope op given = case (op, given) of
       <> operand scope xs
       <> " "
       <> intOperand scope i
+      <> " (i32.const "
+      <> int (labelNumber (scTables scope) (Label "Some"))
+      <> ") (i32.const "
+      <> int (labelNumber (scTables scope) (Label "None"))
+      <> "))"
+  -- @to_int@ answers an option too.
+  (PToInt, [string]) ->
+    "(call $toInt "
+      <> operand scope string
       <> " (i32.const "
       <> int (labelNumber (scTables scope) (Label "Some"))
       <> ") (i32.const "
@@ -1723,6 +1734,7 @@ primInstruction = \case
   PSlice -> "unreachable"
   PAppend -> "unreachable"
   PRepeat -> "unreachable"
+  PToInt -> "unreachable"
 
 mark :: Scope -> MHandler -> Wat
 mark scope handler =

@@ -222,7 +222,7 @@ applyAll fnValue values k = case (fnValue, values) of
 
 primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
 primStep env op atoms k =
-  withAtoms env atoms $ \values -> if isArrayPrim op then arrayStep values else case traverse compared values of
+  withAtoms env atoms $ \values -> if isValuePrim op then arrayStep values else case traverse compared values of
     Left other -> CoreStuck (wrongOperand other)
     Right operands -> case applyPrim op operands of
       Just answer -> CoreMore (CoreApply (CVLit answer) k)
@@ -235,11 +235,14 @@ primStep env op atoms k =
     compared (CVVariant label payload) = ComparedVariant label <$> compared payload
     compared (CVArray values) = ComparedArray <$> traverse compared (toList values)
     compared other = Left other
-    arrayStep values = case applyArray asInt asArray op values of
+    arrayStep values = case applyValuePrim asInt asString asArray op values of
       Just answer -> CoreMore (CoreApply (answerWith (CVLit . LInt) CVArray CVVariant (CVLit LUnit) answer) k)
       Nothing -> CoreStuck (show op <> " cannot take " <> show (length values) <> " operands")
     asInt = \case
       CVLit (LInt n) -> Just n
+      _ -> Nothing
+    asString = \case
+      CVLit (LString text) -> Just text
       _ -> Nothing
     asArray = \case
       CVArray values -> Just values

@@ -31,7 +31,7 @@ module Compiler.Core.Simplify (simplify, Supply, runSupply, fresh, freshen, subs
 import Compiler.Core.Free (freeVars)
 import Compiler.Core.Types
 import Compiler.Typecheck.Types (Subst (..), Type (..), applyType)
-import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isArrayPrim)
+import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isValuePrim)
 import Control.Monad.State.Strict (State, evalState, gets, modify)
 import Data.Foldable (toList)
 import Data.Map qualified as M
@@ -177,7 +177,7 @@ walk known seen counts start (Core ann body) = case body of
   CIf (ALit (LBool True)) this _ -> walk known seen counts start this
   CIf (ALit (LBool False)) _ that -> walk known seen counts start that
   CPrim op args
-    | not (isArrayPrim op),
+    | not (isValuePrim op),
       Just literals <- traverse literal args,
       Just answer <- applyPrim op (map ComparedLit literals) ->
         pure (Core ann (CAtom (ALit answer)))
@@ -331,7 +331,7 @@ pure' (Core _ body) = case body of
 -- an array, but building one again is no slower than finding the first.
 worthReusing :: Core a -> Bool
 worthReusing (Core _ body) = case body of
-  CPrim op _ -> not (isArrayPrim op) || op == PSize || op == PGet
+  CPrim op _ -> not (isValuePrim op) || op == PSize || op == PGet || op == PToInt
   CField _ _ -> True
   _ -> False
 

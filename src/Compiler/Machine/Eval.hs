@@ -32,6 +32,7 @@ import Data.List (find, intercalate)
 import Data.Map qualified as M
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
+import Data.Text (Text)
 import Data.Text qualified as T
 
 data MValue
@@ -148,8 +149,8 @@ printed other = show other
 machineStep :: MachineProgram -> MState -> MStep
 machineStep program (MExec body act k) = case body of
   BPrim op operands _ rest
-    | isArrayPrim op -> withAll act operands $ \values ->
-        case applyArray asInt asArray op values of
+    | isValuePrim op -> withAll act operands $ \values ->
+        case applyValuePrim asInt asString asArray op values of
           Just answer ->
             MMore (MExec rest (pushLocal (answerWith (MLit . LInt) MArray MVariant (MLit LUnit) answer) act) k)
           Nothing -> MStuck (show op <> " cannot take " <> show (length values) <> " operands")
@@ -352,6 +353,11 @@ splitAtHandler effect operation = go []
 asInt :: MValue -> Maybe Int
 asInt = \case
   MLit (LInt n) -> Just n
+  _ -> Nothing
+
+asString :: MValue -> Maybe Text
+asString = \case
+  MLit (LString text) -> Just text
   _ -> Nothing
 
 asArray :: MValue -> Maybe (Seq MValue)
