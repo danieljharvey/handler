@@ -1,0 +1,9 @@
+-- WIT keeps the types and the functions of an interface in one namespace,
+-- so the operation discard and the type discard cannot both be in sink.
+-- The program still runs. Only its component is refused.
+type discard = < Red, Green >
+
+effect sink { discard: discard -> unit }
+
+perform discard Red;
+1

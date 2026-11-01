@@ -1,0 +1,1 @@
+: discard of sink and the type discard are both discard in WIT, which keeps the types and the functions of an interface in one namespace. Rename one of them

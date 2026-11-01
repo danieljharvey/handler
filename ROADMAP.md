@@ -2091,10 +2091,14 @@ ours that disagreed would give a different answer.
 that, so `ComponentSpec` compares answers as trees and drops such a field on
 both sides.
 
-**Still open: a type and an operation may not share a name.** WIT puts the
-types and the functions of an interface in one namespace, so an effect with
-`light: unit -> light` does not build. Nothing says so before `wasm-tools`
-does.
+**A type and an operation may not share a name. Done.** WIT puts the types
+and the functions of an interface in one namespace, and the types and the
+imports of a world in another. So `light: unit -> light` in one effect, or
+an effect `sink` beside an answer of type `sink`, cannot be a component.
+`witWorld` says so and names both, where `wasm-tools` would only say a name
+is defined twice. The program still runs. See
+`test/cases/passing/an-operation-and-a-type-share-a-name` and
+`test/cases/passing/an-effect-and-a-type-share-a-name`.
 
 ## Phase 0 — settle three semantics questions
 
