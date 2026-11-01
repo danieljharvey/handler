@@ -1098,6 +1098,7 @@ precedenceOf = \case
   PSlice -> Nothing
   PAppend -> Nothing
   PRepeat -> Nothing
+  PToInt -> Nothing
 
 -- | The keyword a prefix operator is written with.
 keywordText :: PrimOp -> String

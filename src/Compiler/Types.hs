@@ -53,12 +53,12 @@ module Compiler.Types
     PrimOp (..),
     primOperandTypes,
     primResultType,
-    isArrayPrim,
+    isValuePrim,
     builtinFunctions,
     Compared (..),
     applyPrim,
-    ArrayAnswer (..),
-    applyArray,
+    ValueAnswer (..),
+    applyValuePrim,
     answerWith,
     printedForm,
     isHostPrint,
@@ -67,6 +67,7 @@ module Compiler.Types
   )
 where
 
+import Data.Char (ord)
 import Data.List (sortOn)
 import Data.Map qualified as M
 import Data.Sequence (Seq)
@@ -617,6 +618,9 @@ data PrimOp
   | -- | @repeat n v@. An array of @n@ copies of @v@, or none when @n@ is
     -- below one.
     PRepeat
+  | -- | @to_int s@. @Some@ of the number a string spells, or @None@ when it
+    -- spells none. See 'readInt'.
+    PToInt
   deriving (Eq, Ord, Show)
 
 -- | What an operator takes, one type for each operand. The length of the
@@ -643,6 +647,7 @@ primOperandTypes = \case
   PSlice -> Just [arrayOf, TInt, TInt]
   PAppend -> Just [arrayOf, arrayOf]
   PRepeat -> Just [TInt, element]
+  PToInt -> Just [TString]
   PNot -> Just [TBool]
   -- A string is taken apart by a character count, so the two operands are
   -- not the same type. That is why this answers a list and not one type.
@@ -679,6 +684,7 @@ primResultType = \case
   PSlice -> arrayOf
   PAppend -> arrayOf
   PRepeat -> arrayOf
+  PToInt -> TNamed (tdName optionType) [TInt]
 
 -- | What an array operator's @a@ is called in its signature.
 element :: Ty
@@ -687,10 +693,12 @@ element = TVar (TyVar "a")
 arrayOf :: Ty
 arrayOf = TArray element
 
--- | Whether an operator works on arrays. These are not run by 'applyPrim',
--- because what an array holds may be anything, a function too.
-isArrayPrim :: PrimOp -> Bool
-isArrayPrim = \case
+-- | Whether an operator is run by 'applyValuePrim' and not by 'applyPrim'.
+-- An array operator is one, because what an array holds may be anything, a
+-- function too. @to_int@ is one, because it answers an option.
+isValuePrim :: PrimOp -> Bool
+isValuePrim = \case
+  PToInt -> True
   PArray -> True
   PSize -> True
   PGet -> True
@@ -713,7 +721,8 @@ builtinFunctions =
       (Identifier "push", PPush),
       (Identifier "slice", PSlice),
       (Identifier "append", PAppend),
-      (Identifier "repeat", PRepeat)
+      (Identifier "repeat", PRepeat),
+      (Identifier "to_int", PToInt)
     ]
 -- | The effect label. Handlers match on this.
 newtype Effect = Effect Text
@@ -845,26 +854,36 @@ applyPrim op operands = case operands of
     _ -> Nothing
   _ -> Nothing
 
--- | What an array operator gives back, in a form every machine can build
--- its own value from.
-data ArrayAnswer v
+-- | What an operator 'applyValuePrim' runs gives back, in a form every
+-- machine can build its own value from.
+data ValueAnswer v
   = AnswerInt Int
   | AnswerArray (Seq v)
   | AnswerSome v
+  | -- | @Some@ of an int, which the machine builds itself.
+    AnswerSomeInt Int
   | AnswerNone
   deriving (Eq, Show)
 
--- | Run an array operator on its operands.
+-- | Run an array operator, or @to_int@, on its operands.
 --
 -- One definition, because every machine runs these and they have to agree,
--- the way 'applyPrim' is one. A machine says how to see an int and an array
--- in its own values, and builds its own value from the answer.
+-- the way 'applyPrim' is one. A machine says how to see an int, a string and
+-- an array in its own values, and builds its own value from the answer.
 --
 -- Nothing fails. An index that is not there is @None@ for @get@ and no
--- change for @set@, and @slice@ clamps both ends. 'Nothing' is an operand
--- of the wrong shape, which the typechecker rules out.
-applyArray :: (v -> Maybe Int) -> (v -> Maybe (Seq v)) -> PrimOp -> [v] -> Maybe (ArrayAnswer v)
-applyArray asInt asArray op operands = case (op, operands) of
+-- change for @set@, @slice@ clamps both ends, and a string that is not a
+-- number is @None@ for @to_int@. 'Nothing' is an operand of the wrong shape,
+-- which the typechecker rules out.
+applyValuePrim ::
+  (v -> Maybe Int) ->
+  (v -> Maybe Text) ->
+  (v -> Maybe (Seq v)) ->
+  PrimOp ->
+  [v] ->
+  Maybe (ValueAnswer v)
+applyValuePrim asInt asString asArray op operands = case (op, operands) of
+  (PToInt, [s]) -> maybe AnswerNone AnswerSomeInt . readInt <$> asString s
   (PArray, _) -> Just (AnswerArray (Seq.fromList operands))
   (PSize, [xs]) -> AnswerInt . Seq.length <$> asArray xs
   (PGet, [xs, i]) -> do
@@ -889,9 +908,32 @@ applyArray asInt asArray op operands = case (op, operands) of
 
 -- | A machine's own value for an answer, given how it builds an int, an
 -- array and a variant, and what its unit is.
-answerWith :: (Int -> v) -> (Seq v -> v) -> (Label -> v -> v) -> v -> ArrayAnswer v -> v
+answerWith :: (Int -> v) -> (Seq v -> v) -> (Label -> v -> v) -> v -> ValueAnswer v -> v
 answerWith int array variant unit = \case
   AnswerInt n -> int n
   AnswerArray values -> array values
   AnswerSome v -> variant (Label "Some") v
+  AnswerSomeInt n -> variant (Label "Some") (int n)
   AnswerNone -> variant (Label "None") unit
+
+-- | The number a string spells: an optional @-@, then one or more of the
+-- digits 0 to 9, and nothing else. No @+@, no space, and no other form.
+--
+-- An int is 32 bits on the WasmGC machine, so a number outside that range
+-- spells none, and every machine agrees. Zeros in front are allowed, and
+-- @-0@ is 0.
+readInt :: Text -> Maybe Int
+readInt text = do
+  let (negative, digits) = case T.uncons text of
+        Just ('-', rest) -> (True, rest)
+        _ -> (False, text)
+  if not (T.null digits) && T.all isDigit digits then Just () else Nothing
+  -- Zeros in front add nothing, and what is left is short enough to read
+  -- without overflow once it is known to have at most ten digits.
+  let significant = T.dropWhile (== '0') digits
+  if T.length significant > 10 then Nothing else Just ()
+  let magnitude = T.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 significant
+      value = if negative then negate magnitude else magnitude
+  if value < -2147483648 || value > 2147483647 then Nothing else Just (fromInteger value)
+  where
+    isDigit c = c >= '0' && c <= '9'

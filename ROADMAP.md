@@ -39,7 +39,7 @@ imports.
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. A scalar is an `i31ref`. |
 | Types downstream | Every Core name and node, and every machine local and slot, has the type the checker found. |
 | Component | Every case builds a component, and its world is the entry point's effect row. |
-| Strings | A GC array of bytes. `++`, `length`, `take`, `drop` and literals. They cross a component boundary. |
+| Strings | A GC array of bytes. `++`, `length`, `take`, `drop`, `to_int` and literals. They cross a component boundary. |
 | Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
 | Type aliases | `type point = { x: int }`. A name for a shape, and the WIT name. |
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
@@ -802,9 +802,28 @@ What follows is what writing
 
 | Gap | What it costs today |
 | --- | --- |
-| No `to_int` | A string cannot be read back as a number. It needs an answer for a string that is not one, and that is a decision: zero would read the same as `"0"`. |
+| No `to_int` | Done. `to_int s` is `Some` of the number `s` spells, or `None`. See below. |
 | A pattern holds no case | Done. See "What an arm may say". |
 | No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
+
+### `to_int`
+
+`to_int "42"` is `Some 42`, and `to_int "4x"` is `None`. It answers an
+`option<int>`, the way `get` does, because zero would read the same as
+`"0"`. It is a function and not a keyword, so a program that binds the name
+itself still works.
+
+**What a number is.** An optional `-`, then one or more of the digits 0 to
+9, and nothing else: no `+`, no space, and no other digits. Zeros in front
+are allowed, and `-0` is 0. A number outside 32 bits is `None`, because an
+int is 32 bits on the WasmGC machine and every machine has to agree.
+`Compiler.Types.readInt` is the rule, and `$toInt` in the runtime is the
+same rule in Wasm. See `test/cases/passing/to-int-reads-a-number`.
+
+**An operator that answers an option is run with the array operators.**
+`applyPrim` answers a literal, so `to_int` goes through what was
+`applyArray`, which can build a variant. That path took a string too, so its
+names changed: `isValuePrim`, `applyValuePrim` and `ValueAnswer`.
 
 ## Tests written beside the code
 

@@ -262,7 +262,7 @@ step (Apply val (FIf env this that : k)) =
 -- | Run an operator on its operands, all of them values now.
 runPrim :: PrimOp -> [Value a] -> Kont a -> Step a
 runPrim op operands k
-  | isArrayPrim op = case applyArray asInt asArray op operands of
+  | isValuePrim op = case applyValuePrim asInt asString asArray op operands of
       Just answer -> More (Apply (answerWith (VLit . LInt) VArray VVariant (VLit LUnit) answer) k)
       Nothing -> Stuck (ExpectedIntValue (VLit LUnit))
   | otherwise = case traverse compared operands of
@@ -273,6 +273,9 @@ runPrim op operands k
   where
     asInt = \case
       VLit (LInt n) -> Just n
+      _ -> Nothing
+    asString = \case
+      VLit (LString text) -> Just text
       _ -> Nothing
     asArray = \case
       VArray values -> Just values

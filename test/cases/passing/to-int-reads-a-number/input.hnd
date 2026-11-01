@@ -1,0 +1,55 @@
+-- to_int s is Some of the number s spells, or None when it spells none: an
+-- optional minus, then one or more digits, and nothing else. An int is 32
+-- bits, so a number outside that range spells none too.
+--
+-- An Arabic three is a digit, but not one of 0 to 9. It is not echoed,
+-- because the hosts escape a character outside ASCII differently. The
+-- answer has no newline in it, because the WasmGC harness reads its output
+-- a line at a time.
+let digit d =
+  match d with {
+    0 -> "0",
+    1 -> "1",
+    2 -> "2",
+    3 -> "3",
+    4 -> "4",
+    5 -> "5",
+    6 -> "6",
+    7 -> "7",
+    8 -> "8",
+    other -> "9"
+  };
+
+-- A negative number is taken apart without negating it, because the
+-- smallest int has no positive partner in 32 bits.
+let rec digits n =
+  if n > 0 - 10 && n < 10 then
+    digit (if n < 0 then 0 - n else n)
+  else
+    digits (n / 10) ++ digit (if n < 0 then 0 - n % 10 else n % 10);
+
+let show n = if n < 0 then "-" ++ digits n else digits n;
+
+let read s = match to_int s with { Some n -> show n, None -> "none" };
+
+let line s = s ++ " " ++ read s ++ "; ";
+
+line "42"
+  ++ line "-17"
+  ++ line "007"
+  ++ line "-0"
+  ++ line "2147483647"
+  ++ line "-2147483648"
+  ++ line "000000000000002147483647"
+  ++ line ""
+  ++ line "-"
+  ++ line "+5"
+  ++ line " 5"
+  ++ line "5 "
+  ++ line "12a"
+  ++ line "--1"
+  ++ line "2147483648"
+  ++ line "-2147483649"
+  ++ line "99999999999999999999"
+  ++ "arabic three "
+  ++ read "٣"
