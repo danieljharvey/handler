@@ -1,0 +1,1 @@
+{count: 7, lights: [Red (), Green (), Amber ()], maybe: Some "text", missing: None (), on: true, pick: Right "right"}

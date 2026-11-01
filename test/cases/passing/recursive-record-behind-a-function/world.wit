@@ -1,1 +1,1 @@
-: discard of host cannot be an import, because only a number, a string or unit crosses the boundary
+: discard of host cannot be an import, because what it takes or gives cannot cross the boundary: a function cannot, and nor can a type that mentions itself or a variant no type declares

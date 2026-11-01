@@ -1,0 +1,8 @@
+package handler:program;
+
+world program {
+  enum light { red, amber, green }
+  variant either-s32-string { left(s32), right(string) }
+  record rec-count-lights-maybe-missing-on-pick { count: s32, lights: list<light>, maybe: option<string>, missing: option<s32>, on: bool, pick: either-s32-string }
+  export run: func() -> rec-count-lights-maybe-missing-on-pick;
+}

@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  enum light { red, amber, green }
+  export run: func() -> light;
+}

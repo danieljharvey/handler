@@ -30,7 +30,7 @@ import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
-import Compiler.Wasm.Abi (alignOf, crosses, fieldOffsets, flatWidth, sizeOf)
+import Compiler.Wasm.Abi (alignOf, crosses, discriminantSize, fieldOffsets, flatWidth, nameVariants, payloadOffset, sizeOf, witCases)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
@@ -107,7 +107,7 @@ data Host
 --
 -- 'Nothing' when nothing can: a function has no shape at a boundary.
 answerOf :: TypeTable -> Type -> Maybe Answer
-answerOf table answerType = case toSurface answerType of
+answerOf table answerType = case nameVariants table <$> toSurface answerType of
   Just ty | crosses table ty -> Just ty
   _ -> Nothing
 
@@ -190,6 +190,13 @@ entry host answer program =
         ["    (call $printString (local.get $answer))", "    (i32.const 0)"]
       (Wasi, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
       (_, TUnit) -> []
+      -- A variant of one word, such as an enum, comes straight back. A
+      -- wider one goes through memory, the way a record does.
+      (_, ty)
+        | Just _ <- witCases (mpTypes program) ty ->
+            if flatWidth (mpTypes program) ty > 1
+              then throughMemory ty
+              else ["   " <> flatten program ty "(local.get $answer)"]
       (_, TString) ->
         [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) TString) <> ")))",
           "    " <> storeInto program TString "(local.get $answer)" "(local.get $at)",
@@ -216,6 +223,26 @@ entry host answer program =
 -- a length. Nothing here touches memory: this is the parameter side.
 flatten :: MachineProgram -> Ty -> Wat -> Wat
 flatten program ty value = case ty of
+  -- The discriminant, then the case's own words, then zeros up to the width
+  -- of the widest case. Which case it is is only known when it runs, so
+  -- each case is a branch that gives every word.
+  _
+    | Just cases <- witCases table ty ->
+        " "
+          <> byCase
+            program
+            cases
+            value
+            (" (result" <> mconcat (replicate (flatWidth table ty) " i32") <> ")")
+            ( \index label payload ->
+                " (i32.const "
+                  <> int index
+                  <> ")"
+                  <> case payloadIn program label payload value of
+                    PayloadFields fields -> mconcat [flatten program fieldType at | (_, fieldType, at) <- fields]
+                    PayloadValue inner -> flatten program payload inner
+                  <> mconcat (replicate (flatWidth table ty - 1 - flatWidth table payload) " (i32.const 0)")
+            )
   TNamed name args ->
     maybe "" (\inner -> flatten program inner value) (expand (mpTypes program) name args)
   TUnit -> ""
@@ -229,10 +256,44 @@ flatten program ty value = case ty of
       | (name, fieldType) <- fields
       ]
   _ -> " " <> unboxAs program ty value
+  where
+    table = mpTypes program
 
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: MachineProgram -> Ty -> Wat -> Wat -> Wat
 storeInto program ty value at = case ty of
+  -- The discriminant at the start, and the case's payload where every
+  -- case's payload starts.
+  _
+    | Just cases <- witCases table ty ->
+        let payloadAt = "(i32.add " <> at <> " (i32.const " <> int (payloadOffset table cases) <> "))"
+            store = case discriminantSize cases of
+              1 -> "i32.store8"
+              2 -> "i32.store16"
+              _ -> "i32.store"
+         in byCase
+              program
+              cases
+              value
+              ""
+              ( \index label payload ->
+                  " ("
+                    <> store
+                    <> " "
+                    <> at
+                    <> " (i32.const "
+                    <> int index
+                    <> "))"
+                    <> case payloadIn program label payload value of
+                      PayloadFields fields ->
+                        mconcat
+                          [ storeInto program fieldType inner ("(i32.add " <> payloadAt <> " (i32.const " <> int offset <> "))")
+                          | ((_, fieldType, inner), (_, _, offset)) <- zip fields (fieldOffsets table [(l, t) | (l, t, _) <- fields])
+                          ]
+                      PayloadValue inner -> storeInto program payload inner payloadAt
+              )
+  -- A bool is one byte in memory.
+  _ | TBool <- scalarOf program ty -> "(i32.store8 " <> at <> " " <> unboxAs program ty value <> ")"
   TNamed name args ->
     maybe
       ""
@@ -269,10 +330,52 @@ storeInto program ty value at = case ty of
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> "(i32.store " <> at <> " " <> unboxAs program ty value <> ")"
+  where
+    table = mpTypes program
 
 -- | Read a value back out of linear memory at an address.
 loadFrom :: MachineProgram -> Ty -> Wat -> Wat
 loadFrom program ty at = case ty of
+  -- The discriminant says which case, and the case is built the way the
+  -- program builds one: a flat case holds its record's values after the
+  -- tag, and any other case holds its payload there.
+  _
+    | Just cases <- witCases table ty ->
+        let payloadAt = "(i32.add " <> at <> " (i32.const " <> int (payloadOffset table cases) <> "))"
+            discriminant = case discriminantSize cases of
+              1 -> "(i32.load8_u " <> at <> ")"
+              2 -> "(i32.load16_u " <> at <> ")"
+              _ -> "(i32.load " <> at <> ")"
+            go [] = "(unreachable)"
+            go ((index, (label, payload)) : rest) =
+              "(if (result (ref eq)) (i32.eq "
+                <> discriminant
+                <> " (i32.const "
+                <> int index
+                <> ")) (then "
+                <> build label payload
+                <> ") (else "
+                <> go rest
+                <> "))"
+            tag label = "(ref.i31 (i32.const " <> int (labelNumber tables label) <> "))"
+            build label payload = case (M.lookup label (tFlat tables), resolved program payload) of
+              (Just names, TRecord fields) ->
+                let offsets = fieldOffsets table fields
+                    field name =
+                      fromMaybe "(unreachable)" . listToMaybe $
+                        [ loadFrom program fieldType ("(i32.add " <> payloadAt <> " (i32.const " <> int offset <> "))")
+                        | (found, fieldType, offset) <- offsets,
+                          found == name
+                        ]
+                 in "(array.new_fixed $Variant "
+                      <> int (1 + length names)
+                      <> " "
+                      <> tag label
+                      <> foldMap ((" " <>) . field) names
+                      <> ")"
+              _ -> "(array.new_fixed $Variant 2 " <> tag label <> " " <> loadFrom program payload payloadAt <> ")"
+         in go (zip [0 :: Int ..] cases)
+  _ | TBool <- scalarOf program ty -> boxAs program ty ("(i32.load8_u " <> at <> ")")
   TNamed name args ->
     maybe
       "(unreachable)"
@@ -306,6 +409,56 @@ loadFrom program ty at = case ty of
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
   _ -> boxAs program ty ("(i32.load " <> at <> ")")
+  where
+    table = mpTypes program
+    tables = tablesOf program
+
+-- | How a case's payload is reached, given the variant value.
+data Payload
+  = -- | A flat case holds its record's values straight after the tag, in
+    -- the order of 'flatCases'. These are the record's fields in its own
+    -- order, each with its type and how to read it.
+    PayloadFields [(Label, Ty, Wat)]
+  | -- | Any other case holds one value after the tag.
+    PayloadValue Wat
+
+payloadIn :: MachineProgram -> Label -> Ty -> Wat -> Payload
+payloadIn program label payload value =
+  case (M.lookup label (tFlat (tablesOf program)), resolved program payload) of
+    (Just names, TRecord fields) ->
+      PayloadFields
+        [ (name, fieldType, element (1 + fromMaybe 0 (elemIndex name names)))
+        | (name, fieldType) <- fields
+        ]
+    _ -> PayloadValue (payloadOf value)
+  where
+    element index =
+      "(array.get $Variant (ref.cast (ref $Variant) " <> value <> ") (i32.const " <> int index <> "))"
+
+-- | One branch for each case of a variant value, chosen by its tag, and
+-- numbered the way WIT numbers the cases. @result@ is the branches' block
+-- type, or nothing when they leave nothing.
+byCase :: MachineProgram -> [(Label, Ty)] -> Wat -> Wat -> (Int -> Label -> Ty -> Wat) -> Wat
+byCase program cases value result branch = go (zip [0 ..] cases)
+  where
+    go [] = "(unreachable)"
+    go ((index, (label, payload)) : rest) =
+      "(if"
+        <> result
+        <> " (i32.eq "
+        <> tagOf value
+        <> " (i32.const "
+        <> int (labelNumber (tablesOf program) label)
+        <> ")) (then"
+        <> branch index label payload
+        <> ") (else "
+        <> go rest
+        <> "))"
+
+-- | A type with every declared name looked up, until one that is not a
+-- name appears.
+resolved :: MachineProgram -> Ty -> Ty
+resolved = scalarOf
 
 -- | The function that writes a list of this type into memory, and the one
 -- that reads one back. Each is named by the type of what the list holds,
@@ -319,6 +472,9 @@ liftList program held = "$liftList_" <> B.stringUtf8 (spelled program held)
 -- | A type as part of a WAT name, with every declared name looked up.
 spelled :: MachineProgram -> Ty -> String
 spelled program = \case
+  ty
+    | Just cases <- witCases (mpTypes program) ty ->
+        "var<" <> concatMap (\(Label name, held) -> T.unpack name <> ":" <> spelled program held <> ".") cases <> ">"
   TNamed name args -> maybe "unit" (spelled program) (expand (mpTypes program) name args)
   TInt -> "s32"
   TBool -> "bool"
@@ -342,6 +498,7 @@ listFunctions (Component imported) answer program =
     crossing =
       answer : concat [[opParam sig, opResult sig] | (_, _, _, sig) <- importedOperations imported program]
     held = \case
+      ty | Just cases <- witCases (mpTypes program) ty -> concatMap (held . snd) cases
       TNamed name args -> maybe [] held (expand (mpTypes program) name args)
       TArray inner -> held inner <> [inner]
       TRecord fields -> concatMap (held . snd) fields
@@ -553,6 +710,18 @@ hostDispatch host program =
           <> " "
           <> boxed 0
           <> ")"
+      -- A variant of one word is its discriminant. 'loadFrom' already
+      -- knows how to make a variant of one, so the word goes into the
+      -- return area first.
+      1
+        | Just _ <- witCases (mpTypes program) (opResult sig) ->
+            "(block (result (ref eq)) (i32.store (i32.const "
+              <> int returnArea
+              <> ") "
+              <> callImport number sig
+              <> ") "
+              <> loadFrom program (opResult sig) ("(i32.const " <> int returnArea <> ")")
+              <> ")"
       1 -> boxAs program (opResult sig) (callImport number sig)
       _ ->
         "(block (result (ref eq)) "
@@ -1514,8 +1683,11 @@ labelNumber :: Tables -> Label -> Int
 labelNumber tables name = M.findWithDefault (-1) name (tLabels tables)
 
 labels :: MachineProgram -> [Label]
-labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
+labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)) <> declared)
   where
+    -- A case can arrive from the host without the program ever building
+    -- it, so every declared case has a number.
+    declared = [label | (_, TVariant cases) <- M.elems (mpTypes program), (label, _) <- cases]
     ofBody body = case body of
       -- get builds an option, so both of its cases need a number.
       BPrim PGet _ _ rest -> Label "Some" : Label "None" : ofBody rest

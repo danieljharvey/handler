@@ -38,7 +38,7 @@ imports.
 | Machine | Flat blocks, positional environments, per-program frames. No name lookup. |
 | WasmGC | Every case runs under wasmtime. `print` goes out over WASI. A scalar is an `i31ref`. |
 | Types downstream | Every Core name and node, and every machine local and slot, has the type the checker found. |
-| Component | Every case builds a component, and its world is the entry point's effect row. |
+| Component | Every case builds a component, and its world is the entry point's effect row. A declared variant crosses as a WIT variant. |
 | Strings | A GC array of bytes. `++`, `length`, `take`, `drop`, `to_int` and literals. They cross a component boundary. |
 | Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
 | Type aliases | `type point = { x: int }`. A name for a shape, and the WIT name. |
@@ -2029,6 +2029,8 @@ answers feet would be a lie, and `s32` already says everything true.
 | `int`, `bool` | yes | yes |
 | `string` | yes | yes |
 | record, nested or holding a string | yes | yes |
+| declared variant, `option` and an enum | yes | yes |
+| variant nothing declares | no | no |
 | function | no | no |
 
 The WASI module is the one exception. It has no way to write a record down as
@@ -2041,6 +2043,58 @@ The entry point says what it really answers with: `func()` for unit,
 function has no component at all, and the compiler says so instead of handing
 back a number that means nothing. `test/cases/passing/lambda-is-a-value`
 records that refusal as its world.
+
+### A variant crosses the boundary
+
+A declared variant is a WIT `variant`, and one whose cases carry nothing is
+an `enum`. `option` is WIT's own `option`. A variant with arguments is named
+after them, because WIT has no generics: `either<int, string>` is
+`variant either-s32-string`. A case is kebab-case, so `KeyDown` is
+`key-down`, and one that would be a WIT keyword gets a `%` in front.
+
+```wit
+variant shape { box(rec-width-height), dot(s32), gone }
+enum light { red, amber, green }
+```
+
+**The layout is the canonical ABI's.** In memory, a discriminant of one
+byte while there are at most 256 cases, then every case's payload at one
+offset: the first one past the discriminant that every payload's alignment
+accepts. Flattened, the discriminant and then the words of the widest case,
+with zeros after a narrower one. Every word here is an `i32`, so joining two
+cases' words is always `i32`. A variant of one word, such as an enum, is a
+result on its own. A wider one goes through memory, as a record does.
+`Compiler.Wasm.Abi` holds the numbers, and `witCases` the order: a
+declaration's own, except `option`, which WIT numbers `none` first.
+
+**A bool is one byte in memory.** It was four, which was never right: a
+record holding a bool, written down, put every later field in the wrong
+place. Nothing had crossed with one in memory until now.
+
+**The name comes back from the cases.** Inference types a declared variant
+by its cases, so the answer has lost its name. A case belongs to one
+declaration, so the first case finds it, and matching the declared payloads
+says what the parameters are. `Right "x"` alone leaves `Left`'s type open,
+and an open type cannot cross.
+
+**Every declared case has a label number**, because the host can answer
+with a case the program never builds.
+
+**The reference host cannot answer with a variant**, so a case file only
+shows one going out: as the answer, or to `discard`. `ComponentSpec` has a
+host written by hand that answers with known ones: a case with a record, an
+enum and an `option`, and one that reads a variant back off its flattened
+parameters. wasmtime lifts and lowers by the canonical ABI, so a layout of
+ours that disagreed would give a different answer.
+
+**wasmtime leaves out a record field that is `none`.** Its text form allows
+that, so `ComponentSpec` compares answers as trees and drops such a field on
+both sides.
+
+**Still open: a type and an operation may not share a name.** WIT puts the
+types and the functions of an interface in one namespace, so an effect with
+`light: unit -> light` does not build. Nothing says so before `wasm-tools`
+does.
 
 ## Phase 0 — settle three semantics questions
 

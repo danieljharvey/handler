@@ -1,1 +1,1 @@
-: the program answers with something the boundary cannot carry. Only a number, a bool, a string or unit can leave a component
+: the program answers with something the boundary cannot carry. A function cannot leave a component, and nor can a type that mentions itself or a variant no type declares
