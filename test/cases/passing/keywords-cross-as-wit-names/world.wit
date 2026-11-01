@@ -1,0 +1,14 @@
+package handler:program;
+
+interface %list {
+  record %record { %func: s32, %flags: bool }
+  variant %variant { %use(%record), %enum }
+  discard: func(v: %variant);
+}
+
+world program {
+  record %record { %func: s32, %flags: bool }
+  variant %variant { %use(%record), %enum }
+  import %list;
+  export run: func() -> %variant;
+}

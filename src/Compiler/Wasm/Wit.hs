@@ -17,6 +17,7 @@ module Compiler.Wasm.Wit
     witImports,
     witInterfaces,
     caseName,
+    escaped,
     packageName,
     worldName,
     interfaceName,
@@ -119,9 +120,9 @@ witType types = \case
   TBool -> "bool"
   TString -> "string"
   TUnit -> "unit"
-  TRecord fields -> recordName types fields
+  TRecord fields -> escaped (recordName types fields)
   -- The whole point of an alias: the world says what the program said.
-  TNamed name [] -> typeName types name
+  TNamed name [] -> escaped (typeName types name)
   -- option is WIT's own option.
   TNamed name [held]
     | name == tdName optionType -> "option<" <> witType types held <> ">"
@@ -130,7 +131,7 @@ witType types = \case
   -- arguments. Anything else is an alias, so what it stands for goes in
   -- instead.
   ty@(TNamed name args)
-    | Just _ <- witCases (typeTable types) ty -> variantName types name args
+    | Just _ <- witCases (typeTable types) ty -> escaped (variantName types name args)
     | otherwise -> maybe "unit" (witType types) (expand (typeTable types) name args)
   TVariant _ -> "unit"
   TArray held -> "list<" <> witType types held <> ">"
@@ -155,7 +156,7 @@ recordName types fields =
 -- no generics, so @either<int, string>@ is @either-s32-string@.
 variantName :: [TypeDecl] -> TyName -> [Ty] -> String
 variantName types name args =
-  intercalate "-" (typeName types name : map (map tidy . witType types) args)
+  intercalate "-" (typeName types name : map (map tidy . filter (/= '%') . witType types) args)
   where
     tidy c = if isAsciiLower c || isDigit c then c else '-'
 
@@ -170,6 +171,9 @@ caseName (Label name) = escaped (dropWhile (== '-') (concatMap word (T.unpack (b
       | otherwise = [c]
 
 -- | A name with a @%@ in front when WIT would read it as a keyword.
+--
+-- Only WIT's text is written this way. The name itself has no @%@, so the
+-- name a core module imports or exports is left as it is.
 escaped :: String -> String
 escaped name
   | name `elem` witKeywords = '%' : name
@@ -246,19 +250,19 @@ renderDeclared :: [TypeDecl] -> Declared -> String
 renderDeclared types = \case
   DeclaredRecord name fields ->
     "record "
-      <> name
+      <> escaped name
       <> " { "
       -- A field is a WIT name like any other, so an underscore in it is a
       -- hyphen. Left as it was, the world would not parse.
-      <> intercalate ", " [kebab field <> ": " <> witType types ty | (Label field, ty) <- fields]
+      <> intercalate ", " [escaped (kebab field) <> ": " <> witType types ty | (Label field, ty) <- fields]
       <> " }"
-  DeclaredAlias name ty -> "type " <> name <> " = " <> witType types ty <> ";"
+  DeclaredAlias name ty -> "type " <> escaped name <> " = " <> witType types ty <> ";"
   DeclaredVariant name cases
     | all ((== TUnit) . snd) cases ->
-        "enum " <> name <> " { " <> intercalate ", " (map (caseName . fst) cases) <> " }"
+        "enum " <> escaped name <> " { " <> intercalate ", " (map (caseName . fst) cases) <> " }"
     | otherwise ->
         "variant "
-          <> name
+          <> escaped name
           <> " { "
           <> intercalate ", " (map one cases)
           <> " }"
@@ -346,7 +350,7 @@ witWorld ann answerType types decls imports = do
       <> unlines
         ( ["world " <> worldName <> " {"]
             <> map ("  " <>) answerDeclarations
-            <> ["  import " <> interfaceName decl <> ";" | decl <- imported]
+            <> ["  import " <> escaped (interfaceName decl) <> ";" | decl <- imported]
             <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
         )
   where
@@ -374,7 +378,7 @@ renderInterface types decl = do
     [] -> Right ()
   functions <- traverse (renderFunction types (edName decl)) (edOps decl)
   pure $
-    ["interface " <> interfaceName decl <> " {"]
+    ["interface " <> escaped (interfaceName decl) <> " {"]
       <> map (("  " <>) . renderDeclared types) declared
       <> map ("  " <>) functions
       <> ["}", ""]
@@ -387,7 +391,7 @@ renderFunction types effect sig = do
   parameter <- boundary (opParam sig)
   result <- boundary (opResult sig)
   pure $
-    functionName (opName sig)
+    escaped (functionName (opName sig))
       <> ": func("
       <> intercalate ", " ["v: " <> shown | Just shown <- [parameter]]
       <> ")"
