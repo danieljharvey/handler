@@ -73,7 +73,7 @@ const SKIES = {
 
 function draw(frame) {
   // jco gives a WIT field its JavaScript name: cam-x is camX.
-  const { squares, sprites, badges, width, height, camX: cam_x, camY: cam_y, name, score, night, hurt, won } = frame;
+  const { squares, sprites, badges, width, height, camX: cam_x, camY: cam_y, angle, name, score, night, hurt, won } = frame;
   status.textContent = `${name} · Score ${score}`;
   const dim = (tint) => [night ? NIGHT : '', tint].join(' ').trim() || 'none';
 
@@ -91,15 +91,19 @@ function draw(frame) {
   context.fillStyle = sky;
   context.fillRect(0, 0, w, h);
 
-  // The world, in board pixels, with the camera at the middle.
+  // The world, in board pixels, with the camera at the middle and the board
+  // turned about it by the angle, which is in hundredths of a degree.
   context.save();
   context.translate(w / 2, h / 2);
+  context.rotate((angle / 100) * (Math.PI / 180));
   context.scale(ZOOM, ZOOM);
   context.translate(-cam_x, -cam_y);
 
   const [fieldWidth, fieldHeight] = [width * CELL, height * CELL];
   const cells = new Map(squares.map((s) => [s.y * width + s.x, s]));
-  const reach = [w / 2 / ZOOM + CELL, h / 2 / ZOOM + CELL];
+  // A turned view reaches as far as its corners, whichever way it is turned.
+  const corner = Math.hypot(w, h) / 2 / ZOOM + CELL;
+  const reach = [corner, corner];
   const [x0, x1] = [Math.floor((cam_x - reach[0]) / CELL), Math.floor((cam_x + reach[0]) / CELL)];
   const [y0, y1] = [Math.floor((cam_y - reach[1]) / CELL), Math.floor((cam_y + reach[1]) / CELL)];
   const wrap = (n, span) => ((n % span) + span) % span;
@@ -127,7 +131,7 @@ function draw(frame) {
     for (let k = first; k <= last; k++) out.push(at + k * span);
     return out;
   };
-  for (const { x, y, img, frame: picture_frame, facing, tint, active, layers } of sprites) {
+  for (const { x, y, img, frame: picture_frame, facing, tint, active, layers, turn } of sprites) {
     const picture = image(img);
     if (!picture) continue;
     for (const ex of laps(x, cam_x, fieldWidth, reach[0])) {
@@ -137,6 +141,7 @@ function draw(frame) {
         // An egg the player is not moving is drawn faint.
         context.globalAlpha = active ? 1 : 0.6;
         context.translate(ex - 2 + CELL / 2, ey - 4 + CELL / 2);
+        context.rotate((turn / 100) * (Math.PI / 180));
         context.scale(facing < 0 ? -1 : 1, 1);
         context.drawImage(picture, picture_frame * FRAME, 0, FRAME, FRAME, -CELL / 2, -CELL / 2, CELL, CELL);
         context.restore();
@@ -150,13 +155,18 @@ function draw(frame) {
           context.arc(cx, cy, 16 + k * 3, 0, Math.PI * 2);
           context.stroke();
         }
+        // The arrow is drawn up the screen, so it turns with the egg.
         if (active) {
+          context.save();
+          context.translate(cx, cy);
+          context.rotate((turn / 100) * (Math.PI / 180));
           context.fillStyle = YELLOW;
           context.beginPath();
-          context.moveTo(cx - 6, cy - 32);
-          context.lineTo(cx + 6, cy - 32);
-          context.lineTo(cx, cy - 22);
+          context.moveTo(-6, -32);
+          context.lineTo(6, -32);
+          context.lineTo(0, -22);
           context.fill();
+          context.restore();
         }
       }
     }

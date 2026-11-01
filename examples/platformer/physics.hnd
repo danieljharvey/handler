@@ -57,6 +57,22 @@ let bounce_floor = 1600;
 -- drops into it rather than walking over it. See FOOT_INSET in game.rs.
 let foot_inset = 6 * unit;
 
+-- One of the four ways along the board's axes: x and y are each -1, 0 or 1,
+-- and one of them is 0. An egg falls along its own.
+type direction = { x: int, y: int }
+
+let down = { x: 0, y: 1 };
+
+-- The way a quarter turn clockwise means, for a start tile or a teleporter:
+-- none is down, and each turn after turns down to left, up, then right.
+let gravity_of turn: int -> direction =
+  match turn % 4 with {
+    1 -> { x: -1, y: 0 },
+    2 -> { x: 0, y: -1 },
+    3 -> { x: 1, y: 0 },
+    other -> down
+  };
+
 -- What the player is holding. jump and switch are pressed this step, and not
 -- held. switch hands control to the next egg. press is a click or a tap this
 -- step, at press_x and press_y in the view, which is view_w by view_h
@@ -108,6 +124,7 @@ type egg =
   , split_lock: bool
   , carried: list<egg_kind>
   , id: int
+  , grav: direction
   }
 
 -- An egg standing in the middle of the bottom of a cell.
@@ -126,7 +143,8 @@ let egg_at gx gy kind: int -> int -> egg_kind -> egg =
     switch_lock: false,
     split_lock: false,
     carried: Nil,
-    id: -1
+    id: -1,
+    grav: down
   };
 
 -- Whether any cell of a column, rows from low to high, is solid.
@@ -244,31 +262,89 @@ let slip_x b x y dx: board -> int -> int -> int -> option<{ x: int, y: int }> =
     if top_slot || bottom_slot then try 1 else None
   );
 
--- Whether a solid cell is flush against the egg below it, or above it when
--- up is true.
-let flush b x y up inset: board -> int -> int -> bool -> int -> bool =
+-- slip_x with the axes swapped, for an egg whose gravity is sideways, so
+-- its walk is up and down.
+let slip_y b x y dy: board -> int -> int -> int -> option<{ x: int, y: int }> =
+  (
+    let lead = cell_of (if dy > 0 then y + dy + egg_size - 1 else y + dy);
+    let left = cell_of (x - corner_slip * unit);
+    let left_slot = solid_at b (left - 1) lead && solid_at b (left + 1) lead;
+    let right = cell_of (x + corner_slip * unit);
+    let right_slot = solid_at b (right - 1) lead && solid_at b (right + 1) lead;
+    let rec try n =
+      if n > 2 * corner_slip then
+        None
+      else
+        (
+          let offset = (n + 1) / 2 * unit * (if n % 2 == 1 then -1 else 1);
+          let sx = x + offset;
+          let slot = if cell_of sx == left then left_slot else right_slot;
+          let moved =
+            if slot && not (in_solid b sx y) then
+              Some (move_y b sx y dy 0)
+            else
+              None;
+          match moved with {
+            Some m ->
+              if not m.ground && not m.ceiling then
+                Some { x: sx, y: y + dy }
+              else
+                try (n + 1),
+            None -> try (n + 1)
+          }
+        );
+    if left_slot || right_slot then try 1 else None
+  );
+
+-- Whether a solid cell is flush against the egg on one side, the way dx and
+-- dy point. inset narrows the side at both ends, and it has to be the inset
+-- the move on that axis had, or an egg stopped from falling would not count
+-- as standing.
+let solid_dir b x y dx dy inset: board -> int -> int -> int -> int -> int -> bool =
   (
     let left = cell_of (x + inset);
     let right = cell_of (x + egg_size - 1 - inset);
-    let row = if up then cell_of (y - 1) else cell_of (y + egg_size);
-    solid_row b row left right
+    let top = cell_of (y + inset);
+    let bottom = cell_of (y + egg_size - 1 - inset);
+    if dx > 0 then
+      solid_column b (cell_of (x + egg_size)) top bottom
+    else if dx < 0 then
+      solid_column b (cell_of (x - 1)) top bottom
+    else if dy > 0 then
+      solid_row b (cell_of (y + egg_size)) left right
+    else if dy < 0 then
+      solid_row b (cell_of (y - 1)) left right
+    else
+      false
   );
 
--- What the player holds does to an egg's speed: walk, jump if it is on the
--- ground, and fall.
+-- An egg's feet are set in on its gravity's axis only, so walls still stop
+-- its whole body.
+let insets e: egg -> { x: int, y: int } =
+  if e.grav.x != 0 then { x: foot_inset, y: 0 } else { x: 0, y: foot_inset };
+
+-- An egg's speed along its gravity.
+let along e: egg -> int = e.vx * e.grav.x + e.vy * e.grav.y;
+
+-- What the player holds does to an egg's speed: walk across its gravity,
+-- jump if it is on the ground, and fall along it. Right is a quarter turn
+-- anticlockwise from down, so with the board turned to the egg it is right
+-- on the screen.
 let aim held e: input -> egg -> egg =
   (
     let f = fall_of e.kind;
+    let g = e.grav;
     let walk =
       (if held.right then walk_speed else 0)
         - (if held.left then walk_speed else 0);
     let jumped = held.jump && e.on_ground;
     -- A jump never slows an egg: a bouncy one may be going up already.
-    let launched = if jumped then min e.vy (0 - f.jump) else e.vy;
+    let launched = if jumped then min (along e) (0 - f.jump) else along e;
+    let fall = min (launched + f.gravity) f.max_fall;
     {
       ...e,
-      vx: walk,
-      vy: min (launched + f.gravity) f.max_fall,
+      vx: fall * g.x + walk * g.y,
+      vy: fall * g.y - walk * g.x,
       on_ground: e.on_ground && not jumped,
       facing: if walk > 0 then 1 else if walk < 0 then -1 else e.facing
     }
@@ -325,53 +401,69 @@ let block_y b boxes x y dy: board -> list<spot> -> int -> int -> int -> int =
     y
     boxes;
 
--- Whether an egg is flush against another egg below it, or above it when up
--- is true: a pixel that way, they would overlap.
-let box_flush b boxes x y up: board -> list<spot> -> int -> int -> bool -> bool =
+-- Whether another egg is flush against an egg on one side: a pixel that way,
+-- they would overlap.
+let box_dir b boxes x y dx dy: board -> list<spot> -> int -> int -> int -> int -> bool =
   (
-    let py = if up then y - unit else y + unit;
+    let px = x + dx * unit;
+    let py = y + dy * unit;
     fold_left
       (
         \found -> \s -> found || overlap
-          x
+          px
           py
-          (nearest s.x x (b.width * cell_size))
+          (nearest s.x px (b.width * cell_size))
           (nearest s.y py (b.height * cell_size))
       )
       false
       boxes
   );
 
--- What an egg does when nobody moves it: it falls, if nothing holds it up,
--- and lands on a cell or on another egg. Nothing else.
+-- Whether something is flush on one side, a cell or an egg.
+let stopped_dir b boxes x y dx dy inset: board -> list<spot> -> int -> int -> int -> int -> int -> bool =
+  solid_dir b x y dx dy inset || box_dir b boxes x y dx dy;
+
+-- What an egg does when nobody moves it: it falls along its gravity, if
+-- nothing holds it up, and lands on a cell or on another egg. Nothing else.
 let fall b boxes e: board -> list<spot> -> egg -> egg =
   (
     let f = fall_of e.kind;
-    let vy = min (e.vy + f.gravity) f.max_fall;
-    let down = move_y b e.x e.y vy foot_inset;
-    let y = block_y b boxes e.x down.at vy;
-    let grounded =
-      flush b e.x y false foot_inset || box_flush b boxes e.x y false;
-    let distance = if y > e.y then y - e.y else e.y - y;
-    let wanted = if vy > 0 then vy else 0 - vy;
+    let g = e.grav;
+    let speed = min (along e + f.gravity) f.max_fall;
+    let inset = insets e;
+    let across = move_x b e.x e.y (speed * g.x) inset.x;
+    let x = block_x b boxes across.at e.y (speed * g.x);
+    let down = move_y b x e.y (speed * g.y) inset.y;
+    let y = block_y b boxes x down.at (speed * g.y);
+    let grounded = stopped_dir b boxes x y g.x g.y foot_inset;
+    let got = (x - e.x) * g.x + (y - e.y) * g.y;
+    let cut =
+      speed != 0 && (if got < 0 then 0 - got else got)
+        < (if speed < 0 then 0 - speed else speed);
+    let kept = if cut then 0 else speed;
     {
       ...e,
+      x: modulo x (b.width * cell_size),
       y: modulo y (b.height * cell_size),
-      vx: 0,
-      vy: if vy != 0 && distance < wanted then 0 else vy,
+      vx: kept * g.x,
+      vy: kept * g.y,
       on_ground: grounded
     }
   );
 
--- The egg moves by its speed, across first and then down. An egg on the
--- ground or under a ceiling loses its speed down, but a bouncy one turns it
--- round. An egg that leaves the board comes back on the other side.
+-- The egg moves by its speed, across first and then down. A walk stopped by
+-- a corner may slip into a gap one cell high: across when the walk is across,
+-- and down when the egg's gravity is sideways, so its walk is up and down.
+-- An egg on the ground or under a ceiling loses its speed along its gravity,
+-- but a bouncy one turns it round. An egg that leaves the board comes back on
+-- the other side.
 let travel b boxes e: board -> list<spot> -> egg -> egg =
   (
-    let across = move_x b e.x e.y e.vx 0;
-    -- A walk stopped by a corner may slip into a gap one cell high.
+    let g = e.grav;
+    let inset = insets e;
+    let across = move_x b e.x e.y e.vx inset.x;
     let slipped =
-      if across.hit then
+      if across.hit && g.x == 0 then
         match slip_x b e.x e.y e.vx with {
           Some at -> at,
           None -> { x: across.at, y: e.y }
@@ -379,28 +471,39 @@ let travel b boxes e: board -> list<spot> -> egg -> egg =
       else
         { x: across.at, y: e.y };
     let x = block_x b boxes slipped.x slipped.y e.vx;
-    let down = move_y b x slipped.y e.vy foot_inset;
-    let y = block_y b boxes x down.at e.vy;
-    let grounded = flush b x y false foot_inset || box_flush b boxes x y false;
-    let ceiling = flush b x y true foot_inset || box_flush b boxes x y true;
+    let downward = move_y b x slipped.y e.vy inset.y;
+    let slid =
+      if (downward.ground || downward.ceiling) && g.y == 0 then
+        match slip_y b x slipped.y e.vy with {
+          Some at -> at,
+          None -> { x: x, y: downward.at }
+        }
+      else
+        { x: x, y: downward.at };
+    let y = block_y b boxes slid.x slid.y e.vy;
+    let grounded = stopped_dir b boxes slid.x y g.x g.y foot_inset;
+    let ceiling = stopped_dir b boxes slid.x y (0 - g.x) (0 - g.y) foot_inset;
+    let speed = e.vx * g.x + e.vy * g.y;
     let kept =
-      match e.kind with {
-        Bouncy ->
-          if grounded then
-            0 - max (e.vy * bounce_keeps / 100) bounce_floor
-          else if ceiling then
-            0 - e.vy * bounce_keeps / 100
-          else
-            e.vy,
-        _ -> if grounded || ceiling then 0 else e.vy
-      };
+      if not (grounded || ceiling) then
+        speed
+      else
+        match e.kind with {
+          Bouncy ->
+            if grounded then
+              0 - max (speed * bounce_keeps / 100) bounce_floor
+            else
+              0 - speed * bounce_keeps / 100,
+          _ -> 0
+        };
     {
       ...e,
-      x: modulo x (b.width * cell_size),
+      x: modulo slid.x (b.width * cell_size),
       y: modulo y (b.height * cell_size),
-      vy: kept,
+      vx: e.vx + (kept - speed) * g.x,
+      vy: e.vy + (kept - speed) * g.y,
       on_ground: grounded,
-      anim: if e.vx != 0 then e.anim + 1 else e.anim
+      anim: if e.vx * g.y - e.vy * g.x != 0 then e.anim + 1 else e.anim
     }
   );
 

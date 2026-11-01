@@ -11,7 +11,7 @@ import "../egg/lib/number.hnd" (min);
 import "../egg/lib/array.hnd" (from_list);
 import "../egg/lib/grid.hnd" (to_indexed);
 import "./levels/levels.hnd" (levels, level_data);
-import "./game.hnd" (game, target, from_level, step, live_eggs, egg_targets, all_eggs);
+import "./game.hnd" (game, target, from_level, step, live_eggs, egg_targets, all_eggs, goal_angle);
 import "./physics.hnd" (egg, input, nothing, unit);
 import "./tiles.hnd" (cell, image, tint, egg_tint, sprite_image, Sky);
 
@@ -30,6 +30,7 @@ type sprite =
   , tint: string
   , active: bool
   , layers: int
+  , turn: int
   }
 
 -- An egg the view cannot show, as a badge on the edge nearest it, in pixels
@@ -48,6 +49,7 @@ type scene =
   , height: int
   , cam_x: int
   , cam_y: int
+  , angle: int
   , name: string
   , score: int
   , night: bool
@@ -63,16 +65,24 @@ effect clock { sleep: int -> unit }
 
 -- The egg sprite has eighteen frames, and plays at eighteen a second, but
 -- only for the egg the player walks.
-let sprite_of active e: bool -> egg -> sprite =
+--
+-- turn is how far to turn the egg, in hundredths of a degree clockwise. The
+-- egg the player moves stays upright on the screen, since the board has
+-- turned to it. Every other egg has its feet toward its own gravity.
+let sprite_of view active e: int -> bool -> egg -> sprite =
   {
     x: e.x / unit,
     y: e.y / unit,
     img: sprite_image "egg-sprite",
-    frame: if active && e.vx != 0 then e.anim * 18 / 60 % 18 else 0,
+    frame: if active && e.vx * e.grav.y - e.vy * e.grav.x != 0 then
+      e.anim * 18 / 60 % 18
+    else
+      0,
     facing: e.facing,
     tint: egg_tint e.kind,
     active: active,
-    layers: min (list_size e.carried) 5
+    layers: min (list_size e.carried) 5,
+    turn: if active then 0 - view else 0 - goal_angle e.grav
   };
 
 -- A tile as the host draws it.
@@ -116,12 +126,18 @@ let badges_of g view: game -> { w: int, h: int } -> list<badge> =
 let draw name view g: string -> { w: int, h: int } -> game -> scene =
   {
     squares: from_list (map square_of (filter not_sky (to_indexed g.board))),
-    sprites: from_list (map (\e -> sprite_of (e == g.active) e) (live_eggs g)),
+    sprites: from_list (
+      map (\e -> sprite_of g.view (e == g.active) e) (
+        live_eggs
+          g
+      )
+    ),
     badges: from_list (badges_of g view),
     width: g.board.width,
     height: g.board.height,
     cam_x: g.cam_x / unit,
     cam_y: g.cam_y / unit,
+    angle: g.view,
     name: name,
     score: g.score,
     night: g.night,
@@ -181,6 +197,7 @@ let empty =
     height: 0,
     cam_x: 0,
     cam_y: 0,
+    angle: 0,
     name: "",
     score: 0,
     night: false,
