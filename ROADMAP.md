@@ -44,7 +44,7 @@ imports.
 | Type aliases | `type point = { x: int }`. A name for a shape, and the WIT name. |
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
 | Variants | A declared one is closed and nominal. A case nothing declares gets an open row. A case that carries nothing writes its name alone. |
-| Patterns | An arm binds a record by its fields, and a literal in one is a test. |
+| Patterns | An arm binds a record by its fields, and a literal or a case in one is a test. |
 | Signatures | `let f x: int -> int = ..`. Goes in before the body is read, and says nothing about effects. |
 | Recursion | A type may mention itself from inside a field or a case. Lists work. |
 | Tests | Case files under `test/cases`, each run on all four machines. |
@@ -311,9 +311,36 @@ written: the bindings are the record of that order, and the printer reads
 them back. The arms after a test sit in the same bindings and bind their own
 names again.
 
-A literal is the only thing that tests. A case name inside a pattern is not
-one, so `Add { left: Lit 0 }` is still not an arm: that needs a match inside
-a match, and nothing here does that yet.
+**A case inside a pattern is a test too. Done.** `Add { left: Lit 0 }` is an
+arm, and so is `Neg (Neg inner)`: a case after a case name needs brackets,
+and a field's pattern does not. It is a match inside a match, so the parser
+desugars an arm that holds one in another way:
+
+```
+let $else = \$unit -> <the arms after this one>;
+let $left = p.left; let right = p.right;
+match $left with { Lit $n -> if $n == 0 then <body> else $else (), _ -> $else () }
+```
+
+**The arms after it are a function of a unit**, because every match and
+every literal in the pattern can fail, and each one goes on to them. Written
+out in each place, they would double with every case in a pattern. A pattern
+with no case in it is desugared the way it always was.
+
+**The `_` arm needs a declaration**, the way a written one does, because it
+stands for the cases the pattern does not name. So a case nothing declares
+is refused in a pattern. A variant with one case leaves the `_` arm nothing
+to cover, and that one is dropped and not refused.
+
+**A case is always a test**, even when its variant has only that one case.
+The parser does not know the variant, so the last arm for a case cannot hold
+one, and a value match's last arm cannot either. See
+`test/cases/passing/a-pattern-holds-a-case` and the three failing cases
+whose names start with `a-pattern-holds`, `a-value-arm-holds` and
+`last-arm-for-a-case-holds`.
+
+The printer reads the pattern back from that shape. Only a made-up name is
+taken apart, because the parser names every part of a pattern that tests.
 
 A match on a value tests literals instead of naming cases:
 
@@ -776,7 +803,7 @@ What follows is what writing
 | Gap | What it costs today |
 | --- | --- |
 | No `to_int` | A string cannot be read back as a number. It needs an answer for a string that is not one, and that is a decision: zero would read the same as `"0"`. |
-| A pattern holds no case | `Add { left: Lit 0 }` is not an arm. A literal tests, but a case name in a pattern would need a match inside a match. |
+| A pattern holds no case | Done. See "What an arm may say". |
 | No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
 
 ## Tests written beside the code

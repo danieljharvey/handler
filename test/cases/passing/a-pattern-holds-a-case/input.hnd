@@ -1,0 +1,41 @@
+-- A case in a pattern is a test, the way a literal is. Add { left: Lit 0 }
+-- matches only an Add whose left is a Lit holding 0, and a value it does not
+-- match goes on to the arms after it.
+--
+-- A case after a case name needs brackets: Neg (Lit n).
+type expr = < Lit: int, Neg: expr, Add: { left: expr, right: expr } >
+
+let rec simplify e =
+  match e with {
+    Add { left: Lit 0, right } -> simplify right,
+    Add { left, right: Lit 0 } -> simplify left,
+    Add { left: Neg (Lit n), right: Lit m } -> Lit (m - n),
+    Add { left, right } -> Add { left: simplify left, right: simplify right },
+    Neg (Neg inner) -> simplify inner,
+    Neg inner -> Neg (simplify inner),
+    Lit n -> Lit n
+  };
+
+let rec value e =
+  match e with {
+    Lit n -> n,
+    Neg inner -> 0 - value inner,
+    Add { left, right } -> value left + value right
+  };
+
+let rec size e =
+  match e with {
+    Lit -> 1,
+    Neg inner -> 1 + size inner,
+    Add { left, right } -> 1 + size left + size right
+  };
+
+let e =
+  Add { left: Lit 0, right: Add { left: Neg (Neg (Lit 5)), right: Lit 0 } };
+let f = Add { left: Neg (Lit 3), right: Lit 10 };
+let g = Add { left: Neg (Lit 3), right: Neg (Lit 10) };
+size (simplify e) * 10000
+  + value (simplify e) * 1000
+  + value (simplify f) * 100
+  + size (simplify f) * 10
+  + size (simplify g)

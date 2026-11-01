@@ -1,0 +1,5 @@
+-- The last arm of a match on a value takes what is left, so a case in its
+-- pattern has no arm after it for what the case does not match.
+type number = < Lit: int, Neg: int >
+
+match { left: Lit 1 } with { { left: Lit n } -> n }

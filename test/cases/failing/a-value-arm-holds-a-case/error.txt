@@ -1,0 +1,6 @@
+[error]: a case in a pattern can only be in an arm that names a case, with an arm for the same case after it
+     ╭──▶ input@5:30-5:31
+     │
+   5 │ match { left: Lit 1 } with { { left: Lit n } -> n }
+     •                              ┬
+─────╯

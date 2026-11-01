@@ -372,23 +372,36 @@ module.exports = grammar({
 
     _arm_pattern: $ => choice($.case_pattern, $._pattern),
 
+    // A case may be in a pattern too: Add { left: Lit 0 }. A case after a
+    // case name needs brackets, Neg (Lit n), so the payload is a _pattern.
     case_pattern: $ => seq(
       field('case', $.constructor),
       optional(field('payload', $._pattern)),
     ),
+
+    // Where a case may stand without brackets: a field's pattern, and what
+    // brackets hold.
+    _inner_pattern: $ => choice($.case_pattern, $._pattern),
+
+    parenthesized_pattern: $ => seq('(', $._inner_pattern, ')'),
 
     _literal_pattern: $ => choice($.integer, $.string, $.boolean, $.unit),
 
     // A literal in a pattern is a test, which is what lets several arms name
     // one case. The last arm for a case tests nothing, so it takes every
     // value the case holds.
-    _pattern: $ => choice($.name, $.record_pattern, $._literal_pattern),
+    _pattern: $ => choice(
+      $.name,
+      $.record_pattern,
+      $._literal_pattern,
+      $.parenthesized_pattern,
+    ),
 
     record_pattern: $ => seq('{', sepEnd1(',', $.field_pattern), '}'),
 
     field_pattern: $ => seq(
       field('label', alias($.name, $.label)),
-      optional(seq(':', field('pattern', $._pattern))),
+      optional(seq(':', field('pattern', $._inner_pattern))),
     ),
 
     // -----------------------------------------------------------------

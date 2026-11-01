@@ -1,0 +1,28 @@
+-- A case that carries nothing is a whole pattern: tail: Nil.
+--
+-- A case whose variant has only that case always matches, so the arm after
+-- it is never reached. It still has to be there, because the last arm for a
+-- case takes every value of it.
+type list = < Nil, Cons: { head: int, tail: list } >
+
+type box = < Box: { inner: wrap } >
+
+type wrap = < Wrap: int >
+
+let rec last xs =
+  match xs with {
+    Cons { head, tail: Nil } -> head,
+    Cons { tail } -> last tail,
+    Nil -> 0
+  };
+
+let open b = match b with { Box { inner: Wrap n } -> n, Box -> 0 };
+
+last (
+  Cons {
+    head: 1,
+    tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } }
+  }
+)
+  * 10
+  + open (Box { inner: Wrap 4 })

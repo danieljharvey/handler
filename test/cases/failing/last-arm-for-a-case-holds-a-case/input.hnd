@@ -1,0 +1,4 @@
+-- The last arm for a case takes every value of it, and Neg (Lit n) does not.
+type expr = < Lit: int, Neg: expr >
+
+match Neg (Lit 1) with { Neg (Lit n) -> n, Lit n -> n }
