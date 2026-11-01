@@ -1,1 +1,12 @@
-: the program answers with something the boundary cannot carry. A function cannot leave a component, and nor can a type that mentions itself or a variant no type declares
+package handler:program;
+
+interface writer {
+  print: func(v: s32);
+}
+
+world program {
+  record rec-label-x-y { label: string, x: s32, y: s32 }
+  record rec-copy-moved-ordered-relabelled-retyped { copy: rec-label-x-y, moved: rec-label-x-y, ordered: rec-label-x-y, relabelled: rec-label-x-y, retyped: s32 }
+  import writer;
+  export run: func() -> rec-copy-moved-ordered-relabelled-retyped;
+}

@@ -15,8 +15,8 @@ import "../egg/lib/grid.hnd" (to_indexed, repeat);
 import "../egg/lib/number.hnd" (modulo, min);
 import "./levels/levels.hnd" (level_data, level1);
 import "./board.hnd" (board, spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
-import "./physics.hnd" (egg, input, spot, nothing, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
-import "./tiles.hnd" (cell, tile, colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, is_solid);
+import "./physics.hnd" (egg, input, spot, direction, nothing, down, gravity_of, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
+import "./tiles.hnd" (cell, tile, colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky, is_solid);
 
 -- Which colours a switch has flipped. A switch latches: it stays flipped
 -- until something flips it back.
@@ -31,8 +31,9 @@ type door_cell = { x: int, y: int, night: bool, colour: colour, open: bool }
 -- until it has, Tab passes over a night egg. active is the egg the player
 -- moves, and waiting the rest, in the order Tab goes round them. start is
 -- every egg as the level placed it, for after a death. cam_x and cam_y are
--- where the camera looks, on the board. hurt counts down the
--- steps of the red flash a death gives.
+-- where the camera looks, on the board, and view is how far the board is
+-- turned, in hundredths of a degree clockwise. hurt counts down the steps of
+-- the red flash a death gives.
 type game =
   { board: board
   , other: board
@@ -50,6 +51,7 @@ type game =
   , cam_x: int
   , cam_y: int
   , next_id: int
+  , view: int
   }
 
 let flipped s c: switched -> colour -> bool =
@@ -65,8 +67,18 @@ let flip s c: switched -> colour -> switched =
 let xor a b: bool -> bool -> bool = a != b;
 
 -- The eggs a layer's start tiles place.
+-- A start tile's turn sets the egg's gravity. A sticky egg finds its own,
+-- so it starts falling down whatever the tile says.
 let eggs_of night b: bool -> board -> list<egg> =
-  map (\s -> { ...egg_at s.x s.y s.kind, night: night }) (spawns b);
+  map
+    (
+      \s -> {
+        ...egg_at s.x s.y s.kind,
+        night: night,
+        grav: if s.kind == Sticky then down else gravity_of s.turn
+      }
+    )
+    (spawns b);
 
 -- Every door a layer has, as it was painted.
 let doors_of night b: bool -> board -> list<door_cell> =
@@ -88,6 +100,131 @@ let doors_of night b: bool -> board -> list<door_cell> =
       }
     )
     (to_indexed b);
+
+-- How far the board turns so an egg's gravity points down the screen, in
+-- hundredths of a degree clockwise.
+let goal_angle g: direction -> int =
+  if g.x > 0 then
+    9000
+  else if g.x < 0 then
+    -9000
+  else if g.y < 0 then
+    18000
+  else
+    0;
+
+-- The sine of every whole degree from 0 to 90, in ten thousandths.
+let sines =
+  [
+    0,
+    175,
+    349,
+    523,
+    698,
+    872,
+    1045,
+    1219,
+    1392,
+    1564,
+    1736,
+    1908,
+    2079,
+    2250,
+    2419,
+    2588,
+    2756,
+    2924,
+    3090,
+    3256,
+    3420,
+    3584,
+    3746,
+    3907,
+    4067,
+    4226,
+    4384,
+    4540,
+    4695,
+    4848,
+    5000,
+    5150,
+    5299,
+    5446,
+    5592,
+    5736,
+    5878,
+    6018,
+    6157,
+    6293,
+    6428,
+    6561,
+    6691,
+    6820,
+    6947,
+    7071,
+    7193,
+    7314,
+    7431,
+    7547,
+    7660,
+    7771,
+    7880,
+    7986,
+    8090,
+    8192,
+    8290,
+    8387,
+    8480,
+    8572,
+    8660,
+    8746,
+    8829,
+    8910,
+    8988,
+    9063,
+    9135,
+    9205,
+    9272,
+    9336,
+    9397,
+    9455,
+    9511,
+    9563,
+    9613,
+    9659,
+    9703,
+    9744,
+    9781,
+    9816,
+    9848,
+    9877,
+    9903,
+    9925,
+    9945,
+    9962,
+    9976,
+    9986,
+    9994,
+    9998,
+    10000
+  ];
+
+-- The sine of an angle in hundredths of a degree, in ten thousandths, from
+-- the table and a straight line between its degrees.
+let sine a: int -> int =
+  (
+    let turn = modulo a 36000;
+    let quarter = turn % 9000;
+    let rising = turn < 9000 || turn >= 18000 && turn < 27000;
+    let at = if rising then quarter else 9000 - quarter;
+    let low = match get sines (at / 100) with { Some v -> v, None -> 0 };
+    let high =
+      match get sines (at / 100 + 1) with { Some v -> v, None -> 10000 };
+    let value = low + (high - low) * (at % 100) / 100;
+    if turn >= 18000 then 0 - value else value
+  );
+
+let cosine a: int -> int = sine (a + 9000);
 
 -- A game from its two layers, start tiles and all. The day's eggs come first,
 -- so the egg play starts with is a day egg whenever the level has one, and
@@ -122,7 +259,8 @@ let from_layers day night: board -> board -> game =
       hurt: 0,
       cam_x: first.x + egg_size / 2,
       cam_y: first.y + egg_size / 2,
-      next_id: size eggs
+      next_id: size eggs,
+      view: goal_angle first.grav
     }
   );
 -- The camera opens on the first egg, rather than panning in.
@@ -349,6 +487,10 @@ let teleport g: game -> game =
           with {
             Some to ->
               let placed = egg_at to.x to.y e.kind;
+              -- An egg comes out the way the door it comes out of faces: an
+              -- upside-down door gives an upside-down egg. A sticky egg finds
+              -- its own way down from what it lands on.
+              let turn = (cell_at g.board to.x to.y).turn;
               let moved =
                 {
                   ...e,
@@ -356,6 +498,7 @@ let teleport g: game -> game =
                   y: placed.y,
                   vx: 0,
                   vy: 0,
+                  grav: if e.kind == Sticky then e.grav else gravity_of turn,
                   teleport_lock: true
                 };
               { ...g, active: moved },
@@ -661,13 +804,18 @@ let tap_radius = 24;
 type target = { id: int, x: int, y: int, badge: bool }
 
 -- Where a point of the board lands in the view, the short way round.
+-- The board turns about the camera by the view's angle.
 let to_view g w h wx wy: game -> int -> int -> int -> int -> { x: int, y: int } =
-  {
-    x: w / 2
-      + wrap_delta (wx - g.cam_x) (g.board.width * cell_size) * zoom / unit,
-    y: h / 2
-      + wrap_delta (wy - g.cam_y) (g.board.height * cell_size) * zoom / unit
-  };
+  (
+    let dx = wrap_delta (wx - g.cam_x) (g.board.width * cell_size) / unit;
+    let dy = wrap_delta (wy - g.cam_y) (g.board.height * cell_size) / unit;
+    let c = cosine g.view;
+    let s = sine g.view;
+    {
+      x: w / 2 + (dx * c - dy * s) * zoom / 10000,
+      y: h / 2 + (dx * s + dy * c) * zoom / 10000
+    }
+  );
 
 let clamp low high n: int -> int -> int -> int =
   if n < low then low else if n > high then high else n;
@@ -744,6 +892,16 @@ let press g held: game -> input -> game =
     }
   );
 
+-- The board turns toward the angle that puts the egg the player moves the
+-- right way up, the short way round: two fifteenths of the way a step, which
+-- is the original's eight a second. Close enough, it is there.
+let ease_view g: game -> game =
+  (
+    let delta = modulo (goal_angle g.active.grav - g.view + 18000) 36000 - 18000;
+    let moved = delta * 2 / 15;
+    { ...g, view: if moved == 0 then g.view + delta else g.view + moved }
+  );
+
 -- One step of play: everything but the camera.
 let step_play held g: input -> game -> game =
   if g.won then
@@ -777,7 +935,7 @@ let step_play held g: input -> game -> game =
 -- shows on the step after it is taken. A game that is won stands still, but
 -- for the camera.
 let step held g0: input -> game -> game =
-  (let g = follow g0; if g.won then g else step_play held g);
+  (let g = follow (ease_view g0); if g.won then g else step_play held g);
 
 -------------------------------------------------------------------------------
 -- tests
@@ -1716,5 +1874,173 @@ test "a night egg is a badge once the night has been seen" =
     match egg_targets { ...g, night_seen: true } 960 512 with {
       Cons t -> perform check { title: "seen: a badge", ok: t.head.badge },
       Nil -> perform check { title: "seen: a target", ok: false }
+    }
+  );
+
+-- A board of sky with these cells on it, each with its turn.
+let turned cells: list<{ x: int, y: int, tile: tile, turn: int }> -> board =
+  fold_left
+    (\b -> \c -> set_cell b c.x c.y { tile: c.tile, turn: c.turn })
+    (repeat 30 16 sky)
+    cells;
+
+let right_wall = map (\y -> { x: 20, y: y, tile: Ground, turn: 0 }) (range 0 15);
+-- From a_rotated_egg_falls_through_the_door_its_switch_opens in game.rs: an
+-- egg whose start tile's three turns pull it right falls sideways onto a
+-- switch, through the door it opens, and on to a wall.
+test "a sideways egg falls through the door its switch opens" =
+  (
+    let b =
+      turned (
+        Cons {
+          head: { x: 5, y: 8, tile: PlayerStart Normal, turn: 3 },
+          tail: Cons {
+            head: { x: 10, y: 8, tile: Switch Pink, turn: 0 },
+            tail: Cons {
+              head: { x: 11, y: 8, tile: pink_shut, turn: 0 },
+              tail: right_wall
+            }
+          }
+        }
+      );
+    let g = from_layers b (repeat 30 16 sky);
+    perform check {
+      title: "gravity pulls right",
+      ok: g.active.grav.x == 1 && g.active.grav.y == 0
+    };
+    perform check { title: "the door starts shut", ok: solid_at g.board 11 8 };
+    let opened = run_until 200 nothing (\g1 -> not (solid_at g1.board 11 8)) g;
+    perform check {
+      title: "the switch opened it",
+      ok: not (solid_at opened.board 11 8)
+    };
+    let fallen = run 300 nothing opened;
+    perform equal {
+      title: "it fell on to the wall",
+      got: fallen.active.x,
+      want: 20 * cell_size - egg_size
+    }
+  );
+test "an upside-down egg stands on a ceiling, and jumps down from it" =
+  (
+    let b =
+      turned (
+        Cons {
+          head: { x: 5, y: 6, tile: PlayerStart Normal, turn: 2 },
+          tail: map (\x -> { x: x, y: 3, tile: Ground, turn: 0 }) (range 0 29)
+        }
+      );
+    let g = run 60 nothing (from_layers b (repeat 30 16 sky));
+    perform equal {
+      title: "it stands under row 3",
+      got: g.active.y,
+      want: 4 * cell_size
+    };
+    perform check { title: "and knows it", ok: g.active.on_ground };
+    let jumped = run 10 nothing (step { ...nothing, jump: true } g);
+    perform check {
+      title: "a jump takes it down, away from its floor",
+      ok: jumped.active.y > g.active.y + cell_size
+    }
+  );
+test "the board starts turned to the first egg, and turns to the next" =
+  (
+    let b =
+      turned (
+        Cons {
+          head: { x: 5, y: 6, tile: PlayerStart Normal, turn: 2 },
+          tail: Cons {
+            head: { x: 10, y: 6, tile: PlayerStart Normal, turn: 3 },
+            tail: Nil
+          }
+        }
+      );
+    let g = from_layers b (repeat 30 16 sky);
+    perform equal {
+      title: "upside down from the start",
+      got: g.view,
+      want: 18000
+    };
+    let taken = step tab g;
+    let part = run 3 nothing taken;
+    perform check {
+      title: "the board turns a little at a time",
+      ok: part.view < 18000 && part.view > 9000
+    };
+    let settled = run 120 nothing taken;
+    perform equal {
+      title: "and settles on the egg that pulls right",
+      got: settled.view,
+      want: 9000
+    }
+  );
+test "an egg comes out of a turned teleporter the way it faces" =
+  (
+    let b =
+      turned (
+        Cons {
+          head: { x: 3, y: 12, tile: PlayerStart Normal, turn: 0 },
+          tail: Cons {
+            head: { x: 6, y: 12, tile: Teleport Blue, turn: 0 },
+            tail: Cons {
+              head: { x: 20, y: 6, tile: Teleport Blue, turn: 2 },
+              tail: map
+                (\x -> { x: x, y: 13, tile: Ground, turn: 0 })
+                (range 0 29)
+            }
+          }
+        }
+      );
+    let there =
+      run_until 100 right (\g1 -> g1.active.teleport_lock) (
+        from_layers b (
+          repeat
+            30
+            16
+            sky
+        )
+      );
+    perform equal { title: "it arrived", got: cell_of there.active.x, want: 20 };
+    perform check { title: "upside down", ok: there.active.grav.y == -1 }
+  );
+test "the sine table" =
+  (
+    perform equal { title: "nothing", got: sine 0, want: 0 };
+    perform equal { title: "thirty degrees", got: sine 3000, want: 5000 };
+    perform equal { title: "a right angle", got: sine 9000, want: 10000 };
+    perform equal { title: "two right angles", got: sine 18000, want: 0 };
+    perform equal { title: "turned back", got: sine (-9000), want: -10000 };
+    perform equal {
+      title: "the cosine of two right angles",
+      got: cosine 18000,
+      want: -10000
+    };
+    perform equal {
+      title: "half way between degrees",
+      got: sine 3050,
+      want: (5000 + 5150) / 2
+    }
+  );
+test "on an upside-down board, an egg to the right is to the left" =
+  (
+    let b =
+      turned (
+        Cons {
+          head: { x: 5, y: 6, tile: PlayerStart Normal, turn: 2 },
+          tail: Cons {
+            head: { x: 10, y: 6, tile: PlayerStart Normal, turn: 2 },
+            tail: Nil
+          }
+        }
+      );
+    let g = from_layers b (repeat 30 16 sky);
+    match egg_targets g 960 512 with {
+      Cons t ->
+        perform equal {
+          title: "five cells left of the middle",
+          got: t.head.x,
+          want: 480 - 5 * 32 * 2
+        },
+      Nil -> perform check { title: "a target", ok: false }
     }
   );

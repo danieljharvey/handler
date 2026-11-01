@@ -30,7 +30,7 @@ import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
-import Compiler.Wasm.Abi (alignOf, crosses, discriminantSize, fieldOffsets, flatWidth, nameVariants, payloadOffset, sizeOf, witCases)
+import Compiler.Wasm.Abi (alignOf, crosses, discriminantSize, fieldOffsets, flatWidth, nameVariants, paramWords, payloadOffset, sizeOf, spills, witCases)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
@@ -632,7 +632,7 @@ hostSection (Component imported) program =
     -- parameter becomes two. A result too wide for one value comes back
     -- through a pointer the caller supplies, so it is a parameter as well.
     signature sig =
-      mconcat (replicate (flatWidth (mpTypes program) (opParam sig)) " (param i32)")
+      mconcat (replicate (paramWords (mpTypes program) (opParam sig)) " (param i32)")
         <> case flatWidth (mpTypes program) (opResult sig) of
           0 -> ""
           1 -> " (result i32)"
@@ -695,7 +695,7 @@ hostDispatch host program =
             "      (return (ref.as_non_null (local.get $answer)))))"
           ]
     locals Wasi = []
-    locals Component {} = ["    (local $mark i32) (local $answer (ref null eq))"]
+    locals Component {} = ["    (local $mark i32) (local $answer (ref null eq)) (local $at i32)"]
     end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
     end Component {} = "    (unreachable))"
     -- Three shapes of answer: a number comes straight back, a string comes
@@ -738,7 +738,16 @@ hostDispatch host program =
         <> mconcat
           [" (i32.const " <> int returnArea <> ")" | flatWidth (mpTypes program) (opResult sig) > 1]
         <> ")"
-    argument ty = flatten program ty "(local.get $arg)"
+    -- An argument wider than the ABI flattens is written into memory, the
+    -- way a result is, and the call takes where.
+    argument ty
+      | spills (mpTypes program) ty =
+          " (block (result i32) (local.set $at (call $realloc (i32.const "
+            <> int (sizeOf (mpTypes program) ty)
+            <> "))) "
+            <> storeInto program ty "(local.get $arg)" "(local.get $at)"
+            <> " (local.get $at))"
+      | otherwise = flatten program ty "(local.get $arg)"
 
 importedOperations ::
   [Import] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]

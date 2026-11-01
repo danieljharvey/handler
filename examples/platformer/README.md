@@ -86,9 +86,9 @@ in Node.
 In about the order they depend on each other:
 
 1. What is left of the camera. Done: twice the size, following the egg the
-   player moves a fifth of the way each step, the short way over a seam.
-   Still to do: the board turned so the egg's down is down, which waits for
-   gravity that is not down, and the shake after a death.
+   player moves a fifth of the way each step, the short way over a seam, and
+   the board turning so that egg's down is down the screen. Still to do: the
+   shake after a death.
 2. What is left of several eggs. Done: Tab, eggs solid to each other,
    waiting eggs that fall, nesting on touch, the splitter, winning with one
    egg, a click on an egg to take it, and a badge on the nearest edge for an
@@ -98,10 +98,11 @@ In about the order they depend on each other:
    doors, teleporters, the night door and the night layer, cacti and the
    splitter. Still to do: a teleporter's turn, which sets the gravity an egg
    comes out with, and the confetti and the shattered shell.
-4. The sticky egg, and gravity that is not down. Done: the heavy, bouncy and
-   float eggs. The sticky egg crawls round corners and turns its own
-   gravity, and a turned teleporter in level 2 sends an egg out upside down,
-   so both wait for gravity that is not down.
+4. The sticky egg. Done: the heavy, bouncy and float eggs, and gravity that
+   is not down. A start tile's turn sets an egg's gravity, a turned
+   teleporter sends an egg out its way, and walking, jumping, falling,
+   standing, bouncing and the corner slip all go along an egg's own gravity.
+   The sticky egg crawls round corners and turns its own gravity as it goes.
 5. What is left of the corner slip. Done: a walk stopped by a corner slips
    up to 8 pixels into a gap one cell high, so a jump up and across into one
    lands. 27 of the 36 steps of that jump get in, as in the original. Still
@@ -124,8 +125,16 @@ counts now. See "What an arm may say" in the roadmap.
 `Switch Pink`. That is the rule a pattern has had since cases could be in
 one, so a payload is never mistaken for the next argument.
 
-**No floating point.** See "Numbers" above. The camera and the sticky egg
-turn the board by angles, and the host can do that part.
+**No floating point.** See "Numbers" above. The board turns by an angle in
+hundredths of a degree. The game needs its sine only to place a click on a
+turned board, so it has a table of the sine of each whole degree, and draws
+a straight line between them.
+
+**A frame was wider than the boundary would take.** The canonical ABI
+flattens sixteen words of an argument at most, and the frame grew to
+seventeen with the board's angle. The compiler refused it, and said it was a
+function or a variant. It writes a wide argument into memory now, as the ABI
+says. See "What the boundary really costs" in the roadmap.
 
 **A test may not perform anything nothing in it handles, even what it never
 reaches.** The test of the first frame stops at the first frame, but `play`

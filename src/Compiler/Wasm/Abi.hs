@@ -20,6 +20,8 @@ module Compiler.Wasm.Abi
     alignOf,
     fieldOffsets,
     maxFlatParams,
+    paramWords,
+    spills,
     crosses,
     witCases,
     nameVariants,
@@ -172,9 +174,19 @@ roundUp :: Int -> Int -> Int
 roundUp to n = ((n + to - 1) `div` to) * to
 
 -- | The canonical ABI stops flattening after this many words and spills to
--- memory instead. Nothing here spills, so a wider value is refused.
+-- memory instead: the parameter is written down the way a result is, and
+-- the call takes where.
 maxFlatParams :: Int
 maxFlatParams = 16
+
+-- | Whether a parameter of this type goes through memory.
+spills :: TypeTable -> Ty -> Bool
+spills table ty = flatWidth table ty > maxFlatParams
+
+-- | How many core parameters a parameter of this type takes: its words, or
+-- one pointer when it spills.
+paramWords :: TypeTable -> Ty -> Int
+paramWords table ty = if spills table ty then 1 else flatWidth table ty
 
 -- | Whether a value of this type can leave at all.
 --
@@ -191,10 +203,8 @@ crosses table = go mempty
         | name `S.member` seen -> False
         | otherwise -> case expand table name args of
             -- A declared variant crosses as a WIT variant, so long as every
-            -- payload can and it is not so wide that the ABI would spill it.
-            Just (TVariant cases) ->
-              all (go (S.insert name seen) . snd) cases
-                && flatWidth table ty <= maxFlatParams
+            -- payload can.
+            Just (TVariant cases) -> all (go (S.insert name seen) . snd) cases
             Just inner -> go (S.insert name seen) inner
             Nothing -> False
       TUnit -> True
@@ -202,7 +212,7 @@ crosses table = go mempty
       TBool -> True
       TString -> True
       TRecord fields ->
-        all (go seen . snd) fields && flatWidth table ty <= maxFlatParams
+        all (go seen . snd) fields
       -- A variant nothing declares has no name for WIT to give it, and an
       -- open one has no set of cases at all.
       TVariant _ -> False

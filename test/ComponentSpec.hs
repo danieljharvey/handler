@@ -32,7 +32,7 @@ import Compiler.Types
     pTypes,
     typeTable,
   )
-import Compiler.Wasm.Abi (flatWidth)
+import Compiler.Wasm.Abi (flatWidth, paramWords)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit qualified as Wit
 import Compiler.Wasm.Wit
@@ -45,7 +45,7 @@ import Compiler.Wasm.Wit
   )
 import Data.ByteString.Builder qualified as B
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
-import Data.List (sort, sortOn)
+import Data.List (intercalate, sort, sortOn)
 import Data.Maybe (catMaybes)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -353,6 +353,9 @@ fromTheHost =
     , testCase "an enum comes back as one word" $ do
         answer <- componentWith (Just [pollQuiet, lightGreen, peekNone]) (single (T.pack eventProgram))
         answer @?= Right "199"
+    , testCase "an argument wider than sixteen words goes in memory" $ do
+        answer <- componentWith (Just [sumWide]) (single (T.pack wideProgram))
+        answer @?= Right "153"
     , testCase "a variant goes to the host flattened" $ do
         answer <- componentWith (Just [measure]) (single (T.pack measureProgram))
         answer @?= Right "384"
@@ -385,6 +388,19 @@ fromTheHost =
       export "input" "peek" "(result i32)"
         "(i32.store8 (i32.const 272) (i32.const 1)) (i32.store (i32.const 276) (i32.const 7)) (i32.const 272)"
     peekNone = export "input" "peek" "(result i32)" "(i32.store8 (i32.const 272) (i32.const 0)) (i32.const 272)"
+    -- Seventeen fields, one more than the ABI flattens, so the record is
+    -- written into the host's memory and the host is handed where.
+    fields = ["f" <> show n | n <- [1 .. 17 :: Int]]
+    wideProgram =
+      unlines
+        [ "effect wide { total: { " <> intercalate ", " [f <> ": int" | f <- fields] <> " } -> int }",
+          "perform total { " <> intercalate ", " [f <> ": " <> show n | (f, n) <- zip fields [1 :: Int ..]] <> " }"
+        ]
+    -- The fields in WIT's order, which is the record's: f1, f10, f11 .. f17,
+    -- f2 .. f9. Their sum does not care, which is the point: 1 to 17 is 153.
+    sumWide =
+      export "wide" "total" "(param i32) (result i32)"
+        (foldr (\offset rest -> "(i32.add (i32.load (i32.add (local.get 0) (i32.const " <> show offset <> "))) " <> rest <> ")") "(i32.const 0)" [0, 4 .. 64 :: Int])
     measureProgram =
       unlines
         [ "type shape = < Box: { width: int, height: int }, Dot: int, Gone >",
@@ -468,7 +484,7 @@ hostModule table needed =
              <> "#"
              <> functionName (opName sig)
              <> "\")"
-             <> concat (replicate (flatWidth table (opParam sig)) " (param i32)")
+             <> concat (replicate (paramWords table (opParam sig)) " (param i32)")
              <> answers table (opResult sig)
              <> ")"
          | (interface, ops) <- needed,
