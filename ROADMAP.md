@@ -342,6 +342,14 @@ whose names start with `a-pattern-holds`, `a-value-arm-holds` and
 The printer reads the pattern back from that shape. Only a made-up name is
 taken apart, because the parser names every part of a pattern that tests.
 
+**When a match ends in `_`, a case whose arms all test goes on to it. Done.**
+`match t with { Door { state: Closed } -> true, _ -> false }` was refused,
+because the door's only arm tests and the last arm for a case has to take
+every value. Now the `_` body is put in as that case's last arm. It is the
+same expression, spans and all, so the printer knows it and does not write
+it out. The platformer port found this in its first file. See
+`test/cases/passing/a-testing-case-goes-on-to-the-wildcard`.
+
 A match on a value tests literals instead of naming cases:
 
 ```
