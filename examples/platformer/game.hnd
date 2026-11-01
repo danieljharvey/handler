@@ -1,0 +1,1356 @@
+-- The whole game, one step at a time, from GameState in the platformer's
+-- game.rs.
+--
+-- A step goes in the original's order. Tab hands control on, and the eggs
+-- that wait fall if nothing holds them up. The egg the player moves moves,
+-- and does what the tiles it touches do: plants, switches, the goal and the
+-- splitter, then a teleporter. It nests any egg it touches. Then a night
+-- door, the doors, and deaths.
+--
+-- Eggs are solid to each other, so an egg stops flush against another, and
+-- that touch nests it. A waiting egg is a weight on a plate, and a door will
+-- not shut on it.
+import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, fold_left, any_of, append, range, concat_map, map_with_index, reverse, size, nth);
+import "../egg/lib/grid.hnd" (to_indexed, repeat);
+import "../egg/lib/number.hnd" (modulo);
+import "./levels/levels.hnd" (level_data, level1);
+import "./board.hnd" (board, spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
+import "./physics.hnd" (egg, input, spot, nothing, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
+import "./tiles.hnd" (cell, tile, colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, is_solid);
+
+-- Which colours a switch has flipped. A switch latches: it stays flipped
+-- until something flips it back.
+type switched = { pink: bool, green: bool }
+
+-- A door as the level painted it. Its cell is rewritten as it opens and
+-- shuts, so this is what it is flipped from.
+type door_cell = { x: int, y: int, night: bool, colour: colour, open: bool }
+
+-- board is the layer that is live, and other the one that is not. A night
+-- door swaps them, and night_seen says whether the night has been live yet:
+-- until it has, Tab passes over a night egg. active is the egg the player
+-- moves, and waiting the rest, in the order Tab goes round them. start is
+-- every egg as the level placed it, for after a death. hurt counts down the
+-- steps of the red flash a death gives.
+type game =
+  { board: board
+  , other: board
+  , night: bool
+  , night_lock: bool
+  , night_seen: bool
+  , active: egg
+  , waiting: list<egg>
+  , start: list<egg>
+  , doors: list<door_cell>
+  , switched: switched
+  , score: int
+  , won: bool
+  , hurt: int
+  }
+
+let flipped s c: switched -> colour -> bool =
+  match c with { Pink -> s.pink, Green -> s.green, _ -> false };
+
+let flip s c: switched -> colour -> switched =
+  match c with {
+    Pink -> { ...s, pink: not s.pink },
+    Green -> { ...s, green: not s.green },
+    _ -> s
+  };
+
+let xor a b: bool -> bool -> bool = a != b;
+
+-- The eggs a layer's start tiles place.
+let eggs_of night b: bool -> board -> list<egg> =
+  map (\s -> { ...egg_at s.x s.y s.kind, night: night }) (spawns b);
+
+-- Every door a layer has, as it was painted.
+let doors_of night b: bool -> board -> list<door_cell> =
+  concat_map
+    (
+      \at -> match at.value.tile with {
+        Door d ->
+          Cons {
+            head: {
+              x: at.x,
+              y: at.y,
+              night: night,
+              colour: d.colour,
+              open: d.state == Open
+            },
+            tail: Nil
+          },
+        _ -> Nil
+      }
+    )
+    (to_indexed b);
+
+-- A game from its two layers, start tiles and all. The day's eggs come first,
+-- so the egg play starts with is a day egg whenever the level has one, and
+-- the live layer is the first egg's.
+let from_layers day night: board -> board -> game =
+  (
+    let eggs =
+      map_with_index (\i -> \e -> { ...e, id: i }) (
+        append (eggs_of false day) (
+          eggs_of
+            true
+            night
+        )
+      );
+    let first = match eggs with { Cons e -> e.head, Nil -> egg_at 0 0 Normal };
+    let rest = match eggs with { Cons e -> e.tail, Nil -> Nil };
+    let days = without_starts day;
+    let nights = without_starts night;
+    {
+      board: if first.night then nights else days,
+      other: if first.night then days else nights,
+      night: first.night,
+      night_lock: false,
+      night_seen: first.night,
+      active: first,
+      waiting: rest,
+      start: Cons { head: first, tail: rest },
+      doors: append (doors_of false day) (doors_of true night),
+      switched: { pink: false, green: false },
+      score: 0,
+      won: false,
+      hurt: 0
+    }
+  );
+
+let from_level level: level_data -> game =
+  from_layers (day_layer level) (night_layer level);
+
+-------------------------------------------------------------------------------
+-- where an egg is
+-------------------------------------------------------------------------------
+
+-- Every cell an egg's box is in, wrapped or not.
+let cells_under e: egg -> list<{ x: int, y: int }> =
+  concat_map
+    (
+      \gx -> map (\gy -> { x: gx, y: gy }) (
+        range (cell_of e.y) (
+          cell_of (
+            e.y
+              + egg_size
+              - 1
+          )
+        )
+      )
+    )
+    (range (cell_of e.x) (cell_of (e.x + egg_size - 1)));
+
+-- Whether the egg's centre is in a cell. The goal and a plant are drawn well
+-- inside their cells, so touching the cell is not enough.
+let centre_in e gx gy: egg -> int -> int -> bool =
+  (
+    let cx = e.x + egg_size / 2;
+    let cy = e.y + egg_size / 2;
+    cx >= gx * cell_size && cx < (gx + 1) * cell_size && cy >= gy * cell_size && cy
+      < (gy + 1) * cell_size
+  );
+
+let distance a b = if a < b then b - a else a - b;
+
+-- Whether the egg's centre is within a quarter of a cell of a cell's centre.
+let near_centre e gx gy: egg -> int -> int -> bool =
+  distance (e.x + egg_size / 2) (gx * cell_size + cell_size / 2)
+    <= cell_size / 4 && distance (e.y + egg_size / 2) (
+    gy * cell_size
+      + cell_size / 2
+  )
+    <= cell_size / 4;
+
+-- The cell the egg's centre is in.
+let centre_cell e: egg -> { x: int, y: int } =
+  { x: cell_of (e.x + egg_size / 2), y: cell_of (e.y + egg_size / 2) };
+
+-- The eggs in the live layer.
+let live_eggs g: game -> list<egg> =
+  filter (\e -> e.night == g.night) (Cons { head: g.active, tail: g.waiting });
+
+-------------------------------------------------------------------------------
+-- what the tiles do
+-------------------------------------------------------------------------------
+
+-- Whether the egg the player moves is the only egg left.
+let alone g: game -> bool = match g.waiting with { Nil -> true, _ -> false };
+
+-- Whether a box at a place is clear of solid cells.
+let clear_at b x y: board -> int -> int -> bool =
+  not (any_of (range (cell_of x) (cell_of (x + egg_size - 1))) (\gx -> any_of (range (cell_of y) (cell_of (y + egg_size - 1))) (\gy -> solid_at b gx gy)));
+
+-- The shortest way from b to a, on an axis that repeats every span.
+let wrap_delta d span: int -> int -> int = modulo (d + span / 2) span - span / 2;
+
+-- Where a freed egg goes: step cells out to side of the splitter, or further
+-- out if that is in a wall or on a place this split has used. None when the
+-- whole row is blocked, which leaves the egg on the splitter.
+let drop_spot b sx sy side step taken: board -> int -> int -> int -> int -> list<int> -> option<int> =
+  (
+    let span = b.width * cell_size;
+    let rec try extra =
+      if extra >= b.width then
+        None
+      else
+        (
+          let x = modulo (sx + side * (step + extra) * cell_size) span;
+          let clash =
+            any_of taken (\t -> distance (wrap_delta (x - t) span) 0 < egg_size);
+          if not clash && clear_at b x sy then Some x else try (extra + 1)
+        );
+    try 0
+  );
+
+-- Everything the egg the player moves carries comes back out, a cell out to
+-- alternating sides and further out the deeper each was nested. They are
+-- placed and not thrown, since a waiting egg only falls. Control stays.
+let split_open g: game -> game =
+  (
+    let e = g.active;
+    let rec free n kinds taken freed =
+      match kinds with {
+        Nil -> freed,
+        Cons k ->
+          let side = if n % 2 == 0 then -1 else 1;
+          let x =
+            match drop_spot g.board e.x e.y side (n / 2 + 1) taken with {
+              Some x -> x,
+              None -> e.x
+            };
+          let egg =
+            { ...egg_at 0 0 k.head, x: x, y: e.y, facing: side, night: g.night };
+          free (n + 1) k.tail (Cons { head: x, tail: taken }) (
+            Cons {
+              head: egg,
+              tail: freed
+            }
+          )
+      };
+    let freed = reverse (free 0 e.carried Nil Nil);
+    { ...g, active: { ...e, carried: Nil }, waiting: append g.waiting freed }
+  );
+
+-- Plants, switches, the goal and the splitter, under the egg the player
+-- moves.
+let touch g: game -> game =
+  (
+    let e = g.active;
+    let one at g1: { x: int, y: int } -> game -> game =
+      match (cell_at g1.board at.x at.y).tile with {
+        Switch c ->
+          if e.switch_lock then g1 else { ...g1, switched: flip g1.switched c },
+        Plant ->
+          if centre_in e at.x at.y then
+            {
+              ...g1,
+              score: g1.score + 10,
+              board: set_cell g1.board at.x at.y sky
+            }
+          else
+            g1,
+        Goal ->
+          -- Only the One True Egg wins: every other egg has to be in it.
+          if centre_in e at.x at.y && alone g1 then { ...g1, won: true } else g1,
+        Splitter ->
+          if centre_in e at.x at.y && not e.split_lock then
+            split_open g1
+          else
+            g1,
+        _ -> g1
+      };
+    let under = cells_under e;
+    let after = fold_left (\g1 -> \at -> one at g1) g under;
+    let on_switch =
+      any_of under (
+        \at -> match (cell_at g.board at.x at.y).tile with {
+          Switch -> true,
+          _ -> false
+        }
+      );
+    let on_splitter =
+      any_of under (
+        \at -> centre_in e at.x at.y && (cell_at g.board at.x at.y).tile
+          == Splitter
+      );
+    {
+      ...after,
+      active: {
+        ...after.active,
+        switch_lock: on_switch,
+        split_lock: on_splitter
+      }
+    }
+  );
+
+-- The first other teleporter of a colour, by column and then by row, as the
+-- original looks.
+let other_teleporter b c here: board -> colour -> { x: int, y: int } -> option<{ x: int, y: int }> =
+  fold_left
+    (
+      \found -> \at -> match at.value.tile with {
+        Teleport t ->
+          if t == c && (at.x != here.x || at.y != here.y) then
+            match found with {
+              Some f ->
+                if at.x < f.x || at.x == f.x && at.y < f.y then
+                  Some { x: at.x, y: at.y }
+                else
+                  found,
+              None -> Some { x: at.x, y: at.y }
+            }
+          else
+            found,
+        _ -> found
+      }
+    )
+    None
+    (to_indexed b);
+
+-- An egg on the middle of a teleporter goes to the other one of its colour,
+-- and stands there still. The lock holds until it steps off.
+let teleport g: game -> game =
+  (
+    let e = g.active;
+    let here = centre_cell e;
+    match (cell_at g.board here.x here.y).tile with {
+      Teleport c ->
+        if e.teleport_lock || not (near_centre e here.x here.y) then
+          g
+        else
+          match
+            other_teleporter g.board c {
+              x: modulo here.x g.board.width,
+              y: modulo here.y g.board.height
+            }
+          with {
+            Some to ->
+              let placed = egg_at to.x to.y e.kind;
+              let moved =
+                {
+                  ...e,
+                  x: placed.x,
+                  y: placed.y,
+                  vx: 0,
+                  vy: 0,
+                  teleport_lock: true
+                };
+              { ...g, active: moved },
+            None -> g
+          },
+      _ -> { ...g, active: { ...e, teleport_lock: false } }
+    }
+  );
+
+-- The live board shows this layer, swapping if it does not yet.
+let show_layer night g: bool -> game -> game =
+  if night == g.night then
+    g
+  else
+    {
+      ...g,
+      board: g.other,
+      other: g.board,
+      night: night,
+      night_seen: g.night_seen || night
+    };
+
+-- An egg on the middle of a night door goes to the other layer, and the
+-- world goes with it.
+let night_door g: game -> game =
+  (
+    let e = g.active;
+    let here = centre_cell e;
+    let on_door =
+      match (cell_at g.board here.x here.y).tile with {
+        NightDoor -> true,
+        _ -> false
+      };
+    if on_door && not g.night_lock && near_centre e here.x here.y then
+      show_layer (not e.night) {
+        ...g,
+        active: { ...e, night: not e.night },
+        night_lock: true
+      }
+    else if not on_door then
+      { ...g, night_lock: false }
+    else
+      g
+  );
+
+-- Which colours something in the live layer holds down on a plate. A
+-- waiting egg is a weight too.
+let plates_held g: game -> switched =
+  fold_left
+    (
+      \held -> \e -> fold_left
+        (
+          \h -> \at -> match (cell_at g.board at.x at.y).tile with {
+            Plate c -> if flipped h c then h else flip h c,
+            _ -> h
+          }
+        )
+        held
+        (cells_under e)
+    )
+    { pink: false, green: false }
+    (live_eggs g);
+
+-- Whether two spans overlap on an axis that repeats every span.
+let overlaps_on a alen b blen span: int -> int -> int -> int -> int -> bool =
+  (let d = modulo (a - b) span; d < blen || d > span - alen);
+
+-- Whether an egg of the live layer is in a cell. The box is a 256th smaller
+-- each way, because that is the box the movement stops against.
+let occupied g gx gy: game -> int -> int -> bool =
+  any_of (live_eggs g) (
+    \e -> overlaps_on
+      e.x
+      (egg_size - 1)
+      (gx * cell_size)
+      cell_size
+      (g.board.width * cell_size) && overlaps_on
+      e.y
+      (egg_size - 1)
+      (gy * cell_size)
+      cell_size
+      (g.board.height * cell_size)
+  );
+
+-- Every door in line with its colour. A switch latches and a plate holds,
+-- and each one inverts its colour, so a door painted open is one they shut.
+-- Both layers, so a switch in the day works the night's doors too. A door
+-- never shuts on an egg.
+let apply_doors g: game -> game =
+  (
+    let held = plates_held g;
+    let one g1 d: game -> door_cell -> game =
+      (
+        let want =
+          xor
+            d.open
+            (xor (flipped g1.switched d.colour) (flipped held d.colour));
+        let live = d.night == g1.night;
+        let layer = if live then g1.board else g1.other;
+        let c = cell_at layer d.x d.y;
+        match c.tile with {
+          Door now ->
+            if (now.state == Open) == want || not want && live && occupied
+              g1
+              d.x
+              d.y then
+              g1
+            else
+              (
+                let changed =
+                  set_cell layer d.x d.y {
+                    ...c,
+                    tile: Door { ...now, state: if want then Open else Closed }
+                  };
+                if live then
+                  { ...g1, board: changed }
+                else
+                  { ...g1, other: changed }
+              ),
+          _ -> g1
+        }
+      );
+    fold_left one g g.doors
+  );
+
+-- Every egg goes back to its start when any egg of the live layer is on
+-- cacti. What the world became stays: switches, doors and plants.
+let check_deaths g: game -> game =
+  (
+    let on_cacti e =
+      any_of (cells_under e) (
+        \at -> match (cell_at g.board at.x at.y).tile with {
+          Cacti -> true,
+          _ -> false
+        }
+      );
+    if any_of (live_eggs g) on_cacti then
+      match g.start with {
+        Cons s ->
+          show_layer s.head.night {
+            ...g,
+            active: s.head,
+            waiting: s.tail,
+            night_lock: false,
+            hurt: 15
+          },
+        Nil -> g
+      }
+    else
+      g
+  );
+
+-------------------------------------------------------------------------------
+-- several eggs
+-------------------------------------------------------------------------------
+
+let spot_of e: egg -> spot = { x: e.x, y: e.y };
+
+-- Hand control to the next egg Tab reaches. A night egg is passed over until
+-- the night has been seen. The egg left behind stops dead, and the world
+-- shows the layer of the egg taken.
+let switch_egg g: game -> game =
+  (
+    let available e = not e.night || g.night_seen;
+    let rec find before rest =
+      match rest with {
+        Nil -> None,
+        Cons r ->
+          if available r.head then
+            Some { chosen: r.head, after: r.tail, before: reverse before }
+          else
+            find (Cons { head: r.head, tail: before }) r.tail
+      };
+    match find Nil g.waiting with {
+      None -> g,
+      Some found ->
+        let left = { ...g.active, vx: 0, vy: 0 };
+        show_layer found.chosen.night {
+          ...g,
+          active: found.chosen,
+          waiting: append found.after (Cons { head: left, tail: found.before })
+        }
+    }
+  );
+
+-- Every waiting egg of the live layer falls, in turn, if nothing holds it
+-- up. Every other egg of the live layer is solid to it, the egg the player
+-- moves too, so an egg on another's back falls when that one walks away.
+let fall_waiting g: game -> game =
+  (
+    let rec go done rest =
+      match rest with {
+        Nil -> reverse done,
+        Cons r ->
+          let e = r.head;
+          if e.night != g.night then
+            go (Cons { head: e, tail: done }) r.tail
+          else
+            (
+              let others =
+                filter (\o -> o.night == g.night) (
+                  Cons {
+                    head: g.active,
+                    tail: append done r.tail
+                  }
+                );
+              go
+                (Cons { head: fall g.board (map spot_of others) e, tail: done })
+                r.tail
+            )
+      };
+    { ...g, waiting: go Nil g.waiting }
+  );
+
+-- Within two pixels: eggs that stop against each other are touching, and
+-- two eggs painted in cells side by side, four pixels apart, are not.
+let reach = 2 * unit;
+
+let touching a b: egg -> egg -> bool =
+  a.x - reach < b.x + egg_size && a.x + egg_size + reach > b.x && a.y - reach
+    < b.y + egg_size && a.y + egg_size + reach > b.y;
+
+-- The egg the player moves swallows the nearest egg of its layer it touches,
+-- and everything that egg carried.
+let nest g: game -> game =
+  (
+    let a = g.active;
+    let nearer best e =
+      if e.night != a.night || not (touching a e) then
+        best
+      else
+        match best with {
+          Some b ->
+            if distance e.x a.x + distance e.y a.y
+              < distance b.x a.x + distance b.y a.y then
+              Some e
+            else
+              best,
+          None -> Some e
+        };
+    match fold_left nearer None g.waiting with {
+      None -> g,
+      Some b ->
+        {
+          ...g,
+          active: {
+            ...a,
+            carried: append a.carried (Cons { head: b.kind, tail: b.carried })
+          },
+          waiting: filter (\e -> e != b) g.waiting
+        }
+    }
+  );
+
+-- One step. A game that is won stands still.
+let step held g: input -> game -> game =
+  if g.won then
+    g
+  else
+    (
+      let switched = if held.switch then switch_egg g else g;
+      let settled = fall_waiting switched;
+      let aimed = aim held settled.active;
+      -- A heavy egg smashes the crates in its way before it moves, so it
+      -- moves through where they were.
+      let b =
+        match aimed.kind with {
+          Heavy -> crush settled.board aimed,
+          _ -> settled.board
+        };
+      let boxes =
+        map spot_of (filter (\o -> o.night == settled.night) settled.waiting);
+      let moved =
+        {
+          ...settled,
+          board: b,
+          active: travel b boxes aimed,
+          hurt: if settled.hurt > 0 then settled.hurt - 1 else 0
+        };
+      check_deaths (apply_doors (night_door (nest (teleport (touch moved)))))
+    );
+
+-------------------------------------------------------------------------------
+-- tests
+-------------------------------------------------------------------------------
+
+-- A board 30 by 16 with ground along row 13, and these tiles put on it.
+let place cells: list<{ x: int, y: int, tile: tile }> -> board =
+  fold_left
+    (\b -> \c -> set_cell b c.x c.y { tile: c.tile, turn: 0 })
+    (floor_row 13 (-1))
+    cells;
+
+let at x y t: int -> int -> tile -> { x: int, y: int, tile: tile } =
+  { x: x, y: y, tile: t };
+
+let spawn_at x y = at x y (PlayerStart Normal);
+
+let pink_shut = Door { colour: Pink, state: Closed };
+
+let pink_open = Door { colour: Pink, state: Open };
+
+let game_of cells: list<{ x: int, y: int, tile: tile }> -> game =
+  from_layers (place cells) (repeat 30 16 sky);
+
+let rec run n held g: int -> input -> game -> game =
+  if n <= 0 then g else run (n - 1) held (step held g);
+
+-- Step until done says so, or n steps have gone.
+let rec run_until n held done g: int -> input -> (game -> bool) -> game -> game =
+  if n <= 0 || done g then g else run_until (n - 1) held done (step held g);
+
+let right = { ...nothing, right: true };
+
+let left = { ...nothing, left: true };
+
+-- Past the middle of column 8, where the switches are.
+let past_switch g: game -> bool = g.active.x > 8 * cell_size + cell_size / 2;
+
+-- From an_egg_falls_through_the_door_the_switch_under_it_opens in game.rs:
+-- the switch an egg drops onto opens the door under it, and the egg goes on
+-- down.
+test "an egg falls through the door the switch under it opens" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 5 8,
+          tail: Cons {
+            head: at 5 10 (Switch Pink),
+            tail: Cons { head: at 5 11 pink_shut, tail: Nil }
+          }
+        }
+      );
+    perform check { title: "the door starts shut", ok: solid_at g.board 5 11 };
+    let opened = run_until 200 nothing (\g1 -> not (solid_at g1.board 5 11)) g;
+    perform check {
+      title: "the switch opened it",
+      ok: not (solid_at opened.board 5 11)
+    };
+    let fallen = run 200 nothing opened;
+    perform equal {
+      title: "on the floor",
+      got: fallen.active.y,
+      want: 13 * cell_size - egg_size
+    }
+  );
+
+-- From the_goal_and_the_collectables_want_the_egg_on_them_not_near_them in
+-- game.rs. Offsets in pixels from square on the cup, and whether that wins.
+let parked dx dy t: int -> int -> tile -> game =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons { head: at 10 10 t, tail: Nil }
+        }
+      );
+    let e = g.active;
+    step nothing {
+      ...g,
+      active: {
+        ...e,
+        x: 10 * cell_size + (cell_size - egg_size) / 2 + dx * unit,
+        y: 10 * cell_size + (cell_size - egg_size) / 2 + dy * unit
+      }
+    }
+  );
+
+let wins dx dy: int -> int -> bool = (parked dx dy Goal).won;
+
+let picks dx dy: int -> int -> bool = (parked dx dy Plant).score > 0;
+test "the goal and a plant want the egg on them, not near them" =
+  (
+    perform check { title: "square on it", ok: wins 0 0 && picks 0 0 };
+    perform check {
+      title: "most of the way off, still on it",
+      ok: wins 14 0 && picks 14 0
+    };
+    perform check { title: "the same, up", ok: wins 0 (-14) && picks 0 (-14) };
+    perform check {
+      title: "centre off the cell",
+      ok: not (wins 20 0) && not (picks 20 0)
+    };
+    perform check {
+      title: "past the corner",
+      ok: not (wins 28 (-28)) && not (picks 28 (-28))
+    };
+    perform check {
+      title: "a whole cell away",
+      ok: not (wins 30 0) && not (picks 30 0)
+    }
+  );
+-- From a_switch_latches_and_fires_once_per_arrival in game.rs.
+test "a switch latches, and fires once an arrival" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 8 12 (Switch Pink),
+            tail: Cons { head: at 20 12 pink_shut, tail: Nil }
+          }
+        }
+      );
+    let on = run_until 200 right past_switch g;
+    perform check {
+      title: "stepping on it opened the door",
+      ok: not (solid_at on.board 20 12)
+    };
+    let stood = run 60 nothing on;
+    perform check {
+      title: "standing on it does not flap the door",
+      ok: not (solid_at stood.board 20 12)
+    };
+    let again = run 90 right (run 90 left stood);
+    perform check {
+      title: "a second arrival shuts it again",
+      ok: solid_at again.board 20 12
+    }
+  );
+-- From a_switch_inverts_rather_than_opens and colours_are_separate_circuits
+-- in game.rs.
+test "a switch inverts its colour, and only its colour" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 8 12 (Switch Pink),
+            tail: Cons {
+              head: at 20 12 pink_shut,
+              tail: Cons {
+                head: at 22 12 pink_open,
+                tail: Cons {
+                  head: at 24 12 (Door { colour: Green, state: Closed }),
+                  tail: Nil
+                }
+              }
+            }
+          }
+        }
+      );
+    let on = run_until 200 right past_switch g;
+    perform check {
+      title: "the shut pink door opened",
+      ok: not (solid_at on.board 20 12)
+    };
+    perform check {
+      title: "the open pink door shut",
+      ok: solid_at on.board 22 12
+    };
+    perform check {
+      title: "the green door did not move",
+      ok: solid_at on.board 24 12
+    }
+  );
+test "a plate holds a door open while an egg is on it" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 9 12 (Plate Pink),
+            tail: Cons { head: at 20 12 pink_shut, tail: Nil }
+          }
+        }
+      );
+    let on = run_until 200 right (\g1 -> g1.active.x > 9 * cell_size) g;
+    perform check {
+      title: "on the plate, the door is open",
+      ok: not (solid_at on.board 20 12)
+    };
+    let off = run 40 left on;
+    perform check {
+      title: "off it, the door shuts",
+      ok: solid_at off.board 20 12
+    }
+  );
+test "a teleporter sends an egg to the other of its colour" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 6 12 (Teleport Blue),
+            tail: Cons { head: at 20 12 (Teleport Blue), tail: Nil }
+          }
+        }
+      );
+    let there = run_until 100 right (\g1 -> g1.active.x > 19 * cell_size) g;
+    perform equal { title: "it arrived", got: cell_of there.active.x, want: 20 };
+    let stayed = run 30 nothing there;
+    perform equal {
+      title: "and stays, rather than going back",
+      got: cell_of (stayed.active.x + egg_size / 2),
+      want: 20
+    }
+  );
+test "cacti send the eggs back, and the world stays as it was" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 5 12 Plant,
+            tail: Cons { head: at 8 12 Cacti, tail: Nil }
+          }
+        }
+      );
+    let start = g.active.x;
+    let hurt = run_until 200 right (\g1 -> g1.hurt > 0) g;
+    perform check { title: "it died", ok: hurt.hurt > 0 };
+    perform equal {
+      title: "back where it started",
+      got: hurt.active.x,
+      want: start
+    };
+    perform equal {
+      title: "the plant is still picked",
+      got: hurt.score,
+      want: 10
+    };
+    perform check {
+      title: "and gone",
+      ok: (cell_at hurt.board 5 12).tile == sky.tile
+    }
+  );
+test "a night door swaps the world" =
+  (
+    let day =
+      place (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons { head: at 6 12 NightDoor, tail: Nil }
+        }
+      );
+    let night =
+      place (
+        Cons {
+          head: at 6 12 NightDoor,
+          tail: Cons { head: at 10 12 Plant, tail: Nil }
+        }
+      );
+    let g = from_layers day night;
+    let through = run_until 100 right (\g1 -> g1.night) g;
+    perform check {
+      title: "it is night",
+      ok: through.night && through.active.night
+    };
+    perform check {
+      title: "the night's plant is there",
+      ok: (cell_at through.board 10 12).tile == Plant
+    };
+    let stood = run 30 nothing through;
+    perform check {
+      title: "standing on the door does not swap it back",
+      ok: stood.night
+    }
+  );
+
+let heavy_at x y = at x y (PlayerStart Heavy);
+test "a heavy egg smashes a crate it walks into, and another egg does not" =
+  (
+    let crates = Cons { head: at 8 12 Crate, tail: Nil };
+    let heavy =
+      run 120 right (game_of (Cons { head: heavy_at 3 12, tail: crates }));
+    let normal =
+      run 120 right (game_of (Cons { head: spawn_at 3 12, tail: crates }));
+    perform check {
+      title: "the heavy egg's crate is gone",
+      ok: not (solid_at heavy.board 8 12)
+    };
+    perform check {
+      title: "and it walked on past",
+      ok: heavy.active.x > 9 * cell_size
+    };
+    perform check {
+      title: "the ordinary egg's crate is there",
+      ok: solid_at normal.board 8 12
+    };
+    perform check {
+      title: "and stopped it",
+      ok: normal.active.x < 8 * cell_size
+    }
+  );
+test "a heavy egg sinks through a stack of crates" =
+  (
+    let stack =
+      Cons {
+        head: at 5 10 Crate,
+        tail: Cons {
+          head: at 5 11 Crate,
+          tail: Cons { head: at 5 12 Crate, tail: Nil }
+        }
+      };
+    let g = run 120 nothing (game_of (Cons { head: heavy_at 5 9, tail: stack }));
+    perform check {
+      title: "every crate is gone",
+      ok: not (solid_at g.board 5 10 || solid_at g.board 5 11 || solid_at g.board 5 12)
+    };
+    perform equal {
+      title: "it is on the floor",
+      got: g.active.y,
+      want: 13 * cell_size - egg_size
+    }
+  );
+
+-- Every egg, the one the player moves first.
+let all_eggs g: game -> list<egg> = Cons { head: g.active, tail: g.waiting };
+
+let egg_count g: game -> int = 1 + size g.waiting;
+
+-- The egg the level placed n-th, wherever it is now.
+let egg_no g n: game -> int -> egg =
+  match filter (\e -> e.id == n) (all_eggs g) with {
+    Cons e -> e.head,
+    Nil -> g.active
+  };
+
+let tab = { ...nothing, switch: true };
+
+let column e: egg -> int = cell_of e.x;
+-- From a_split_block_unpacks_a_nested_egg in game.rs.
+test "a splitter unpacks a nested egg" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 6 12,
+          tail: Cons {
+            head: spawn_at 8 12,
+            tail: Cons { head: at 14 12 Splitter, tail: Nil }
+          }
+        }
+      );
+    let nested = run 25 right (run 20 nothing g);
+    perform equal {
+      title: "walking into B nests it",
+      got: egg_count nested,
+      want: 1
+    };
+    perform equal {
+      title: "A carries B",
+      got: size nested.active.carried,
+      want: 1
+    };
+    let split = run 120 right nested;
+    perform equal {
+      title: "the splitter freed it",
+      got: egg_count split,
+      want: 2
+    };
+    perform equal {
+      title: "A carries nothing now",
+      got: size split.active.carried,
+      want: 0
+    };
+    perform equal {
+      title: "and A still has control",
+      got: split.active.id,
+      want: 0
+    }
+  );
+-- From a_split_block_spreads_the_freed_eggs_out in game.rs.
+test "a splitter spreads the freed eggs out" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 4 12,
+          tail: Cons {
+            head: at 6 12 (PlayerStart Heavy),
+            tail: Cons {
+              head: at 8 12 (PlayerStart Bouncy),
+              tail: Cons {
+                head: at 16 12 Splitter,
+                tail: Cons { head: at 17 12 Ground, tail: Nil }
+              }
+            }
+          }
+        }
+      );
+    let nested = run 50 right (run 20 nothing g);
+    perform equal {
+      title: "all three nested into one",
+      got: egg_count nested,
+      want: 1
+    };
+    let split = run 140 right nested;
+    perform equal {
+      title: "the splitter freed both",
+      got: egg_count split,
+      want: 3
+    };
+    match split.waiting with {
+      Cons a ->
+        match a.tail with {
+          Cons b ->
+            perform check {
+              title: "they stand apart",
+              ok: distance a.head.x b.head.x >= egg_size
+            },
+          Nil -> perform check { title: "two freed eggs", ok: false }
+        },
+      Nil -> perform check { title: "two freed eggs", ok: false }
+    }
+  );
+-- From a_split_block_holds_off_until_you_step_off_it in game.rs.
+test "a splitter holds off until you step off it" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 6 12,
+          tail: Cons {
+            head: at 10 12 Splitter,
+            tail: Cons { head: spawn_at 11 12, tail: Nil }
+          }
+        }
+      );
+    let nested = run 60 right (run 20 nothing g);
+    perform equal {
+      title: "A nested B on its way",
+      got: egg_count nested,
+      want: 1
+    };
+    perform equal {
+      title: "A carries B",
+      got: size nested.active.carried,
+      want: 1
+    };
+    let stood = run 30 nothing nested;
+    perform equal {
+      title: "it does not fire while A stands on it",
+      got: egg_count stood,
+      want: 1
+    };
+    let again = run 60 right (run 30 left stood);
+    perform equal {
+      title: "stepping back on frees B",
+      got: egg_count again,
+      want: 2
+    }
+  );
+-- From an_inactive_egg_falls_when_the_door_under_it_opens in game.rs.
+test "a waiting egg falls when the door under it opens" =
+  (
+    let b0 =
+      place (
+        Cons {
+          head: at 0 12 (Switch Pink),
+          tail: Cons {
+            head: spawn_at 2 12,
+            tail: Cons {
+              head: at 5 13 pink_shut,
+              tail: Cons {
+                head: spawn_at 5 12,
+                tail: Cons { head: at 5 15 Ground, tail: Nil }
+              }
+            }
+          }
+        }
+      );
+    let g = from_layers b0 (repeat 30 16 sky);
+    let rested = run 30 nothing g;
+    perform check {
+      title: "the door starts shut",
+      ok: solid_at rested.board 5 13
+    };
+    perform equal {
+      title: "B stands on the door",
+      got: (egg_no rested 1).y,
+      want: 13 * cell_size - egg_size
+    };
+    let opened = run_until 60 left (\g1 -> not (solid_at g1.board 5 13)) rested;
+    perform check {
+      title: "the switch opened the door",
+      ok: not (solid_at opened.board 5 13)
+    };
+    let fallen = run 120 nothing opened;
+    perform equal {
+      title: "B landed two rows down",
+      got: (egg_no fallen 1).y,
+      want: 15 * cell_size - egg_size
+    };
+    perform equal { title: "nothing was lost", got: egg_count fallen, want: 2 };
+    perform check { title: "it stands again", ok: (egg_no fallen 1).on_ground }
+  );
+-- From an_egg_that_lands_on_another_nests_into_it in game.rs.
+test "an egg that lands on another nests it" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 5 9,
+          tail: Cons { head: spawn_at 5 12, tail: Nil }
+        }
+      );
+    perform equal { title: "they start apart", got: egg_count g, want: 2 };
+    let landed = run 60 nothing g;
+    perform equal {
+      title: "the landing nested them",
+      got: egg_count landed,
+      want: 1
+    };
+    perform equal {
+      title: "the nest holds the other",
+      got: size landed.active.carried,
+      want: 1
+    };
+    perform equal {
+      title: "and stands on the floor",
+      got: landed.active.y,
+      want: 13 * cell_size - egg_size
+    }
+  );
+-- From a_death_sends_every_egg_back_to_its_start in game.rs.
+test "a death sends every egg back to its start" =
+  (
+    let g =
+      run 20 nothing (
+        game_of (
+          Cons {
+            head: spawn_at 3 12,
+            tail: Cons {
+              head: at 6 12 (PlayerStart Heavy),
+              tail: Cons { head: at 14 12 Cacti, tail: Nil }
+            }
+          }
+        )
+      );
+    let first = egg_no g 0;
+    let second = egg_no g 1;
+    let nested = run 40 right g;
+    perform equal {
+      title: "the first egg nested the second",
+      got: egg_count nested,
+      want: 1
+    };
+    let died = run_until 120 right (\g1 -> egg_count g1 == 2) nested;
+    perform equal {
+      title: "the nest died, and came back as two",
+      got: egg_count died,
+      want: 2
+    };
+    perform equal {
+      title: "the first egg has control",
+      got: died.active.id,
+      want: 0
+    };
+    perform check {
+      title: "the first is at its start",
+      ok: (egg_no died 0).x == first.x && (egg_no died 0).y == first.y
+    };
+    perform check {
+      title: "the second is at its start",
+      ok: (egg_no died 1).x == second.x && (egg_no died 1).y == second.y
+    };
+    perform check {
+      title: "nothing carries anything",
+      ok: size died.active.carried == 0
+    }
+  );
+-- From a_parked_egg_holds_a_plate_down in game.rs.
+test "a parked egg holds a plate down" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: spawn_at 6 12,
+            tail: Cons {
+              head: at 9 12 (Plate Pink),
+              tail: Cons { head: at 20 12 pink_shut, tail: Nil }
+            }
+          }
+        }
+      );
+    let second = step tab g;
+    let on = run_until 200 right (\g1 -> g1.active.x > 9 * cell_size) second;
+    perform check {
+      title: "an egg on the plate holds the door open",
+      ok: not (solid_at on.board 20 12)
+    };
+    let parked = run 120 nothing (step tab on);
+    perform check {
+      title: "a parked egg is still a weight",
+      ok: not (solid_at parked.board 20 12)
+    };
+    let off = run 200 left (step tab parked);
+    perform check {
+      title: "with the plate clear the door shut",
+      ok: solid_at off.board 20 12
+    }
+  );
+-- From a_door_will_not_shut_on_an_egg_standing_in_it in game.rs.
+test "a door will not shut on an egg standing in it" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 4 12 (Plate Pink),
+            tail: Cons {
+              head: spawn_at 8 12,
+              tail: Cons { head: at 12 12 pink_shut, tail: Nil }
+            }
+          }
+        }
+      );
+    perform check { title: "the door starts shut", ok: solid_at g.board 12 12 };
+    let on_plate = run 14 right g;
+    perform equal {
+      title: "A is on the plate",
+      got: column (egg_no on_plate 0),
+      want: 4
+    };
+    perform check {
+      title: "the plate opened the door",
+      ok: not (solid_at on_plate.board 12 12)
+    };
+    let in_door = run 40 right (step tab on_plate);
+    perform equal {
+      title: "B stands in the doorway",
+      got: column (egg_no in_door 1),
+      want: 12
+    };
+    let off_plate = run 20 left (step tab in_door);
+    perform check {
+      title: "A is off the plate",
+      ok: column (egg_no off_plate 0) < 4
+    };
+    perform check {
+      title: "the door did not shut on B",
+      ok: not (solid_at off_plate.board 12 12)
+    };
+    perform equal {
+      title: "and did not move B",
+      got: column (egg_no off_plate 1),
+      want: 12
+    };
+    let clear = run 60 right (step tab off_plate);
+    perform check { title: "B walked on", ok: column (egg_no clear 1) > 12 };
+    perform check {
+      title: "with the doorway clear, the door shut",
+      ok: solid_at clear.board 12 12
+    }
+  );
+-- From taking_an_egg_freezes_the_one_you_leave in game.rs.
+test "the egg you leave stops dead" =
+  (
+    let g =
+      run 20 right (
+        game_of (
+          Cons {
+            head: spawn_at 5 12,
+            tail: Cons { head: at 10 12 (PlayerStart Heavy), tail: Nil }
+          }
+        )
+      );
+    perform check { title: "the first egg is walking", ok: g.active.vx > 0 };
+    let taken = step tab g;
+    perform equal { title: "control moved on", got: taken.active.id, want: 1 };
+    perform equal {
+      title: "the egg left is still",
+      got: (egg_no taken 0).vx,
+      want: 0
+    }
+  );
+-- From a_night_egg_is_out_of_reach_until_night_has_been_seen in game.rs.
+test "a night egg is out of reach until the night has been seen" =
+  (
+    let night = place (Cons { head: spawn_at 10 12, tail: Nil });
+    let g = from_layers (place (Cons { head: spawn_at 5 12, tail: Nil })) night;
+    let tried = step tab g;
+    perform equal { title: "Tab passes over it", got: tried.active.id, want: 0 };
+    let seen = step tab { ...g, night_seen: true };
+    perform equal {
+      title: "once night is seen it can be taken",
+      got: seen.active.id,
+      want: 1
+    };
+    perform check { title: "and its layer comes up", ok: seen.night }
+  );
+-- From the_letterbox_demo_opens_with_a_jump_into_a_slot in game.rs. Walk off
+-- the left edge, round the back of the board, into a shaft one cell wide.
+-- The only way on is up two and across one, into a gap one cell high. Without
+-- the corner slip the level cannot be started.
+test "level one opens with a jump into a slot" =
+  (
+    let walked = run 90 left (from_level level1);
+    perform equal {
+      title: "the walk ends in the shaft, column",
+      got: cell_of walked.active.x,
+      want: 27
+    };
+    perform equal { title: "and row", got: cell_of walked.active.y, want: 13 };
+    let jumped =
+      run 15 right (run 8 nothing (step { ...nothing, jump: true } walked));
+    perform equal {
+      title: "the jump posts the egg into the slot, column",
+      got: cell_of jumped.active.x,
+      want: 28
+    };
+    perform equal { title: "and row", got: cell_of jumped.active.y, want: 11 };
+    perform check {
+      title: "and it stands on the ledge",
+      ok: jumped.active.on_ground
+    }
+  );

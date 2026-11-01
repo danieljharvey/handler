@@ -69,6 +69,11 @@ egg:
 egg-web port="8080":
 	dir=$(mktemp -d); just component examples/egg/browser.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation async -o "$dir/js" > /dev/null && node examples/egg/web/serve.mjs "$dir/js" {{port}}
 
+# Play the platformer in a browser, the way egg-web plays the egg. The game
+# is examples/platformer; see examples/platformer/README.md.
+platformer-web port="8080":
+	dir=$(mktemp -d); just component examples/platformer/browser.hnd "$dir" > /dev/null && jco transpile "$dir/component.wasm" --instantiation async -o "$dir/js" > /dev/null && node examples/platformer/web/serve.mjs "$dir/js" {{port}}
+
 # Play It Is The Egg in a window, natively. The same component the browser
 # plays, run by wasmtime and drawn by macroquad; see examples/egg/native.
 egg-native:

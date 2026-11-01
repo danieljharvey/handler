@@ -1,0 +1,149 @@
+# The platformer
+
+A port of the platformer in `~/git/grid-game/platformer`, a Rust game that
+runs in a browser through wasm-bindgen. Several eggs of different kinds start
+a level, and the player switches between them and nests them into one to
+win. See its `DESIGN.md`.
+
+```
+just platformer-web
+```
+
+Then open `http://localhost:8080/`. The arrows, or A and D, walk. Up, W or
+space jumps. Tab moves to the next egg.
+
+## What is here
+
+| File | What | From |
+| --- | --- | --- |
+| `levels/convert.mjs` | Writes `levels/levels.hnd` from the JSON levels. | `public/levels/*.json` |
+| `levels/levels.hnd` | The eight levels, a character for each cell. Do not edit it. | |
+| `tiles.hnd` | The tiles, which are solid, and how each is drawn. | `tiles.rs` |
+| `board.hnd` | A level as a grid of cells. Every lookup wraps, because the board is a torus. | `grid.rs`, `level.rs` |
+| `physics.hnd` | How an egg moves: gravity, walking, jumping, feet set in, and the wrap. The heavy egg smashes crates, the bouncy egg never comes to rest, and the float egg falls slowly. | `step_active_player` and `crush_crates` in `game.rs` |
+| `game.hnd` | The game's state, and a step: Tab, the waiting eggs fall, the egg moves, then plants, switches, the goal, the splitter, teleporters, nesting, the night door, doors, plates and cacti. | `GameState` in `game.rs` |
+| `browser.hnd` | The game loop, the levels in order, and the three effects a host serves. | `app.rs`, `web/` |
+| `web/` | The page, the worker the game runs in, and a server. | `web/` |
+
+The tests are beside the code, and several are `game.rs`'s own. In
+`physics.hnd`: `walks_off_the_right_and_returns_on_the_left`,
+`walking_into_a_hole_never_steps_over_it`,
+`a_jump_gets_into_a_one_cell_gap_across_from_the_shaft`,
+`a_corner_slip_never_gets_through_a_wall_or_a_pinch`,
+`a_float_egg_jumps_higher_but_not_past_four_tiles`,
+`a_float_egg_falls_slowly`, `a_float_egg_glides_further_off_a_ledge`,
+`a_bouncy_egg_never_comes_to_rest` and `a_bigger_drop_gives_a_bigger_bounce`.
+`game.rs` has no test of a heavy egg, so `game.hnd` has two of its own. In
+`game.hnd`:
+`an_egg_falls_through_the_door_the_switch_under_it_opens`,
+`the_goal_and_the_collectables_want_the_egg_on_them_not_near_them`,
+`a_switch_latches_and_fires_once_per_arrival`,
+`a_switch_inverts_rather_than_opens`, `colours_are_separate_circuits`,
+`a_split_block_unpacks_a_nested_egg`,
+`a_split_block_spreads_the_freed_eggs_out`,
+`a_split_block_holds_off_until_you_step_off_it`,
+`an_inactive_egg_falls_when_the_door_under_it_opens`,
+`an_egg_that_lands_on_another_nests_into_it`,
+`a_death_sends_every_egg_back_to_its_start`,
+`a_parked_egg_holds_a_plate_down`,
+`a_door_will_not_shut_on_an_egg_standing_in_it`,
+`taking_an_egg_freezes_the_one_you_leave`,
+`the_letterbox_demo_opens_with_a_jump_into_a_slot`, and the Tab half of
+`a_night_egg_is_out_of_reach_until_night_has_been_seen`.
+
+## The boundary
+
+The game runs in a worker, as the egg's does, and `run()` does not return.
+
+| Effect | Operation | What the host does |
+| --- | --- | --- |
+| `canvas` | `frame: scene -> unit` | Draws a whole frame: every tile that is not sky, then every egg of the live layer, each with a CSS filter for its tint. It also shows the level's name and the score, dims the night, flashes red after a death, and says when a level is won. |
+| `keys` | `held: unit -> input` | Says whether left and right are held, and whether jump or Tab was pressed since it last asked. |
+| `clock` | `sleep: int -> unit` | Waits until that many milliseconds after it last woke. |
+
+The original's `Platform` and `Renderer` traits are the rest of what the
+boundary will need: storage, picking and saving a level file, the window's
+size, touch, and the 18 drawing calls. A draw call can be a variant now, since
+a declared variant crosses the boundary.
+
+## Numbers
+
+There is no floating point, so a position is in 256ths of a pixel, and the
+game steps sixty times a second. The original steps by the time a frame took.
+Each speed is the original's, turned into those units, and the tests use the
+original's own positions in pixels times 256. A bounce keeps 85 hundredths
+of the speed, where the original keeps 0.85 of it. A step takes about 0.17 ms
+in Node.
+
+## What is still to port
+
+In about the order they depend on each other:
+
+1. The camera: zoomed twice and following the active egg, with the board
+   turned so the egg's down is down.
+2. What is left of several eggs. Done: Tab, eggs solid to each other,
+   waiting eggs that fall, nesting on touch, the splitter, and winning with
+   one egg. Still to do: pressing an egg to take it, and the badges for eggs
+   the screen cannot show, which wait for the camera.
+3. What is left of the tiles. Done: plants, the goal, switches, plates,
+   doors, teleporters, the night door and the night layer, cacti and the
+   splitter. Still to do: a teleporter's turn, which sets the gravity an egg
+   comes out with, and the confetti and the shattered shell.
+4. The sticky egg, and gravity that is not down. Done: the heavy, bouncy and
+   float eggs. The sticky egg crawls round corners and turns its own
+   gravity, and a turned teleporter in level 2 sends an egg out upside down,
+   so both wait for gravity that is not down.
+5. What is left of the corner slip. Done: a walk stopped by a corner slips
+   up to 8 pixels into a gap one cell high, so a jump up and across into one
+   lands. 27 of the 36 steps of that jump get in, as in the original. Still
+   to do: the same with sideways gravity, `slip_y`.
+6. Enemies.
+7. The level menu and the title. A won level already goes on to the next
+   after 1.8 seconds.
+8. The editor, touch controls, and saving.
+
+## Gaps
+
+What the port has found in the language so far.
+
+**A case whose arms all test needed its own last arm, even after `_`.** In
+`is_solid`, `Door { state: Closed } -> true, _ -> false` was refused: the
+door's only arm tests, and `_` did not count for the doors it leaves. It
+counts now. See "What an arm may say" in the roadmap.
+
+**A case after a case name needs brackets.** `Switch (Pink)`, not
+`Switch Pink`. That is the rule a pattern has had since cases could be in
+one, so a payload is never mistaken for the next argument.
+
+**No floating point.** See "Numbers" above. The camera and the sticky egg
+turn the board by angles, and the host can do that part.
+
+**A test may not perform anything nothing in it handles, even what it never
+reaches.** The test of the first frame stops at the first frame, but `play`
+also asks for keys and sleeps, so the test handles both.
+
+**`==` in a local function needs a signature.** `let one g1 d = .. d.night ==
+g1.night ..` inside `apply_doors` was refused, because `==` has to know what
+it compares and a local function's parameters are not known yet where it is
+checked. The fix is a signature on the local function, which a local `let`
+takes the same way a top level one does.
+
+**A type and an operation may not share a WIT name.** `type frame` beside
+`frame: frame -> unit` is now refused with a message that names both, rather
+than by `wasm-tools`. The type is `scene`.
+
+**Tab goes round the eggs in their order, not the original's list.** The
+original keeps every egg in one list and an index into it. Here the egg the
+player moves is apart from the rest, which wait in the order Tab reaches
+them, so the egg left goes to the back. That is the same cycle, except for
+the eggs a splitter frees: the original puts them at the end of its list, and
+here they go at the end of the waiting eggs.
+
+**A test has ten million steps, and a step of the game takes about 3,000.**
+The egg port found this first. Here it bit `a_jump_gets_into_a_one_cell_gap`,
+which tries 36 jumps of 160 steps each in each direction: twice the budget.
+Each jump now stops ten steps after the egg first lands again, since after
+that nothing it holds can change where it ends up. That gives the same 27 of
+36 as running them all the way, checked with `--run`, which has no budget.
+The corner slip itself also looks at the two slots it could reach before it
+tries any of its 16 offsets, which is the same answer for less work.

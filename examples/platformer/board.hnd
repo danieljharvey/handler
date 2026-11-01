@@ -1,0 +1,123 @@
+-- A board: a grid of cells, and the eggs a level starts with.
+--
+-- The board is a torus. The column left of the first is the last, and the
+-- row above the first is the last, so every lookup lands. That is what makes
+-- the floor along the bottom row the ceiling above the top row too.
+import "../egg/lib/grid.hnd" (grid, repeat, indexed_map, get, set, to_indexed);
+import "../egg/lib/number.hnd" (modulo);
+import "../egg/lib/list.hnd" (list, Cons, Nil, filter, map);
+import "./tiles.hnd" (cell, tile, egg_kind, sky, decode_tile, is_solid, PlayerStart, Sky, Normal);
+import "./levels/levels.hnd" (level_data);
+
+type board = grid<cell>
+
+-- Where an egg starts: the cell its start tile is in, and its kind.
+type spawn = { x: int, y: int, kind: egg_kind, turn: int }
+
+-- The character at i, or "" past the end.
+let char_at s i: string -> int -> string = take (drop s i) 1;
+
+-- One layer of a level. turns is empty or has a digit for each cell.
+let layer width height tiles turns: int -> int -> string -> string -> board =
+  indexed_map
+    (
+      \x -> \y -> \u -> (
+        let i = y * width + x;
+        {
+          tile: decode_tile (char_at tiles i),
+          turn: match to_int (char_at turns i) with { Some n -> n, None -> 0 }
+        }
+      )
+    )
+    (repeat width height ());
+
+-- The cell at a place, wrapped onto the board.
+let cell_at b gx gy: board -> int -> int -> cell =
+  match get b (modulo gx b.width) (modulo gy b.height) with {
+    Some c -> c,
+    None -> sky
+  };
+
+-- The board with one cell changed, at a place wrapped onto the board.
+let set_cell b gx gy c: board -> int -> int -> cell -> board =
+  set b (modulo gx b.width) (modulo gy b.height) c;
+
+let solid_at b gx gy: board -> int -> int -> bool =
+  is_solid (cell_at b gx gy).tile;
+
+-- Every start tile, first row first.
+let spawns b: board -> list<spawn> =
+  (
+    let found =
+      filter
+        (\at -> match at.value.tile with { PlayerStart -> true, _ -> false })
+        (to_indexed b);
+    map
+      (
+        \at -> {
+          x: at.x,
+          y: at.y,
+          kind: match at.value.tile with { PlayerStart k -> k, _ -> Normal },
+          turn: at.value.turn
+        }
+      )
+      found
+  );
+
+-- The day layer of a level, start tiles and all.
+let day_layer level: level_data -> board =
+  layer level.width level.height level.tiles level.turns;
+
+-- The night layer of a level, or all sky for a level without one.
+let night_layer level: level_data -> board =
+  if level.night == "" then
+    repeat level.width level.height sky
+  else
+    layer level.width level.height level.night level.night_turns;
+
+-- A layer as it is played. A start tile is where an egg begins, and not part
+-- of the board, so it becomes sky. Ask 'spawns' of the layer where the eggs
+-- begin, since this has none left.
+let without_starts b: board -> board =
+  indexed_map
+    (\x -> \y -> \c -> match c.tile with { PlayerStart -> sky, _ -> c })
+    b;
+
+let day_board level: level_data -> board = without_starts (day_layer level);
+test "a layer reads its characters" =
+  (
+    let b = layer 3 2 "#.@m.." "000100";
+    perform check { title: "ground", ok: solid_at b 0 0 };
+    perform check { title: "sky", ok: not (solid_at b 1 0) };
+    perform check { title: "mud, on the second row", ok: solid_at b 0 1 };
+    perform equal {
+      title: "the mud is turned",
+      got: (cell_at b 0 1).turn,
+      want: 1
+    };
+    perform equal {
+      title: "one start",
+      got: match spawns b with { Cons s -> s.head.x, Nil -> -1 },
+      want: 2
+    }
+  );
+test "the board wraps" =
+  (
+    let b = layer 3 2 "#....." "";
+    perform check {
+      title: "left of the first column is the last",
+      ok: not (solid_at b (-1) 0)
+    };
+    perform check {
+      title: "right of the last column is the first",
+      ok: solid_at b 3 0
+    };
+    perform check {
+      title: "below the last row is the first",
+      ok: solid_at b 0 2
+    };
+    perform check {
+      title: "above the first row is the last",
+      ok: not (solid_at b 0 (-1))
+    }
+  );

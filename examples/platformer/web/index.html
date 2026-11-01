@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Platformer</title>
+    <style>
+      body {
+        margin: 0;
+        background: #1b2a33;
+        color: #f4efe6;
+        font: 15px system-ui, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      #status {
+        height: 32px;
+        line-height: 32px;
+      }
+      canvas {
+        image-rendering: pixelated;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status">Loading</div>
+    <canvas id="screen"></canvas>
+    <p>Arrows or A and D walk. Up, W or space jumps. Tab moves to the next egg.</p>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
