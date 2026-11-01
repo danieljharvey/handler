@@ -6,13 +6,13 @@
 -- the eggs as two lists, so a frame is one trip to the host. keys says what
 -- is held, and clock sleeps between steps. The game steps sixty times a
 -- second; see physics.hnd.
-import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, size as list_size);
+import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, concat_map, size as list_size);
 import "../egg/lib/number.hnd" (min);
 import "../egg/lib/array.hnd" (from_list);
 import "../egg/lib/grid.hnd" (to_indexed);
 import "./levels/levels.hnd" (levels, level_data);
-import "./game.hnd" (game, from_level, step, live_eggs);
-import "./physics.hnd" (egg, input, unit);
+import "./game.hnd" (game, target, from_level, step, live_eggs, egg_targets, all_eggs);
+import "./physics.hnd" (egg, input, nothing, unit);
 import "./tiles.hnd" (cell, image, tint, egg_tint, sprite_image, Sky);
 
 -- A tile to draw, by its cell, and how far it is turned.
@@ -32,14 +32,22 @@ type sprite =
   , layers: int
   }
 
--- What a frame says besides its tiles and eggs: the board's size, the
--- level's name, the score, and whether the night layer is live, an egg has
--- just died, or the level is won.
+-- An egg the view cannot show, as a badge on the edge nearest it, in pixels
+-- of the view. elsewhere is an egg in the layer that is not live: taking it
+-- swaps the world.
+type badge = { x: int, y: int, img: string, tint: string, elsewhere: bool }
+
+-- What a frame says besides its tiles and eggs: the badges, the board's size, where the
+-- camera looks in pixels, the level's name, the score, and whether the night
+-- layer is live, an egg has just died, or the level is won.
 type scene =
   { squares: array<square>
   , sprites: array<sprite>
+  , badges: array<badge>
   , width: int
   , height: int
+  , cam_x: int
+  , cam_y: int
   , name: string
   , score: int
   , night: bool
@@ -82,12 +90,38 @@ let not_sky at: { x: int, y: int, value: cell } -> bool =
 
 -- Every tile but the sky, which the host draws behind everything, and the
 -- eggs of the live layer.
-let draw name g: string -> game -> scene =
+-- A badge for a target that is one, and nothing for an egg in view.
+let badge_of g t: game -> target -> list<badge> =
+  match filter (\e -> e.id == t.id) (all_eggs g) with {
+    Cons e ->
+      if t.badge then
+        Cons {
+          head: {
+            x: t.x,
+            y: t.y,
+            img: sprite_image "egg-sprite",
+            tint: egg_tint e.head.kind,
+            elsewhere: e.head.night != g.night
+          },
+          tail: Nil
+        }
+      else
+        Nil,
+    Nil -> Nil
+  };
+
+let badges_of g view: game -> { w: int, h: int } -> list<badge> =
+  concat_map (badge_of g) (egg_targets g view.w view.h);
+
+let draw name view g: string -> { w: int, h: int } -> game -> scene =
   {
     squares: from_list (map square_of (filter not_sky (to_indexed g.board))),
     sprites: from_list (map (\e -> sprite_of (e == g.active) e) (live_eggs g)),
+    badges: from_list (badges_of g view),
     width: g.board.width,
     height: g.board.height,
+    cam_x: g.cam_x / unit,
+    cam_y: g.cam_y / unit,
     name: name,
     score: g.score,
     night: g.night,
@@ -115,30 +149,38 @@ let begin n score: int -> int -> option<{ n: int, level: level_data, game: game 
   );
 
 -- Draw, sleep, read the keys, and step. A won level stays won for a while,
--- and then the next one starts.
-let rec play n level held_for g: int -> level_data -> int -> game -> int =
+-- and then the next one starts. The view is as big as the keys last said,
+-- since a frame is drawn before the keys are read.
+let rec play n level held_for view g: int -> level_data -> int -> { w: int, h: int } -> game -> int =
   (
-    perform frame (draw level.name g);
+    perform frame (draw level.name view g);
     perform sleep 16;
     if g.won && held_for >= win_hold then
       match begin (n + 1) g.score with {
-        Some next -> play next.n next.level 0 next.game,
+        Some next -> play next.n next.level 0 view next.game,
         None -> g.score
       }
     else
-      play
-        n
-        level
-        (if g.won then held_for + 1 else 0)
-        (step (perform held ()) g)
+      (
+        let held = perform held ();
+        play
+          n
+          level
+          (if g.won then held_for + 1 else 0)
+          { w: held.view_w, h: held.view_h }
+          (step held g)
+      )
   );
 
 let empty =
   {
     squares: [],
     sprites: [],
+    badges: [],
     width: 0,
     height: 0,
+    cam_x: 0,
+    cam_y: 0,
     name: "",
     score: 0,
     night: false,
@@ -155,7 +197,7 @@ let first_frame u: unit -> scene =
           handle
             (
               match begin 0 0 with {
-                Some first -> play first.n first.level 0 first.game,
+                Some first -> play first.n first.level 0 { w: 960, h: 512 } first.game,
                 None -> 0
               }
             )
@@ -165,7 +207,7 @@ let first_frame u: unit -> scene =
           }
         )
       with keys {
-        held u k -> k { left: false, right: false, jump: false, switch: false }
+        held u k -> k nothing
       }
     )
   with clock {
@@ -196,6 +238,6 @@ test "the first frame" =
     }
   );
 match begin 0 0 with {
-  Some first -> play first.n first.level 0 first.game,
+  Some first -> play first.n first.level 0 { w: 960, h: 512 } first.game,
   None -> 0
 }

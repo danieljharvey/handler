@@ -12,7 +12,7 @@
 -- not shut on it.
 import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, fold_left, any_of, append, range, concat_map, map_with_index, reverse, size, nth);
 import "../egg/lib/grid.hnd" (to_indexed, repeat);
-import "../egg/lib/number.hnd" (modulo);
+import "../egg/lib/number.hnd" (modulo, min);
 import "./levels/levels.hnd" (level_data, level1);
 import "./board.hnd" (board, spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
 import "./physics.hnd" (egg, input, spot, nothing, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
@@ -30,7 +30,8 @@ type door_cell = { x: int, y: int, night: bool, colour: colour, open: bool }
 -- door swaps them, and night_seen says whether the night has been live yet:
 -- until it has, Tab passes over a night egg. active is the egg the player
 -- moves, and waiting the rest, in the order Tab goes round them. start is
--- every egg as the level placed it, for after a death. hurt counts down the
+-- every egg as the level placed it, for after a death. cam_x and cam_y are
+-- where the camera looks, on the board. hurt counts down the
 -- steps of the red flash a death gives.
 type game =
   { board: board
@@ -46,6 +47,9 @@ type game =
   , score: int
   , won: bool
   , hurt: int
+  , cam_x: int
+  , cam_y: int
+  , next_id: int
   }
 
 let flipped s c: switched -> colour -> bool =
@@ -115,9 +119,13 @@ let from_layers day night: board -> board -> game =
       switched: { pink: false, green: false },
       score: 0,
       won: false,
-      hurt: 0
+      hurt: 0,
+      cam_x: first.x + egg_size / 2,
+      cam_y: first.y + egg_size / 2,
+      next_id: size eggs
     }
   );
+-- The camera opens on the first egg, rather than panning in.
 
 let from_level level: level_data -> game =
   from_layers (day_layer level) (night_layer level);
@@ -215,13 +223,21 @@ let split_open g: game -> game =
         Nil -> freed,
         Cons k ->
           let side = if n % 2 == 0 then -1 else 1;
+          let id = g.next_id + n;
           let x =
             match drop_spot g.board e.x e.y side (n / 2 + 1) taken with {
               Some x -> x,
               None -> e.x
             };
           let egg =
-            { ...egg_at 0 0 k.head, x: x, y: e.y, facing: side, night: g.night };
+            {
+              ...egg_at 0 0 k.head,
+              x: x,
+              y: e.y,
+              facing: side,
+              night: g.night,
+              id: id
+            };
           free (n + 1) k.tail (Cons { head: x, tail: taken }) (
             Cons {
               head: egg,
@@ -230,7 +246,12 @@ let split_open g: game -> game =
           )
       };
     let freed = reverse (free 0 e.carried Nil Nil);
-    { ...g, active: { ...e, carried: Nil }, waiting: append g.waiting freed }
+    {
+      ...g,
+      active: { ...e, carried: Nil },
+      waiting: append g.waiting freed,
+      next_id: g.next_id + size e.carried
+    }
   );
 
 -- Plants, switches, the goal and the splitter, under the egg the player
@@ -493,17 +514,21 @@ let check_deaths g: game -> game =
 
 let spot_of e: egg -> spot = { x: e.x, y: e.y };
 
--- Hand control to the next egg Tab reaches. A night egg is passed over until
--- the night has been seen. The egg left behind stops dead, and the world
--- shows the layer of the egg taken.
-let switch_egg g: game -> game =
+-- Whether an egg may be taken: a night egg only once the night has been
+-- seen.
+let takeable g e: game -> egg -> bool = not e.night || g.night_seen;
+
+-- Hand control to the first waiting egg, in Tab's order, that is wanted and
+-- may be taken. The egg left behind stops dead and goes to the back, and the
+-- world shows the layer of the egg taken. The order Tab goes round in is
+-- kept.
+let take_where wanted g: (egg -> bool) -> game -> game =
   (
-    let available e = not e.night || g.night_seen;
     let rec find before rest =
       match rest with {
         Nil -> None,
         Cons r ->
-          if available r.head then
+          if wanted r.head && takeable g r.head then
             Some { chosen: r.head, after: r.tail, before: reverse before }
           else
             find (Cons { head: r.head, tail: before }) r.tail
@@ -519,6 +544,12 @@ let switch_egg g: game -> game =
         }
     }
   );
+
+-- Tab: the next egg that may be taken.
+let switch_egg g: game -> game = take_where (\e -> true) g;
+
+-- The egg with this id, if it may be taken.
+let take_egg id g: int -> game -> game = take_where (\e -> e.id == id) g;
 
 -- Every waiting egg of the live layer falls, in turn, if nothing holds it
 -- up. Every other egg of the live layer is solid to it, the egg the player
@@ -590,12 +621,137 @@ let nest g: game -> game =
   );
 
 -- One step. A game that is won stands still.
-let step held g: input -> game -> game =
+-- The camera moves a fifth of the way to the egg the player moves, the short
+-- way round the board, so a walk over a seam takes it a few pixels over the
+-- seam and not the width of the board. A fifth a step is the original's
+-- twelve a second.
+let follow g: game -> game =
+  (
+    let e = g.active;
+    let width = g.board.width * cell_size;
+    let height = g.board.height * cell_size;
+    {
+      ...g,
+      cam_x: modulo
+        (g.cam_x + wrap_delta (e.x + egg_size / 2 - g.cam_x) width / 5)
+        width,
+      cam_y: modulo
+        (g.cam_y + wrap_delta (e.y + egg_size / 2 - g.cam_y) height / 5)
+        height
+    }
+  );
+
+-------------------------------------------------------------------------------
+-- pressing an egg
+-------------------------------------------------------------------------------
+
+-- The camera shows the board at twice the size.
+let zoom = 2;
+
+-- A badge's radius and the room it keeps from the edge, and how near a
+-- press has to be, in pixels of the view.
+let badge_r = 17;
+
+let badge_pad = 8;
+
+let tap_radius = 24;
+
+-- An egg to press: where it is in the view, and whether it is a badge
+-- standing in for an egg the view cannot show.
+type target = { id: int, x: int, y: int, badge: bool }
+
+-- Where a point of the board lands in the view, the short way round.
+let to_view g w h wx wy: game -> int -> int -> int -> int -> { x: int, y: int } =
+  {
+    x: w / 2
+      + wrap_delta (wx - g.cam_x) (g.board.width * cell_size) * zoom / unit,
+    y: h / 2
+      + wrap_delta (wy - g.cam_y) (g.board.height * cell_size) * zoom / unit
+  };
+
+let clamp low high n: int -> int -> int -> int =
+  if n < low then low else if n > high then high else n;
+
+-- A point on the border of a box: one outside is pulled in to the nearest
+-- place on it, and one inside is pushed out to the nearest edge.
+let pin_to_border x y x0 y0 x1 y1: int -> int -> int -> int -> int -> int -> { x: int, y: int } =
+  (
+    let px = clamp x0 x1 x;
+    let py = clamp y0 y1 y;
+    if px != x || py != y then
+      { x: px, y: py }
+    else
+      (
+        let left = px - x0;
+        let right = x1 - px;
+        let up = py - y0;
+        let down = y1 - py;
+        let nearest = min (min left right) (min up down);
+        if nearest == left then
+          { x: x0, y: py }
+        else if nearest == right then
+          { x: x1, y: py }
+        else if nearest == up then
+          { x: px, y: y0 }
+        else
+          { x: px, y: y1 }
+      )
+  );
+
+-- Every egg the player may take, as a point in a view w by h to press. An
+-- egg in view is its own button. One the view cannot show, off the side or
+-- in the layer that is not live, is a badge pinned to the edge nearest it.
+let egg_targets g w h: game -> int -> int -> list<target> =
+  (
+    let inset = badge_r + badge_pad;
+    let x1 = if w - inset > inset then w - inset else inset;
+    let y1 = if h - inset > inset then h - inset else inset;
+    map
+      (
+        \e -> (
+          let at = to_view g w h (e.x + egg_size / 2) (e.y + egg_size / 2);
+          let in_view = at.x >= inset && at.x <= x1 && at.y >= inset && at.y <= y1;
+          if in_view && e.night == g.night then
+            { id: e.id, x: at.x, y: at.y, badge: false }
+          else
+            (
+              let pinned = pin_to_border at.x at.y inset inset x1 y1;
+              { id: e.id, x: pinned.x, y: pinned.y, badge: true }
+            )
+        )
+      )
+      (filter (takeable g) g.waiting)
+  );
+
+-- A press takes the nearest egg or badge within reach of it.
+let press g held: game -> input -> game =
+  (
+    let reach = tap_radius * tap_radius;
+    let away t =
+      (t.x - held.press_x) * (t.x - held.press_x)
+        + (t.y - held.press_y) * (t.y - held.press_y);
+    let nearer best t =
+      if away t > reach then
+        best
+      else
+        match best with {
+          Some b -> if away t < away b then Some t else best,
+          None -> Some t
+        };
+    match fold_left nearer None (egg_targets g held.view_w held.view_h) with {
+      Some t -> take_egg t.id g,
+      None -> g
+    }
+  );
+
+-- One step of play: everything but the camera.
+let step_play held g: input -> game -> game =
   if g.won then
     g
   else
     (
-      let switched = if held.switch then switch_egg g else g;
+      let pressed = if held.press then press g held else g;
+      let switched = if held.switch then switch_egg pressed else pressed;
       let settled = fall_waiting switched;
       let aimed = aim held settled.active;
       -- A heavy egg smashes the crates in its way before it moves, so it
@@ -616,6 +772,12 @@ let step held g: input -> game -> game =
         };
       check_deaths (apply_doors (night_door (nest (teleport (touch moved)))))
     );
+
+-- One step. The camera follows where the eggs were drawn last, so a new egg
+-- shows on the step after it is taken. A game that is won stands still, but
+-- for the camera.
+let step held g0: input -> game -> game =
+  (let g = follow g0; if g.won then g else step_play held g);
 
 -------------------------------------------------------------------------------
 -- tests
@@ -1352,5 +1514,207 @@ test "level one opens with a jump into a slot" =
     perform check {
       title: "and it stands on the ledge",
       ok: jumped.active.on_ground
+    }
+  );
+
+-- How far the camera is from the centre of the egg the player moves, the
+-- short way round, the worse of the two axes.
+let camera_off g: game -> int =
+  (
+    let e = g.active;
+    let dx =
+      distance
+        (wrap_delta (g.cam_x - (e.x + egg_size / 2)) (g.board.width * cell_size))
+        0;
+    let dy =
+      distance
+        (wrap_delta (g.cam_y - (e.y + egg_size / 2)) (g.board.height * cell_size))
+        0;
+    if dx > dy then dx else dy
+  );
+
+-- The worst the camera lags over n steps of a walk right.
+let rec worst_lag n g worst: int -> game -> int -> int =
+  if n <= 0 then
+    worst
+  else
+    (
+      let next = step right g;
+      let off = camera_off next;
+      worst_lag (n - 1) next (if off > worst then off else worst)
+    );
+
+-- From the_camera_settles_on_the_active_egg in game.rs. A camera that eases
+-- a fifth of the way each step trails a walking egg by four times a step's
+-- walk, which is about 12.7 pixels. The original allows its own lag, 190 / 12
+-- pixels, and four more.
+test "the camera settles on the egg the player moves" =
+  (
+    let g = game_of (Cons { head: spawn_at 4 12, tail: Nil });
+    perform check { title: "it opens on the egg", ok: camera_off g < unit };
+    let lag = worst_lag 240 g 0;
+    perform check {
+      title: "it never falls far behind",
+      ok: lag < 190 * unit / 12 + 4 * unit
+    }
+  );
+
+-- From switching_eggs_eases_the_camera_across in game.rs.
+test "a new egg's camera eases across" =
+  (
+    let g =
+      run 10 nothing (
+        game_of (
+          Cons {
+            head: spawn_at 3 12,
+            tail: Cons { head: at 12 12 (PlayerStart Heavy), tail: Nil }
+          }
+        )
+      );
+    let taken = step tab g;
+    perform equal { title: "Tab hands over", got: taken.active.id, want: 1 };
+    let from = taken.cam_x;
+    let after = (step nothing taken).cam_x;
+    let target = taken.active.x + egg_size / 2;
+    perform check { title: "the camera sets off", ok: after > from + unit };
+    perform check {
+      title: "but does not cut across",
+      ok: distance target after * 2 > distance target from
+    };
+    let arrived = run 120 nothing taken;
+    perform check {
+      title: "and arrives",
+      ok: distance arrived.cam_x target < 2 * unit
+    }
+  );
+
+-- The worst step the camera takes over n steps of a walk right, and
+-- whether it went over the seam.
+let rec seam_walk n g worst wrapped: int -> game -> int -> bool -> { worst: int, wrapped: bool, inside: bool } =
+  if n <= 0 then
+    { worst: worst, wrapped: wrapped, inside: true }
+  else
+    (
+      let next = step right g;
+      let moved =
+        distance (wrap_delta (next.cam_x - g.cam_x) (30 * cell_size)) 0;
+      if next.cam_x < 0 || next.cam_x >= 30 * cell_size then
+        { worst: worst, wrapped: wrapped, inside: false }
+      else
+        seam_walk (n - 1) next (if moved > worst then moved else worst) (
+          wrapped || next.cam_x
+            < g.cam_x
+        )
+    );
+-- From the_camera_follows_over_a_seam_rather_than_across_the_board in
+-- game.rs.
+test "the camera follows over a seam, not across the board" =
+  (
+    let walked =
+      seam_walk 600 (game_of (Cons { head: spawn_at 26 12, tail: Nil })) 0 false;
+    perform check { title: "the egg took it over the seam", ok: walked.wrapped };
+    perform check { title: "it stayed on the board", ok: walked.inside };
+    perform check { title: "no step jumps", ok: walked.worst < 811 + 4 * unit }
+  );
+-- From an_egg_in_view_is_its_own_button in game.rs.
+test "an egg in view is its own button" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 5 12,
+          tail: Cons { head: at 10 12 (PlayerStart Heavy), tail: Nil }
+        }
+      );
+    match egg_targets g 960 512 with {
+      Cons t ->
+        perform equal {
+          title: "only the egg not moved is a target",
+          got: size (egg_targets g 960 512),
+          want: 1
+        };
+        perform equal { title: "the other egg", got: t.head.id, want: 1 };
+        perform check {
+          title: "an egg in view needs no badge",
+          ok: not t.head.badge
+        };
+        perform equal {
+          title: "five cells right of the middle, twice the size",
+          got: t.head.x,
+          want: 480 + 5 * 32 * 2
+        };
+        perform equal {
+          title: "level with the middle",
+          got: t.head.y,
+          want: 256
+        },
+      Nil -> perform check { title: "a target", ok: false }
+    }
+  );
+-- From an_egg_off_the_side_becomes_a_badge_on_that_edge in game.rs.
+test "an egg off the side is a badge on that edge" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 5 12,
+          tail: Cons { head: at 13 12 (PlayerStart Heavy), tail: Nil }
+        }
+      );
+    match egg_targets g 960 512 with {
+      Cons t ->
+        perform check {
+          title: "eight cells away is off the side",
+          ok: t.head.badge
+        };
+        perform equal {
+          title: "on the right edge",
+          got: t.head.x,
+          want: 960 - badge_r - badge_pad
+        };
+        perform equal { title: "at the egg's height", got: t.head.y, want: 256 },
+      Nil -> perform check { title: "a target", ok: false }
+    }
+  );
+test "a press on an egg takes it, and a press on nothing does not" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 5 12,
+          tail: Cons { head: at 10 12 (PlayerStart Heavy), tail: Nil }
+        }
+      );
+    let missed = step { ...nothing, press: true, press_x: 100, press_y: 100 } g;
+    perform equal {
+      title: "a press on the sky",
+      got: missed.active.id,
+      want: 0
+    };
+    let near =
+      step
+        { ...nothing, press: true, press_x: 480 + 320 + 10, press_y: 256 - 10 }
+        g;
+    perform equal {
+      title: "a press near the egg",
+      got: near.active.id,
+      want: 1
+    }
+  );
+-- The badge half of a_night_egg_is_out_of_reach_until_night_has_been_seen
+-- in game.rs: a night egg is no target until the night has been seen, and
+-- then it is a badge, because nothing of the other layer is drawn.
+test "a night egg is a badge once the night has been seen" =
+  (
+    let night = place (Cons { head: spawn_at 10 12, tail: Nil });
+    let g = from_layers (place (Cons { head: spawn_at 5 12, tail: Nil })) night;
+    perform equal {
+      title: "night unseen: nothing to press",
+      got: size (egg_targets g 960 512),
+      want: 0
+    };
+    match egg_targets { ...g, night_seen: true } 960 512 with {
+      Cons t -> perform check { title: "seen: a badge", ok: t.head.badge },
+      Nil -> perform check { title: "seen: a target", ok: false }
     }
   );

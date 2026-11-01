@@ -1,17 +1,20 @@
 // The page: it reads the keys, and draws the last frame the game sent.
 //
-// A cell is 32 pixels, and the board is drawn at whatever scale fits the
-// window. The board is a torus, so an egg over an edge is drawn on the far
-// side as well, and the two halves meet.
+// The camera holds the point the game says at the middle of the window,
+// twice the size. The board is a torus, so the space past an edge shows the
+// far side of the board: only the cells in view are drawn, each looked up
+// wrapped, and each egg is drawn at every copy of it the window can show.
 const CELL = 32;
 const FRAME = 64;
-const [LEFT, RIGHT, JUMP, SWITCH] = [0, 1, 2, 3];
+const ZOOM = 2;
+const [LEFT, RIGHT, JUMP, SWITCH, PRESS, PRESS_X, PRESS_Y, VIEW_W, VIEW_H] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const BADGE_R = 17;
 const YELLOW = '#ffd23f';
 
 const screen = document.getElementById('screen');
 const status = document.getElementById('status');
 
-const shared = new SharedArrayBuffer(20);
+const shared = new SharedArrayBuffer(40);
 const keys = new Int32Array(shared);
 
 const held = { ArrowLeft: LEFT, a: LEFT, ArrowRight: RIGHT, d: RIGHT };
@@ -26,6 +29,25 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener('keyup', (event) => {
   if (event.key in held) Atomics.store(keys, held[event.key], 0);
 });
+
+// A click on an egg, or on a badge, takes that egg. The game decides which,
+// from where the click was in the view.
+screen.addEventListener('mousedown', (event) => {
+  const box = screen.getBoundingClientRect();
+  Atomics.store(keys, PRESS_X, Math.round(event.clientX - box.left));
+  Atomics.store(keys, PRESS_Y, Math.round(event.clientY - box.top));
+  Atomics.store(keys, PRESS, 1);
+});
+
+// The view's size, for the game to place badges and find a click in.
+function view() {
+  const size = [window.innerWidth, window.innerHeight - 40];
+  Atomics.store(keys, VIEW_W, size[0]);
+  Atomics.store(keys, VIEW_H, size[1]);
+  return size;
+}
+view();
+window.addEventListener('resize', view);
 
 // Each picture is loaded the first time a frame names it, and is drawn from
 // the next frame after it arrives.
@@ -43,51 +65,84 @@ function image(path) {
 // The night dims and cools everything in the world, the way NIGHT_DIM does.
 const NIGHT = 'saturate(0.5) brightness(0.68)';
 
-function draw({ squares, sprites, width, height, name, score, night, hurt, won }) {
+// The original's skies, top to bottom: a sunset, and a cold night.
+const SKIES = {
+  day: [[0, '#241a3a'], [0.55, '#6b3a63'], [0.8, '#c95f43'], [1, '#f4a15c']],
+  night: [[0, '#04050d'], [0.5, '#0d1430'], [0.8, '#1b2a55'], [1, '#33447a']],
+};
+
+function draw(frame) {
+  // jco gives a WIT field its JavaScript name: cam-x is camX.
+  const { squares, sprites, badges, width, height, camX: cam_x, camY: cam_y, name, score, night, hurt, won } = frame;
   status.textContent = `${name} · Score ${score}`;
   const dim = (tint) => [night ? NIGHT : '', tint].join(' ').trim() || 'none';
-  const ratio = window.devicePixelRatio || 1;
-  const scale = Math.min(window.innerWidth / (width * CELL), (window.innerHeight - 40) / (height * CELL));
-  screen.style.width = `${width * CELL * scale}px`;
-  screen.style.height = `${height * CELL * scale}px`;
-  screen.width = Math.round(width * CELL * scale * ratio);
-  screen.height = Math.round(height * CELL * scale * ratio);
-  const context = screen.getContext('2d');
-  context.setTransform(scale * ratio, 0, 0, scale * ratio, 0, 0);
-  context.fillStyle = night ? '#24325a' : '#9fd3f0';
-  context.fillRect(0, 0, width * CELL, height * CELL);
 
-  for (const { x, y, img, turn, tint } of squares) {
-    const picture = image(img);
-    if (!picture) continue;
-    context.save();
-    context.filter = dim(tint);
-    context.translate(x * CELL + CELL / 2, y * CELL + CELL / 2);
-    context.rotate((turn * Math.PI) / 2);
-    // A sprite sheet's first frame stands for the whole sheet.
-    context.drawImage(picture, 0, 0, Math.min(picture.naturalWidth, FRAME), picture.naturalHeight, -CELL / 2, -CELL / 2, CELL, CELL);
-    context.restore();
-  }
+  const ratio = window.devicePixelRatio || 1;
+  const [w, h] = view();
+  screen.style.width = `${w}px`;
+  screen.style.height = `${h}px`;
+  screen.width = Math.round(w * ratio);
+  screen.height = Math.round(h * ratio);
+  const context = screen.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  const sky = context.createLinearGradient(0, 0, 0, h);
+  for (const [at, colour] of SKIES[night ? 'night' : 'day']) sky.addColorStop(at, colour);
+  context.fillStyle = sky;
+  context.fillRect(0, 0, w, h);
+
+  // The world, in board pixels, with the camera at the middle.
+  context.save();
+  context.translate(w / 2, h / 2);
+  context.scale(ZOOM, ZOOM);
+  context.translate(-cam_x, -cam_y);
 
   const [fieldWidth, fieldHeight] = [width * CELL, height * CELL];
-  for (const { x, y, img, frame, facing, tint, active, layers } of sprites) {
+  const cells = new Map(squares.map((s) => [s.y * width + s.x, s]));
+  const reach = [w / 2 / ZOOM + CELL, h / 2 / ZOOM + CELL];
+  const [x0, x1] = [Math.floor((cam_x - reach[0]) / CELL), Math.floor((cam_x + reach[0]) / CELL)];
+  const [y0, y1] = [Math.floor((cam_y - reach[1]) / CELL), Math.floor((cam_y + reach[1]) / CELL)];
+  const wrap = (n, span) => ((n % span) + span) % span;
+  for (let gx = x0; gx <= x1; gx++) {
+    for (let gy = y0; gy <= y1; gy++) {
+      const square = cells.get(wrap(gy, height) * width + wrap(gx, width));
+      const picture = square && image(square.img);
+      if (!picture) continue;
+      context.save();
+      context.filter = dim(square.tint);
+      context.translate(gx * CELL + CELL / 2, gy * CELL + CELL / 2);
+      context.rotate((square.turn * Math.PI) / 2);
+      // A sprite sheet's first frame stands for the whole sheet.
+      context.drawImage(picture, 0, 0, Math.min(picture.naturalWidth, FRAME), picture.naturalHeight, -CELL / 2, -CELL / 2, CELL, CELL);
+      context.restore();
+    }
+  }
+
+  // Every copy of an egg that lands in view: a lap of the board each way, as
+  // far as the window reaches.
+  const laps = (at, centre, span, half) => {
+    const out = [];
+    const first = Math.ceil((centre - half - CELL - at) / span);
+    const last = Math.floor((centre + half + CELL - at) / span);
+    for (let k = first; k <= last; k++) out.push(at + k * span);
+    return out;
+  };
+  for (const { x, y, img, frame: picture_frame, facing, tint, active, layers } of sprites) {
     const picture = image(img);
     if (!picture) continue;
-    // An egg is 28 pixels in a 32 pixel cell, and its picture fills the cell.
-    const shifts = (at, span) => [0, at + CELL > span ? -span : at < 0 ? span : null].filter((s) => s !== null);
-    for (const dx of shifts(x - 2, fieldWidth)) {
-      for (const dy of shifts(y - 4, fieldHeight)) {
+    for (const ex of laps(x, cam_x, fieldWidth, reach[0])) {
+      for (const ey of laps(y, cam_y, fieldHeight, reach[1])) {
         context.save();
         context.filter = dim(tint);
         // An egg the player is not moving is drawn faint.
         context.globalAlpha = active ? 1 : 0.6;
-        context.translate(x - 2 + dx + CELL / 2, y - 4 + dy + CELL / 2);
+        context.translate(ex - 2 + CELL / 2, ey - 4 + CELL / 2);
         context.scale(facing < 0 ? -1 : 1, 1);
-        context.drawImage(picture, frame * FRAME, 0, FRAME, FRAME, -CELL / 2, -CELL / 2, CELL, CELL);
+        context.drawImage(picture, picture_frame * FRAME, 0, FRAME, FRAME, -CELL / 2, -CELL / 2, CELL, CELL);
         context.restore();
         // One ring for each egg nested inside, and an arrow over the egg the
         // player moves.
-        const [cx, cy] = [x + dx + 14, y + dy + 14];
+        const [cx, cy] = [ex + 14, ey + 14];
         context.strokeStyle = YELLOW;
         context.lineWidth = 1.5;
         for (let k = 1; k <= layers; k++) {
@@ -106,22 +161,45 @@ function draw({ squares, sprites, width, height, name, score, night, hurt, won }
       }
     }
   }
+  context.restore();
+
+  // A badge for every egg that may be taken and the view cannot show, on the
+  // edge nearest it. A cold ring marks an egg in the other layer.
+  for (const { x, y, img, tint, elsewhere } of badges) {
+    context.fillStyle = 'rgba(14, 14, 18, 0.72)';
+    context.beginPath();
+    context.arc(x, y, BADGE_R, 0, Math.PI * 2);
+    context.fill();
+    const picture = image(img);
+    if (picture) {
+      context.save();
+      context.filter = dim(tint);
+      const size = BADGE_R * 1.5;
+      context.drawImage(picture, 0, 0, FRAME, FRAME, x - size / 2, y - size / 2, size, size);
+      context.restore();
+    }
+    context.strokeStyle = elsewhere ? '#7fb2ff' : YELLOW;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(x, y, BADGE_R, 0, Math.PI * 2);
+    context.stroke();
+  }
 
   // A cool cast over the night, a red flash after a death, and a word for a
-  // won level.
+  // won level, over the whole window.
   const overlay = (colour) => {
     context.fillStyle = colour;
-    context.fillRect(0, 0, fieldWidth, fieldHeight);
+    context.fillRect(0, 0, w, h);
   };
-  if (night) overlay('rgba(40, 60, 140, 0.25)');
-  if (hurt) overlay('rgba(220, 30, 30, 0.3)');
+  if (night) overlay('rgba(42, 76, 156, 0.16)');
+  if (hurt) overlay('rgba(192, 57, 43, 0.35)');
   if (won) {
     overlay('rgba(0, 0, 0, 0.35)');
-    context.fillStyle = '#ffd23f';
+    context.fillStyle = YELLOW;
     context.font = 'bold 48px system-ui, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText('Well done', fieldWidth / 2, fieldHeight / 2);
+    context.fillText('Well done', w / 2, h / 2);
   }
 }
 

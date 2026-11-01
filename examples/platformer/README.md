@@ -10,7 +10,8 @@ just platformer-web
 ```
 
 Then open `http://localhost:8080/`. The arrows, or A and D, walk. Up, W or
-space jumps. Tab moves to the next egg.
+space jumps. Tab moves to the next egg, and so does a click on an egg or on a
+badge.
 
 ## What is here
 
@@ -48,7 +49,12 @@ The tests are beside the code, and several are `game.rs`'s own. In
 `a_parked_egg_holds_a_plate_down`,
 `a_door_will_not_shut_on_an_egg_standing_in_it`,
 `taking_an_egg_freezes_the_one_you_leave`,
-`the_letterbox_demo_opens_with_a_jump_into_a_slot`, and the Tab half of
+`the_letterbox_demo_opens_with_a_jump_into_a_slot`,
+`the_camera_settles_on_the_active_egg`,
+`switching_eggs_eases_the_camera_across`,
+`the_camera_follows_over_a_seam_rather_than_across_the_board`,
+`an_egg_in_view_is_its_own_button`,
+`an_egg_off_the_side_becomes_a_badge_on_that_edge`, and
 `a_night_egg_is_out_of_reach_until_night_has_been_seen`.
 
 ## The boundary
@@ -57,8 +63,8 @@ The game runs in a worker, as the egg's does, and `run()` does not return.
 
 | Effect | Operation | What the host does |
 | --- | --- | --- |
-| `canvas` | `frame: scene -> unit` | Draws a whole frame: every tile that is not sky, then every egg of the live layer, each with a CSS filter for its tint. It also shows the level's name and the score, dims the night, flashes red after a death, and says when a level is won. |
-| `keys` | `held: unit -> input` | Says whether left and right are held, and whether jump or Tab was pressed since it last asked. |
+| `canvas` | `frame: scene -> unit` | Draws a whole frame around the camera, twice the size: the cells in view, looked up wrapped so the far side of the board shows past an edge, then every copy in view of every egg of the live layer, each with a CSS filter for its tint. It also shows the level's name and the score, the sky, the night's cast, a red flash after a death, and a word when a level is won. jco names a WIT field in JavaScript's way, so `cam-x` is `camX`. |
+| `keys` | `held: unit -> input` | Says whether left and right are held, whether jump or Tab was pressed since it last asked, whether there was a click and where, and how big the view is. The game finds which egg a click is on. |
 | `clock` | `sleep: int -> unit` | Waits until that many milliseconds after it last woke. |
 
 The original's `Platform` and `Renderer` traits are the rest of what the
@@ -79,12 +85,15 @@ in Node.
 
 In about the order they depend on each other:
 
-1. The camera: zoomed twice and following the active egg, with the board
-   turned so the egg's down is down.
+1. What is left of the camera. Done: twice the size, following the egg the
+   player moves a fifth of the way each step, the short way over a seam.
+   Still to do: the board turned so the egg's down is down, which waits for
+   gravity that is not down, and the shake after a death.
 2. What is left of several eggs. Done: Tab, eggs solid to each other,
-   waiting eggs that fall, nesting on touch, the splitter, and winning with
-   one egg. Still to do: pressing an egg to take it, and the badges for eggs
-   the screen cannot show, which wait for the camera.
+   waiting eggs that fall, nesting on touch, the splitter, winning with one
+   egg, a click on an egg to take it, and a badge on the nearest edge for an
+   egg the view cannot show. Still to do: the touch controls, which come
+   with the editor's.
 3. What is left of the tiles. Done: plants, the goal, switches, plates,
    doors, teleporters, the night door and the night layer, cacti and the
    splitter. Still to do: a teleporter's turn, which sets the gravity an egg

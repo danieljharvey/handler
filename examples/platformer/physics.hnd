@@ -58,16 +58,41 @@ let bounce_floor = 1600;
 let foot_inset = 6 * unit;
 
 -- What the player is holding. jump and switch are pressed this step, and not
--- held. switch hands control to the next egg.
-type input = { left: bool, right: bool, jump: bool, switch: bool }
+-- held. switch hands control to the next egg. press is a click or a tap this
+-- step, at press_x and press_y in the view, which is view_w by view_h
+-- pixels.
+type input =
+  { left: bool
+  , right: bool
+  , jump: bool
+  , switch: bool
+  , press: bool
+  , press_x: int
+  , press_y: int
+  , view_w: int
+  , view_h: int
+  }
 
-let nothing = { left: false, right: false, jump: false, switch: false };
+-- Nothing held, in a view the size of the board, as game.rs's tests have.
+let nothing =
+  {
+    left: false,
+    right: false,
+    jump: false,
+    switch: false,
+    press: false,
+    press_x: 0,
+    press_y: 0,
+    view_w: 960,
+    view_h: 512
+  };
 
 -- night is the layer the egg is in. A lock is set while the egg stands on
 -- what it locks, so a teleporter, a switch or a splitter fires once an
 -- arrival and not sixty times a second. carried is the eggs nested inside
--- this one, outermost last. id says which egg of the level's it is, in the
--- order the level placed them; an egg a splitter frees has -1.
+-- this one, outermost last. id says which egg it is: the level's eggs are
+-- numbered in the order it placed them, and the game numbers on from there
+-- for each egg a splitter frees.
 type egg =
   { x: int
   , y: int
