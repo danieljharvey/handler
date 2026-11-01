@@ -50,6 +50,12 @@ data WitError
   | -- | The program answers with something the boundary cannot carry, such
     -- as a function or a record.
     AnswerCannotCross Span
+  | -- | An operation with the WIT name of a type its interface declares.
+    -- WIT keeps an interface's types and functions in one namespace.
+    OperationNameClash Span Effect Operation String
+  | -- | An effect with the WIT name of a type the world declares for the
+    -- answer. A world keeps its types and imports in one namespace too.
+    EffectNameClash Span Effect String
   deriving (Eq, Ord, Show)
 
 renderWitError :: (Span -> String) -> WitError -> String
@@ -63,6 +69,28 @@ renderWitError position = \case
       <> " cannot be an import, because what it takes or gives cannot cross"
       <> " the boundary: a function cannot, and nor can a type that mentions"
       <> " itself or a variant no type declares"
+  OperationNameClash ann (Effect effect) (Operation operation) name ->
+    position ann
+      <> ": "
+      <> T.unpack operation
+      <> " of "
+      <> T.unpack effect
+      <> " and the type "
+      <> name
+      <> " are both "
+      <> name
+      <> " in WIT, which keeps the types and the functions of an interface in"
+      <> " one namespace. Rename one of them"
+  EffectNameClash ann (Effect effect) name ->
+    position ann
+      <> ": the effect "
+      <> T.unpack effect
+      <> " and the type "
+      <> name
+      <> " are both "
+      <> name
+      <> " in WIT, which keeps the types and the imports of a world in one"
+      <> " namespace. Rename one of them"
   AnswerCannotCross ann ->
     position ann
       <> ": the program answers with something the boundary cannot carry."
@@ -304,8 +332,15 @@ witWorld ann answerType types decls imports = do
   interfaces <- witInterfaces types decls imports
   answer <- witAnswer types ann answerType
   let answerShape = nameByShape types <$> toSurface answerType
-      answerDeclarations =
-        map (renderDeclared types) (declarationsIn types (maybe [] pure answerShape))
+      declared = declarationsIn types (maybe [] pure answerShape)
+      answerDeclarations = map (renderDeclared types) declared
+  case [ (decl, name)
+       | decl <- imported,
+         name <- map declaredName declared,
+         name == interfaceName decl
+       ] of
+    ((decl, name) : _) -> Left (EffectNameClash (edSpan decl) (edName decl) name)
+    [] -> Right ()
   pure $
     interfaces
       <> unlines
@@ -330,13 +365,21 @@ witInterfaces types decls imports = do
 
 renderInterface :: [TypeDecl] -> EffectDecl -> Either WitError [String]
 renderInterface types decl = do
+  case [ (sig, name)
+       | sig <- edOps decl,
+         name <- map declaredName declared,
+         name == functionName (opName sig)
+       ] of
+    ((sig, name) : _) -> Left (OperationNameClash (opSpan sig) (edName decl) (opName sig) name)
+    [] -> Right ()
   functions <- traverse (renderFunction types (edName decl)) (edOps decl)
   pure $
     ["interface " <> interfaceName decl <> " {"]
-      <> map (("  " <>) . renderDeclared types) (declarationsIn types (signatureTypes decl))
+      <> map (("  " <>) . renderDeclared types) declared
       <> map ("  " <>) functions
       <> ["}", ""]
   where
+    declared = declarationsIn types (signatureTypes decl)
     signatureTypes d = concat [[opParam sig, opResult sig] | sig <- edOps d]
 
 renderFunction :: [TypeDecl] -> Effect -> OpSig -> Either WitError String
