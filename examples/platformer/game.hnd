@@ -966,12 +966,12 @@ let egg_targets g w h: game -> int -> int -> list<target> =
   );
 
 -- A press takes the nearest egg or badge within reach of it.
-let press g held: game -> input -> game =
+-- The egg nearest a point of a view w by h, if any is within a fingertip of
+-- it, by its id.
+let egg_near g w h x y: game -> int -> int -> int -> int -> option<int> =
   (
     let reach = tap_radius * tap_radius;
-    let away t =
-      (t.x - held.press_x) * (t.x - held.press_x)
-        + (t.y - held.press_y) * (t.y - held.press_y);
+    let away t = (t.x - x) * (t.x - x) + (t.y - y) * (t.y - y);
     let nearer best t =
       if away t > reach then
         best
@@ -980,11 +980,17 @@ let press g held: game -> input -> game =
           Some b -> if away t < away b then Some t else best,
           None -> Some t
         };
-    match fold_left nearer None (egg_targets g held.view_w held.view_h) with {
-      Some t -> take_egg t.id g,
-      None -> g
+    match fold_left nearer None (egg_targets g w h) with {
+      Some t -> Some t.id,
+      None -> None
     }
   );
+
+let press g held: game -> input -> game =
+  match egg_near g held.view_w held.view_h held.press_x held.press_y with {
+    Some id -> take_egg id g,
+    None -> g
+  };
 
 -- The board turns toward the angle that puts the egg the player moves the
 -- right way up, the short way round: two fifteenths of the way a step, which

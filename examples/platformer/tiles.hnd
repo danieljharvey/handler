@@ -79,6 +79,118 @@ let decode_tile c: string -> tile =
     other -> Sky
   };
 
+-- A tile's character in levels.hnd, the other way from decode_tile.
+let encode_tile t: tile -> string =
+  match t with {
+    Sky -> ".",
+    Ground -> "#",
+    Mud -> "m",
+    Fabric -> "f",
+    Crate -> "c",
+    WorkSurface -> "w",
+    TableCloth -> "t",
+    Cacti -> "^",
+    Plant -> "p",
+    Goal -> "G",
+    NightDoor -> "N",
+    Splitter -> "%",
+    Teleport (Blue) -> "1",
+    Teleport (Orange) -> "2",
+    Teleport (Green) -> "3",
+    Teleport -> "4",
+    Door { colour: Pink, state: Closed } -> "d",
+    Door { colour: Pink } -> "D",
+    Door { state: Closed } -> "e",
+    Door -> "E",
+    Switch (Pink) -> "s",
+    Switch -> "S",
+    Plate (Pink) -> "l",
+    Plate -> "L",
+    PlayerStart (Normal) -> "@",
+    PlayerStart (Heavy) -> "H",
+    PlayerStart (Sticky) -> "Y",
+    PlayerStart (Bouncy) -> "b",
+    PlayerStart -> "F",
+    Enemy (Saw) -> "x",
+    Enemy (Drifter) -> "z",
+    Enemy -> "v"
+  };
+
+-- What the editor paints with, in the original's order: see PALETTE in
+-- tiles.rs.
+let palette =
+  [
+    Sky,
+    Ground,
+    Mud,
+    Fabric,
+    Crate,
+    WorkSurface,
+    TableCloth,
+    Cacti,
+    Plant,
+    Goal,
+    Teleport Blue,
+    Teleport Orange,
+    Teleport Green,
+    Teleport Pink,
+    NightDoor,
+    Door { colour: Pink, state: Closed },
+    Door { colour: Pink, state: Open },
+    Switch Pink,
+    Plate Pink,
+    Door { colour: Green, state: Closed },
+    Door { colour: Green, state: Open },
+    Switch Green,
+    Plate Green,
+    PlayerStart Normal,
+    PlayerStart Heavy,
+    PlayerStart Sticky,
+    PlayerStart Bouncy,
+    PlayerStart Float,
+    Splitter,
+    Enemy Saw,
+    Enemy Drifter,
+    Enemy SawVertical
+  ];
+
+-- The name the editor shows under its palette.
+let title_of t: tile -> string =
+  match t with {
+    Sky -> "Sky (erase)",
+    Ground -> "Ground",
+    Mud -> "Mud",
+    Fabric -> "Fabric",
+    Crate -> "Crate",
+    WorkSurface -> "Work surface",
+    TableCloth -> "Table cloth",
+    Cacti -> "Cacti",
+    Plant -> "Plant",
+    Goal -> "Goal",
+    Teleport (Blue) -> "Teleport (blue)",
+    Teleport (Orange) -> "Teleport (orange)",
+    Teleport (Green) -> "Teleport (green)",
+    Teleport -> "Teleport (pink)",
+    NightDoor -> "Night door",
+    Door { colour: Pink, state: Closed } -> "Pink door (shut)",
+    Door { colour: Pink } -> "Pink door (open)",
+    Door { state: Closed } -> "Green door (shut)",
+    Door -> "Green door (open)",
+    Switch (Pink) -> "Pink switch",
+    Switch -> "Green switch",
+    Plate (Pink) -> "Pink pressure plate",
+    Plate -> "Green pressure plate",
+    PlayerStart (Normal) -> "Player start",
+    PlayerStart (Heavy) -> "Heavy egg start",
+    PlayerStart (Sticky) -> "Sticky egg start",
+    PlayerStart (Bouncy) -> "Bouncy egg start",
+    PlayerStart -> "Float egg start",
+    Splitter -> "Split block",
+    Enemy (Saw) -> "Saw",
+    Enemy (Drifter) -> "Drifting saw",
+    Enemy -> "Up-down saw"
+  };
+
 -- Solid on every side. A crate stops everyone until a heavy egg smashes it,
 -- and a closed door stops everyone until it opens.
 let is_solid t: tile -> bool =
@@ -200,3 +312,13 @@ test "pictures" =
       want: "img/tiles/green-door.png"
     }
   );
+let rec all_tiles_round_trip i: int -> bool =
+  match get palette i with {
+    Some t -> decode_tile (encode_tile t) == t && all_tiles_round_trip (i + 1),
+    None -> true
+  };
+test "every tile in the palette keeps its character" =
+  perform check {
+    title: "decode_tile reads back what encode_tile writes",
+    ok: all_tiles_round_trip 0
+  };

@@ -9,6 +9,15 @@
 // press-x is pressX. sleep waits on that memory with Atomics.wait,
 // until a time ms after the last one it woke at, so the time the game spends
 // between two sleeps does not make the game slower.
+//
+// The editor's files go through the page, which has the storage and the
+// file picker. save sends the level to it as the original's JSON, and pick
+// asks it for a file. The page puts the file's text in a second piece of
+// shared memory, and says so in the keys, since this worker sleeps in
+// Atomics.wait and never hears a message after the start. picked reads it as
+// a level.
+import { fromJson, toJson } from './level-json.js';
+
 const LEFT = 0;
 const RIGHT = 1;
 const JUMP = 2;
@@ -18,10 +27,25 @@ const PRESS_X = 5;
 const PRESS_Y = 6;
 const VIEW_W = 7;
 const VIEW_H = 8;
-const NEVER = 9;
+const UP = 9;
+const DOWN = 10;
+const ENTER = 11;
+const SPACE = 12;
+const ESCAPE = 13;
+const DIGIT = 14;
+const LETTER = 15;
+const DRAG = 16;
+const LOADED = 17;
+const NEVER = 31;
+// Eight fingers from slot 32, eight words each: whether the slot is in use,
+// the finger's id, where it landed and where it is, whether it came off (1
+// lifted, 2 cancelled), and whether the game has seen it.
+const [FINGERS, FINGER_SLOTS, FINGER_WORDS] = [32, 8, 8];
 
-self.onmessage = async ({ data: { shared } }) => {
+self.onmessage = async ({ data: { shared, file } }) => {
   const keys = new Int32Array(shared);
+  const text = new Uint8Array(file);
+  let waiting;
   const { instantiate } = await import('./game/component.js');
   let wake = 0;
   const game = await instantiate((path) => WebAssembly.compileStreaming(fetch(`game/${path}`)), {
@@ -41,7 +65,26 @@ self.onmessage = async ({ data: { shared } }) => {
         pressY: Atomics.load(keys, PRESS_Y),
         viewW: Atomics.load(keys, VIEW_W),
         viewH: Atomics.load(keys, VIEW_H),
+        up: Atomics.exchange(keys, UP, 0) === 1,
+        down: Atomics.exchange(keys, DOWN, 0) === 1,
+        enter: Atomics.exchange(keys, ENTER, 0) === 1,
+        space: Atomics.exchange(keys, SPACE, 0) === 1,
+        escape: Atomics.exchange(keys, ESCAPE, 0) === 1,
+        digit: Atomics.exchange(keys, DIGIT, -1),
+        letter: String.fromCharCode(Atomics.exchange(keys, LETTER, 0)).replace('\0', ''),
+        drag: Atomics.load(keys, DRAG) === 1,
+        loaded: read(),
+        touches: fingers(),
       }),
+    },
+    'handler:program/files': {
+      save: (level) => self.postMessage({ save: toJson(level) }),
+      pick: () => self.postMessage({ pick: true }),
+      picked: () => {
+        const level = waiting && fromJson(waiting);
+        waiting = undefined;
+        return level;
+      },
     },
     'handler:program/clock': {
       sleep: (ms) => {
@@ -51,5 +94,36 @@ self.onmessage = async ({ data: { shared } }) => {
       },
     },
   });
+  // Every finger in a slot, once each as fresh. One that came off is handed
+  // over once more, and its slot is free again.
+  function fingers() {
+    const out = [];
+    for (let i = 0; i < FINGER_SLOTS; i++) {
+      const at = FINGERS + i * FINGER_WORDS;
+      if (Atomics.load(keys, at) !== 1) continue;
+      const ended = Atomics.load(keys, at + 6);
+      out.push({
+        id: Atomics.load(keys, at + 1),
+        ox: Atomics.load(keys, at + 2),
+        oy: Atomics.load(keys, at + 3),
+        x: Atomics.load(keys, at + 4),
+        y: Atomics.load(keys, at + 5),
+        fresh: Atomics.exchange(keys, at + 7, 1) === 0,
+        down: ended === 0,
+        lifted: ended === 1,
+      });
+      if (ended !== 0) Atomics.store(keys, at, 0);
+    }
+    return out;
+  }
+
+  // The page writes the length of a file's text to LOADED once the text is
+  // in place.
+  function read() {
+    const length = Atomics.exchange(keys, LOADED, 0);
+    if (length === 0) return false;
+    waiting = new TextDecoder().decode(text.slice(0, length));
+    return true;
+  }
   game.run();
 };

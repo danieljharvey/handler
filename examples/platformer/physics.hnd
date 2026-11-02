@@ -77,10 +77,31 @@ let gravity_of turn: int -> direction =
     other -> down
   };
 
+-- A finger on the screen, as the host saw it since it last said: its id,
+-- where it landed and where it is now, in pixels of the view. fresh says it
+-- landed since then, and down that it is still on the screen. One that came
+-- off was lifted, or cancelled by the system, which is not a lift.
+type touch =
+  { id: int
+  , ox: int
+  , oy: int
+  , x: int
+  , y: int
+  , fresh: bool
+  , down: bool
+  , lifted: bool
+  }
+
 -- What the player is holding. jump and switch are pressed this step, and not
 -- held. switch hands control to the next egg. press is a click or a tap this
 -- step, at press_x and press_y in the view, which is view_w by view_h
--- pixels.
+-- pixels. up, down, enter, space, escape and digit are pressed this step too,
+-- for the menu and the campaign: digit is the number key pressed, or -1.
+-- letter is a letter key pressed this step, in lower case, or "". drag says
+-- the mouse button is down, and then press_x and press_y follow the mouse,
+-- so the editor can paint along it. loaded says the host has read a level
+-- file the player picked, for the app to take. touches is every finger on
+-- the screen, and every one that came off it, since the host last said.
 type input =
   { left: bool
   , right: bool
@@ -91,6 +112,16 @@ type input =
   , press_y: int
   , view_w: int
   , view_h: int
+  , up: bool
+  , down: bool
+  , enter: bool
+  , space: bool
+  , escape: bool
+  , digit: int
+  , letter: string
+  , drag: bool
+  , loaded: bool
+  , touches: array<touch>
   }
 
 -- Nothing held, in a view the size of the board, as game.rs's tests have.
@@ -104,7 +135,17 @@ let nothing =
     press_x: 0,
     press_y: 0,
     view_w: 960,
-    view_h: 512
+    view_h: 512,
+    up: false,
+    down: false,
+    enter: false,
+    space: false,
+    escape: false,
+    digit: -1,
+    letter: "",
+    drag: false,
+    loaded: false,
+    touches: []
   };
 
 -- night is the layer the egg is in. A lock is set while the egg stands on

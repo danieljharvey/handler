@@ -20,13 +20,17 @@
       }
       canvas {
         image-rendering: pixelated;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
       }
     </style>
   </head>
   <body>
     <div id="status">Loading</div>
     <canvas id="screen"></canvas>
-    <p>Arrows or A and D walk. Up, W or space jumps. Tab moves to the next egg, and so does a click on an egg or a badge.</p>
+    <p>Arrows or A and D walk. Up, W or space jumps. Tab moves to the next egg, and so does a click on an egg or a badge. Esc or the button in the corner opens the level menu. On a touch screen, drag to walk, tap to jump, and hold an egg to take it. E opens the level editor: click or drag to paint, click again to turn, N for the night layer, S to save, L to load, Enter to play.</p>
     <script type="module" src="main.js"></script>
   </body>
 </html>
