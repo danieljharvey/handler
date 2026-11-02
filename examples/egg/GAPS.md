@@ -27,10 +27,11 @@ and which way a blade turns, depends on that order.
 **Cost.** A second map, about 40 lines, beside the library's. Every Ord the
 original derives has to be written by hand where it matters.
 
-## 2. A test has ten million steps
+## 2. A test had ten million steps
 
-**What was missing.** `Compiler.Test` stops a test after 10,000,000 machine
-steps, and nothing changes that. The language had no array or hash map when
+**What was missing.** `Compiler.Test` stopped a test after 10,000,000 machine
+steps, and nothing changed that. It is 100,000,000 now, since the platformer
+port needed more. The language had no array or hash map when
 the port was written, so `elem` and `nub` on a list cost a walk each time.
 It has an immutable array now (see "An array, and option built in" in
 ROADMAP.md). The grid and the tables use it, and so does the workaround

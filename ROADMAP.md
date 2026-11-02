@@ -907,9 +907,13 @@ hash for that reason. Running them is `compiler --test <file>`, and `--watch`
 runs them after the program on every change.
 
 **The reference machine runs them, and `Compiler.Test` is their host.** It
-steps the machine itself, so it can count: a test that takes ten million
-steps is `did not finish`, which a tight loop reaches in a fifth of a
-second. A `check` or an `equal` is kept with the span of its `perform`, which
+steps the machine itself, so it can count: a test that takes a hundred
+million steps is `did not finish`, which a tight loop reaches in about two
+seconds. It was ten million, and the platformer port outgrew it: a step of
+that game is about three thousand steps of the machine, so a test could play
+about three thousand steps of the game. Profiling the Haskell machines found
+no laziness to blame, but a cost in every step that a small-step machine in
+Haskell has by design, so the budget went up instead. A `check` or an `equal` is kept with the span of its `perform`, which
 `Blocked` now carries, and the machine resumes with `()`, so one failed check
 does not stop the ones after it.
 
@@ -919,7 +923,7 @@ fail: some fail / a record   input:9:5
   got:  {a: 2, b: "x"}
   want: {a: 3, b: "x"}
 pass: some fail / a string
-did not finish: never ends, after 10000000 steps
+did not finish: never ends, after 100000000 steps
 nothing checked: checks nothing
 ```
 

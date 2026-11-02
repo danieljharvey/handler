@@ -24,6 +24,7 @@ badge.
 | `physics.hnd` | How an egg moves: gravity, walking, jumping, feet set in, and the wrap. The heavy egg smashes crates, the bouncy egg never comes to rest, and the float egg falls slowly. | `step_active_player` and `crush_crates` in `game.rs` |
 | `game.hnd` | The game's state, and a step: Tab, the waiting eggs fall, the egg moves, then plants, switches, the goal, the splitter, teleporters, nesting, the night door, doors, plates and cacti. | `GameState` in `game.rs` |
 | `browser.hnd` | The game loop, the levels in order, and the three effects a host serves. | `app.rs`, `web/` |
+| `routes.hnd` | Each level that can be finished, finished by the original's route of keys. | `every_built_in_level_can_be_finished` in `game.rs` |
 | `web/` | The page, the worker the game runs in, and a server. | `web/` |
 
 The tests are beside the code, and several are `game.rs`'s own. In
@@ -55,7 +56,13 @@ The tests are beside the code, and several are `game.rs`'s own. In
 `the_camera_follows_over_a_seam_rather_than_across_the_board`,
 `an_egg_in_view_is_its_own_button`,
 `an_egg_off_the_side_becomes_a_badge_on_that_edge`, and
-`a_night_egg_is_out_of_reach_until_night_has_been_seen`.
+`a_night_egg_is_out_of_reach_until_night_has_been_seen`,
+`a_rotated_egg_falls_through_the_door_its_switch_opens`,
+`a_climbing_egg_holds_the_camera_through_a_corner` and
+`switching_to_a_climbing_egg_turns_the_board_back_to_its_surface`.
+`game.hnd` also checks what `notes/sticky-egg.md` says was verified by
+hand: a lap of the inside of a room and of the outside of a block, round
+every corner and never in a wall, and that a diagonal pinch is a barrier.
 
 ## The boundary
 
@@ -98,19 +105,31 @@ In about the order they depend on each other:
    doors, teleporters, the night door and the night layer, cacti and the
    splitter. Still to do: a teleporter's turn, which sets the gravity an egg
    comes out with, and the confetti and the shattered shell.
-4. The sticky egg. Done: the heavy, bouncy and float eggs, and gravity that
-   is not down. A start tile's turn sets an egg's gravity, a turned
-   teleporter sends an egg out its way, and walking, jumping, falling,
+4. Every kind of egg. Done: the heavy, bouncy and float eggs, gravity that is
+   not down, and the sticky egg. A start tile's turn sets an egg's gravity, a
+   turned teleporter sends an egg out its way, and walking, jumping, falling,
    standing, bouncing and the corner slip all go along an egg's own gravity.
-   The sticky egg crawls round corners and turns its own gravity as it goes.
+   The sticky egg crawls into a wall and up it, pivots round the end of a
+   surface rather than falling off, stops where two blocks touch at a corner,
+   and keeps to the empty region it is in. Each corner is a beat of 13 steps
+   while the board turns 90 degrees round it.
 5. What is left of the corner slip. Done: a walk stopped by a corner slips
    up to 8 pixels into a gap one cell high, so a jump up and across into one
    lands. 27 of the 36 steps of that jump get in, as in the original. Still
    to do: the same with sideways gravity, `slip_y`.
-6. Enemies.
+6. Enemies. Zigzag needs them: a drifting saw throws its switch.
 7. The level menu and the title. A won level already goes on to the next
    after 1.8 seconds.
 8. The editor, touch controls, and saving.
+
+## The levels, played by the original's routes
+
+`game.rs`'s `every_built_in_level_can_be_finished` plays each level by a
+route of keys and checks that it is won. `routes.hnd` plays the same routes,
+a level to a test, and Letterbox, Crate Escape, Doorman, Washing Line and
+Ceiling are won. Zigzag is not, because its switch is thrown by an enemy, so
+its route waits for the enemies. Larder and Featherweight have no route in
+the original either.
 
 ## Gaps
 
@@ -157,11 +176,18 @@ them, so the egg left goes to the back. That is the same cycle, except for
 the eggs a splitter frees: the original puts them at the end of its list, and
 here they go at the end of the waiting eggs.
 
-**A test has ten million steps, and a step of the game takes about 3,000.**
-The egg port found this first. Here it bit `a_jump_gets_into_a_one_cell_gap`,
-which tries 36 jumps of 160 steps each in each direction: twice the budget.
+**A test had ten million steps, and a step of the game takes about 3,000.**
+It has a hundred million now. The egg port found this first. Here it bit
+`a_jump_gets_into_a_one_cell_gap`, which tries 36 jumps of 160 steps each in
+each direction: twice the old budget.
 Each jump now stops ten steps after the egg first lands again, since after
 that nothing it holds can change where it ends up. That gives the same 27 of
 36 as running them all the way, checked with `--run`, which has no budget.
 The corner slip itself also looks at the two slots it could reach before it
 tries any of its 16 offsets, which is the same answer for less work.
+
+**The sticky egg's region is a flood fill, so it is kept.** The original
+floods the empty cells the sticky egg can reach every step. That is cheap in
+Rust and dear here, so the game keeps the region, and floods again only when
+the board changes or the egg leaves it. Comparing two boards with `==` is far
+cheaper than the flood.
