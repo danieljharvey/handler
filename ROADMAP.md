@@ -907,9 +907,13 @@ hash for that reason. Running them is `compiler --test <file>`, and `--watch`
 runs them after the program on every change.
 
 **The reference machine runs them, and `Compiler.Test` is their host.** It
-steps the machine itself, so it can count: a test that takes ten million
-steps is `did not finish`, which a tight loop reaches in a fifth of a
-second. A `check` or an `equal` is kept with the span of its `perform`, which
+steps the machine itself, so it can count: a test that takes a hundred
+million steps is `did not finish`, which a tight loop reaches in about two
+seconds. It was ten million, and the platformer port outgrew it: a step of
+that game is about three thousand steps of the machine, so a test could play
+about three thousand steps of the game. Profiling the Haskell machines found
+no laziness to blame, but a cost in every step that a small-step machine in
+Haskell has by design, so the budget went up instead. A `check` or an `equal` is kept with the span of its `perform`, which
 `Blocked` now carries, and the machine resumes with `()`, so one failed check
 does not stop the ones after it.
 
@@ -919,7 +923,7 @@ fail: some fail / a record   input:9:5
   got:  {a: 2, b: "x"}
   want: {a: 3, b: "x"}
 pass: some fail / a string
-did not finish: never ends, after 10000000 steps
+did not finish: never ends, after 100000000 steps
 nothing checked: checks nothing
 ```
 
@@ -1871,6 +1875,34 @@ allocated in. The first simplifier made the egg's native tick 0.47 ms to
 ms. The native host starts its heap at 64 MB now. `wasmtime run`, which the
 bench uses, does not, so a change that only moves allocation around can
 move a wasmtime number on its own.
+
+**A run of pure calls in code that performs grew with its square.** A pure
+call in a block that can perform has two roads: on the Wasm stack, with the
+rest written in place, and, when the stack is too deep, a frame block that
+runs the rest. A join does the same, with the rest in place for a branch
+that jumps and in a frame for one that calls. Each frame block held the whole
+of the rest after it, pure calls and joins and all, so every frame of a run
+held the run after it. The platformer's game step, inlined into the loop
+that reads the keys, was 974 KB of module.
+
+Two changes made it linear. The frame of a pure call is only entered when
+the stack was too deep, so inside it a pure call and a join take the heap
+road and nothing else: the frame is pushed and the rest written once, in
+it. And a join's branch that ends in a call to a known pure function calls
+on the stack and jumps, rather than pushing the join's frame; when the stack
+is too deep it pushes that frame and calls in tail position, and the frame is
+where the answer goes. A join whose only way out without jumping is such a
+call has a frame that is only for a deep stack too.
+
+| Program | Before | After |
+| --- | --- | --- |
+| platformer | 973,841 bytes | 383,611 bytes |
+| egg | 292,470 bytes | 209,968 bytes |
+| snake | 23,877 bytes | 20,923 bytes |
+
+`just bench-against` shows nothing it can tell from noise, and the
+platformer's frame is 0.14 ms as it was. See `makeFrame` and
+`pushFrameWith` in `Compiler.Machine.Lower`.
 
 **What effects have to do with inlining.** Nothing, for whether it is right:
 a handler is found by searching out from the perform when it runs, and a

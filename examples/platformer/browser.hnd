@@ -127,10 +127,14 @@ let draw name view g: string -> { w: int, h: int } -> game -> scene =
   {
     squares: from_list (map square_of (filter not_sky (to_indexed g.board))),
     sprites: from_list (
-      map (\e -> sprite_of g.view (e == g.active) e) (
-        live_eggs
-          g
-      )
+      map
+        (
+          \e -> if e == g.active then
+            sprite_of g.view true { ...e, x: g.render_x, y: g.render_y }
+          else
+            sprite_of g.view false e
+        )
+        (live_eggs g)
     ),
     badges: from_list (badges_of g view),
     width: g.board.width,

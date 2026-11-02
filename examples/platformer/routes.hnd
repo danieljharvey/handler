@@ -1,0 +1,111 @@
+-- Every level that can be finished, finished, by the routes of keys in
+-- every_built_in_level_can_be_finished in game.rs. A level is a test of its
+-- own, so each has its own budget.
+--
+-- Zigzag's route is here but not its test: an enemy throws its switch, and
+-- the enemies are still to port. Larder and Featherweight have no route in
+-- the original either.
+import "./game.hnd" (game, step, from_level);
+import "./physics.hnd" (input, nothing);
+import "./levels/levels.hnd" (level1, level2, level3, level5, level7, level_data);
+import "../egg/lib/list.hnd" (list, Cons, Nil, fold_left);
+
+-- The keys a route holds, the way game.rs's tests write them.
+let keys k: string -> input =
+  if k == ">" then
+    { ...nothing, right: true }
+  else if k == "<" then
+    { ...nothing, left: true }
+  else if k == "^" then
+    { ...nothing, jump: true }
+  else if k == "<^" then
+    { ...nothing, left: true, jump: true }
+  else if k == "T" then
+    { ...nothing, switch: true }
+  else
+    nothing;
+
+let rec hold n held g: int -> input -> game -> game =
+  if n <= 0 || g.won then g else hold (n - 1) held (step held g);
+
+-- A route is steps and the keys held for them, one after another.
+let rec play route g: list<{ n: int, k: string }> -> game -> game =
+  match route with {
+    Nil -> g,
+    Cons r -> play r.tail (hold r.head.n (keys r.head.k) g)
+  };
+
+let rec listed xs i: array<{ n: int, k: string }> -> int -> list<{ n: int, k: string }> =
+  match get xs i with {
+    Some v -> Cons { head: v, tail: listed xs (i + 1) },
+    None -> Nil
+  };
+
+let r n k = { n: n, k: k };
+
+let finishes level route: level_data -> array<{ n: int, k: string }> -> bool =
+  (play (listed route 0) (from_level level)).won;
+test "letterbox can be finished" =
+  perform check {
+    title: "by its route",
+    ok: finishes level1 [
+      r 90 "<",
+      r 1 "^",
+      r 8 "",
+      r 86 ">",
+      r 40 "",
+      r 20 ">",
+      r 90 "<",
+      r 1 "^",
+      r 8 "",
+      r 100 ">",
+      r 210 "",
+      r 250 ">"
+    ]
+  };
+test "crate escape can be finished" =
+  perform check {
+    title: "by its route",
+    ok: finishes level2 [
+      r 16 ">",
+      r 40 "",
+      r 60 "<",
+      r 45 ">",
+      r 30 "",
+      r 40 "<",
+      r 60 "",
+      r 35 ">",
+      r 5 "",
+      r 1 "<^",
+      r 60 "<",
+      r 5 ">",
+      r 400 ""
+    ]
+  };
+test "doorman can be finished" =
+  perform check {
+    title: "by its route",
+    ok: finishes level3 [r 20 "", r 15 ">", r 1 "T", r 90 ">", r 230 "<"]
+  };
+test "washing line can be finished" =
+  perform check {
+    title: "by its route",
+    ok: finishes level5 [r 122 "<", r 200 ""]
+  };
+test "ceiling can be finished" =
+  perform check {
+    title: "by its route",
+    ok: finishes level7 [
+      r 10 "",
+      r 51 ">",
+      r 20 "",
+      r 1 "T",
+      r 663 "<",
+      r 1 "T",
+      r 132 ">",
+      r 60 "",
+      r 1 "T",
+      r 40 "<",
+      r 900 ">"
+    ]
+  };

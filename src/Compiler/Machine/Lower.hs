@@ -40,7 +40,10 @@ import Data.Set qualified as S
 -- | How the block being built reaches each name it can see.
 data Ctx = Ctx
   { ctxNames :: M.Map Name Operand,
-    ctxNextLocal :: Int
+    ctxNextLocal :: Int,
+    -- | Whether this block only runs when the Wasm stack was too deep: the
+    -- frame block of a pure call. See 'makeFrame'.
+    ctxOverflow :: Bool
   }
 
 -- | Lowering runs after the typechecker and after Core, so this means a bug
@@ -83,7 +86,7 @@ newtype Lower a = Lower (ExceptT MachineError (State Build) a)
 -- Core the Core machine runs, and the oracle is not moved by it.
 lowerMachine :: CoreProgram Ann -> Either MachineError MachineProgram
 lowerMachine original =
-  case run (lowerBody (Ctx mempty 0) (cpBody program) >>= emit "main" TypeUnit []) of
+  case run (lowerBody (Ctx mempty 0 False) (cpBody program) >>= emit "main" TypeUnit []) of
     (Left err, _) -> Left err
     (Right entry, build) ->
       Right
@@ -160,7 +163,7 @@ buildDirect extra captured fn param lambdaBody blockId = do
             M.fromList (zip captured (map OEnv [0 ..]))
           ]
   isPure <- Lower (gets (S.member fn . buildPure))
-  body <- lowerBody (Ctx names 0) inner
+  body <- lowerBody (Ctx names 0 False) inner
   store
     blockId
     Block
@@ -186,6 +189,7 @@ buildDirect extra captured fn param lambdaBody blockId = do
 -- environment: its parameter, its continuation, or itself. @param@ is the
 -- name its parameter is bound to.
 buildBlock ::
+  Bool ->
   Ctx ->
   String ->
   Name ->
@@ -193,12 +197,13 @@ buildBlock ::
   M.Map Name Operand ->
   Core Ann ->
   Lower (BlockId, [Operand])
-buildBlock ctx name param captured extra body = do
+buildBlock overflow ctx name param captured extra body = do
   captures <- traverse (nameOperand ctx) captured
   let inner =
         Ctx
           { ctxNames = M.union extra (M.fromList (zip captured (map OEnv [0 ..]))),
-            ctxNextLocal = 0
+            ctxNextLocal = 0,
+            ctxOverflow = overflow
           }
   lowered <- lowerBody inner body
   blockId <- emit name (nameType param) (map nameType captured) lowered
@@ -214,7 +219,7 @@ makeClosure ctx param lambdaBody = do
   case existing of
     Just blockId -> (,) blockId <$> traverse (nameOperand ctx) free
     Nothing -> do
-      made@(blockId, _) <- buildBlock ctx ("lam_" <> nameHint param) param free (M.singleton param OParam) lambdaBody
+      made@(blockId, _) <- buildBlock False ctx ("lam_" <> nameHint param) param free (M.singleton param OParam) lambdaBody
       Lower (modify' (\build -> build {buildClosures = M.insert param blockId (buildClosures build)}))
       pure made
   where
@@ -261,7 +266,8 @@ makeGroup ctx group = do
                       siblings,
                       M.fromList (zip captured (map OEnv [0 ..]))
                     ],
-                ctxNextLocal = 0
+                ctxNextLocal = 0,
+                ctxOverflow = False
               }
       lowered <- lowerBody inner lambdaBody
       store
@@ -283,14 +289,26 @@ makeGroup ctx group = do
 -- it in place as well. The block is built the first time and only the
 -- captures are worked out after that: the block's layout depends on the
 -- names it reads, not on where they come from.
-makeFrame :: Ctx -> Name -> Core Ann -> Lower (BlockId, [Operand])
-makeFrame ctx name rest = do
+-- | The block that runs the rest once the name is bound: a frame.
+--
+-- The frame of a pure call is only entered when the Wasm stack was too deep
+-- for the call to come straight back, which is rare. So inside it, a pure
+-- call takes the heap road and nothing else, and the rest is written once,
+-- in that call's own frame, rather than in place as well. Written in place,
+-- every frame of a run of pure calls held the whole of the run after it,
+-- and the code grew with the square of the run. Every other frame is the
+-- road a perform or an impure call always comes back by, so it keeps both.
+--
+-- A name is bound once, so its frame is one kind or the other, whichever
+-- asks for it first.
+makeFrame :: Bool -> Ctx -> Name -> Core Ann -> Lower (BlockId, [Operand])
+makeFrame overflow ctx name rest = do
   existing <- Lower (gets (M.lookup name . buildFrames))
   case existing of
     Just blockId -> (,) blockId <$> traverse (nameOperand ctx) captured
     Nothing -> do
       made@(blockId, _) <-
-        buildBlock ctx ("k_" <> nameHint name) name captured (M.singleton name OParam) rest
+        buildBlock overflow ctx ("k_" <> nameHint name) name captured (M.singleton name OParam) rest
       Lower (modify' (\build -> build {buildFrames = M.insert name blockId (buildFrames build)}))
       pure made
   where
@@ -302,10 +320,11 @@ lowerHandler :: Ctx -> CoreHandler (Core Ann) -> Lower MHandler
 lowerHandler ctx handler = do
   mhState <- traverse (atomOperand ctx . snd) (chState handler)
   mhReturn <- case chState handler of
-    Nothing -> uncurry (makeFrame ctx) (chReturn handler)
+    Nothing -> uncurry (makeFrame False ctx) (chReturn handler)
     Just (held, _) ->
       let (name, rest) = chReturn handler
        in buildBlock
+            False
             ctx
             ("k_" <> nameHint name)
             name
@@ -329,6 +348,7 @@ lowerClause ::
 lowerClause ctx held clause = do
   (blockId, captures) <-
     buildBlock
+      False
       ctx
       ("op_" <> nameHint (ccParam clause))
       (ccParam clause)
@@ -442,8 +462,11 @@ lowerLet ctx name bound rest = case coreBody bound of
     isPure <- Lower (gets (S.member fn . buildPure))
     direct <- Lower (gets (M.lookup fn . buildEntries))
     case (isPure, direct) of
+      -- Already on the heap road: the call pushes its frame, which is a
+      -- pure call's frame too.
+      (True, Just _) | ctxOverflow ctx -> pushFrameWith True ctx name bound rest
       (True, Just blockId) -> do
-        frame <- makeFrame ctx name rest
+        frame <- makeFrame True ctx name rest
         fnOperand <- nameOperand ctx fn
         operands <- traverse (atomOperand ctx) args
         BPureCall blockId fnOperand operands (nameType name) frame
@@ -460,30 +483,86 @@ lowerLet ctx name bound rest = case coreBody bound of
 -- rest first, as it always did. If there is nowhere it can jump from, there
 -- is no join, and the rest is only the frame block.
 pushFrame :: Ctx -> Name -> Core Ann -> Core Ann -> Lower Body
-pushFrame ctx name bound rest = do
-  frame@(blockId, captures) <- makeFrame ctx name rest
-  lowered <- lowerBody ctx bound
-  let joined = toJoin frame lowered
-  if jumps joined
-    then BJoin (nameType name) joined frame <$> lowerBody (bindLocal name ctx) rest
-    else pure (BPush blockId captures lowered)
+pushFrame = pushFrameWith False
+
+-- | In a block that only runs when the stack was too deep, the rest is not
+-- written in place: the frame is pushed and the bound half returns to it, as
+-- it always did. That keeps such a block to what it runs before its next
+-- call. See 'makeFrame'.
+--
+-- Anywhere else the bound half is turned into a join first, to see whether
+-- the frame is ever needed on the ordinary road. When the only way the bound
+-- half leaves without jumping is a call to a known pure function, the call
+-- comes straight back and jumps, and the frame is only for when the stack is
+-- too deep. Then it is built that way.
+pushFrameWith :: Bool -> Ctx -> Name -> Core Ann -> Core Ann -> Lower Body
+pushFrameWith overflow ctx name bound rest
+  | overflow || ctxOverflow ctx = do
+      (blockId, captures) <- makeFrame True ctx name rest
+      lowered <- lowerBody ctx bound
+      pure (BPush blockId captures lowered)
+  | otherwise = do
+      lowered <- lowerBody ctx bound
+      pure' <- pureEntries
+      let ty = nameType name
+          start = ctxNextLocal ctx
+          trial = toJoin pure' ty start (BlockId (-1), []) lowered
+          onlyDeep = jumps trial && not (pushesFrame (BlockId (-1)) trial)
+      frame@(blockId, captures) <- makeFrame onlyDeep ctx name rest
+      let joined = toJoin pure' ty start frame lowered
+      if jumps joined
+        then BJoin ty joined frame <$> lowerBody (bindLocal name ctx) rest
+        else pure (BPush blockId captures lowered)
+
+-- | The entries of every function that can perform nothing a handler outside
+-- it would serve.
+pureEntries :: Lower (S.Set BlockId)
+pureEntries = Lower $ do
+  build <- gets id
+  pure (S.fromList [blockId | (fn, blockId) <- M.toList (buildEntries build), fn `S.member` buildPure build])
+
+-- | Whether a body pushes this frame anywhere.
+pushesFrame :: BlockId -> Body -> Bool
+pushesFrame frame = \case
+  BPush blockId _ rest -> blockId == frame || pushesFrame frame rest
+  BPrim _ _ _ rest -> pushesFrame frame rest
+  BClosure _ _ _ rest -> pushesFrame frame rest
+  BRecord _ _ rest -> pushesFrame frame rest
+  BField _ _ _ rest -> pushesFrame frame rest
+  BVariant _ _ _ rest -> pushesFrame frame rest
+  BIf _ this that -> pushesFrame frame this || pushesFrame frame that
+  BMatch _ arms -> any (\(_, _, arm) -> pushesFrame frame arm) arms
+  -- A pure call pushes its frame only when the stack is too deep.
+  BPureCall _ _ _ _ _ rest -> pushesFrame frame rest
+  _ -> False
 
 -- | A body whose answer goes to a join. An answer is a jump. Anything that
 -- leaves the block first pushes the frame, so it finds the rest waiting.
 --
 -- A join inside one leaves the block too: its own frame has to sit on top of
 -- this one, so this one is pushed first.
-toJoin :: (BlockId, [Operand]) -> Body -> Body
-toJoin frame@(blockId, captures) body = case body of
+--
+-- A call in tail position to a known pure function comes straight back, so
+-- it binds the next local and jumps with it. When the stack is too deep it
+-- pushes this join's own frame and calls in tail position, and the frame is
+-- where the answer goes, so that road is right too. n is how many locals are
+-- bound by here, so the jump names the local the call binds.
+toJoin :: S.Set BlockId -> Type -> Int -> (BlockId, [Operand]) -> Body -> Body
+toJoin pure' joinType n frame@(blockId, captures) body = case body of
   BReturn value -> BJump value
-  BPrim op operands ty rest -> BPrim op operands ty (toJoin frame rest)
-  BClosure closure closureCaptures ty rest -> BClosure closure closureCaptures ty (toJoin frame rest)
-  BRecord fields ty rest -> BRecord fields ty (toJoin frame rest)
-  BField record label ty rest -> BField record label ty (toJoin frame rest)
-  BVariant label payload ty rest -> BVariant label payload ty (toJoin frame rest)
-  BIf condition this that -> BIf condition (toJoin frame this) (toJoin frame that)
-  BMatch subject arms -> BMatch subject [(label, ty, toJoin frame arm) | (label, ty, arm) <- arms]
+  BCall callee fn args
+    | callee `S.member` pure' -> BPureCall callee fn args joinType frame (BJump (OLocal n))
+  BPrim op operands ty rest -> BPrim op operands ty (next rest)
+  BClosure closure closureCaptures ty rest -> BClosure closure closureCaptures ty (next rest)
+  BRecord fields ty rest -> BRecord fields ty (next rest)
+  BField record label ty rest -> BField record label ty (next rest)
+  BVariant label payload ty rest -> BVariant label payload ty (next rest)
+  BIf condition this that -> BIf condition (here this) (here that)
+  BMatch subject arms -> BMatch subject [(label, ty, next arm) | (label, ty, arm) <- arms]
   other -> BPush blockId captures other
+  where
+    here = toJoin pure' joinType n frame
+    next = toJoin pure' joinType (n + 1) frame
 
 -- | Whether a body jumps to its join anywhere.
 jumps :: Body -> Bool
@@ -496,6 +575,7 @@ jumps = \case
   BVariant _ _ _ rest -> jumps rest
   BIf _ this that -> jumps this || jumps that
   BMatch _ arms -> any (\(_, _, arm) -> jumps arm) arms
+  BPureCall _ _ _ _ _ rest -> jumps rest
   _ -> False
 
 -------------------------------------------------------------------------------
@@ -504,7 +584,7 @@ jumps = \case
 
 bindLocal :: Name -> Ctx -> Ctx
 bindLocal name ctx =
-  Ctx
+  ctx
     { ctxNames = M.insert name (OLocal (ctxNextLocal ctx)) (ctxNames ctx),
       ctxNextLocal = ctxNextLocal ctx + 1
     }

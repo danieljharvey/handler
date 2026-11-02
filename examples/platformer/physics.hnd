@@ -13,7 +13,7 @@ import "../egg/lib/number.hnd" (floor_div, modulo, min, max);
 import "../egg/lib/grid.hnd" (repeat, indexed_map);
 import "../egg/lib/list.hnd" (list, Cons, Nil, fold_left, range, map, append, concat);
 import "./board.hnd" (board, solid_at, cell_at, set_cell);
-import "./tiles.hnd" (egg_kind, sky, Ground, Crate, Normal, Heavy, Bouncy, Float);
+import "./tiles.hnd" (egg_kind, sky, Ground, Crate, Normal, Heavy, Bouncy, Float, Sticky);
 
 -- 256ths of a pixel in a pixel.
 let unit = 256;
@@ -34,6 +34,10 @@ let max_fall = 4053;
 
 -- 190 pixels a second.
 let walk_speed = 811;
+
+-- What holds a sticky egg to its surface: 360 pixels a second toward it.
+-- It crawls at the speed the others walk.
+let stick_speed = 1536;
 
 -- How an egg falls: its gravity, how fast it jumps, and how fast it may fall.
 type fall = { gravity: int, jump: int, max_fall: int }
@@ -320,8 +324,16 @@ let solid_dir b x y dx dy inset: board -> int -> int -> int -> int -> int -> boo
 
 -- An egg's feet are set in on its gravity's axis only, so walls still stop
 -- its whole body.
+-- A sticky egg keeps its whole footprint, because it lives on slivers.
 let insets e: egg -> { x: int, y: int } =
-  if e.grav.x != 0 then { x: foot_inset, y: 0 } else { x: 0, y: foot_inset };
+  if e.kind == Sticky then
+    { x: 0, y: 0 }
+  else if e.grav.x != 0 then
+    { x: foot_inset, y: 0 }
+  else
+    { x: 0, y: foot_inset };
+
+let foot e: egg -> int = if e.kind == Sticky then 0 else foot_inset;
 
 -- An egg's speed along its gravity.
 let along e: egg -> int = e.vx * e.grav.x + e.vy * e.grav.y;
@@ -347,6 +359,105 @@ let aim held e: input -> egg -> egg =
       vy: fall * g.y - walk * g.x,
       on_ground: e.on_ground && not jumped,
       facing: if walk > 0 then 1 else if walk < 0 then -1 else e.facing
+    }
+  );
+
+-- What the arrows do to a sticky egg, which crawls along whatever it is on
+-- and never falls. s is 1 to crawl forward, -1 back, and 0 to stay. Forward
+-- is a quarter turn clockwise from the way its surface is.
+--
+-- Into a wall, and the wall becomes its floor. Off the end of a surface, and
+-- it pivots round the corner onto the next face, in one step, so it never
+-- leaves a surface. Where two blocks touch only at a corner it does neither,
+-- and the wall ahead stops it, so they are a barrier and not a way round.
+-- See step_active_player in game.rs.
+--
+-- turned says its gravity changed, so a turn of the board starts, and from is
+-- where it was drawn before a pivot moved it.
+let sticky_turn b s e: board -> int -> egg -> { egg: egg, turned: bool, from_x: int, from_y: int } =
+  (
+    let g = e.grav;
+    let forward = { x: g.y, y: 0 - g.x };
+    let mv = { x: forward.x * s, y: forward.y * s };
+    let half = egg_size / 2 + unit;
+    let cx = e.x + egg_size / 2;
+    let cy = e.y + egg_size / 2;
+    let ahx = cx + (mv.x + g.x) * half;
+    let ahy = cy + (mv.y + g.y) * half;
+    let unchanged = { egg: e, turned: false, from_x: e.x, from_y: e.y };
+    if s == 0 || not (solid_dir b e.x e.y g.x g.y 0) then
+      unchanged
+    else
+      (
+        let ahead = solid_at b (cell_of ahx) (cell_of ahy);
+        let wall_ahead = solid_dir b e.x e.y mv.x mv.y 0;
+        if wall_ahead && ahead then
+          { egg: { ...e, grav: mv }, turned: true, from_x: e.x, from_y: e.y }
+        else if not wall_ahead && not ahead then
+          (
+            -- An inside corner: the wall ahead is its floor now.
+            -- An outside corner. The corner cell is one back against the
+            -- way it is going, from the cell the look ahead found empty.
+            let qc = cell_of ahx - mv.x;
+            let qr = cell_of ahy - mv.y;
+            let g2 =
+              if s > 0 then { x: 0 - g.y, y: g.x } else { x: g.y, y: 0 - g.x };
+            -- Flush against the corner cell along the new gravity, and level
+            -- with its face along the old one.
+            let x1 =
+              if g2.x > 0 then
+                qc * cell_size - egg_size
+              else if g2.x < 0 then
+                (qc + 1) * cell_size
+              else
+                e.x;
+            let y1 =
+              if g2.y > 0 then
+                qr * cell_size - egg_size
+              else if g2.y < 0 then
+                (qr + 1) * cell_size
+              else
+                e.y;
+            let x2 =
+              if g.x > 0 then
+                qc * cell_size
+              else if g.x < 0 then
+                (qc + 1) * cell_size - egg_size
+              else
+                x1;
+            let y2 =
+              if g.y > 0 then
+                qr * cell_size
+              else if g.y < 0 then
+                (qr + 1) * cell_size - egg_size
+              else
+                y1;
+            -- It moves in one step rather than travelling, so it has to see
+            -- for itself that the far face is clear.
+            if in_solid b x2 y2 then
+              unchanged
+            else
+              {
+                egg: { ...e, x: x2, y: y2, grav: g2 },
+                turned: true,
+                from_x: e.x,
+                from_y: e.y
+              }
+          )
+        else
+          unchanged
+      )
+  );
+
+-- A sticky egg's speed: the pull toward its surface, and the crawl along it.
+let sticky_aim crawl e: int -> egg -> egg =
+  (
+    let g = e.grav;
+    {
+      ...e,
+      vx: g.x * stick_speed + g.y * crawl * walk_speed,
+      vy: g.y * stick_speed - g.x * crawl * walk_speed,
+      facing: if crawl < 0 then -1 else if crawl > 0 then 1 else e.facing
     }
   );
 
@@ -435,7 +546,7 @@ let fall b boxes e: board -> list<spot> -> egg -> egg =
     let x = block_x b boxes across.at e.y (speed * g.x);
     let down = move_y b x e.y (speed * g.y) inset.y;
     let y = block_y b boxes x down.at (speed * g.y);
-    let grounded = stopped_dir b boxes x y g.x g.y foot_inset;
+    let grounded = stopped_dir b boxes x y g.x g.y (foot e);
     let got = (x - e.x) * g.x + (y - e.y) * g.y;
     let cut =
       speed != 0 && (if got < 0 then 0 - got else got)
@@ -461,9 +572,12 @@ let travel b boxes e: board -> list<spot> -> egg -> egg =
   (
     let g = e.grav;
     let inset = insets e;
+    let sticky = e.kind == Sticky;
     let across = move_x b e.x e.y e.vx inset.x;
+    -- The sticky egg never slips: what region it is in decides which side
+    -- of a wall it lives on, and a slip would walk it through one.
     let slipped =
-      if across.hit && g.x == 0 then
+      if across.hit && g.x == 0 && not sticky then
         match slip_x b e.x e.y e.vx with {
           Some at -> at,
           None -> { x: across.at, y: e.y }
@@ -473,7 +587,7 @@ let travel b boxes e: board -> list<spot> -> egg -> egg =
     let x = block_x b boxes slipped.x slipped.y e.vx;
     let downward = move_y b x slipped.y e.vy inset.y;
     let slid =
-      if (downward.ground || downward.ceiling) && g.y == 0 then
+      if (downward.ground || downward.ceiling) && g.y == 0 && not sticky then
         match slip_y b x slipped.y e.vy with {
           Some at -> at,
           None -> { x: x, y: downward.at }
@@ -481,8 +595,20 @@ let travel b boxes e: board -> list<spot> -> egg -> egg =
       else
         { x: x, y: downward.at };
     let y = block_y b boxes slid.x slid.y e.vy;
-    let grounded = stopped_dir b boxes slid.x y g.x g.y foot_inset;
-    let ceiling = stopped_dir b boxes slid.x y (0 - g.x) (0 - g.y) foot_inset;
+    -- A sticky egg is on the ground when the move down or up was stopped,
+    -- the way the original has it: its pull is put back every step anyway.
+    -- Any other egg is on the ground when something is flush its way down.
+    let stopped_y = y != slid.y || downward.ground || downward.ceiling;
+    let grounded =
+      if sticky then
+        stopped_y && e.vy > 0
+      else
+        stopped_dir b boxes slid.x y g.x g.y foot_inset;
+    let ceiling =
+      if sticky then
+        stopped_y && e.vy < 0
+      else
+        stopped_dir b boxes slid.x y (0 - g.x) (0 - g.y) foot_inset;
     let speed = e.vx * g.x + e.vy * g.y;
     let kept =
       if not (grounded || ceiling) then

@@ -3,5 +3,5 @@ fail: some fail / a record   input:9:5
   got:  {a: 2, b: "x"}
   want: {a: 3, b: "x"}
 pass: some fail / a string
-did not finish: never ends, after 10000000 steps
+did not finish: never ends, after 100000000 steps
 nothing checked: checks nothing

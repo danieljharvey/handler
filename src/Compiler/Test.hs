@@ -172,7 +172,7 @@ data End
 
 -- | How many steps a test may take.
 stepBudget :: Int
-stepBudget = 10000000
+stepBudget = 100000000
 
 runTest :: Prepared -> TestRun
 runTest (Prepared title body _) = go stepBudget [] (Eval body (Env mempty) [])
