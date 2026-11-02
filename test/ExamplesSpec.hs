@@ -10,8 +10,8 @@ module ExamplesSpec (exampleTests) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Load (Files, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Run (Input (..), entrySource, frontEnd, render, runTests)
-import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), renderRuns)
+import Compiler.Run (Input (..), entrySource, frontEnd, preparedTests, render)
+import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), preparedTitle, renderRuns, runTest)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types (Expr (..), Program (..), typeTable)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
@@ -47,7 +47,7 @@ example name = do
       let program = parseFile files (tidy path)
           failed = renderLoadError (entrySource (Input (tidy path) files))
       pure . testGroup (drop (length (examplesDir </> name) + 1) path) $
-        [ testCase "its tests pass" (testsPass path files),
+        [ testsPass path files,
           testCase "is formatted" (either (assertFailure . failed) (formatted path files (tidy path)) program)
         ]
           <> [testCase "builds to a component" (builds path files) | Right p <- [program], pEntry p]
@@ -67,16 +67,21 @@ sourcesIn dir = do
       )
       entries
 
-testsPass :: FilePath -> Files -> Assertion
-testsPass path files = do
-  let input = Input (tidy path) files
-      source = entrySource input
-  case runTests input of
-    Left outcome -> assertFailure (render source outcome)
-    Right runs
-      | all passed runs -> pure ()
-      | otherwise -> assertFailure (renderRuns source runs)
+-- | Every test the file holds, each a case of its own, named by its title.
+-- A test has a budget of its own, so a file with many of them may take more
+-- than the suite gives one case, and each case says which test it is.
+testsPass :: FilePath -> Files -> TestTree
+testsPass path files =
+  case preparedTests input of
+    Left outcome -> testCase "its tests pass" (assertFailure (render source outcome))
+    Right prepared ->
+      testGroup "its tests pass" [testCase (preparedTitle p) (one p) | p <- prepared]
   where
+    input = Input (tidy path) files
+    source = entrySource input
+    one p = do
+      let ran = runTest p
+      if passed ran then pure () else assertFailure (renderRuns source [ran])
     passed run =
       all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks run)
         && case runEnd run of

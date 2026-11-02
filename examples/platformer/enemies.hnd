@@ -1,0 +1,136 @@
+-- The blades, from Enemy and step_enemies in the platformer's game.rs.
+--
+-- Three kinds. A saw walks its platform and turns back at a wall or a
+-- ledge. A drifter walks the same way but never watches its step, so it
+-- walks off a ledge and falls, and its weight works switches and plates. An
+-- up-down saw rides a track up and down, and turns back at a solid cell or
+-- the edge of the board. Each belongs to the layer it was painted on, and
+-- only moves while that layer is live.
+--
+-- This file is how they move on the board. What they do to switches, doors
+-- and eggs is in game.hnd.
+import "../egg/lib/number.hnd" (modulo, min);
+import "../egg/lib/list.hnd" (list, map, filter, map_with_index);
+import "../egg/lib/grid.hnd" (to_indexed);
+import "./board.hnd" (board, solid_at, by_column);
+import "./physics.hnd" (unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of);
+import "./tiles.hnd" (enemy_kind, Enemy, Saw, Drifter, SawVertical);
+
+-- A blade is 26 pixels square.
+let blade_size = 26 * unit;
+
+-- dir is 1 to the right, or down for an up-down saw, and -1 the other way.
+type blade =
+  { x: int
+  , y: int
+  , vy: int
+  , dir: int
+  , speed: int
+  , on_ground: bool
+  , kind: enemy_kind
+  , anim: int
+  , teleport_lock: bool
+  , switch_lock: bool
+  , night: bool
+  }
+
+-- 85 pixels a second for a saw, 130 for a drifter, which is most of what
+-- tells the two apart to look at, and 120 for an up-down saw.
+let speed_of k: enemy_kind -> int =
+  match k with { Saw -> 363, Drifter -> 555, SawVertical -> 512 };
+
+-- Only a drifter's weight counts on a switch or a plate.
+let works_switches k: enemy_kind -> bool = k == Drifter;
+
+-- The blades a layer's enemy tiles place, in the middle of the bottom of
+-- their cells, column by column. They set off left and right by turns, the
+-- first right, counted from first, across both layers.
+let blades_of night first b: bool -> int -> board -> list<blade> =
+  map_with_index
+    (
+      \i -> \at -> match at.value.tile with {
+        Enemy k ->
+          {
+            x: at.x * cell_size + (cell_size - blade_size) / 2,
+            y: at.y * cell_size + (cell_size - blade_size),
+            vy: 0,
+            dir: if (first + i) % 2 == 0 then 1 else -1,
+            speed: speed_of k,
+            on_ground: false,
+            kind: k,
+            anim: 0,
+            teleport_lock: false,
+            switch_lock: false,
+            night: night
+          },
+        _ ->
+          {
+            x: 0,
+            y: 0,
+            vy: 0,
+            dir: 1,
+            speed: 0,
+            on_ground: false,
+            kind: Saw,
+            anim: 0,
+            teleport_lock: false,
+            switch_lock: false,
+            night: night
+          }
+      }
+    )
+    (
+      filter (\at -> match at.value.tile with { Enemy -> true, _ -> false }) (
+        by_column
+          b
+      )
+    );
+
+-- One step of a blade's own movement on the board.
+let move_blade b e: board -> blade -> blade =
+  match e.kind with {
+    SawVertical ->
+      -- It rides its track, and turns back at a solid cell or the board's edge.
+      let moved = move_box_y b blade_size e.x e.y (e.dir * e.speed) 0;
+      let bottom = b.height * cell_size - blade_size;
+      let y =
+        if moved.at < 0 then
+          0
+        else if moved.at > bottom then
+          bottom
+        else
+          moved.at;
+      let bounced =
+        moved.ground || moved.ceiling || moved.at < 0 || moved.at > bottom;
+      {
+        ...e,
+        y: y,
+        dir: if bounced then 0 - e.dir else e.dir,
+        anim: e.anim + 1
+      },
+    _ ->
+      -- A saw and a drifter fall, and walk their line until a wall turns them.
+      let vy = min (e.vy + gravity) max_fall;
+      let across = move_box_x b blade_size e.x e.y (e.dir * e.speed) 0;
+      let dir = if across.hit then 0 - e.dir else e.dir;
+      let down = move_box_y b blade_size across.at e.y vy 0;
+      let landed =
+        {
+          ...e,
+          x: across.at,
+          y: down.at,
+          dir: dir,
+          vy: if down.ground || down.ceiling then 0 else vy,
+          on_ground: down.ground,
+          anim: e.anim + 1
+        };
+      -- A saw turns back at a ledge. A drifter walks off it.
+      let ledge =
+        landed.kind == Saw && landed.on_ground && not (solid_at b (cell_of (if landed.dir > 0 then landed.x + blade_size + unit else landed.x - unit)) (cell_of (landed.y + blade_size + unit)));
+      {
+        ...landed,
+        dir: if ledge then 0 - landed.dir else landed.dir,
+        x: modulo landed.x (b.width * cell_size),
+        y: modulo landed.y (b.height * cell_size)
+      }
+  };

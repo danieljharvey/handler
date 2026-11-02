@@ -23,6 +23,7 @@ badge.
 | `board.hnd` | A level as a grid of cells. Every lookup wraps, because the board is a torus. | `grid.rs`, `level.rs` |
 | `physics.hnd` | How an egg moves: gravity, walking, jumping, feet set in, and the wrap. The heavy egg smashes crates, the bouncy egg never comes to rest, and the float egg falls slowly. | `step_active_player` and `crush_crates` in `game.rs` |
 | `game.hnd` | The game's state, and a step: Tab, the waiting eggs fall, the egg moves, then plants, switches, the goal, the splitter, teleporters, nesting, the night door, doors, plates and cacti. | `GameState` in `game.rs` |
+| `enemies.hnd` | The blades: a saw turns back at a wall or a ledge, a drifter walks off a ledge and works switches and plates, and an up-down saw rides its track. | `Enemy` and `step_enemies` in `game.rs` |
 | `browser.hnd` | The game loop, the levels in order, and the three effects a host serves. | `app.rs`, `web/` |
 | `routes.hnd` | Each level that can be finished, finished by the original's route of keys. | `every_built_in_level_can_be_finished` in `game.rs` |
 | `web/` | The page, the worker the game runs in, and a server. | `web/` |
@@ -74,6 +75,18 @@ The game runs in a worker, as the egg's does, and `run()` does not return.
 | `keys` | `held: unit -> input` | Says whether left and right are held, whether jump or Tab was pressed since it last asked, whether there was a click and where, and how big the view is. The game finds which egg a click is on. |
 | `clock` | `sleep: int -> unit` | Waits until that many milliseconds after it last woke. |
 
+**The page draws between steps.** The game steps sixty times a second on
+the worker's clock, and the screen asks for a picture on its own, at sixty
+or a hundred and twenty. Drawing the newest frame showed a step once, twice
+or three times as the two clocks drifted, which was a stutter the original
+does not have: it steps inside `requestAnimationFrame` by the time a frame
+took. So each frame carries the time its step ran, on the clock the page
+shares, and the page draws the moment one step ago, between the two frames
+around it. A sprite that jumped, through a teleporter or a death, is drawn
+where it is, and a new level or a swap of layer starts afresh. Simulated at
+120 Hz with steps 2 ms out either way, the egg went from moving 3 or 4
+pixels every other picture to about 1.6 pixels every picture.
+
 The original's `Platform` and `Renderer` traits are the rest of what the
 boundary will need: storage, picking and saving a level file, the window's
 size, touch, and the 18 drawing calls. A draw call can be a variant now, since
@@ -117,7 +130,9 @@ In about the order they depend on each other:
    up to 8 pixels into a gap one cell high, so a jump up and across into one
    lands. 27 of the 36 steps of that jump get in, as in the original. Still
    to do: the same with sideways gravity, `slip_y`.
-6. Enemies. Zigzag needs them: a drifting saw throws its switch.
+6. Enemies. Done: the three blades, each in its own layer, through
+   teleporters, a drifter's weight on switches and plates, no door shutting
+   on a blade, and a blade sending every egg back to its start.
 7. The level menu and the title. A won level already goes on to the next
    after 1.8 seconds.
 8. The editor, touch controls, and saving.
@@ -126,10 +141,14 @@ In about the order they depend on each other:
 
 `game.rs`'s `every_built_in_level_can_be_finished` plays each level by a
 route of keys and checks that it is won. `routes.hnd` plays the same routes,
-a level to a test, and Letterbox, Crate Escape, Doorman, Washing Line and
-Ceiling are won. Zigzag is not, because its switch is thrown by an enemy, so
-its route waits for the enemies. Larder and Featherweight have no route in
+a level to a test, and Letterbox, Crate Escape, Doorman, Washing Line,
+Zigzag and Ceiling are all won. Larder and Featherweight have no route in
 the original either.
+
+A trace of Zigzag beside the original's, every thirty steps, keeps the egg
+the player moves within a pixel or so of the original's to the end. Its
+drifter strays by up to eighteen pixels, most likely because gravity is 156
+256ths a step and not 156.44, and it still throws the switch in time.
 
 ## Gaps
 
@@ -191,3 +210,9 @@ floods the empty cells the sticky egg can reach every step. That is cheap in
 Rust and dear here, so the game keeps the region, and floods again only when
 the board changes or the egg leaves it. Comparing two boards with `==` is far
 cheaper than the flood.
+
+**The cells are met column by column.** `from_grids` in `game.rs` goes down
+each column in turn, and that order is which egg play starts with, the
+order Tab goes round, and which way each blade sets off. The port went row
+by row, and no test said so until Zigzag's route started with the wrong egg.
+`by_column` in `board.hnd` is the original's order.

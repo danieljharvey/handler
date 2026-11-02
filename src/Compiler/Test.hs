@@ -13,6 +13,7 @@
 module Compiler.Test
   ( TestError (..),
     Prepared,
+    preparedTitle,
     Check (..),
     Verdict (..),
     TestRun (..),
@@ -68,6 +69,10 @@ data TestError
 -- is the deep hash of the test: of its body and of everything it reaches,
 -- however far down, and of every declaration any of it names.
 data Prepared = Prepared String (Expr Span) UnitHash
+
+-- | What a test is called, for a harness that names each test.
+preparedTitle :: Prepared -> String
+preparedTitle (Prepared title _ _) = title
 
 -- | One binding at the head of the file's block.
 data Head = Head

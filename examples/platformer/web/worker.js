@@ -26,7 +26,9 @@ self.onmessage = async ({ data: { shared } }) => {
   let wake = 0;
   const game = await instantiate((path) => WebAssembly.compileStreaming(fetch(`game/${path}`)), {
     'handler:program/canvas': {
-      frame: (frame) => self.postMessage({ frame }),
+      // Each frame says when its step ran, on the clock the page shares, so
+      // the page can draw between two steps at the moment the screen asks.
+      frame: (frame) => self.postMessage({ frame, at: performance.timeOrigin + performance.now() }),
     },
     'handler:program/keys': {
       held: () => ({

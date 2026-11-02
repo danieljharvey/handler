@@ -73,7 +73,7 @@ const SKIES = {
 
 function draw(frame) {
   // jco gives a WIT field its JavaScript name: cam-x is camX.
-  const { squares, sprites, badges, width, height, camX: cam_x, camY: cam_y, angle, name, score, night, hurt, won } = frame;
+  const { squares, sprites, blades, badges, width, height, camX: cam_x, camY: cam_y, angle, name, score, night, hurt, won } = frame;
   status.textContent = `${name} · Score ${score}`;
   const dim = (tint) => [night ? NIGHT : '', tint].join(' ').trim() || 'none';
 
@@ -131,23 +131,27 @@ function draw(frame) {
     for (let k = first; k <= last; k++) out.push(at + k * span);
     return out;
   };
-  for (const { x, y, img, frame: picture_frame, facing, tint, active, layers, turn } of sprites) {
+  // Blades first, then eggs, as the original draws them. A blade is never
+  // faint: only an egg the player is not moving is.
+  const drawn = [...blades.map((b) => ({ ...b, blade: true })), ...sprites];
+  for (const { x, y, img, frame: picture_frame, facing, tint, active, layers, turn, blade } of drawn) {
     const picture = image(img);
     if (!picture) continue;
     for (const ex of laps(x, cam_x, fieldWidth, reach[0])) {
       for (const ey of laps(y, cam_y, fieldHeight, reach[1])) {
         context.save();
         context.filter = dim(tint);
-        // An egg the player is not moving is drawn faint.
-        context.globalAlpha = active ? 1 : 0.6;
-        context.translate(ex - 2 + CELL / 2, ey - 4 + CELL / 2);
+        // An egg the player is not moving is drawn faint. Every picture is a
+        // cell square, centred on what it shows.
+        context.globalAlpha = active || blade ? 1 : 0.6;
+        context.translate(ex, ey);
         context.rotate((turn / 100) * (Math.PI / 180));
         context.scale(facing < 0 ? -1 : 1, 1);
         context.drawImage(picture, picture_frame * FRAME, 0, FRAME, FRAME, -CELL / 2, -CELL / 2, CELL, CELL);
         context.restore();
         // One ring for each egg nested inside, and an arrow over the egg the
         // player moves.
-        const [cx, cy] = [ex + 14, ey + 14];
+        const [cx, cy] = [ex, ey];
         context.strokeStyle = YELLOW;
         context.lineWidth = 1.5;
         for (let k = 1; k <= layers; k++) {
@@ -213,11 +217,57 @@ function draw(frame) {
   }
 }
 
-let latest = null;
+// The game steps sixty times a second, on its own clock, and the screen
+// asks for a picture on its own, perhaps a hundred and twenty times. So the
+// page keeps the last few frames, each with the time its step ran, and draws
+// the moment one step ago: always between two frames it has, and as far
+// between them as that moment is. A step drawn once, twice or three times as
+// the two clocks drift was the stutter.
+const STEP = 1000 / 60;
+const frames = [];
+
+// a, as near b as an axis that repeats every span allows.
+const near = (a, b, span) => b + ((((a - b) % span) + span + span / 2) % span) - span / 2;
+
+// A sprite part of the way from where it was to where it is. One that jumped,
+// through a teleporter or a death, is drawn where it is.
+function between(from, to, t, fieldWidth, fieldHeight) {
+  const x = near(from.x, to.x, fieldWidth);
+  const y = near(from.y, to.y, fieldHeight);
+  if (Math.abs(x - to.x) > 3 * CELL || Math.abs(y - to.y) > 3 * CELL) return to;
+  return { ...to, x: x + (to.x - x) * t, y: y + (to.y - y) * t, turn: from.turn + (to.turn - from.turn) * t };
+}
+
+function blend(a, b, t) {
+  // A new level, or a swap of layer, starts afresh.
+  if (a.name !== b.name || a.night !== b.night) return b;
+  const [fieldWidth, fieldHeight] = [b.width * CELL, b.height * CELL];
+  const by = (list) => new Map(list.map((s) => [s.id, s]));
+  const eggs = by(a.sprites);
+  const blades = by(a.blades);
+  const move = (list, before) =>
+    list.map((s) => (before.has(s.id) ? between(before.get(s.id), s, t, fieldWidth, fieldHeight) : s));
+  const camera = between({ x: a.camX, y: a.camY, turn: 0 }, { x: b.camX, y: b.camY, turn: 0 }, t, fieldWidth, fieldHeight);
+  return {
+    ...b,
+    sprites: move(b.sprites, eggs),
+    blades: move(b.blades, blades),
+    camX: camera.x,
+    camY: camera.y,
+    angle: a.angle + (b.angle - a.angle) * t,
+  };
+}
+
 function paint() {
-  if (latest) {
-    draw(latest);
-    latest = null;
+  const shown = performance.timeOrigin + performance.now() - STEP;
+  // Keep the newest frame at or before that moment, and everything after it.
+  while (frames.length > 2 && frames[1].at <= shown) frames.shift();
+  if (frames.length >= 2) {
+    const [a, b] = frames;
+    const t = Math.min(1, Math.max(0, (shown - a.at) / (b.at - a.at)));
+    draw(blend(a.frame, b.frame, t));
+  } else if (frames.length === 1) {
+    draw(frames[0].frame);
   }
   requestAnimationFrame(paint);
 }
@@ -228,7 +278,11 @@ if (!crossOriginIsolated) {
   status.textContent = 'Loading';
   const worker = new Worker('worker.js', { type: 'module' });
   worker.onmessage = ({ data }) => {
-    if ('frame' in data) latest = data.frame;
+    if ('frame' in data) {
+      frames.push({ frame: data.frame, at: data.at });
+      // A hidden page draws nothing, and its frames would pile up.
+      if (frames.length > 60) frames.splice(0, frames.length - 60);
+    }
   };
   worker.onerror = (event) => {
     status.textContent = 'The game stopped';

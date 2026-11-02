@@ -5,8 +5,8 @@
 -- the floor along the bottom row the ceiling above the top row too.
 import "../egg/lib/grid.hnd" (grid, repeat, indexed_map, get, set, to_indexed);
 import "../egg/lib/number.hnd" (modulo);
-import "../egg/lib/list.hnd" (list, Cons, Nil, filter, map);
-import "./tiles.hnd" (cell, tile, egg_kind, sky, decode_tile, is_solid, PlayerStart, Sky, Normal);
+import "../egg/lib/list.hnd" (list, Cons, Nil, filter, map, concat_map, range);
+import "./tiles.hnd" (cell, tile, egg_kind, sky, decode_tile, is_solid, PlayerStart, Enemy, Sky, Normal);
 import "./levels/levels.hnd" (level_data);
 
 type board = grid<cell>
@@ -45,13 +45,28 @@ let set_cell b gx gy c: board -> int -> int -> cell -> board =
 let solid_at b gx gy: board -> int -> int -> bool =
   is_solid (cell_at b gx gy).tile;
 
--- Every start tile, first row first.
+-- Every cell with where it is, column by column: the first column top to
+-- bottom, then the next. That is the order from_grids in game.rs meets them
+-- in, and it decides which egg play starts with, the order Tab goes round,
+-- and which way each blade sets off.
+let by_column b: board -> list<{ x: int, y: int, value: cell }> =
+  concat_map
+    (
+      \x -> map (\y -> { x: x, y: y, value: cell_at b x y }) (
+        range
+          0
+          (b.height - 1)
+      )
+    )
+    (range 0 (b.width - 1));
+
+-- Every start tile, column by column.
 let spawns b: board -> list<spawn> =
   (
     let found =
       filter
         (\at -> match at.value.tile with { PlayerStart -> true, _ -> false })
-        (to_indexed b);
+        (by_column b);
     map
       (
         \at -> {
@@ -75,12 +90,19 @@ let night_layer level: level_data -> board =
   else
     layer level.width level.height level.night level.night_turns;
 
--- A layer as it is played. A start tile is where an egg begins, and not part
--- of the board, so it becomes sky. Ask 'spawns' of the layer where the eggs
+-- A layer as it is played. A start tile is where an egg begins, and an
+-- enemy tile where a blade does, and neither is part of the board, so they
+-- become sky. Ask 'spawns' of the layer where the eggs
 -- begin, since this has none left.
 let without_starts b: board -> board =
   indexed_map
-    (\x -> \y -> \c -> match c.tile with { PlayerStart -> sky, _ -> c })
+    (
+      \x -> \y -> \c -> match c.tile with {
+        PlayerStart -> sky,
+        Enemy -> sky,
+        _ -> c
+      }
+    )
     b;
 
 let day_board level: level_data -> board = without_starts (day_layer level);
