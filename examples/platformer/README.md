@@ -87,6 +87,15 @@ where it is, and a new level or a swap of layer starts afresh. Simulated at
 120 Hz with steps 2 ms out either way, the egg went from moving 3 or 4
 pixels every other picture to about 1.6 pixels every picture.
 
+Three more things the original's shell does, the page does too. Positions
+and the camera arrive in 256ths of a pixel, so drawing between steps is
+not drawing between whole pixels: that halved what unevenness was left. The
+canvas only changes size when the window does, since a new size clears it
+and makes it again. And a picture with a CSS filter is recoloured once for
+each filter and drawn from that copy, the way `canvas.rs` keeps a tinted
+copy, since a canvas filter costs a pass on every draw and the night puts
+one on everything.
+
 The original's `Platform` and `Renderer` traits are the rest of what the
 boundary will need: storage, picking and saving a level file, the window's
 size, touch, and the 18 drawing calls. A draw call can be a variant now, since
