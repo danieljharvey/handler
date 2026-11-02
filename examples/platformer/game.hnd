@@ -16,7 +16,8 @@ import "../egg/lib/number.hnd" (modulo, min);
 import "./levels/levels.hnd" (level_data, level1);
 import "./board.hnd" (board, spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
 import "./physics.hnd" (egg, input, spot, direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
-import "./tiles.hnd" (cell, tile, colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky, is_solid);
+import "./enemies.hnd" (blade, blade_size, blades_of, move_blade, works_switches);
+import "./tiles.hnd" (cell, tile, colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Enemy, Saw, Drifter, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky, is_solid);
 
 -- A board with every cell a sticky egg cannot reach made solid, and which
 -- cells it can, from the board it was made from.
@@ -70,6 +71,7 @@ type game =
   , render_x: int
   , render_y: int
   , confined: option<confinement>
+  , blades: list<blade>
   }
 
 let flipped s c: switched -> colour -> bool =
@@ -259,6 +261,7 @@ let from_layers day night: board -> board -> game =
       );
     let first = match eggs with { Cons e -> e.head, Nil -> egg_at 0 0 Normal };
     let rest = match eggs with { Cons e -> e.tail, Nil -> Nil };
+    let days_blades = blades_of false 0 day;
     let days = without_starts day;
     let nights = without_starts night;
     {
@@ -286,7 +289,8 @@ let from_layers day night: board -> board -> game =
       turn_from_y: first.y,
       render_x: first.x,
       render_y: first.y,
-      confined: None
+      confined: None,
+      blades: append days_blades (blades_of true (size days_blades) night)
     }
   );
 -- The camera opens on the first egg, rather than panning in.
@@ -338,6 +342,36 @@ let near_centre e gx gy: egg -> int -> int -> bool =
 -- The cell the egg's centre is in.
 let centre_cell e: egg -> { x: int, y: int } =
   { x: cell_of (e.x + egg_size / 2), y: cell_of (e.y + egg_size / 2) };
+
+-- Whether two spans overlap on an axis that repeats every span.
+let overlaps_on a alen b blen span: int -> int -> int -> int -> int -> bool =
+  (let d = modulo (a - b) span; d < blen || d > span - alen);
+
+-- Every cell a box size wide at a place is in.
+let box_cells x y size: int -> int -> int -> list<{ x: int, y: int }> =
+  concat_map
+    (
+      \gx -> map (\gy -> { x: gx, y: gy }) (
+        range (cell_of y) (
+          cell_of
+            (y + size - 1)
+        )
+      )
+    )
+    (range (cell_of x) (cell_of (x + size - 1)));
+
+-- Whether two boxes overlap, the short way round the board.
+let boxes_touch g ax ay asize bx by bsize: game -> int -> int -> int -> int -> int -> int -> bool =
+  overlaps_on ax asize bx bsize (g.board.width * cell_size) && overlaps_on
+    ay
+    asize
+    by
+    bsize
+    (g.board.height * cell_size);
+
+-- The blades in the live layer.
+let live_blades g: game -> list<blade> =
+  filter (\b -> b.night == g.night) g.blades;
 
 -- The eggs in the live layer.
 let live_eggs g: game -> list<egg> =
@@ -571,7 +605,7 @@ let night_door g: game -> game =
   );
 
 -- Which colours something in the live layer holds down on a plate. A
--- waiting egg is a weight too.
+-- waiting egg is a weight too, and so is a drifter.
 let plates_held g: game -> switched =
   fold_left
     (
@@ -585,14 +619,28 @@ let plates_held g: game -> switched =
         held
         (cells_under e)
     )
-    { pink: false, green: false }
+    (
+      fold_left
+        (
+          \h -> \b -> if works_switches b.kind then
+            fold_left
+              (
+                \h1 -> \at -> match (cell_at g.board at.x at.y).tile with {
+                  Plate c -> if flipped h1 c then h1 else flip h1 c,
+                  _ -> h1
+                }
+              )
+              h
+              (box_cells b.x b.y blade_size)
+          else
+            h
+        )
+        { pink: false, green: false }
+        (live_blades g)
+    )
     (live_eggs g);
 
--- Whether two spans overlap on an axis that repeats every span.
-let overlaps_on a alen b blen span: int -> int -> int -> int -> int -> bool =
-  (let d = modulo (a - b) span; d < blen || d > span - alen);
-
--- Whether an egg of the live layer is in a cell. The box is a 256th smaller
+-- Whether an egg or a blade of the live layer is in a cell. The box is a 256th smaller
 -- each way, because that is the box the movement stops against.
 let occupied g gx gy: game -> int -> int -> bool =
   any_of (live_eggs g) (
@@ -607,6 +655,15 @@ let occupied g gx gy: game -> int -> int -> bool =
       (gy * cell_size)
       cell_size
       (g.board.height * cell_size)
+  ) || any_of (live_blades g) (
+    \b -> boxes_touch
+      g
+      b.x
+      b.y
+      (blade_size - 1)
+      (gx * cell_size)
+      (gy * cell_size)
+      cell_size
   );
 
 -- Every door in line with its colour. A switch latches and a plate holds,
@@ -651,7 +708,7 @@ let apply_doors g: game -> game =
   );
 
 -- Every egg goes back to its start when any egg of the live layer is on
--- cacti. What the world became stays: switches, doors and plants.
+-- cacti or touches a blade. What the world became stays: switches, doors and plants.
 let check_deaths g: game -> game =
   (
     let on_cacti e =
@@ -661,7 +718,18 @@ let check_deaths g: game -> game =
           _ -> false
         }
       );
-    if any_of (live_eggs g) on_cacti then
+    let cut e =
+      any_of (live_blades g) (
+        \b -> boxes_touch
+          g
+          e.x
+          e.y
+          egg_size
+          b.x
+          b.y
+          blade_size
+      );
+    if any_of (live_eggs g) (\e -> on_cacti e || cut e) then
       match g.start with {
         Cons s ->
           show_layer s.head.night {
@@ -1077,6 +1145,99 @@ let sticky_move held boxes g: input -> list<spot> -> game -> game =
     }
   );
 
+-- A blade on the middle of a teleporter goes to the other one of its colour,
+-- the right way up whatever way that one faces, since blades always fall
+-- down.
+let teleport_blade b e: board -> blade -> blade =
+  (
+    let here =
+      { x: cell_of (e.x + blade_size / 2), y: cell_of (e.y + blade_size / 2) };
+    let near =
+      distance (e.x + blade_size / 2) (here.x * cell_size + cell_size / 2)
+        <= cell_size / 4 && distance (e.y + blade_size / 2) (
+        here.y * cell_size
+          + cell_size / 2
+      )
+        <= cell_size / 4;
+    match (cell_at b here.x here.y).tile with {
+      Teleport c ->
+        if e.teleport_lock || not near then
+          e
+        else
+          match
+            other_teleporter b c {
+              x: modulo here.x b.width,
+              y: modulo here.y b.height
+            }
+          with {
+            Some to ->
+              {
+                ...e,
+                x: to.x * cell_size + (cell_size - blade_size) / 2,
+                y: to.y * cell_size + (cell_size - blade_size),
+                vy: 0,
+                teleport_lock: true
+              },
+            None -> e
+          },
+      _ -> { ...e, teleport_lock: false }
+    }
+  );
+
+-- Every blade of the live layer moves, goes through a teleporter, and a
+-- drifter works a switch it walks on to, once an arrival. One of the other
+-- layer is somewhere else, so it stays where it was.
+let step_blades g: game -> game =
+  (
+    let one g1 e: game -> blade -> { game: game, blade: blade } =
+      if e.night != g1.night then
+        { game: g1, blade: e }
+      else
+        (
+          let moved = teleport_blade g1.board (move_blade g1.board e);
+          let under = box_cells moved.x moved.y blade_size;
+          let switches =
+            filter
+              (
+                \at -> match (cell_at g1.board at.x at.y).tile with {
+                  Switch -> true,
+                  _ -> false
+                }
+              )
+              under;
+          if works_switches moved.kind then
+            (
+              let flipped_all =
+                if moved.switch_lock then
+                  g1.switched
+                else
+                  fold_left
+                    (
+                      \s -> \at -> match (cell_at g1.board at.x at.y).tile with {
+                        Switch c -> flip s c,
+                        _ -> s
+                      }
+                    )
+                    g1.switched
+                    switches;
+              {
+                game: { ...g1, switched: flipped_all },
+                blade: { ...moved, switch_lock: any_of switches (\at -> true) }
+              }
+            )
+          else
+            { game: g1, blade: moved }
+        );
+    let rec go g1 done rest =
+      match rest with {
+        Nil -> { ...g1, blades: reverse done },
+        Cons r ->
+          let stepped = one g1 r.head;
+          go stepped.game (Cons { head: stepped.blade, tail: done }) r.tail
+      };
+    go g Nil g.blades
+  );
+
 -- One step of play: everything but the camera.
 let step_play held g: input -> game -> game =
   if g.won then
@@ -1103,7 +1264,18 @@ let step_play held g: input -> game -> game =
           { ...sticky_move held boxes settled, hurt: hurt }
         else
           { ...settled, board: b, active: travel b boxes aimed, hurt: hurt };
-      check_deaths (apply_doors (night_door (nest (teleport (touch moved)))))
+      check_deaths (
+        apply_doors (
+          step_blades (
+            night_door (
+              nest (
+                teleport
+                  (touch moved)
+              )
+            )
+          )
+        )
+      )
     );
 
 -- One step. The camera follows where the eggs were drawn last, so a new egg
@@ -2468,4 +2640,238 @@ test "a sticky egg's region stops at a wall and goes over a seam" =
     perform check { title: "not past a wall", ok: not (reached 15 5) };
     perform check { title: "round the seam to the far side", ok: reached 25 5 };
     perform check { title: "not the walls", ok: not (reached 10 5) }
+  );
+
+let saw_at x y = at x y (Enemy Saw);
+
+let drifter_at x y = at x y (Enemy Drifter);
+
+let first_blade g: game -> blade =
+  match g.blades with {
+    Cons b -> b.head,
+    Nil ->
+      {
+        x: 0,
+        y: 0,
+        vy: 0,
+        dir: 1,
+        speed: 0,
+        on_ground: false,
+        kind: Saw,
+        anim: 0,
+        teleport_lock: false,
+        switch_lock: false,
+        night: false
+      }
+  };
+
+-- From enemies_stay_in_their_own_layer in game.rs. The night blade sits on
+-- the egg's start, so it would kill the egg at once if it counted in day.
+test "a blade stays in its own layer" =
+  (
+    let floor = map (\x -> at x 12 Ground) (range 0 29);
+    let day =
+      turned (
+        map (\c -> { x: c.x, y: c.y, tile: c.tile, turn: 0 }) (
+          Cons {
+            head: spawn_at 5 11,
+            tail: Cons { head: saw_at 20 11, tail: floor }
+          }
+        )
+      );
+    let night =
+      turned (
+        map (\c -> { x: c.x, y: c.y, tile: c.tile, turn: 0 }) (
+          Cons {
+            head: saw_at 5 11,
+            tail: floor
+          }
+        )
+      );
+    let g = from_layers day night;
+    perform equal {
+      title: "both layers' blades are there",
+      got: size g.blades,
+      want: 2
+    };
+    let day_blade = filter (\b -> not b.night) g.blades;
+    let night_blade = filter (\b -> b.night) g.blades;
+    let later = run 60 nothing g;
+    perform check { title: "still day", ok: not later.night };
+    perform check {
+      title: "the day blade walks in day",
+      ok: (
+        match filter (\b -> not b.night) later.blades with {
+          Cons b -> b.head.x,
+          Nil -> 0
+        }
+      )
+        != (match day_blade with { Cons b -> b.head.x, Nil -> 0 })
+    };
+    perform check {
+      title: "the night blade is still in day",
+      ok: (
+        match filter (\b -> b.night) later.blades with {
+          Cons b -> b.head.x,
+          Nil -> 0
+        }
+      )
+        == (match night_blade with { Cons b -> b.head.x, Nil -> 0 })
+    };
+    perform equal {
+      title: "and cannot kill a day egg",
+      got: later.hurt,
+      want: 0
+    };
+    let nighted =
+      step nothing (
+        show_layer true {
+          ...later,
+          active: { ...later.active, night: true }
+        }
+      );
+    perform check {
+      title: "the night blade kills once night is live",
+      ok: nighted.hurt > 0
+    }
+  );
+
+-- From a_drifting_saw_walks_off_a_ledge_and_a_saw_does_not in game.rs.
+let on_ledge blade_tile: tile -> game =
+  game_of (
+    append (map (\x -> at x 8 Ground) (range 4 10)) (
+      Cons {
+        head: at 7 7 blade_tile,
+        tail: Cons { head: spawn_at 25 12, tail: Nil }
+      }
+    )
+  );
+
+test "a drifter walks off a ledge, and a saw does not" =
+  (
+    let saw = run 120 nothing (on_ledge (Enemy Saw));
+    let drifter = run 120 nothing (on_ledge (Enemy Drifter));
+    let s = first_blade saw;
+    perform equal {
+      title: "the saw is still up on the ledge",
+      got: s.y,
+      want: (first_blade (on_ledge (Enemy Saw))).y
+    };
+    perform check {
+      title: "between its two ends",
+      ok: cell_of s.x >= 4 && cell_of s.x <= 10
+    };
+    perform equal {
+      title: "the drifter fell to the floor",
+      got: cell_of ((first_blade drifter).y + blade_size),
+      want: 13
+    }
+  );
+
+-- From a_drifting_saw_throws_a_switch_and_walks_on_through_the_door in
+-- game.rs.
+let corridor blade_tile: tile -> game =
+  game_of (
+    Cons {
+      head: at 5 12 blade_tile,
+      tail: Cons {
+        head: at 8 12 (Switch Pink),
+        tail: Cons {
+          head: at 12 12 pink_shut,
+          tail: Cons { head: spawn_at 25 12, tail: Nil }
+        }
+      }
+    }
+  );
+
+test "a drifter throws a switch and walks on through the door, and a saw does not" =
+  (
+    let g = corridor (Enemy Drifter);
+    perform check { title: "the door starts shut", ok: solid_at g.board 12 12 };
+    let drifted = run 150 nothing g;
+    perform check {
+      title: "the drifter threw the switch",
+      ok: not (solid_at drifted.board 12 12)
+    };
+    perform check {
+      title: "and walked on through",
+      ok: cell_of (first_blade drifted).x > 12
+    };
+    let sawed = run 250 nothing (corridor (Enemy Saw));
+    perform check {
+      title: "a saw does not work a switch",
+      ok: solid_at sawed.board 12 12
+    };
+    perform check {
+      title: "and turns back at the door",
+      ok: cell_of (first_blade sawed).x < 12
+    }
+  );
+
+let rec doorway n g ok shut_once: int -> game -> bool -> bool -> { ok: bool, shut_once: bool } =
+  if n <= 0 then
+    { ok: ok, shut_once: shut_once }
+  else
+    (
+      let next = step right g;
+      let b = first_blade next;
+      let shut = solid_at next.board 13 12;
+      let inside =
+        boxes_touch
+          next
+          b.x
+          b.y
+          (blade_size - 1)
+          (13 * cell_size)
+          (12 * cell_size)
+          cell_size;
+      doorway (n - 1) next (ok && not (shut && inside)) (shut_once || shut)
+    );
+-- From a_door_will_not_shut_on_a_blade_in_the_doorway in game.rs: a pocket
+-- two cells wide, walled at both ends, one cell of it an open door. The
+-- drifter paces in and out of the doorway, and the egg's switch is outside.
+test "a door will not shut on a blade in the doorway" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons {
+            head: at 6 12 (Switch Pink),
+            tail: Cons {
+              head: at 11 12 Ground,
+              tail: Cons {
+                head: at 14 12 Ground,
+                tail: Cons {
+                  head: drifter_at 12 12,
+                  tail: Cons { head: at 13 12 pink_open, tail: Nil }
+                }
+              }
+            }
+          }
+        }
+      );
+    let result = doorway 230 g true false;
+    perform check { title: "the door never shut on the blade", ok: result.ok };
+    perform check {
+      title: "and shut once the doorway was clear",
+      ok: result.shut_once
+    }
+  );
+test "a blade sends every egg back to its start" =
+  (
+    let g =
+      game_of (
+        Cons {
+          head: spawn_at 3 12,
+          tail: Cons { head: saw_at 9 12, tail: Nil }
+        }
+      );
+    let hit = run_until 200 right (\g1 -> g1.hurt > 0) g;
+    perform check { title: "it died", ok: hit.hurt > 0 };
+    perform equal {
+      title: "back where it started",
+      got: hit.active.x,
+      want: g.active.x
+    }
   );

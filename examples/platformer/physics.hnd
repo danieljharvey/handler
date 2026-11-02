@@ -160,18 +160,18 @@ let rec solid_row b gy low high: board -> int -> int -> int -> bool =
 
 let cell_of n = floor_div n cell_size;
 
--- Move across by dx, and stop against the first solid cell. inset narrows
--- the leading edge at both ends.
-let move_x b x y dx inset: board -> int -> int -> int -> int -> { at: int, hit: bool } =
+-- Move a box size across by dx, and stop against the first solid cell.
+-- inset narrows the leading edge at both ends.
+let move_box_x b size x y dx inset: board -> int -> int -> int -> int -> int -> { at: int, hit: bool } =
   (
     let moved = x + dx;
     let top = cell_of (y + inset);
-    let bottom = cell_of (y + egg_size - 1 - inset);
+    let bottom = cell_of (y + size - 1 - inset);
     if dx > 0 then
       (
-        let edge = cell_of (moved + egg_size - 1);
+        let edge = cell_of (moved + size - 1);
         if solid_column b edge top bottom then
-          { at: edge * cell_size - egg_size, hit: true }
+          { at: edge * cell_size - size, hit: true }
         else
           { at: moved, hit: false }
       )
@@ -187,19 +187,19 @@ let move_x b x y dx inset: board -> int -> int -> int -> int -> { at: int, hit: 
       { at: moved, hit: false }
   );
 
--- Move down by dy, and stop against the first solid cell. The bottom edge
--- itself is tested, so resting on a cell's top is a steady state rather
--- than one that flickers a pixel above it.
-let move_y b x y dy inset: board -> int -> int -> int -> int -> { at: int, ground: bool, ceiling: bool } =
+-- Move a box size down by dy, and stop against the first solid cell. The
+-- bottom edge itself is tested, so resting on a cell's top is a steady
+-- state rather than one that flickers a pixel above it.
+let move_box_y b size x y dy inset: board -> int -> int -> int -> int -> int -> { at: int, ground: bool, ceiling: bool } =
   (
     let moved = y + dy;
     let left = cell_of (x + inset);
-    let right = cell_of (x + egg_size - 1 - inset);
+    let right = cell_of (x + size - 1 - inset);
     if dy > 0 then
       (
-        let edge = cell_of (moved + egg_size);
+        let edge = cell_of (moved + size);
         if solid_row b edge left right then
-          { at: edge * cell_size - egg_size, ground: true, ceiling: false }
+          { at: edge * cell_size - size, ground: true, ceiling: false }
         else
           { at: moved, ground: false, ceiling: false }
       )
@@ -214,6 +214,12 @@ let move_y b x y dy inset: board -> int -> int -> int -> int -> { at: int, groun
     else
       { at: moved, ground: false, ceiling: false }
   );
+
+let move_x b x y dx inset: board -> int -> int -> int -> int -> { at: int, hit: bool } =
+  move_box_x b egg_size x y dx inset;
+
+let move_y b x y dy inset: board -> int -> int -> int -> int -> { at: int, ground: bool, ceiling: bool } =
+  move_box_y b egg_size x y dy inset;
 
 -- How far an egg may be moved up or down to fit into a gap one cell high:
 -- 8 pixels. A gap that high takes a 28 pixel egg only across a 4 pixel window

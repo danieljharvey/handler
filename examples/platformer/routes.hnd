@@ -2,12 +2,10 @@
 -- every_built_in_level_can_be_finished in game.rs. A level is a test of its
 -- own, so each has its own budget.
 --
--- Zigzag's route is here but not its test: an enemy throws its switch, and
--- the enemies are still to port. Larder and Featherweight have no route in
--- the original either.
+-- Larder and Featherweight have no route in the original either.
 import "./game.hnd" (game, step, from_level);
 import "./physics.hnd" (input, nothing);
-import "./levels/levels.hnd" (level1, level2, level3, level5, level7, level_data);
+import "./levels/levels.hnd" (level1, level2, level3, level5, level6, level7, level_data);
 import "../egg/lib/list.hnd" (list, Cons, Nil, fold_left);
 
 -- The keys a route holds, the way game.rs's tests write them.
@@ -107,5 +105,27 @@ test "ceiling can be finished" =
       r 1 "T",
       r 40 "<",
       r 900 ">"
+    ]
+  };
+test "zigzag can be finished" =
+  perform check {
+    title: "by its route, with a drifter to throw its switch",
+    ok: finishes level6 [
+      r 135 "<",
+      r 10 "",
+      r 60 ">",
+      r 30 "",
+      r 41 "<",
+      r 30 "",
+      r 40 "<",
+      r 50 ">",
+      r 11 "<",
+      r 25 "",
+      r 30 ">",
+      r 25 "",
+      r 30 "<",
+      r 102 ">",
+      r 30 "",
+      r 300 ">"
     ]
   };
