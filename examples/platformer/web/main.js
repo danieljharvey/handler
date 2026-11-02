@@ -62,6 +62,40 @@ function image(path) {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
+// A picture recoloured by a CSS filter, made once and drawn from then on. A
+// canvas filter costs a pass on every draw, and the night puts one on
+// everything, so the original keeps a copy for each filter too: see
+// canvas.rs.
+const tinted = new Map();
+function picture(path, filter) {
+  const img = image(path);
+  if (!img || filter === 'none') return img;
+  const key = `${path}|${filter}`;
+  let copy = tinted.get(key);
+  if (!copy) {
+    copy = document.createElement('canvas');
+    copy.width = img.naturalWidth;
+    copy.height = img.naturalHeight;
+    const context = copy.getContext('2d');
+    context.filter = filter;
+    context.drawImage(img, 0, 0);
+    tinted.set(key, copy);
+  }
+  return copy;
+}
+
+// The canvas is the window's size, and only changes when the window does:
+// setting its size clears it and makes it again.
+function fit(w, h, ratio) {
+  const [width, height] = [Math.round(w * ratio), Math.round(h * ratio)];
+  if (screen.width !== width || screen.height !== height) {
+    screen.style.width = `${w}px`;
+    screen.style.height = `${h}px`;
+    screen.width = width;
+    screen.height = height;
+  }
+}
+
 // The night dims and cools everything in the world, the way NIGHT_DIM does.
 const NIGHT = 'saturate(0.5) brightness(0.68)';
 
@@ -79,10 +113,7 @@ function draw(frame) {
 
   const ratio = window.devicePixelRatio || 1;
   const [w, h] = view();
-  screen.style.width = `${w}px`;
-  screen.style.height = `${h}px`;
-  screen.width = Math.round(w * ratio);
-  screen.height = Math.round(h * ratio);
+  fit(w, h, ratio);
   const context = screen.getContext('2d');
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
 
@@ -110,14 +141,13 @@ function draw(frame) {
   for (let gx = x0; gx <= x1; gx++) {
     for (let gy = y0; gy <= y1; gy++) {
       const square = cells.get(wrap(gy, height) * width + wrap(gx, width));
-      const picture = square && image(square.img);
-      if (!picture) continue;
+      const art = square && picture(square.img, dim(square.tint));
+      if (!art) continue;
       context.save();
-      context.filter = dim(square.tint);
       context.translate(gx * CELL + CELL / 2, gy * CELL + CELL / 2);
       context.rotate((square.turn * Math.PI) / 2);
       // A sprite sheet's first frame stands for the whole sheet.
-      context.drawImage(picture, 0, 0, Math.min(picture.naturalWidth, FRAME), picture.naturalHeight, -CELL / 2, -CELL / 2, CELL, CELL);
+      context.drawImage(art, 0, 0, Math.min(art.width, FRAME), art.height, -CELL / 2, -CELL / 2, CELL, CELL);
       context.restore();
     }
   }
@@ -135,19 +165,18 @@ function draw(frame) {
   // faint: only an egg the player is not moving is.
   const drawn = [...blades.map((b) => ({ ...b, blade: true })), ...sprites];
   for (const { x, y, img, frame: picture_frame, facing, tint, active, layers, turn, blade } of drawn) {
-    const picture = image(img);
-    if (!picture) continue;
+    const art = picture(img, dim(tint));
+    if (!art) continue;
     for (const ex of laps(x, cam_x, fieldWidth, reach[0])) {
       for (const ey of laps(y, cam_y, fieldHeight, reach[1])) {
         context.save();
-        context.filter = dim(tint);
         // An egg the player is not moving is drawn faint. Every picture is a
         // cell square, centred on what it shows.
         context.globalAlpha = active || blade ? 1 : 0.6;
         context.translate(ex, ey);
         context.rotate((turn / 100) * (Math.PI / 180));
         context.scale(facing < 0 ? -1 : 1, 1);
-        context.drawImage(picture, picture_frame * FRAME, 0, FRAME, FRAME, -CELL / 2, -CELL / 2, CELL, CELL);
+        context.drawImage(art, picture_frame * FRAME, 0, FRAME, FRAME, -CELL / 2, -CELL / 2, CELL, CELL);
         context.restore();
         // One ring for each egg nested inside, and an arrow over the egg the
         // player moves.
@@ -184,13 +213,10 @@ function draw(frame) {
     context.beginPath();
     context.arc(x, y, BADGE_R, 0, Math.PI * 2);
     context.fill();
-    const picture = image(img);
-    if (picture) {
-      context.save();
-      context.filter = dim(tint);
+    const art = picture(img, dim(tint));
+    if (art) {
       const size = BADGE_R * 1.5;
-      context.drawImage(picture, 0, 0, FRAME, FRAME, x - size / 2, y - size / 2, size, size);
-      context.restore();
+      context.drawImage(art, 0, 0, FRAME, FRAME, x - size / 2, y - size / 2, size, size);
     }
     context.strokeStyle = elsewhere ? '#7fb2ff' : YELLOW;
     context.lineWidth = 2;
@@ -258,6 +284,20 @@ function blend(a, b, t) {
   };
 }
 
+// Positions arrive in 256ths of a pixel, so the page can draw between
+// pixels. It works in pixels from here on.
+const UNIT = 256;
+function inPixels(frame) {
+  const scale = (s) => ({ ...s, x: s.x / UNIT, y: s.y / UNIT });
+  return {
+    ...frame,
+    sprites: frame.sprites.map(scale),
+    blades: frame.blades.map(scale),
+    camX: frame.camX / UNIT,
+    camY: frame.camY / UNIT,
+  };
+}
+
 function paint() {
   const shown = performance.timeOrigin + performance.now() - STEP;
   // Keep the newest frame at or before that moment, and everything after it.
@@ -279,7 +319,7 @@ if (!crossOriginIsolated) {
   const worker = new Worker('worker.js', { type: 'module' });
   worker.onmessage = ({ data }) => {
     if ('frame' in data) {
-      frames.push({ frame: data.frame, at: data.at });
+      frames.push({ frame: inPixels(data.frame), at: data.at });
       // A hidden page draws nothing, and its frames would pile up.
       if (frames.length > 60) frames.splice(0, frames.length - 60);
     }
