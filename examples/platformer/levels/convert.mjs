@@ -3,47 +3,15 @@
 //   node examples/platformer/levels/convert.mjs <its public/levels folder> > examples/platformer/levels/levels.hnd
 //
 // A level becomes strings with one character for each cell, row after row.
-// tiles says which tile, by the table below, and turns says how far it is
+// tiles says which tile, by a table of characters, and turns says how far it is
 // turned, 0 to 3 quarter turns clockwise. night and night_turns are the same
 // for the night layer, and empty for a level without one. decode_tile in
-// tiles.hnd reads a character back.
+// tiles.hnd reads a character back. The table is in web/level-json.js, which
+// the page uses too.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Every tile the platformer has, by the name its JSON writes, and its
-// character. tiles.hnd has the same table.
-const codes = {
-  Sky: '.', Ground: '#', Mud: 'm', Fabric: 'f', Crate: 'c', WorkSurface: 'w',
-  TableCloth: 't', Cacti: '^', Plant: 'p', Goal: 'G', NightDoor: 'N', Splitter: '%',
-  'Teleport:Blue': '1', 'Teleport:Orange': '2', 'Teleport:Green': '3', 'Teleport:Pink': '4',
-  'Door:Pink:Closed': 'd', 'Door:Pink:Open': 'D', 'Door:Green:Closed': 'e', 'Door:Green:Open': 'E',
-  'Switch:Pink': 's', 'Switch:Green': 'S', 'Plate:Pink': 'l', 'Plate:Green': 'L',
-  'PlayerStart:Normal': '@', 'PlayerStart:Heavy': 'H', 'PlayerStart:Sticky': 'Y',
-  'PlayerStart:Bouncy': 'b', 'PlayerStart:Float': 'F',
-  'Enemy:Saw': 'x', 'Enemy:Drifter': 'z', 'Enemy:SawVertical': 'v',
-};
-const turns = { Q0: '0', Q1: '1', Q2: '2', Q3: '3' };
-
-// A cell is a bare tile, or { tile, rot } when it is turned. A tile is a
-// name, or one key whose value is a name or a list of names.
-function key(tile) {
-  if (typeof tile === 'string') return tile;
-  const [name, value] = Object.entries(tile)[0];
-  return [name, ...[value].flat()].join(':');
-}
-
-function layer(rows) {
-  const cells = rows.map((row) => row.map((cell) => {
-    const tile = cell.tile !== undefined ? cell.tile : cell;
-    const code = codes[key(tile)];
-    if (!code) throw new Error(`no character for ${JSON.stringify(tile)}`);
-    return [code, turns[cell.rot ?? 'Q0']];
-  }));
-  return {
-    tiles: cells.map((row) => row.map(([code]) => code).join('')),
-    turns: cells.map((row) => row.map(([, turn]) => turn).join('')),
-  };
-}
+import { layer } from '../web/level-json.js';
 
 const folder = process.argv[2];
 const names = readdirSync(folder).filter((name) => name.endsWith('.json')).sort();

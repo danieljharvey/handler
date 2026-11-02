@@ -1,0 +1,175 @@
+-- The touch controls, from touch_start, touch_move, touch_end, read_stick
+-- and touch_hud in the platformer's app.rs. See notes/touch-controls.md
+-- there.
+--
+-- Three gestures, anywhere on the screen, and one rule each. A drag walks,
+-- from where the finger landed. A tap jumps, at once. A finger that rests on
+-- an egg, or its badge, takes that egg. A tap is far shorter than the hold,
+-- so a jump never takes an egg by mistake. The menu button is in app.hnd.
+--
+-- A finger starts fresh. Past the dead zone it walks, and is no longer a tap
+-- or a hold, so a drag off an egg never takes it. Resting on an egg for the
+-- hold, it takes the egg, and is spent. A fresh finger that lifts was a tap.
+import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, find, any_of, append);
+import "../egg/lib/array.hnd" (to_list);
+import "./game.hnd" (game, egg_near);
+import "./physics.hnd" (input, touch);
+
+type role = < Fresh, Walk, Took >
+
+-- target is the egg it landed on, if any, and since how many steps ago it
+-- landed.
+type finger =
+  { id: int
+  , ox: int
+  , oy: int
+  , x: int
+  , y: int
+  , since: int
+  , target: option<int>
+  , role: role
+  }
+
+-- How far a finger goes before it walks, in pixels of the view: 12. A walk
+-- that comes back inside it stops, which gives a drag the stop a key has.
+let dead_zone = 12;
+
+-- How long a finger rests on an egg to take it: 220 milliseconds, which is
+-- the first step after 13.2 of them.
+let hold_steps = 14;
+
+-- What the fingers say in a step: the fingers after it, whether to jump,
+-- the egg to take if any, and which way to walk, -1, 0 or 1.
+type gestures =
+  { fingers: list<finger>, jump: bool, taking: option<int>, walk: int }
+
+let touch_of id held: int -> input -> option<touch> =
+  find (\t -> t.id == id) (to_list held.touches);
+
+-- A finger the host has moved. Past the dead zone, a fresh one walks.
+let moved held f: input -> finger -> finger =
+  match touch_of f.id held with {
+    Some t ->
+      let dx = t.x - f.ox;
+      let dy = t.y - f.oy;
+      let walks = f.role == Fresh && dx * dx + dy * dy > dead_zone * dead_zone;
+      {
+        ...f,
+        x: t.x,
+        y: t.y,
+        role: if walks then Walk else f.role,
+        target: if walks then None else f.target
+      },
+    None -> f
+  };
+
+let still_down held f: input -> finger -> bool =
+  match touch_of f.id held with { Some t -> t.down, None -> true };
+
+let tapped held f: input -> finger -> bool =
+  match touch_of f.id held with {
+    Some t -> not t.down && t.lifted && f.role == Fresh,
+    None -> false
+  };
+
+-- Whether a finger is fresh and landed on an egg.
+let on_egg f: finger -> bool =
+  f.role == Fresh && (match f.target with { Some -> true, None -> false });
+
+-- The first fresh finger that has rested on an egg for the hold takes it.
+let holding f: finger -> bool = on_egg f && f.since >= hold_steps;
+
+let rec take_first fingers: list<finger> -> { fingers: list<finger>, taking: option<int> } =
+  match fingers with {
+    Cons c ->
+      if holding c.head then
+        {
+          fingers: Cons { head: { ...c.head, role: Took }, tail: c.tail },
+          taking: c.head.target
+        }
+      else
+        (
+          let rest = take_first c.tail;
+          {
+            fingers: Cons { head: c.head, tail: rest.fingers },
+            taking: rest.taking
+          }
+        ),
+    Nil -> { fingers: Nil, taking: None }
+  };
+
+-- The way the first walking finger asks to go.
+let walk_of fingers: list<finger> -> int =
+  match find (\f -> f.role == Walk) fingers with {
+    Some f ->
+      if f.x - f.ox < 0 - dead_zone then
+        -1
+      else if f.x - f.ox > dead_zone then
+        1
+      else
+        0,
+    None -> 0
+  };
+
+-- A step of the fingers. Those that landed join, on the egg under them if
+-- any, then every finger moves, those that came off go, and a resting one
+-- may take its egg.
+let read_fingers held g fingers: input -> game -> list<finger> -> gestures =
+  (
+    let landed =
+      map
+        (
+          \t -> {
+            id: t.id,
+            ox: t.ox,
+            oy: t.oy,
+            x: t.x,
+            y: t.y,
+            since: 0,
+            target: egg_near g held.view_w held.view_h t.ox t.oy,
+            role: Fresh
+          }
+        )
+        (filter (\t -> t.fresh) (to_list held.touches));
+    let all = map (moved held) (append fingers landed);
+    let jump = any_of all (tapped held);
+    let taken = take_first (filter (still_down held) all);
+    {
+      fingers: map (\f -> { ...f, since: f.since + 1 }) taken.fingers,
+      jump: jump,
+      taking: taken.taking,
+      walk: walk_of taken.fingers
+    }
+  );
+
+-- The keys with what the fingers add: a finger and the arrow keys never
+-- overwrite each other.
+let with_gestures held m: input -> gestures -> input =
+  {
+    ...held,
+    left: held.left || m.walk < 0,
+    right: held.right || m.walk > 0,
+    jump: held.jump || m.jump
+  };
+
+-- The picture of the gestures: a ring filling round the egg a finger rests
+-- on, in hundredths, and the stick under a walking finger.
+type ring = { target: int, progress: int }
+
+type stick = { ox: int, oy: int, x: int, y: int }
+
+let ring_of fingers: list<finger> -> option<ring> =
+  match find on_egg fingers with {
+    Some f ->
+      match f.target with {
+        Some id -> Some { target: id, progress: f.since * 100 / hold_steps },
+        None -> None
+      },
+    None -> None
+  };
+
+let stick_of fingers: list<finger> -> option<stick> =
+  match find (\f -> f.role == Walk) fingers with {
+    Some f -> Some { ox: f.ox, oy: f.oy, x: f.x, y: f.y },
+    None -> None
+  };

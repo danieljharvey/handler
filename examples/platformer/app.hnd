@@ -1,0 +1,1081 @@
+-- The app around the game: the level menu, the campaign, the title card and
+-- the win banner, from the platformer's app.rs. See notes/campaign.md and
+-- notes/level-browser.md there.
+--
+-- The app opens on level one, and a won level hands over to the next after
+-- 1.8 seconds, or at once on Enter. The list runs once, in order, and does
+-- not go round again. "Level n" fades over the board for the first 1.7
+-- seconds of a level. Esc, or the button in the top right corner, opens the
+-- menu, with the level being played picked. Up and down move round the menu,
+-- a number key plays that level, and Enter, space or a click plays the one
+-- picked.
+--
+-- The menu's last row opens the level editor, and so does E in play or in
+-- the menu. The editor paints the two layers the app holds, with a palette
+-- along its top. A board from the editor is outside the campaign, so to win
+-- it leads nowhere. See notes/level-editor.md there.
+import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, fold_left, range, any_of, concat_map);
+import "../egg/lib/array.hnd" (to_list);
+import "../egg/lib/grid.hnd" (repeat, to_indexed);
+import "./game.hnd" (game, from_level, from_layers, step, take_egg, egg_targets);
+import "./touch.hnd" (finger, read_fingers, with_gestures);
+import "./board.hnd" (board, layer, cell_at, set_cell, day_layer, night_layer);
+import "./levels/levels.hnd" (levels, level_data);
+import "./physics.hnd" (input, touch, nothing);
+import "./tiles.hnd" (cell, tile, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground);
+
+type mode = < Menu, Play, Edit >
+
+-- level is the one on the board, or in the menu the one the board had, and
+-- campaign says whether the board is still that level: the editor takes it
+-- out. picked is the menu's row. age is how many steps the level has been
+-- up, and won_for how many since it was won.
+--
+-- day and night are the layers play starts from, and the layers the editor
+-- paints. tool is the palette's tile the editor paints with, and edit_night
+-- says which layer it paints.
+type app =
+  { mode: mode
+  , level: int
+  , campaign: bool
+  , picked: int
+  , game: game
+  , age: int
+  , won_for: int
+  , day: board
+  , night: board
+  , tool: int
+  , edit_night: bool
+  , fingers: list<finger>
+  }
+
+-- What the app asks of the host in a step: nothing, to keep the board, or a
+-- level file to load.
+type order = < Stay, Save: level_data, Pick >
+
+-- The names the menu lists the levels by, from levels.rs. They label the
+-- rows and nothing else: the game itself talks in numbers.
+let names =
+  [
+    "Letterbox",
+    "Crate Escape",
+    "Doorman",
+    "Larder",
+    "Washing Line",
+    "Zigzag",
+    "Ceiling",
+    "Featherweight"
+  ];
+
+let level_count = size levels;
+
+-- How long a won level is held before the next one: 1.8 seconds.
+let win_hold = 108;
+
+-- How long the title card is up, and the end of that it spends fading: 1.7
+-- seconds and 0.6.
+let title_steps = 102;
+
+let title_fade = 36;
+
+-- The level after this one, or none after the last.
+let level_after n: int -> option<int> =
+  if n + 1 < level_count then Some (n + 1) else None;
+
+-- Play the layers the app holds, from the start.
+let play a: app -> app =
+  {
+    ...a,
+    mode: Play,
+    game: from_layers a.day a.night,
+    age: 0,
+    won_for: 0,
+    fingers: Nil
+  };
+
+-- A level from the start, which joins the campaign there.
+let start n a: int -> app -> app =
+  match get levels n with {
+    Some level ->
+      play {
+        ...a,
+        level: n,
+        campaign: true,
+        picked: n,
+        day: day_layer level,
+        night: night_layer level
+      },
+    None -> a
+  };
+
+-- The editor, on the layers the app holds. Its board is no longer the
+-- level it came from, so it leaves the campaign.
+let edit a: app -> app = { ...a, mode: Edit, campaign: false, fingers: Nil };
+
+-- The app as it opens: on level one, with ground in the editor's hand.
+let opening u: unit -> option<app> =
+  match get levels 0 with {
+    Some level ->
+      Some {
+        mode: Play,
+        level: 0,
+        campaign: true,
+        picked: 0,
+        game: from_level level,
+        age: 0,
+        won_for: 0,
+        day: day_layer level,
+        night: night_layer level,
+        tool: 1,
+        edit_night: false,
+        fingers: Nil
+      },
+    None -> None
+  };
+
+-- A whole number as text.
+let rec show_number n: int -> string =
+  if n < 10 then
+    take (drop "0123456789" n) 1
+  else
+    show_number (n / 10) ++ take (drop "0123456789" (n % 10)) 1;
+
+-- The line under the win banner, which says what comes next. The level's
+-- number and not its name: the names belong to the menu. A board from the
+-- editor has nothing to go on to, so the line points at the ways out.
+let win_hint level: option<int> -> string =
+  match level with {
+    Some n ->
+      match level_after n with {
+        Some next ->
+          "Level " ++ show_number (next + 1) ++ " next  ·  Enter to skip ahead",
+        None -> "That's the lot — every level finished  ·  Esc for menu"
+      },
+    None -> "Esc for menu · E to edit"
+  };
+
+-- The level the board is, if it is still one.
+let campaign_level a: app -> option<int> =
+  if a.campaign then Some a.level else None;
+
+-------------------------------------------------------------------------------
+-- where things are on the screen
+-------------------------------------------------------------------------------
+
+-- The menu button: a square in the top right corner, and the room it keeps
+-- from the corner. A press counts a fingertip round it, 24 pixels.
+let button_size = 40;
+
+let button_pad = 4;
+
+let reach = 24;
+
+-- Whether a press is on the button, in a canvas w wide.
+let on_button_in w held: int -> input -> bool =
+  (
+    let cx = w - button_pad - button_size / 2;
+    let cy = button_pad + button_size / 2;
+    let half = if reach > button_size / 2 then reach else button_size / 2;
+    held.press_x >= cx - half && held.press_x <= cx + half && held.press_y
+      >= cy - half && held.press_y <= cy + half
+  );
+
+let on_button held: input -> bool = on_button_in held.view_w held;
+
+-- The menu's rows, as the original lays them out: a list from 56 pixels
+-- down, a row every 42 pixels, a highlight 34 high and 460 wide, and 34 kept
+-- at the bottom for the hint. A long list closes the rows up to fit, and a
+-- tall window shares what it has spare above and below the list. The rows
+-- are the levels and the editor.
+let row_count = level_count + 1;
+
+type layout = { top: int, row_h: int, box_h: int, box_w: int, left: int }
+
+let layout w h: int -> int -> layout =
+  (
+    let available = h - 56 - 34;
+    let row_h = if 42 * row_count > available then available / row_count else 42;
+    {
+      top: 56 + (if h > 512 then (h - 512) / 2 else 0),
+      row_h: row_h,
+      box_h: if 34 < row_h - 6 then 34 else row_h - 6,
+      box_w: 460,
+      left: (w - 460) / 2
+    }
+  );
+
+-- Which row a press is on, if any.
+let row_at held: input -> option<int> =
+  (
+    let l = layout held.view_w held.view_h;
+    let rec find i =
+      if i >= row_count then
+        None
+      else if held.press_y >= l.top + i * l.row_h && held.press_y
+        <= l.top + i * l.row_h + l.box_h then
+        Some i
+      else
+        find (i + 1);
+    if held.press_x < l.left || held.press_x > l.left + l.box_w then
+      None
+    else
+      find 0
+  );
+
+-- The editor, as the original lays it out: a palette of 40 pixel tiles, 11
+-- to a row with 4 between them, a line of text under it, and the board
+-- below that, a cell to every 32 pixels. The canvas is as wide as the board,
+-- or the palette if that is wider.
+let palette_cols = 11;
+
+let palette_tile = 40;
+
+let palette_pad = 4;
+
+let palette_rows = (size palette + palette_cols - 1) / palette_cols;
+
+let editor_header =
+  palette_pad + palette_rows * (palette_tile + palette_pad) + 22;
+
+let editor_width b: board -> int =
+  (
+    let palette_w = palette_cols * (palette_tile + palette_pad) + palette_pad;
+    if b.width * 32 > palette_w then b.width * 32 else palette_w
+  );
+
+let editor_height b: board -> int = editor_header + b.height * 32;
+
+-- Which palette tile a press is on, if any. The gaps between tiles are
+-- nobody's.
+let palette_at x y: int -> int -> option<int> =
+  (
+    let step = palette_tile + palette_pad;
+    let col = (x - palette_pad) / step;
+    let row = (y - palette_pad) / step;
+    let i = row * palette_cols + col;
+    if x < palette_pad || y < palette_pad || y
+      >= palette_pad + palette_rows * step then
+      None
+    else if col >= palette_cols || i >= size palette then
+      None
+    else if x - palette_pad - col * step > palette_tile || y
+      - palette_pad
+      - row * step
+      > palette_tile then
+      None
+    else
+      Some i
+  );
+
+-- Which cell of the board a press is on, if any.
+let board_at b x y: board -> int -> int -> option<{ x: int, y: int }> =
+  (
+    let gx = x / 32;
+    let gy = (y - editor_header) / 32;
+    if x < 0 || y < editor_header || gx >= b.width || gy >= b.height then
+      None
+    else
+      Some { x: gx, y: gy }
+  );
+
+-------------------------------------------------------------------------------
+-- the editor
+-------------------------------------------------------------------------------
+
+-- The layer the editor paints, and the other one.
+let painted a: app -> board = if a.edit_night then a.night else a.day;
+
+let other a: app -> board = if a.edit_night then a.day else a.night;
+
+let with_painted a b: app -> board -> app =
+  if a.edit_night then { ...a, night: b } else { ...a, day: b };
+
+let with_other a b: app -> board -> app =
+  if a.edit_night then { ...a, day: b } else { ...a, night: b };
+
+-- Paint a cell, as handle_point does. A different tile, or the sky, goes
+-- down upright. A fresh press on the same tile turns it a quarter turn
+-- clockwise, so presses go round all four ways, but a drag over it leaves it
+-- as it is. A night door is in both layers at the same cell, so there is
+-- always a way back: one painted, or painted over, is in the other layer too.
+let paint gx gy fresh a: int -> int -> bool -> app -> app =
+  match get palette a.tool with {
+    Some t ->
+      let current = cell_at (painted a) gx gy;
+      let next =
+        if current.tile != t || t == Sky then
+          { tile: t, turn: 0 }
+        else if fresh then
+          { tile: t, turn: (current.turn + 1) % 4 }
+        else
+          current;
+      if next == current then
+        a
+      else
+        (
+          let a1 = with_painted a (set_cell (painted a) gx gy next);
+          if next.tile == NightDoor then
+            with_other a1 (set_cell (other a1) gx gy next)
+          else if current.tile == NightDoor then
+            with_other a1 (set_cell (other a1) gx gy sky)
+          else
+            a1
+        ),
+    None -> a
+  };
+
+-- A press or a drag in the editor. Only a press picks from the palette.
+let point x y fresh a: int -> int -> bool -> app -> app =
+  match if fresh then palette_at x y else None with {
+    Some i -> { ...a, tool: i },
+    None ->
+      match board_at (painted a) x y with {
+        Some at -> paint at.x at.y fresh a,
+        None -> a
+      }
+  };
+
+-- A step of the editor. Esc, M or the menu button opens the menu, and Enter
+-- plays the board. N goes to the other layer, C clears the one painted, and
+-- a number key takes that palette tile, 0 for the tenth. S and L are the
+-- host's: see order_of.
+let edit_step held a: input -> app -> app =
+  if held.escape || held.letter == "m" || held.press && on_button_in
+    (editor_width a.day)
+    held then
+    { ...a, mode: Menu }
+  else if held.enter then
+    play a
+  else if held.letter == "n" then
+    { ...a, edit_night: not a.edit_night }
+  else if held.letter == "c" then
+    with_painted a (repeat a.day.width a.day.height sky)
+  else if held.digit >= 0 then
+    (
+      let i = if held.digit == 0 then 10 else held.digit;
+      if i < size palette then { ...a, tool: i } else a
+    )
+  else if held.press then
+    point held.press_x held.press_y true a
+  else if held.drag then
+    point held.press_x held.press_y false a
+  else
+    a;
+
+-- A layer in levels.hnd's characters, row after row, and its turns.
+let encode b: board -> { tiles: string, turns: string } =
+  fold_left
+    (
+      \acc -> \c -> {
+        tiles: acc.tiles ++ encode_tile c.tile,
+        turns: acc.turns ++ show_number c.turn
+      }
+    )
+    { tiles: "", turns: "" }
+    (
+      concat_map (\y -> map (\x -> cell_at b x y) (range 0 (b.width - 1))) (
+        range
+          0
+          (b.height - 1)
+      )
+    );
+
+let all_sky b: board -> bool =
+  not (any_of (to_indexed b) (\at -> at.value.tile != Sky));
+
+-- The layers as a level. A night layer of nothing but sky is left out, as
+-- from_grids does, so a day-only level stays small.
+let level_of a: app -> level_data =
+  (
+    let d = encode a.day;
+    let n = encode a.night;
+    let has_night = not (all_sky a.night);
+    {
+      name: "untitled",
+      width: a.day.width,
+      height: a.day.height,
+      tiles: d.tiles,
+      turns: d.turns,
+      night: if has_night then n.tiles else "",
+      night_turns: if has_night then n.turns else ""
+    }
+  );
+
+-- What a step asks of the host: in the editor, S keeps the board, in the
+-- browser and as a file, and L asks for a level file.
+let order_of held a: input -> app -> order =
+  if a.mode != Edit then
+    Stay
+  else if held.letter == "s" then
+    Save (level_of a)
+  else if held.letter == "l" then
+    Pick
+  else
+    Stay;
+
+-- A level file the host has read: the editor opens on it.
+let loaded level a: level_data -> app -> app =
+  edit {
+    ...a,
+    day: day_layer level,
+    night: night_layer level,
+    edit_night: false,
+    fingers: Nil
+  };
+
+-------------------------------------------------------------------------------
+-- a step
+-------------------------------------------------------------------------------
+
+-- Play the row picked: a level, or the editor for the last row.
+let activate r a: int -> app -> app =
+  if r < level_count then start r a else edit { ...a, picked: r };
+
+let menu_step held a: input -> app -> app =
+  (
+    let row = if held.press then row_at held else None;
+    match row with {
+      Some r -> activate r a,
+      None ->
+        if held.up then
+          {
+            ...a,
+            picked: if a.picked == 0 then row_count - 1 else a.picked - 1
+          }
+        else if held.down then
+          { ...a, picked: (a.picked + 1) % row_count }
+        else if held.enter || held.space then
+          activate a.picked a
+        else if held.letter == "e" then
+          edit a
+        else if held.digit >= 1 && held.digit <= level_count then
+          start (held.digit - 1) a
+        else
+          a
+    }
+  );
+
+-- A step of play. A press on the menu button is the button's, and not the
+-- game's, so it never takes an egg too. E opens the editor on the board's
+-- layers as they were at the start.
+--
+-- The fingers walk, jump and take eggs, and a finger that lands on the menu
+-- button opens the menu, and is no gesture.
+let play_step held a: input -> app -> app =
+  (
+    let on_it t = t.fresh && on_button { ...held, press_x: t.ox, press_y: t.oy };
+    let touched = any_of (to_list held.touches) on_it;
+    if held.escape || held.press && on_button held || touched then
+      {
+        ...a,
+        mode: Menu,
+        picked: if a.campaign then a.level else a.picked,
+        fingers: Nil
+      }
+    else if held.letter == "e" then
+      edit a
+    else
+      (
+        let m = read_fingers held a.game a.fingers;
+        let taken =
+          match m.taking with { Some id -> take_egg id a.game, None -> a.game };
+        let stepped =
+          {
+            ...a,
+            game: step (with_gestures held m) taken,
+            fingers: m.fingers,
+            age: a.age + 1
+          };
+        if a.game.won then
+          match if a.campaign then level_after a.level else None with {
+            Some next ->
+              if held.enter || a.won_for >= win_hold then
+                start next a
+              else
+                { ...stepped, won_for: a.won_for + 1 },
+            None -> { ...stepped, won_for: a.won_for + 1 }
+          }
+        else
+          stepped
+      )
+  );
+
+let step_app held a: input -> app -> app =
+  match a.mode with {
+    Menu -> menu_step held a,
+    Play -> play_step held a,
+    Edit -> edit_step held a
+  };
+
+-- How strongly the title card shows, in hundredths: full until its fade,
+-- then less each step, and gone after it.
+let title_strength a: app -> int =
+  if a.mode != Play || not a.campaign || a.age >= title_steps then
+    0
+  else if a.age < title_steps - title_fade then
+    100
+  else
+    (title_steps - a.age) * 100 / title_fade;
+
+-------------------------------------------------------------------------------
+-- tests
+-------------------------------------------------------------------------------
+
+let opened u: unit -> app =
+  match opening () with {
+    Some a -> a,
+    None ->
+      let blank = repeat 30 16 sky;
+      {
+        mode: Menu,
+        level: 0,
+        campaign: false,
+        picked: 0,
+        game: from_layers blank blank,
+        age: 0,
+        won_for: 0,
+        day: blank,
+        night: blank,
+        tool: 1,
+        edit_night: false,
+        fingers: Nil
+      }
+  };
+
+let rec steps n held a: int -> input -> app -> app =
+  if n <= 0 then a else steps (n - 1) held (step_app held a);
+
+let won a: app -> app = { ...a, game: { ...a.game, won: true } };
+-- From the_campaign_runs_through_every_level_once_and_ends in app.rs.
+test "the campaign runs through every level once, and ends" =
+  (
+    let rec visit n count =
+      match level_after n with {
+        Some next -> visit next (count + 1),
+        None -> { last: n, count: count }
+      };
+    let walked = visit 0 1;
+    perform equal { title: "every level", got: walked.count, want: level_count };
+    perform equal {
+      title: "and stops at the last",
+      got: walked.last,
+      want: level_count - 1
+    }
+  );
+-- From the_win_banner_offers_the_way_on_or_the_way_out in app.rs.
+test "the win banner offers the way on, or the way out" =
+  (
+    perform equal {
+      title: "mid campaign, the next level",
+      got: win_hint (Some 0),
+      want: "Level 2 next  ·  Enter to skip ahead"
+    };
+    perform check {
+      title: "and not its name",
+      ok: match get names 1 with {
+        Some name -> win_hint (Some 0) != name,
+        None -> false
+      }
+    };
+    perform equal {
+      title: "the last level has nowhere to go on to",
+      got: win_hint (Some (level_count - 1)),
+      want: "That's the lot — every level finished  ·  Esc for menu"
+    };
+    perform equal {
+      title: "a board from the editor points at the ways out",
+      got: win_hint None,
+      want: "Esc for menu · E to edit"
+    }
+  );
+test "the app opens on level one, with its title" =
+  (
+    let a = opened ();
+    perform check { title: "playing", ok: a.mode == Play };
+    perform equal { title: "level one", got: a.level, want: 0 };
+    perform equal { title: "the title is up", got: title_strength a, want: 100 };
+    perform equal {
+      title: "still full a second in",
+      got: title_strength (steps 60 nothing a),
+      want: 100
+    };
+    perform check {
+      title: "fading after",
+      ok: title_strength (steps 80 nothing a) < 100 && title_strength (
+        steps
+          80
+          nothing
+          a
+      )
+        > 0
+    };
+    perform equal {
+      title: "and gone after 1.7 seconds",
+      got: title_strength (steps 102 nothing a),
+      want: 0
+    }
+  );
+test "a won level hands over after 1.8 seconds, or at once on Enter" =
+  (
+    let a = won (opened ());
+    perform equal {
+      title: "still there before the hold is up",
+      got: (steps 100 nothing a).level,
+      want: 0
+    };
+    let after = steps 109 nothing a;
+    perform equal {
+      title: "the next level after it",
+      got: after.level,
+      want: 1
+    };
+    perform equal {
+      title: "with its title from the start",
+      got: after.age,
+      want: 0
+    };
+    perform equal {
+      title: "Enter takes the rest of the hold off",
+      got: (step_app { ...nothing, enter: true } a).level,
+      want: 1
+    };
+    perform equal {
+      title: "but does nothing mid level",
+      got: (step_app { ...nothing, enter: true } (opened ())).level,
+      want: 0
+    }
+  );
+test "the last level stays won" =
+  (
+    let last = won (start (level_count - 1) (opened ()));
+    let later = steps 200 nothing last;
+    perform equal {
+      title: "nothing after it",
+      got: later.level,
+      want: level_count - 1
+    };
+    perform check { title: "still playing", ok: later.mode == Play }
+  );
+test "Esc opens the menu on the level being played, and the menu goes round" =
+  (
+    let a = start 2 (opened ());
+    let m = step_app { ...nothing, escape: true } a;
+    perform check { title: "the menu", ok: m.mode == Menu };
+    perform equal { title: "with that level picked", got: m.picked, want: 2 };
+    perform equal {
+      title: "down",
+      got: (step_app { ...nothing, down: true } m).picked,
+      want: 3
+    };
+    perform equal {
+      title: "up from the top goes to the editor at the bottom",
+      got: (step_app { ...nothing, up: true } { ...m, picked: 0 }).picked,
+      want: level_count
+    };
+    perform equal {
+      title: "down from the bottom goes to the top",
+      got: (step_app { ...nothing, down: true } { ...m, picked: row_count - 1 }).picked,
+      want: 0
+    };
+    let played = step_app { ...nothing, enter: true } m;
+    perform check {
+      title: "Enter plays the one picked",
+      ok: played.mode == Play && played.level == 2
+    };
+    let jumped = step_app { ...nothing, digit: 5 } m;
+    perform equal {
+      title: "a number key plays that level",
+      got: jumped.level,
+      want: 4
+    };
+    perform equal {
+      title: "a number past the list does nothing",
+      got: (step_app { ...nothing, digit: 9 } m).mode == Menu,
+      want: true
+    }
+  );
+test "a click on a row plays it, and the menu button opens the menu" =
+  (
+    let m = { ...opened (), mode: Menu };
+    let l = layout 960 512;
+    let clicked =
+      step_app
+        {
+          ...nothing,
+          press: true,
+          press_x: 480,
+          press_y: l.top + 3 * l.row_h + 10
+        }
+        m;
+    perform check {
+      title: "the fourth row",
+      ok: clicked.mode == Play && clicked.level == 3
+    };
+    let missed =
+      step_app { ...nothing, press: true, press_x: 10, press_y: l.top + 10 } m;
+    perform check { title: "beside the rows, nothing", ok: missed.mode == Menu };
+    let button =
+      step_app { ...nothing, press: true, press_x: 960 - 24, press_y: 24 } (
+        opened
+          ()
+      );
+    perform check {
+      title: "the button in the corner opens the menu",
+      ok: button.mode == Menu
+    }
+  );
+-- The editor, from handle_point and key_down in app.rs.
+let in_editor u: unit -> app = step_app { ...nothing, letter: "e" } (opened ());
+
+-- A press at the middle of a cell of the editor's board.
+let press_cell gx gy: int -> int -> input =
+  {
+    ...nothing,
+    press: true,
+    press_x: gx * 32 + 16,
+    press_y: editor_header + gy * 32 + 16
+  };
+
+let drag_cell gx gy: int -> int -> input =
+  { ...press_cell gx gy, press: false, drag: true };
+test "the menu's last row is the editor" =
+  (
+    let m = { ...opened (), mode: Menu, picked: level_count };
+    let e = step_app { ...nothing, enter: true } m;
+    perform check { title: "Enter opens it", ok: e.mode == Edit };
+    perform check { title: "out of the campaign", ok: not e.campaign };
+    perform check {
+      title: "E in the menu opens it too",
+      ok: (step_app { ...nothing, letter: "e" } { ...m, picked: 0 }).mode
+        == Edit
+    };
+    let l = layout 960 512;
+    let clicked =
+      step_app
+        {
+          ...nothing,
+          press: true,
+          press_x: 480,
+          press_y: l.top + level_count * l.row_h + 10
+        }
+        { ...m, picked: 0 };
+    perform check {
+      title: "and so does a click on it",
+      ok: clicked.mode == Edit
+    }
+  );
+test "E in play edits the level as it started" =
+  (
+    let a = steps 30 { ...nothing, right: true } (start 2 (opened ()));
+    let e = step_app { ...nothing, letter: "e" } a;
+    perform check { title: "the editor", ok: e.mode == Edit };
+    match get levels 2 with {
+      Some level ->
+        perform check {
+          title: "on level three's layers",
+          ok: e.day == day_layer level
+        },
+      None -> perform check { title: "a level three", ok: false }
+    }
+  );
+test "the palette picks the tile to paint with" =
+  (
+    let e = in_editor ();
+    perform equal { title: "ground to start with", got: e.tool, want: 1 };
+    let picked =
+      step_app
+        {
+          ...nothing,
+          press: true,
+          press_x: 4 + 3 * 44 + 20,
+          press_y: 4 + 1 * 44 + 20
+        }
+        e;
+    perform equal {
+      title: "a click on the second row",
+      got: picked.tool,
+      want: 14
+    };
+    perform check {
+      title: "names the night door",
+      ok: get palette picked.tool == Some NightDoor
+    };
+    let gap =
+      step_app { ...nothing, press: true, press_x: 4 + 42, press_y: 20 } e;
+    perform equal {
+      title: "a click between tiles, nothing",
+      got: gap.tool,
+      want: 1
+    };
+    perform equal {
+      title: "a number key",
+      got: (step_app { ...nothing, digit: 4 } e).tool,
+      want: 4
+    };
+    perform equal {
+      title: "0 for the tenth",
+      got: (step_app { ...nothing, digit: 0 } e).tool,
+      want: 10
+    }
+  );
+test "a press paints, the same again turns it, and a drag paints on" =
+  (
+    let e = { ...in_editor (), tool: 4 };
+    let once = step_app (press_cell 5 3) e;
+    perform equal {
+      title: "a crate",
+      got: cell_at once.day 5 3,
+      want: { tile: Crate, turn: 0 }
+    };
+    let twice = step_app (press_cell 5 3) once;
+    perform equal {
+      title: "the same again turns it",
+      got: (cell_at twice.day 5 3).turn,
+      want: 1
+    };
+    perform equal {
+      title: "four times goes round",
+      got: (
+        cell_at
+          (
+            step_app (press_cell 5 3) (
+              step_app (press_cell 5 3) (
+                step_app
+                  (press_cell 5 3)
+                  twice
+              )
+            )
+          ).day
+          5
+          3
+      ).turn,
+      want: 0
+    };
+    perform equal {
+      title: "a drag over it leaves it as it is",
+      got: (cell_at (step_app (drag_cell 5 3) twice).day 5 3).turn,
+      want: 1
+    };
+    let dragged = step_app (drag_cell 6 3) once;
+    perform equal {
+      title: "a drag paints the next cell",
+      got: (cell_at dragged.day 6 3).tile,
+      want: Crate
+    };
+    let erased = step_app (press_cell 5 3) { ...twice, tool: 0 };
+    perform equal {
+      title: "the sky erases",
+      got: cell_at erased.day 5 3,
+      want: sky
+    };
+    perform equal {
+      title: "nothing in the night layer",
+      got: (cell_at twice.night 5 3).tile,
+      want: Sky
+    }
+  );
+test "a night door is in both layers" =
+  (
+    let e = { ...in_editor (), tool: 14 };
+    let put = step_app (press_cell 7 7) e;
+    perform check {
+      title: "painted in the day",
+      ok: (cell_at put.day 7 7).tile == NightDoor && (cell_at put.night 7 7).tile
+        == NightDoor
+    };
+    let at_night = step_app { ...nothing, letter: "n" } put;
+    perform check { title: "N goes to the night", ok: at_night.edit_night };
+    let gone = step_app (press_cell 7 7) { ...at_night, tool: 1 };
+    perform check {
+      title: "painted over at night, it goes from the day too",
+      ok: (cell_at gone.night 7 7).tile == Ground && (cell_at gone.day 7 7).tile
+        == Sky
+    }
+  );
+test "C clears the layer painted, and Enter plays the board" =
+  (
+    let e = step_app (press_cell 2 2) (in_editor ());
+    let cleared = step_app { ...nothing, letter: "c" } e;
+    perform check { title: "nothing but sky", ok: all_sky cleared.day };
+    let p = step_app { ...nothing, enter: true } e;
+    perform check { title: "Enter plays", ok: p.mode == Play };
+    perform check {
+      title: "the board painted",
+      ok: (cell_at p.game.board 2 2).tile == Ground
+    };
+    perform equal {
+      title: "with no title card",
+      got: title_strength p,
+      want: 0
+    };
+    let w = steps 200 nothing (won p);
+    perform check {
+      title: "and to win it leads nowhere",
+      ok: w.mode == Play && not w.campaign
+    };
+    perform check {
+      title: "Esc or M leaves the editor for the menu",
+      ok: (step_app { ...nothing, escape: true } e).mode == Menu && (
+        step_app
+          { ...nothing, letter: "m" }
+          e
+      ).mode
+        == Menu
+    }
+  );
+test "S keeps the board as a level, and L asks for one" =
+  (
+    let e = step_app (press_cell 2 2) (in_editor ());
+    match order_of { ...nothing, letter: "s" } e with {
+      Save level ->
+        perform check { title: "the day layer", ok: day_layer level == e.day };
+        perform check {
+          title: "the night layer",
+          ok: night_layer level == e.night
+        };
+        perform equal { title: "untitled", got: level.name, want: "untitled" },
+      _ -> perform check { title: "S saves", ok: false }
+    };
+    perform check {
+      title: "a level with no night keeps none",
+      ok: (level_of { ...e, night: repeat 30 16 sky }).night == ""
+    };
+    perform check {
+      title: "L asks for a file",
+      ok: order_of { ...nothing, letter: "l" } e == Pick
+    };
+    perform check {
+      title: "S in play is not a save",
+      ok: order_of { ...nothing, letter: "s" } (opened ()) == Stay
+    };
+    match get levels 4 with {
+      Some level ->
+        let l = loaded level (opened ());
+        perform check {
+          title: "a file read opens the editor on it",
+          ok: l.mode == Edit && l.day == day_layer level && l.night
+            == night_layer level
+        },
+      None -> perform check { title: "a level five", ok: false }
+    }
+  );
+-- The touch controls, as notes/touch-controls.md says they were checked by
+-- hand in the original.
+let finger id x y fresh down lifted: int -> int -> int -> bool -> bool -> bool -> touch =
+  { id: id, ox: x, oy: y, x: x, y: y, fresh: fresh, down: down, lifted: lifted };
+
+let fingers ts: array<touch> -> input = { ...nothing, touches: ts };
+
+-- Level one, once its eggs have landed.
+let settled u: unit -> app = steps 60 nothing (opened ());
+test "a tap jumps, at once" =
+  (
+    let a = settled ();
+    let tap = finger 1 300 300 true false true;
+    perform check {
+      title: "the same as the jump key",
+      ok: (step_app (fingers [tap]) a).game
+        == (step_app { ...nothing, jump: true } a).game
+    };
+    perform check {
+      title: "and not the same as nothing",
+      ok: (step_app (fingers [tap]) a).game != (step_app nothing a).game
+    };
+    let down = step_app (fingers [finger 1 300 300 true true false]) a;
+    perform check {
+      title: "a finger still down has not jumped",
+      ok: down.game == (step_app nothing a).game
+    };
+    let up = step_app (fingers [{ ...finger 1 300 300 false false true }]) down;
+    perform check {
+      title: "it jumps when it lifts",
+      ok: up.game
+        == (step_app { ...nothing, jump: true } (step_app nothing a)).game
+    };
+    let cancelled = step_app (fingers [finger 1 300 300 false false false]) down;
+    perform check {
+      title: "a cancelled finger does not jump",
+      ok: cancelled.game == (step_app nothing (step_app nothing a)).game
+    };
+    perform check { title: "and is gone", ok: cancelled.fingers == Nil }
+  );
+test "a drag walks, and back inside the dead zone it stops" =
+  (
+    let a = settled ();
+    let landed = step_app (fingers [finger 1 400 300 true true false]) a;
+    let right =
+      step_app
+        (fingers [{ ...finger 1 400 300 false true false, x: 430 }])
+        landed;
+    let by_key = step_app { ...nothing, right: true } (step_app nothing a);
+    perform check { title: "past it, right", ok: right.game == by_key.game };
+    let back =
+      step_app
+        (fingers [{ ...finger 1 400 300 false true false, x: 405 }])
+        right;
+    perform check {
+      title: "back inside it, still",
+      ok: back.game == (step_app nothing by_key).game
+    };
+    let left =
+      step_app (fingers [{ ...finger 1 400 300 false true false, x: 380 }]) back;
+    perform check {
+      title: "past it the other way, left",
+      ok: left.game
+        == (step_app { ...nothing, left: true } (step_app nothing by_key)).game
+    };
+    let lifted =
+      step_app (fingers [{ ...finger 1 400 300 false false true, x: 380 }]) left;
+    perform check {
+      title: "a walk that lifts does not jump",
+      ok: lifted.game == (step_app nothing { ...left, fingers: Nil }).game
+    }
+  );
+-- Zigzag, which has two eggs to take in view.
+test "a hold on an egg takes it, and a tap on it jumps" =
+  (
+    let a = steps 60 nothing (start 5 (opened ()));
+    let others =
+      filter (\t -> t.id != a.game.active.id) (egg_targets a.game 960 512);
+    match others with {
+      Cons { head: t } ->
+        let landed = step_app (fingers [finger 1 t.x t.y true true false]) a;
+        let rest = { ...finger 1 t.x t.y false true false };
+        let early = steps 12 (fingers [rest]) landed;
+        perform check {
+          title: "not before the hold is up",
+          ok: early.game.active.id == a.game.active.id
+        };
+        let held = steps 14 (fingers [rest]) landed;
+        perform equal {
+          title: "the egg under it",
+          got: held.game.active.id,
+          want: t.id
+        };
+        let after =
+          steps 3 (fingers [{ ...rest, down: false, lifted: true }]) held;
+        perform equal {
+          title: "lifting it after does nothing more",
+          got: after.game.active.id,
+          want: t.id
+        };
+        let tap = step_app (fingers [finger 1 t.x t.y true false true]) a;
+        perform check {
+          title: "a tap on it jumps and does not take it",
+          ok: tap.game == (step_app { ...nothing, jump: true } a).game
+        };
+        let dragged = steps 20 (fingers [{ ...rest, x: t.x + 40 }]) landed;
+        perform check {
+          title: "a drag off it never takes it",
+          ok: dragged.game.active.id == a.game.active.id
+        },
+      Nil -> perform check { title: "an egg to take on Zigzag", ok: false }
+    }
+  );
+test "a finger on the menu button opens the menu, and is no gesture" =
+  (
+    let a = settled ();
+    let m = step_app (fingers [finger 1 (960 - 24) 24 true true false]) a;
+    perform check { title: "the menu", ok: m.mode == Menu };
+    perform check { title: "with no finger", ok: m.fingers == Nil }
+  );

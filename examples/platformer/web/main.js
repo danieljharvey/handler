@@ -8,22 +8,43 @@ const CELL = 32;
 const FRAME = 64;
 const ZOOM = 2;
 const [LEFT, RIGHT, JUMP, SWITCH, PRESS, PRESS_X, PRESS_Y, VIEW_W, VIEW_H] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const [UP, DOWN, ENTER, SPACE, ESCAPE, DIGIT] = [9, 10, 11, 12, 13, 14];
+const [LETTER, DRAG, LOADED] = [15, 16, 17];
 const BADGE_R = 17;
 const YELLOW = '#ffd23f';
 
 const screen = document.getElementById('screen');
 const status = document.getElementById('status');
 
-const shared = new SharedArrayBuffer(40);
+const shared = new SharedArrayBuffer(512);
 const keys = new Int32Array(shared);
+keys[DIGIT] = -1;
+// A level file's text, for the worker to read. See worker.js.
+const file = new SharedArrayBuffer(1 << 20);
 
+// The newest frame, so a click knows whether it is on the editor.
+let latest;
+
+// Left and right are held. Every other key is a press, taken once by the
+// game: up and W jump and move up the menu, space jumps and plays the row
+// picked, and down and S move down it. A letter goes to the game as itself
+// too, for the editor and for E. The game decides what each means in the
+// mode it is in.
 const held = { ArrowLeft: LEFT, a: LEFT, ArrowRight: RIGHT, d: RIGHT };
-const jumps = new Set(['ArrowUp', 'w', ' ']);
+const pressed = {
+  ArrowUp: [JUMP, UP], w: [JUMP, UP], ' ': [JUMP, SPACE],
+  ArrowDown: [DOWN], s: [DOWN], Enter: [ENTER], Escape: [ESCAPE], Tab: [SWITCH],
+};
 document.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const letter = /^[a-z]$/i.test(event.key);
+  if (letter && !event.repeat) Atomics.store(keys, LETTER, event.key.toLowerCase().charCodeAt(0));
   if (event.key in held) Atomics.store(keys, held[event.key], 1);
-  else if (jumps.has(event.key) && !event.repeat) Atomics.store(keys, JUMP, 1);
-  else if (event.key === 'Tab' && !event.repeat) Atomics.store(keys, SWITCH, 1);
-  else return;
+  else if (event.key in pressed) {
+    if (!event.repeat) for (const slot of pressed[event.key]) Atomics.store(keys, slot, 1);
+  } else if (/^[0-9]$/.test(event.key)) {
+    if (!event.repeat) Atomics.store(keys, DIGIT, Number(event.key));
+  } else if (!letter) return;
   event.preventDefault();
 });
 document.addEventListener('keyup', (event) => {
@@ -31,13 +52,79 @@ document.addEventListener('keyup', (event) => {
 });
 
 // A click on an egg, or on a badge, takes that egg. The game decides which,
-// from where the click was in the view.
-screen.addEventListener('mousedown', (event) => {
+// from where the click was in the view. The editor is a canvas of its own
+// size, drawn smaller in a small window, so a click there is in its pixels.
+// While the button is down, the place follows the mouse, for the editor to
+// paint along.
+function place(event) {
   const box = screen.getBoundingClientRect();
-  Atomics.store(keys, PRESS_X, Math.round(event.clientX - box.left));
-  Atomics.store(keys, PRESS_Y, Math.round(event.clientY - box.top));
+  const scale = latest?.editing ? latest.editorW / box.width : 1;
+  Atomics.store(keys, PRESS_X, Math.round((event.clientX - box.left) * scale));
+  Atomics.store(keys, PRESS_Y, Math.round((event.clientY - box.top) * scale));
+}
+screen.addEventListener('mousedown', (event) => {
+  place(event);
   Atomics.store(keys, PRESS, 1);
+  Atomics.store(keys, DRAG, 1);
 });
+screen.addEventListener('mousemove', (event) => {
+  if (Atomics.load(keys, DRAG) === 1) place(event);
+});
+for (const name of ['mouseup', 'mouseleave']) {
+  screen.addEventListener(name, () => Atomics.store(keys, DRAG, 0));
+}
+
+// The fingers, in the slots worker.js reads. In play the game takes every
+// touch, and the browser gets none, or it would scroll the page on a drag
+// and zoom on a double tap. In the menu and the editor the browser makes
+// its mouse events from a tap, and those drive them, as the original's do.
+const FINGERS = 32;
+const FINGER_SLOTS = 8;
+const FINGER_WORDS = 8;
+const slotOf = (id) => {
+  for (let i = 0; i < FINGER_SLOTS; i++) {
+    const at = FINGERS + i * FINGER_WORDS;
+    if (Atomics.load(keys, at) === 1 && Atomics.load(keys, at + 1) === id && Atomics.load(keys, at + 6) === 0) return at;
+  }
+  return -1;
+};
+function inView(touch) {
+  const box = screen.getBoundingClientRect();
+  return [Math.round(touch.clientX - box.left), Math.round(touch.clientY - box.top)];
+}
+screen.addEventListener('touchstart', (event) => {
+  if (!latest?.playing) return;
+  event.preventDefault();
+  for (const touch of event.changedTouches) {
+    const [x, y] = inView(touch);
+    for (let i = 0; i < FINGER_SLOTS; i++) {
+      const at = FINGERS + i * FINGER_WORDS;
+      if (Atomics.load(keys, at) !== 0) continue;
+      for (const [k, v] of [[1, touch.identifier | 0], [2, x], [3, y], [4, x], [5, y], [6, 0], [7, 0]]) Atomics.store(keys, at + k, v);
+      Atomics.store(keys, at, 1);
+      break;
+    }
+  }
+}, { passive: false });
+screen.addEventListener('touchmove', (event) => {
+  if (latest?.playing) event.preventDefault();
+  for (const touch of event.changedTouches) {
+    const at = slotOf(touch.identifier | 0);
+    if (at < 0) continue;
+    const [x, y] = inView(touch);
+    Atomics.store(keys, at + 4, x);
+    Atomics.store(keys, at + 5, y);
+  }
+}, { passive: false });
+for (const [name, ended] of [['touchend', 1], ['touchcancel', 2]]) {
+  screen.addEventListener(name, (event) => {
+    if (latest?.playing) event.preventDefault();
+    for (const touch of event.changedTouches) {
+      const at = slotOf(touch.identifier | 0);
+      if (at >= 0) Atomics.store(keys, at + 6, ended);
+    }
+  }, { passive: false });
+}
 
 // The view's size, for the game to place badges and find a click in.
 function view() {
@@ -107,8 +194,10 @@ const SKIES = {
 
 function draw(frame) {
   // jco gives a WIT field its JavaScript name: cam-x is camX.
-  const { squares, sprites, blades, badges, width, height, camX: cam_x, camY: cam_y, angle, name, score, night, hurt, won } = frame;
-  status.textContent = `${name} · Score ${score}`;
+  const { squares, sprites, blades, badges, width, height, camX: cam_x, camY: cam_y, angle, playing, level, title, titleStrength, score, night, hurt, won, hint } = frame;
+  if (frame.editing) return drawEditor(frame);
+  if (!playing) return drawMenu(frame);
+  status.textContent = `Level ${level} · Score ${score}`;
   const dim = (tint) => [night ? NIGHT : '', tint].join(' ').trim() || 'none';
 
   const ratio = window.devicePixelRatio || 1;
@@ -225,6 +314,35 @@ function draw(frame) {
     context.stroke();
   }
 
+  // The stick under a walking finger: a faint ring where it landed and a dot
+  // where it is. And the ring round an egg a finger rests on, filling until
+  // it takes the egg, so a hold is not a wait with no sign of anything.
+  if (frame.stick) {
+    const { ox, oy, x, y } = frame.stick;
+    context.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(ox, oy, 32, 0, Math.PI * 2);
+    context.stroke();
+    context.fillStyle = 'rgba(255, 210, 63, 0.55)';
+    context.beginPath();
+    context.arc(x, y, 14, 0, Math.PI * 2);
+    context.fill();
+  }
+  if (frame.hold) {
+    const { x, y, progress } = frame.hold;
+    const top = -Math.PI / 2;
+    context.lineWidth = 4;
+    context.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    context.beginPath();
+    context.arc(x, y, 34, 0, Math.PI * 2);
+    context.stroke();
+    context.strokeStyle = YELLOW;
+    context.beginPath();
+    context.arc(x, y, 34, top, top + Math.PI * 2 * Math.min(1, progress / 100));
+    context.stroke();
+  }
+
   // A cool cast over the night, a red flash after a death, and a word for a
   // won level, over the whole window.
   const overlay = (colour) => {
@@ -233,14 +351,186 @@ function draw(frame) {
   };
   if (night) overlay('rgba(42, 76, 156, 0.16)');
   if (hurt) overlay('rgba(192, 57, 43, 0.35)');
+  // The won banner, with what comes next under it.
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
   if (won) {
-    overlay('rgba(0, 0, 0, 0.35)');
-    context.fillStyle = YELLOW;
+    overlay('rgba(14, 14, 18, 0.5)');
+    context.fillStyle = '#7ee787';
     context.font = 'bold 48px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText('Well done', w / 2, h / 2);
+    context.fillText('You win!', w / 2, h / 2);
+    context.fillStyle = '#e6e6e6';
+    context.font = '18px system-ui, sans-serif';
+    context.fillText(hint, w / 2, h / 2 + 34);
   }
+  // The title card, with a dark shadow so it reads over any tile.
+  if (titleStrength > 0) {
+    context.save();
+    context.globalAlpha = titleStrength / 100;
+    context.font = 'bold 30px system-ui, sans-serif';
+    context.fillStyle = 'rgba(3, 4, 11, 0.75)';
+    context.fillText(title, w / 2 + 2, h * 0.36 + 2);
+    context.fillStyle = YELLOW;
+    context.fillText(title, w / 2, h * 0.36);
+    context.restore();
+  }
+  drawMenuButton(context, w);
+}
+
+// The menu button in the top right corner: three bars in a square.
+function drawMenuButton(context, w) {
+  const [size, pad] = [40, 4];
+  const [x, y] = [w - size - pad, pad];
+  context.fillStyle = 'rgba(255, 255, 255, 0.10)';
+  context.fillRect(x, y, size, size);
+  context.strokeStyle = 'rgba(255, 210, 63, 0.55)';
+  context.lineWidth = 1;
+  context.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+  context.fillStyle = YELLOW;
+  const [barW, barH] = [size * 0.5, Math.max(2, size * 0.08)];
+  for (let i = 0; i < 3; i++) {
+    context.fillRect(x + (size - barW) / 2, y + size * 0.3 + i * size * 0.2 - barH / 2, barW, barH);
+  }
+}
+
+// The editor, as render_editor draws it: the palette along the top, with the
+// tile picked outlined, its name, the keys, and which layer is painted, and
+// the layer under it, every cell and a faint grid. The canvas keeps its own
+// size, and is drawn smaller if the window is.
+const PALETTE = { cols: 11, tile: 40, pad: 4 };
+const EDIT_HINT = 'paint · re-click rotates · N layer · S save · L load · C clear · Enter play';
+function drawEditor({ squares, palette, tool, toolTitle, editNight, editorW: w, editorH: h, header, width, height }) {
+  status.textContent = 'Level editor';
+  const ratio = window.devicePixelRatio || 1;
+  const [vw, vh] = view();
+  const shown = Math.min(1, vw / w, vh / h);
+  fit(w * shown, h * shown, ratio);
+  const context = screen.getContext('2d');
+  context.setTransform(ratio * shown, 0, 0, ratio * shown, 0, 0);
+  context.fillStyle = '#0e0e12';
+  context.fillRect(0, 0, w, h);
+
+  const tile = (square, x, y, size) => {
+    const art = picture(square.img, square.tint || 'none');
+    if (!art) return;
+    context.save();
+    context.translate(x + size / 2, y + size / 2);
+    context.rotate((square.turn * Math.PI) / 2);
+    context.drawImage(art, 0, 0, Math.min(art.width, FRAME), art.height, -size / 2, -size / 2, size, size);
+    context.restore();
+  };
+
+  // The layer painted. The night is a dark blue, so it is never taken for
+  // the day.
+  if (editNight) {
+    context.fillStyle = '#0b1024';
+    context.fillRect(0, header, width * CELL, height * CELL);
+  }
+  for (const square of squares) tile(square, square.x * CELL, header + square.y * CELL, CELL);
+  context.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  context.lineWidth = 1;
+  context.beginPath();
+  for (let x = 0; x <= width; x++) {
+    context.moveTo(x * CELL, header);
+    context.lineTo(x * CELL, h);
+  }
+  for (let y = 0; y <= height; y++) {
+    context.moveTo(0, header + y * CELL);
+    context.lineTo(width * CELL, header + y * CELL);
+  }
+  context.stroke();
+
+  // The palette.
+  const { cols, tile: size, pad } = PALETTE;
+  const step = size + pad;
+  context.fillStyle = '#1c1c24';
+  context.fillRect(0, 0, w, header);
+  palette.forEach((square, i) => {
+    const [x, y] = [pad + square.x * step, pad + square.y * step];
+    tile(square, x, y, size);
+    if (i === tool) {
+      context.strokeStyle = YELLOW;
+      context.lineWidth = 3;
+      context.strokeRect(x - 1.5, y - 1.5, size + 3, size + 3);
+    }
+  });
+  const rows = Math.ceil(palette.length / cols);
+  const textY = pad + rows * step + 15;
+  context.textAlign = 'left';
+  context.textBaseline = 'alphabetic';
+  context.font = '14px system-ui, sans-serif';
+  context.fillStyle = '#e6e6e6';
+  context.fillText(toolTitle, pad, textY);
+  context.fillStyle = '#8a8a92';
+  context.fillText(EDIT_HINT, pad + 130, textY);
+  context.fillStyle = editNight ? '#8ab4ff' : YELLOW;
+  context.fillText(editNight ? 'NIGHT' : 'DAY', w - 56, textY);
+  drawMenuButton(context, w);
+}
+
+// A level the editor saves: kept in the browser, and handed to the player as
+// a file, as the original's platform does.
+function save(json) {
+  try {
+    localStorage.setItem('platformer-level', json);
+  } catch (error) {
+    console.error('cannot keep the level', error);
+  }
+  const link = document.createElement('a');
+  link.href = `data:application/json;charset=utf-8,${encodeURIComponent(json)}`;
+  link.download = 'level.json';
+  link.click();
+}
+
+// Ask for a level file, and put its text where the worker reads it.
+function pick() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.addEventListener('change', async () => {
+    const chosen = input.files?.[0];
+    if (!chosen) return;
+    const bytes = new TextEncoder().encode(await chosen.text());
+    if (bytes.length > file.byteLength) return console.error('the level file is too big');
+    new Uint8Array(file).set(bytes);
+    Atomics.store(keys, LOADED, bytes.length);
+  });
+  input.click();
+}
+
+// The level menu, on the game's sunset, with the row picked lit. The last
+// row opens the editor.
+function drawMenu({ rows: levels, picked, layout }) {
+  const rows = [...levels, 'Level Editor  (blank)'];
+  status.textContent = 'Pick a level';
+  const ratio = window.devicePixelRatio || 1;
+  const [w, h] = view();
+  fit(w, h, ratio);
+  const context = screen.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const sky = context.createLinearGradient(0, 0, 0, h);
+  for (const [at, colour] of [[0, '#241a3a'], [0.55, '#6b3a63'], [1, '#f4a15c']]) sky.addColorStop(at, colour);
+  context.fillStyle = sky;
+  context.fillRect(0, 0, w, h);
+  const { top, rowH, boxH, boxW, left } = layout;
+  context.textAlign = 'center';
+  context.textBaseline = 'alphabetic';
+  rows.forEach((name, i) => {
+    const y = top + i * rowH;
+    if (i === picked) {
+      context.fillStyle = 'rgba(255, 210, 63, 0.16)';
+      context.fillRect(left, y, boxW, boxH);
+      context.strokeStyle = YELLOW;
+      context.lineWidth = 2;
+      context.strokeRect(left, y, boxW, boxH);
+    }
+    context.fillStyle = i === picked ? '#ffffff' : '#d9d2e6';
+    context.font = '19px system-ui, sans-serif';
+    context.fillText(i < levels.length ? `${i + 1}.  ${name}` : name, w / 2, y + boxH - 11);
+  });
+  context.fillStyle = '#e7d9c8';
+  context.font = '14px system-ui, sans-serif';
+  context.fillText(`↑/↓ or 1–${Math.min(levels.length, 9)} to choose · Enter to play · tap a level`, w / 2, h - 18);
 }
 
 // The game steps sixty times a second, on its own clock, and the screen
@@ -265,8 +555,8 @@ function between(from, to, t, fieldWidth, fieldHeight) {
 }
 
 function blend(a, b, t) {
-  // A new level, or a swap of layer, starts afresh.
-  if (a.name !== b.name || a.night !== b.night) return b;
+  // A new level, a swap of layer, or the menu, starts afresh.
+  if (a.level !== b.level || a.playing !== b.playing || a.night !== b.night || !b.playing) return b;
   const [fieldWidth, fieldHeight] = [b.width * CELL, b.height * CELL];
   const by = (list) => new Map(list.map((s) => [s.id, s]));
   const eggs = by(a.sprites);
@@ -318,7 +608,10 @@ if (!crossOriginIsolated) {
   status.textContent = 'Loading';
   const worker = new Worker('worker.js', { type: 'module' });
   worker.onmessage = ({ data }) => {
+    if ('save' in data) save(data.save);
+    if ('pick' in data) pick();
     if ('frame' in data) {
+      latest = data.frame;
       frames.push({ frame: inPixels(data.frame), at: data.at });
       // A hidden page draws nothing, and its frames would pile up.
       if (frames.length > 60) frames.splice(0, frames.length - 60);
@@ -328,6 +621,6 @@ if (!crossOriginIsolated) {
     status.textContent = 'The game stopped';
     console.error(event.message);
   };
-  worker.postMessage({ shared });
+  worker.postMessage({ shared, file });
   requestAnimationFrame(paint);
 }
