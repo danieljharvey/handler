@@ -1175,6 +1175,153 @@ Every step is done.
    run first, and a whole result for a property that lists every case.
 6. `--cases n`.
 
+## A language server
+
+Not started. An editor shows every error in a file as it is typed, the type
+of a name under the cursor, and where a name is bound. One syntax error
+must not hide every other diagnostic in the file.
+
+**What there is today.**
+
+| Part | State |
+| --- | --- |
+| Errors | One for each build. The parser stops at the first syntax error, and `resolve` and the typechecker stop at their first error: each answers an `Either`. So a missing `;` hides every type error, and one type error hides the rest. |
+| The tree-sitter grammar | Recovers from errors, and parses all 247 passing case files and examples with no error. Neovim uses it to highlight. |
+| Checking by unit | The typechecker checks a file a unit at a time, and keeps each unit's result by its hash in a `TypeCache`. After an edit, only the unit that changed, and the units that read it, are checked again. |
+| Types on the tree | Every node of the typed tree has its type and its span, so a hover is a lookup by place. |
+| Tests | `--watch` runs a file's tests again on each save. A failed check has its span. |
+
+**Recovery at the statement.** A file is a block of statements, with types,
+effects, tests and properties between them. On a syntax error, the parser
+records the error, skips to the next statement that starts a line (`let`,
+`type`, `effect`, `test`, `property`), and goes on. Megaparsec has
+`withRecovery` and `registerParseError` for this. A statement it skipped is
+a hole. When `let name` was read, the name is still bound, with a type that
+agrees with anything and reports nothing, so the statements that use it
+still check.
+
+**Every unit's type error.** A unit that fails gives its name the same kind
+of type, and the units after it are checked as usual. So a file reports one
+type error for each unit that has one, not one for the file.
+
+**Megaparsec, or tree-sitter as the front end.** Tree-sitter parses
+incrementally and already recovers, and the editor already has it. But its
+grammar takes more than the compiler does: a test or a type in any block,
+for example. The compiler would need a binding to its C library, a
+conversion from its tree to `Program Span` for every form, and its own
+messages for every error the grammar lets through. So two grammars would
+decide what a program is, where today one decides and `just grammar-check`
+checks that the other agrees. The plan is to keep Megaparsec as the parser
+that decides, add recovery to it, and leave tree-sitter to do what the
+editor does with it now. This is worth asking again if parsing is the slow
+part of an edit, so it is measured first.
+
+**The server.** `--lsp` in the same executable, over standard input and
+output, with Haskell's `lsp` package. If the compiler moves to Rust first
+(see the next section), it is built there instead, with the Rust binding
+to tree-sitter, and the question of which parser decides is asked again.
+
+**Tests in the editor.** A file's tests run in the background after each
+save, and a failed check is a diagnostic at its span. A property can take
+tens of seconds, so its result comes when it is ready, and never holds back
+the diagnostics of the code.
+
+### The order to build it
+
+1. Measure how long parsing, resolving and checking the platformer's
+   `game.hnd` take, each on its own.
+2. Recovery in the parser at each statement, and every syntax error
+   reported. A failing case with three syntax errors in it.
+3. A hole for each statement skipped and each unit that fails, and every
+   unit's type error reported.
+4. `--lsp`, with diagnostics on each change.
+5. The type under the cursor, and where a name is bound, across imports.
+6. Test results as diagnostics.
+
+## A compiler in Rust
+
+Not started. Two goals: (a) tests run fast, as WasmGC on a wasmtime the
+compiler carries inside it, and (b) the compiler is faster in general.
+
+**What it costs today.**
+
+| What | Time |
+| --- | --- |
+| One step of the platformer on the reference machine, in Haskell | about 1.4 ms |
+| The same step as WasmGC, in Node | about 0.17 ms |
+| The property that plays the platformer, a hundred cases | 31 s |
+| The property that plays the egg | 13 s |
+| The whole suite | 101 s |
+| A component of the platformer, from nothing | 1.8 s |
+| A component of the egg, from nothing | 0.5 s |
+
+The compiler is about 19,700 lines of Haskell, with its executable and its
+tests, and the Wasm back end is 3,600 of them. The suite runs wasmtime as a
+separate process.
+
+**Goal (a) does not need the port.** A test runs on the reference machine
+because that is what the harness has. The Haskell compiler can build a
+file's tests as one module, with an export for each test, and run it under
+wasmtime as a process or through wasmtime's C API. A process costs about
+10 ms to start, once a file and not once a test. The steps are about eight
+times faster, and that is most of what (a) asks for, for much less work
+than a port. The eight is from Node, so it is measured again under
+wasmtime. So this is built and measured first.
+
+What a test needs on Wasm that the reference machine gives it now:
+
+- **`check` and `equal`** become imports. The host compares the two values
+  and renders them when they differ. A failed check does not stop the test,
+  because the import returns.
+- **A step budget** becomes wasmtime's fuel.
+- **A property's arguments** are made by the host and cross the boundary as
+  any argument does. The shrinking stays in the host.
+- **The reference machine stays the oracle.** Every case already runs on
+  every machine and has to agree, so a test that answers differently on
+  Wasm is a bug in the back end, found by the suite.
+
+**Goal (b) needs a profile before a decision.** It depends on where a cold
+build of the platformer spends its time. If most of it is the typechecker
+or the Wasm emitter, a port to Rust is likely to help. If most of it is
+hashing, the cache or reading files, a port changes little that a fix in
+Haskell would not.
+
+**If the port goes ahead.**
+
+- **The case files are the specification.** The Rust compiler gives the
+  same `output.txt`, `tests.txt`, `world.wit` and `error.txt`, byte for
+  byte, for every case and every example. Both compilers run the whole
+  suite until the Haskell one is retired.
+- **The pipeline is ported a stage at a time:** the parser, loading and
+  `resolve`, the typechecker, Core, the machine, the Wasm emitter, then the
+  component and its WIT. Each stage is checked against the Haskell stage's
+  output, so each IR needs a printed form both sides write.
+- **The `wasmtime` crate is inside the compiler.** It runs the tests, and
+  can run `--run` on Wasm.
+- **The reference machine is ported too.** It is 366 lines, and it is the
+  oracle every machine is checked against.
+- **A cache key names the compiler.** So the two compilers never read
+  each other's results, and the hashes do not have to agree.
+
+### The order to build it
+
+1. Profile a cold build of the platformer, and say where the time goes.
+2. A file's tests built as one module and run under wasmtime, from the
+   Haskell compiler. Measure the two game properties and the suite against
+   the numbers above.
+3. Decide on the port from those two results.
+4. If it goes ahead: the parser first, checked against every case file,
+   and then each stage after it in order.
+
+### Open questions
+
+- **A process or the C API.** Calling wasmtime through Haskell's FFI keeps
+  one process, but is more work than running it, and the start-up it saves
+  is only paid once a file.
+- **What `--run` runs.** The reference machine prints what a program does
+  as it steps. On Wasm, a program's output is its imports, so the same
+  output needs the host to write it in the same form.
+
 ## A snake game you can play
 
 Playable. A real program, written in the language, that a person plays:
