@@ -1,0 +1,5 @@
+-- Nothing is made up for a parameter whose type is not known, so a
+-- property says which parameter, and why.
+property "anything" x = perform check { title: "fine", ok: true };
+
+1

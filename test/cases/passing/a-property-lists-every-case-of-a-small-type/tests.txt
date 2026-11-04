@@ -1,0 +1,11 @@
+fail: and is or / same   input:9:3
+  with a = false, b = true
+  got:  false
+  want: true
+pass: not twice / same
+pass: three steps go round / back
+pass: a step changes the light / different
+fail: one step goes round / back   input:21:3
+  with l = Red
+  got:  Green ()
+  want: Red ()

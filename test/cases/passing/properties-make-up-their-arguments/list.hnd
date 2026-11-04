@@ -1,0 +1,11 @@
+type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+
+let reverse xs =
+  (
+    let rec go done rest =
+      match rest with {
+        Nil -> done,
+        Cons c -> go (Cons { head: c.head, tail: done }) c.tail
+      };
+    go Nil xs
+  );

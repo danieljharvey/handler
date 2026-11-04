@@ -1,0 +1,16 @@
+pass: add commutes / same
+fail: subtraction commutes / same   input:13:3
+  with a = 0, b = 1
+  got:  -1
+  want: 1
+pass: reverse twice / same list
+fail: reverse changes nothing / same list   input:19:3
+  with xs = Cons { head: 1, tail: Cons { head: 0, tail: Nil } }
+  got:  Cons {head: 0, tail: Cons {head: 1, tail: Nil ()}}
+  want: Cons {head: 1, tail: Cons {head: 0, tail: Nil ()}}
+fail: a short name / under five   input:22:3
+  with s = "aaaaa"
+fail: a point on the diagonal / x is y   input:25:3
+  with p = { x: 0, y: 1 }
+fail: a big number / under a million   input:28:3
+  with a = 1000000

@@ -5,7 +5,7 @@ module CacheSpec (cacheTests) where
 
 import Compiler.Cache (buildKey, cached, openCache)
 import Compiler.Load (link)
-import Compiler.Test (prepareTests, resultKey, runTestCached)
+import Compiler.Test (Check (..), TestRun (..), Verdict (..), prepareTests, resultKey, runTest, runTestCached)
 import Compiler.Typecheck (emptyTypeCache)
 import Compiler.Types (Program, Span)
 import Compiler.Unit (UnitHash)
@@ -70,7 +70,29 @@ cacheTests =
           passing <- runTwice tested
           assertEqual "found" [True, True] passing
           failing <- runTwice (T.replace "want: 4" "want: 5" tested)
-          assertEqual "found" [False, True] failing
+          assertEqual "found" [False, True] failing,
+      -- The property fails only for a number of a billion or more, which
+      -- the first hundred cases do not make. Each run checks a hundred new
+      -- ones, so a later run finds it, and every run after that starts
+      -- with it.
+      testCase "each run of a property checks new cases, and a failure comes back first" $
+        withSystemTempDirectory "cache" $ \dir -> do
+          setEnv "HANDLER_CACHE" dir
+          cache <- openCache
+          unsetEnv "HANDLER_CACHE"
+          let ready = either (error . show) id (prepareTests emptyTypeCache (linked rare))
+              once = map fst <$> traverse (runTestCached cache "compiler") ready
+          runs <- concat <$> traverse (const once) [1 :: Int .. 8]
+          let outcomes = map passedRun runs
+          assertBool "the first run passes" (take 1 outcomes == [True])
+          assertBool "a later run fails" (False `elem` outcomes)
+          assertBool "and every run after it" (not (or (dropWhile id outcomes)))
+          assertEqual "the smallest" [[("a", "1000000000")]] (take 1 (map runArguments (filter (not . passedRun) runs))),
+      testCase "a pure run of a property starts from the first case every time" $
+        let ready = either (error . show) id (prepareTests emptyTypeCache (linked rare))
+         in assertBool "passes" (all (passedRun . runTest) ready && all (passedRun . runTest) ready),
+      testCase "a property's key follows what it reaches" $
+        assertBool "key" (testKeys rare /= testKeys (T.replace "1000000000" "999" rare))
     ]
   where
     key = buildKey "compiler" "wasi" . linked
@@ -86,6 +108,13 @@ tested =
     <> "test \"double\" = perform equal { title: \"four\", got: double 2, want: 4 };\n"
     <> "test \"next\" = perform equal { title: \"one\", got: next 0, want: 1 };\n"
     <> "1\n"
+
+-- | A property that fails only for a big number.
+rare :: Text
+rare = "property \"under a billion\" a: int -> unit = perform check { title: \"small\", ok: a < 1000000000 };\n1\n"
+
+passedRun :: TestRun -> Bool
+passedRun run = all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks run)
 
 testKeys :: Text -> [UnitHash]
 testKeys source =

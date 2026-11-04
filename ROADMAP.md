@@ -1016,15 +1016,18 @@ now, which is what its comment always said.
 
 ## Property tests
 
-Not started. A property is a test that takes arguments, and the compiler
-makes them up.
+Done. A property is a test that takes arguments, and the compiler makes
+them up. See `Compiler.Property` for the values and `Compiler.Test` for the
+runs, and the cases `properties-make-up-their-arguments`,
+`a-property-lists-every-case-of-a-small-type` and
+`a-property-says-what-it-cannot-make-up`.
 
 ```
 property "add commutes" a b = perform equal { title: "same", got: a + b, want: b + a };
 ```
 
-The harness runs it a hundred times, with a different `a` and `b` each
-time. When a check fails, it makes the arguments smaller until the check
+The harness runs it with a different `a` and `b` each time: a hundred
+new cases each run, or every case there is when there are few enough. When a check fails, it makes the arguments smaller until the check
 would pass, and reports the smallest that still fails:
 
 ```
@@ -1070,10 +1073,56 @@ reason, and a signature is how a property says which type it means. A
 function, an open record and an open variant are refused too: nothing can
 compare a made-up function, and an open type does not say what it holds.
 
-**The same arguments every run.** The cases come from a seed, and the seed
-is the hash of the property's title. So a property gives the same answer
-every time it runs, a failure can be run again, and a result can be kept by
-its deep hash the way a test's is, with the number of cases in the key.
+**The cases come from the types.** Each type has a count of its values:
+`bool` has 2, `unit` 1, a variant the sum of its cases, and a record the
+product of its fields. `int`, `string`, an array, and a type that refers
+back to itself have too many to list. When every parameter has a count and
+their product is at most 1000, the harness lists every case one time, from
+the smallest, and makes up nothing. Two `bool` parameters are 4 cases, and
+the property is then a proof and not a sample. The first failure is the
+smallest, so nothing is shrunk.
+
+When some parameters can be listed and some cannot, the harness goes round
+the listed ones in order and makes up the others. So each value of a `bool`
+comes up as often as the other. When the listed ones alone have more than
+1000 cases, all of them are made up.
+
+`--cases n` asks for more: n new cases each run, and a list of up to n cases
+when n is more than 1000.
+
+**The cases are one sequence, and each run goes further along it.** The
+cases come from a seed, and the seed is the hash of the property's title, so
+case 0, case 1 and on are the same every time. Each case that passes is kept
+by its arguments, under the property's deep hash. A run walks the sequence,
+skips every case that is kept, and stops after a hundred new ones. So in
+watch mode a property checks a hundred more cases on every change, and the
+longer it is left the more it has checked. A case that is the same as one
+already run in the run is skipped too, which small sizes often make: `0`,
+`""` and `Nil` come up again and again.
+
+That means two machines can disagree: one that has run a property many
+times has checked more than a new one. That is wanted. A failure is a real
+failure wherever it is found, and the arguments are reported, so it can be
+written as a test.
+
+An edit to the property, or to anything it reaches, changes its deep hash,
+and the sequence starts again from case 0. A property that lists every case
+has nothing new to run once they all pass, so its result is kept whole, the
+way a test's is.
+
+**A failure is run first next time.** A case that fails is not kept as a
+pass. Its place in the sequence is kept instead, and the next run starts
+there, shrinks it again to the same smallest arguments, and goes on only
+once it passes.
+
+**The size goes round.** Case n is made at size n mod 100, from 0 to 99, and
+the seed goes on. So each hundred cases has new values, and small cases keep
+coming. A size that only grew would make long strings and lists, which are
+slow to run and slow to shrink.
+
+**A pure run starts at case 0.** A harness with no cache, such as the
+suite's own examples, runs the first hundred cases of the sequence, so its
+answer is the same every time.
 
 **Smaller arguments, by type.** An int moves towards zero, a string and a
 list get shorter, a record shrinks one field at a time, and a variant moves
@@ -1085,10 +1134,22 @@ does. What is reported is a failure the harness actually saw.
 each parameter, so the harness evaluates the property to a closure and
 applies it to each made-up value in turn. Each case has its own step budget.
 
+**The function is a binding in the tree.** The parser makes `property "t" a
+b: s = body` into `let property: s = \a -> \b -> body; property`. The first
+form kept the signature beside the tree, and the loader, which renames an
+imported type in every signature it finds, did not find it: `list<int>` in a
+property did not match the `list` that `reverse` takes. In the tree, every
+pass that reads a signature reads this one. No program can write the name,
+because `property` is a keyword.
+
+**An int shrinks by halves of the distance.** Zero first, then `n - n/2`,
+`n - n/4` and on to `n - 1`, as QuickCheck does. Halving `n` and then taking
+one away found a failure at a billion one step at a time, and stopped at
+the limit of a thousand smaller runs nowhere near it. Now
+`a < 1000000000` reports `a = 1000000000`.
+
 ### Open questions
 
-- **How many cases.** A hundred is QuickCheck's number. It could be part of
-  the syntax, `property "x" (1000) a b = ..`, or a setting of `--test`.
 - **Arguments a program chooses.** Some properties need a value with a
   shape, such as a sorted list. QuickCheck has `Gen`. Here it could be an
   effect the harness handles, `perform choose_int { low: 0, high: 10 }`,
@@ -1101,14 +1162,18 @@ applies it to each made-up value in turn. Each case has its own step budget.
 
 ### The order to build it
 
+Every step is done.
+
 1. `property "title" a b = body;` in the parser, the printer and the
    tree-sitter grammar, as a test with parameters.
 2. The parameter types from the typechecker, and the refusal of one that is
    not known or cannot be made up.
-3. Making up values from a type and a seed, and running a property's cases.
+3. Counting and listing a type's values, making them up from a seed, and
+   running a property's cases.
 4. Shrinking, and reporting the arguments of the smallest failure.
-5. Keeping a passing property's result by its deep hash, with the number of
-   cases.
+5. Keeping each passed case, a run that goes on along the sequence, a failure
+   run first, and a whole result for a property that lists every case.
+6. `--cases n`.
 
 ## A snake game you can play
 

@@ -1,0 +1,30 @@
+-- A property takes arguments, and the harness makes them up from their
+-- types: a hundred cases, from a seed that is the hash of the title. The
+-- first case that fails is made smaller until no smaller one fails, and its
+-- arguments are reported.
+import "./list.hnd" (list, Cons, Nil, reverse);
+
+type point = { x: int, y: int }
+
+property "add commutes" a b =
+  perform equal { title: "same", got: a + b, want: b + a };
+
+property "subtraction commutes" a b: int -> int -> unit =
+  perform equal { title: "same", got: a - b, want: b - a };
+
+property "reverse twice" xs: list<int> -> unit =
+  perform equal { title: "same list", got: reverse (reverse xs), want: xs };
+
+property "reverse changes nothing" xs: list<int> -> unit =
+  perform equal { title: "same list", got: reverse xs, want: xs };
+
+property "a short name" s: string -> unit =
+  perform check { title: "under five", ok: length s < 5 };
+
+property "a point on the diagonal" p: point -> unit =
+  perform check { title: "x is y", ok: p.x == p.y };
+
+property "a big number" a: int -> unit =
+  perform check { title: "under a million", ok: a < 1000000 };
+
+1

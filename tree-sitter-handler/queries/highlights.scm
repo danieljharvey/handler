@@ -21,6 +21,7 @@
 
 [
   "test"
+  "property"
   "import"
   "as"
   "type"
