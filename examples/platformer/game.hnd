@@ -14,6 +14,8 @@ import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, fold_left, any_of, a
 import "../egg/lib/grid.hnd" (to_indexed, repeat, indexed_map);
 import "../egg/lib/number.hnd" (modulo, min);
 import "./levels/levels.hnd" (level_data, level1);
+import "./sine.hnd" (sine, cosine);
+import "./bits.hnd" (spray, calm, shatter, celebrate, step_bits);
 import "./board.hnd" (board, spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
 import "./physics.hnd" (egg, input, spot, direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
 import "./enemies.hnd" (blade, blade_size, blades_of, move_blade, works_switches);
@@ -38,7 +40,8 @@ type door_cell = { x: int, y: int, night: bool, colour: colour, open: bool }
 -- every egg as the level placed it, for after a death. cam_x and cam_y are
 -- where the camera looks, on the board, and view is how far the board is
 -- turned, in hundredths of a degree clockwise. hurt counts down the steps of
--- the red flash a death gives.
+-- the red flash and the shake a death gives. spray is the confetti and the
+-- shell in the air.
 --
 -- A sticky egg's corner is a beat: for turn steps the egg holds still and
 -- the board turns from turn_from to turn_to, while where the egg is drawn,
@@ -72,6 +75,7 @@ type game =
   , render_y: int
   , confined: option<confinement>
   , blades: list<blade>
+  , spray: spray
   }
 
 let flipped s c: switched -> colour -> bool =
@@ -133,119 +137,6 @@ let goal_angle g: direction -> int =
   else
     0;
 
--- The sine of every whole degree from 0 to 90, in ten thousandths.
-let sines =
-  [
-    0,
-    175,
-    349,
-    523,
-    698,
-    872,
-    1045,
-    1219,
-    1392,
-    1564,
-    1736,
-    1908,
-    2079,
-    2250,
-    2419,
-    2588,
-    2756,
-    2924,
-    3090,
-    3256,
-    3420,
-    3584,
-    3746,
-    3907,
-    4067,
-    4226,
-    4384,
-    4540,
-    4695,
-    4848,
-    5000,
-    5150,
-    5299,
-    5446,
-    5592,
-    5736,
-    5878,
-    6018,
-    6157,
-    6293,
-    6428,
-    6561,
-    6691,
-    6820,
-    6947,
-    7071,
-    7193,
-    7314,
-    7431,
-    7547,
-    7660,
-    7771,
-    7880,
-    7986,
-    8090,
-    8192,
-    8290,
-    8387,
-    8480,
-    8572,
-    8660,
-    8746,
-    8829,
-    8910,
-    8988,
-    9063,
-    9135,
-    9205,
-    9272,
-    9336,
-    9397,
-    9455,
-    9511,
-    9563,
-    9613,
-    9659,
-    9703,
-    9744,
-    9781,
-    9816,
-    9848,
-    9877,
-    9903,
-    9925,
-    9945,
-    9962,
-    9976,
-    9986,
-    9994,
-    9998,
-    10000
-  ];
-
--- The sine of an angle in hundredths of a degree, in ten thousandths, from
--- the table and a straight line between its degrees.
-let sine a: int -> int =
-  (
-    let turn = modulo a 36000;
-    let quarter = turn % 9000;
-    let rising = turn < 9000 || turn >= 18000 && turn < 27000;
-    let at = if rising then quarter else 9000 - quarter;
-    let low = match get sines (at / 100) with { Some v -> v, None -> 0 };
-    let high =
-      match get sines (at / 100 + 1) with { Some v -> v, None -> 10000 };
-    let value = low + (high - low) * (at % 100) / 100;
-    if turn >= 18000 then 0 - value else value
-  );
-
-let cosine a: int -> int = sine (a + 9000);
-
 -- A game from its two layers, start tiles and all. The day's eggs come first,
 -- so the egg play starts with is a day egg whenever the level has one, and
 -- the live layer is the first egg's.
@@ -290,7 +181,8 @@ let from_layers day night: board -> board -> game =
       render_x: first.x,
       render_y: first.y,
       confined: None,
-      blades: append days_blades (blades_of true (size days_blades) night)
+      blades: append days_blades (blades_of true (size days_blades) night),
+      spray: calm
     }
   );
 -- The camera opens on the first egg, rather than panning in.
@@ -472,7 +364,18 @@ let touch g: game -> game =
             g1,
         Goal ->
           -- Only the One True Egg wins: every other egg has to be in it.
-          if centre_in e at.x at.y && alone g1 then { ...g1, won: true } else g1,
+          -- It throws the confetti once.
+          if centre_in e at.x at.y && alone g1 && not g1.won then
+            {
+              ...g1,
+              won: true,
+              spray: celebrate
+                (e.x + egg_size / 2)
+                (e.y + egg_size / 2)
+                g1.spray
+            }
+          else
+            g1,
         Splitter ->
           if centre_in e at.x at.y && not e.split_lock then
             split_open g1
@@ -708,7 +611,8 @@ let apply_doors g: game -> game =
   );
 
 -- Every egg goes back to its start when any egg of the live layer is on
--- cacti or touches a blade. What the world became stays: switches, doors and plants.
+-- cacti or touches a blade, and each egg that died shatters where it was.
+-- What the world became stays: switches, doors and plants.
 let check_deaths g: game -> game =
   (
     let on_cacti e =
@@ -729,11 +633,16 @@ let check_deaths g: game -> game =
           b.y
           blade_size
       );
-    if any_of (live_eggs g) (\e -> on_cacti e || cut e) then
+    let dead = filter (\e -> on_cacti e || cut e) (live_eggs g);
+    if size dead > 0 then
       match g.start with {
         Cons s ->
           show_layer s.head.night {
             ...g,
+            spray: fold_left
+              (\s1 -> \e -> shatter (e.x + egg_size / 2) (e.y + egg_size / 2) s1)
+              g.spray
+              dead,
             active: s.head,
             waiting: s.tail,
             night_lock: false,
@@ -1264,12 +1173,11 @@ let step_play held g: input -> game -> game =
         };
       let boxes =
         map spot_of (filter (\o -> o.night == settled.night) settled.waiting);
-      let hurt = if settled.hurt > 0 then settled.hurt - 1 else 0;
       let moved =
         if sticky then
-          { ...sticky_move held boxes settled, hurt: hurt }
+          sticky_move held boxes settled
         else
-          { ...settled, board: b, active: travel b boxes aimed, hurt: hurt };
+          { ...settled, board: b, active: travel b boxes aimed };
       check_deaths (
         apply_doors (
           step_blades (
@@ -1286,9 +1194,18 @@ let step_play held g: input -> game -> game =
 
 -- One step. The camera follows where the eggs were drawn last, so a new egg
 -- shows on the step after it is taken. A game that is won stands still, but
--- for the camera.
+-- for the camera, the flash and the confetti, which go on under the banner.
 let step held g0: input -> game -> game =
-  (let g = follow (ease_view g0); if g.won then g else step_play held g);
+  (
+    let eased = follow (ease_view g0);
+    let g =
+      {
+        ...eased,
+        hurt: if eased.hurt > 0 then eased.hurt - 1 else 0,
+        spray: step_bits eased.spray
+      };
+    if g.won then g else step_play held g
+  );
 
 -------------------------------------------------------------------------------
 -- tests
@@ -1876,6 +1793,48 @@ test "a death sends every egg back to its start" =
     perform check {
       title: "nothing carries anything",
       ok: size died.active.carried == 0
+    };
+    perform equal {
+      title: "the egg that died shattered",
+      got: size died.spray.bits,
+      want: 12
+    };
+    perform check {
+      title: "where it died, not where it starts again",
+      ok: any_of died.spray.bits (\b -> b.x > 10 * cell_size)
+    };
+    perform equal { title: "and it flashed", got: died.hurt, want: 15 };
+    let after = run 60 nothing died;
+    perform equal { title: "the flash is over", got: after.hurt, want: 0 };
+    perform equal {
+      title: "and so is the shell",
+      got: size after.spray.bits,
+      want: 0
+    }
+  );
+test "a won level throws confetti once, and it falls under the banner" =
+  (
+    let won = parked 0 0 Goal;
+    perform check { title: "won", ok: won.won };
+    perform equal {
+      title: "forty four bits of confetti",
+      got: size won.spray.bits,
+      want: 44
+    };
+    let later = step nothing won;
+    perform equal {
+      title: "no more on the next step",
+      got: later.spray.next,
+      want: 44
+    };
+    perform check {
+      title: "they move though the game stands still",
+      ok: later.spray.bits != won.spray.bits && later.active == won.active
+    };
+    perform equal {
+      title: "and are gone in under a second",
+      got: size (run 60 nothing won).spray.bits,
+      want: 0
     }
   );
 -- From a_parked_egg_holds_a_plate_down in game.rs.
@@ -2355,24 +2314,6 @@ test "an egg comes out of a turned teleporter the way it faces" =
       );
     perform equal { title: "it arrived", got: cell_of there.active.x, want: 20 };
     perform check { title: "upside down", ok: there.active.grav.y == -1 }
-  );
-test "the sine table" =
-  (
-    perform equal { title: "nothing", got: sine 0, want: 0 };
-    perform equal { title: "thirty degrees", got: sine 3000, want: 5000 };
-    perform equal { title: "a right angle", got: sine 9000, want: 10000 };
-    perform equal { title: "two right angles", got: sine 18000, want: 0 };
-    perform equal { title: "turned back", got: sine (-9000), want: -10000 };
-    perform equal {
-      title: "the cosine of two right angles",
-      got: cosine 18000,
-      want: -10000
-    };
-    perform equal {
-      title: "half way between degrees",
-      got: sine 3050,
-      want: (5000 + 5150) / 2
-    }
   );
 test "on an upside-down board, an egg to the right is to the left" =
   (

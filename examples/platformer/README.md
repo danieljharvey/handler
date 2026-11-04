@@ -36,6 +36,8 @@ file, Enter plays the board, and M or Esc opens the menu.
 | `board.hnd` | A level as a grid of cells. Every lookup wraps, because the board is a torus. | `grid.rs`, `level.rs` |
 | `physics.hnd` | How an egg moves: gravity, walking, jumping, feet set in, and the wrap. The heavy egg smashes crates, the bouncy egg never comes to rest, and the float egg falls slowly. | `step_active_player` and `crush_crates` in `game.rs` |
 | `game.hnd` | The game's state, and a step: Tab, the waiting eggs fall, the egg moves, then plants, switches, the goal, the splitter, teleporters, nesting, the night door, doors, plates and cacti. | `GameState` in `game.rs` |
+| `bits.hnd` | The confetti a won level throws and the shell a dead egg shatters into: each bit flies out, falls and fades. | `Particle`, `spawn_burst` and `step_particles` in `game.rs` |
+| `sine.hnd` | The sine and the cosine of an angle in hundredths of a degree, from a table. | |
 | `enemies.hnd` | The blades: a saw turns back at a wall or a ledge, a drifter walks off a ledge and works switches and plates, and an up-down saw rides its track. | `Enemy` and `step_enemies` in `game.rs` |
 | `touch.hnd` | The touch controls: a drag walks, a tap jumps, and a hold on an egg takes it. | `touch_start`, `touch_move`, `touch_end` and `read_stick` in `app.rs` |
 | `app.hnd` | The app round the game: the level menu, the campaign from one level to the next, the title card, the win banner, and the level editor. | `App` in `app.rs` |
@@ -93,7 +95,7 @@ The game runs in a worker, as the egg's does, and `run()` does not return.
 
 | Effect | Operation | What the host does |
 | --- | --- | --- |
-| `canvas` | `frame: scene -> unit` | Draws a whole frame around the camera, twice the size: the cells in view, looked up wrapped so the far side of the board shows past an edge, then every copy in view of every egg of the live layer, each with a CSS filter for its tint. It also shows the level's name and the score, the sky, the night's cast, a red flash after a death, and a word when a level is won. jco names a WIT field in JavaScript's way, so `cam-x` is `camX`. |
+| `canvas` | `frame: scene -> unit` | Draws a whole frame around the camera, twice the size: the cells in view, looked up wrapped so the far side of the board shows past an edge, then every copy in view of every egg of the live layer, each with a CSS filter for its tint. It also shows the level's name and the score, the sky, the night's cast, a red flash after a death that fades as the world shakes less, the confetti and the shell, and a word when a level is won. jco names a WIT field in JavaScript's way, so `cam-x` is `camX`. |
 | `keys` | `held: unit -> input` | Says whether left and right are held, which other keys were pressed since it last asked, whether there was a click and where, whether the mouse button is down and where the mouse is, how big the view is, whether a level file has been read, and every finger on the screen or that came off it. A letter key comes as itself, in lower case. The game decides what a key means in the mode it is in, and finds which egg, menu row, palette tile or cell a click is on. |
 | `clock` | `sleep: int -> unit` | Waits until that many milliseconds after it last woke. |
 | | | A finger has a slot in shared memory: the page writes where it landed and where it is, and that it came off, and the worker frees the slot once it has handed that over. In play the page keeps every touch from the browser. In the menu and the editor it records none, and the browser makes mouse events from a tap, as in the original. |
@@ -126,6 +128,13 @@ The original's `Renderer` trait is the rest of what the boundary will
 need: the 18 drawing calls. A draw call can be a variant now, since
 a declared variant crosses the boundary.
 
+**The game throws the confetti, and the page shakes the world.** The bits
+are in the game's state, as in the original, and each frame carries them
+with an id, so the page draws them between steps as it does an egg. The
+shake is how the original's render draws the flash's time left, so the page
+draws it from `hurt`, the steps left of the flash. It is in pixels of the
+window, before the board turns.
+
 ## Numbers
 
 There is no floating point, so a position is in 256ths of a pixel, and the
@@ -135,23 +144,23 @@ original's own positions in pixels times 256. A bounce keeps 85 hundredths
 of the speed, where the original keeps 0.85 of it. A step takes about 0.17 ms
 in Node.
 
-## What is still to port
+## What is ported
 
-In about the order they depend on each other:
+All of the original is ported. In the order it was done:
 
-1. What is left of the camera. Done: twice the size, following the egg the
-   player moves a fifth of the way each step, the short way over a seam, and
-   the board turning so that egg's down is down the screen. Still to do: the
-   shake after a death.
-2. What is left of several eggs. Done: Tab, eggs solid to each other,
+1. The camera: twice the size, following the egg the
+   player moves a fifth of the way each step, the short way over a seam,
+   the board turning so that egg's down is down the screen, and the shake
+   after a death.
+2. Several eggs: Tab, eggs solid to each other,
    waiting eggs that fall, nesting on touch, the splitter, winning with one
    egg, a click on an egg to take it, and a badge on the nearest edge for an
    egg the view cannot show, and the touch controls.
-3. What is left of the tiles. Done: plants, the goal, switches, plates,
-   doors, teleporters, the night door and the night layer, cacti and the
-   splitter. Still to do: a teleporter's turn, which sets the gravity an egg
-   comes out with, and the confetti and the shattered shell.
-4. Every kind of egg. Done: the heavy, bouncy and float eggs, gravity that is
+3. The tiles: plants, the goal, switches, plates,
+   doors, teleporters and their turn, the night door and the night layer,
+   cacti and the splitter, and the confetti a win throws and the shell a
+   death shatters into.
+4. Every kind of egg: the heavy, bouncy and float eggs, gravity that is
    not down, and the sticky egg. A start tile's turn sets an egg's gravity, a
    turned teleporter sends an egg out its way, and walking, jumping, falling,
    standing, bouncing and the corner slip all go along an egg's own gravity.
@@ -159,17 +168,17 @@ In about the order they depend on each other:
    surface rather than falling off, stops where two blocks touch at a corner,
    and keeps to the empty region it is in. Each corner is a beat of 13 steps
    while the board turns 90 degrees round it.
-5. What is left of the corner slip. Done: a walk stopped by a corner slips
+5. The corner slip: a walk stopped by a corner slips
    up to 8 pixels into a gap one cell high, so a jump up and across into one
-   lands. 27 of the 36 steps of that jump get in, as in the original. Still
-   to do: the same with sideways gravity, `slip_y`.
-6. Enemies. Done: the three blades, each in its own layer, through
+   lands. 27 of the 36 steps of that jump get in, as in the original. An egg
+   with sideways gravity slips the same way, with `slip_y`.
+6. Enemies: the three blades, each in its own layer, through
    teleporters, a drifter's weight on switches and plates, no door shutting
    on a blade, and a blade sending every egg back to its start.
-7. The level menu and the title. Done: the app opens on level one and runs
+7. The level menu and the title: the app opens on level one and runs
    the list once, in order, a title card fades over each level, the win
    banner says what is next, and the menu lists the levels by name.
-8. The editor. Done: the palette, painting by click and drag, turning, the
+8. The editor: the palette, painting by click and drag, turning, the
    night door in both layers, the two layers, clearing, playing the board
    outside the campaign, and saving and loading a level file. The editor
    on a touch screen is the browser's mouse events from a tap, as in the
@@ -275,3 +284,17 @@ the test.
 **The original reads the saved level, and then loses it.** `App::new` loads
 the board kept in storage, and `start` puts level one over it straight away.
 So the port keeps a saved level, but does not read it back when it opens.
+
+**The confetti's numbers are not the original's.** The original scatters
+its bits by a 64 bit xorshift, and an int is 32 bits. `bits.hnd` uses Park
+and Miller's generator, worked by Schrage's method so no product passes 32
+bits. A burst has the same count, speeds, lives and sizes, but each bit
+goes its own way.
+
+**An egg that starts again under a blade dies again.** On Zigzag, a
+drifter can stand on the first egg's start. Every egg goes back there, dies
+on the next step, and so on until the drifter walks off: 14 steps once in a
+run. The original's `check_deaths` puts the eggs back and leaves the blades
+where they are too, so it should do the same. Each death shatters, so up to
+171 bits fly at once. A step with 44 bits in the air took 0.19 ms in Node, against
+0.10 ms with none.
