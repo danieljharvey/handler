@@ -1,0 +1,202 @@
+-- The confetti a won level throws, and the shell an egg shatters into when
+-- it dies. A bit flies out of where the egg was, falls, and fades.
+--
+-- Positions and speeds are in 256ths of a pixel, as an egg's are, and a
+-- bit lives for a number of steps. The original's bits live in seconds and
+-- fly in pixels a second, so each of its numbers is turned into those units:
+-- its 950 pixels a second each second is 68, and 250 pixels a second is
+-- 1,067. See Particle, spawn_burst and step_particles in game.rs.
+--
+-- The scatter is the original's, but the numbers that make it are not. The
+-- original draws them from a 64 bit xorshift, and an int is 32 bits, so this
+-- draws them from Park and Miller's generator, worked by Schrage's method so
+-- that no product grows past 32 bits.
+import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, any_of, size as size_of);
+import "./sine.hnd" (sine, cosine);
+
+-- colour is a CSS colour. id is the same bit from one frame to the next, so
+-- the host can draw between them.
+type bit =
+  { x: int
+  , y: int
+  , vx: int
+  , vy: int
+  , life: int
+  , max_life: int
+  , size: int
+  , colour: string
+  , id: int
+  }
+
+-- The bits in the air, the generator's state, and the id the next bit
+-- gets.
+type spray = { bits: list<bit>, seed: int, next: int }
+
+let calm = { bits: Nil, seed: 20240917, next: 0 };
+
+-- The shell, white and buff, and the yolk.
+let shell = ["#f5f0e6", "#e0d6c4", "#ffcd46"];
+
+-- The confetti, bright.
+let confetti = ["#7ee787", "#ffd23f", "#f0a15c", "#c95f43", "#78b4f0"];
+
+-- 950 pixels a second each second.
+let bit_gravity = 68;
+
+-- 250 pixels a second for the shell, and 400 for the confetti.
+let shell_speed = 1067;
+let confetti_speed = 1707;
+
+-- The next state of Park and Miller's generator, which goes round every
+-- number from 1 to 2,147,483,646.
+let next_seed s: int -> int =
+  (
+    let t = 16807 * (s % 127773) - 2836 * (s / 127773);
+    if t > 0 then t else t + 2147483647
+  );
+
+-- count bits flung out from a centre at about speed, with the colours in
+-- turn. Each goes out at its own angle and speed, a little upward so the
+-- burst rises like a fountain, and lives between 33 and 54 steps: 0.55 to
+-- 0.9 seconds.
+let burst cx cy count speed colours s0: int -> int -> int -> int -> array<string> -> spray -> spray =
+  (
+    let rec go i s =
+      if i >= count then
+        s
+      else
+        (
+          let a = next_seed s.seed;
+          let b = next_seed a;
+          let c = next_seed b;
+          let d = next_seed c;
+          let angle = a % 36000;
+          let fling = speed * (350 + b % 900) / 1000;
+          let life = 33 + c % 22;
+          let bit =
+            {
+              x: cx,
+              y: cy,
+              vx: cosine angle * fling / 10000,
+              vy: sine angle * fling / 10000 - speed * 35 / 100,
+              life: life,
+              max_life: life,
+              size: 768 + d % 896,
+              colour: match get colours (i % size colours) with {
+                Some colour -> colour,
+                None -> "#ffffff"
+              },
+              id: s.next
+            };
+          go (i + 1) {
+            bits: Cons { head: bit, tail: s.bits },
+            seed: d,
+            next: s.next + 1
+          }
+        );
+    go 0 s0
+  );
+
+-- The shell of an egg whose centre is there.
+let shatter cx cy s: int -> int -> spray -> spray =
+  burst cx cy 12 shell_speed shell s;
+
+-- The confetti for an egg whose centre is there.
+let celebrate cx cy s: int -> int -> spray -> spray =
+  burst cx cy 44 confetti_speed confetti s;
+
+-- One step: each bit falls, moves, and ages, and a bit whose time is up is
+-- gone.
+let step_bits s: spray -> spray =
+  {
+    ...s,
+    bits: filter (\b -> b.life > 0) (
+      map
+        (
+          \b -> (
+            let vy = b.vy + bit_gravity;
+            { ...b, x: b.x + b.vx, y: b.y + vy, vy: vy, life: b.life - 1 }
+          )
+        )
+        s.bits
+    )
+  };
+
+-- Whether every one of xs is so.
+let all f xs = not (any_of xs (\x -> not (f x)));
+test "the generator goes round its numbers" =
+  (
+    perform equal {
+      title: "Park and Miller's first",
+      got: next_seed 1,
+      want: 16807
+    };
+    -- Their check: ten thousand steps from 1.
+    let rec run n s = if n == 0 then s else run (n - 1) (next_seed s);
+    perform equal {
+      title: "ten thousand steps on",
+      got: run 10000 1,
+      want: 1043618065
+    };
+    perform check {
+      title: "never past 32 bits, from the top",
+      ok: next_seed 2147483646 > 0
+    }
+  );
+test "a shatter flings twelve bits of shell out of the egg" =
+  (
+    let s = shatter 1000 2000 calm;
+    perform equal { title: "twelve", got: size_of s.bits, want: 12 };
+    perform equal { title: "each its own", got: s.next, want: 12 };
+    perform check {
+      title: "from the egg's centre",
+      ok: all (\b -> b.x == 1000 && b.y == 2000) s.bits
+    };
+    perform check {
+      title: "in the shell's colours",
+      ok: all
+        (
+          \b -> b.colour == "#f5f0e6" || b.colour == "#e0d6c4" || b.colour
+            == "#ffcd46"
+        )
+        s.bits
+    };
+    perform check {
+      title: "rising, more of them than not",
+      ok: size_of (filter (\b -> b.vy < 0) s.bits) > 6
+    };
+    perform check {
+      title: "no faster than the original's fastest",
+      ok: all (\b -> b.vx * b.vx + b.vy * b.vy < 2600 * 2600) s.bits
+    }
+  );
+test "a bit falls, and is gone when its time is up" =
+  (
+    let s = celebrate 0 0 calm;
+    perform equal {
+      title: "forty four of confetti",
+      got: size_of s.bits,
+      want: 44
+    };
+    let rec run n s1 = if n == 0 then s1 else run (n - 1) (step_bits s1);
+    let later = run 20 s;
+    perform check {
+      title: "each falls faster",
+      ok: all (\b -> b.vy > 0 - confetti_speed) later.bits
+    };
+    perform equal {
+      title: "the first gone by 33 steps",
+      got: size_of (run 33 s).bits < 44,
+      want: true
+    };
+    perform equal {
+      title: "every one gone by 54",
+      got: size_of (run 54 s).bits,
+      want: 0
+    };
+    perform equal {
+      title: "and the next id keeps on",
+      got: (run 54 s).next,
+      want: 44
+    }
+  );

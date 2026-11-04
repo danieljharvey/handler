@@ -194,7 +194,7 @@ const SKIES = {
 
 function draw(frame) {
   // jco gives a WIT field its JavaScript name: cam-x is camX.
-  const { squares, sprites, blades, badges, width, height, camX: cam_x, camY: cam_y, angle, playing, level, title, titleStrength, score, night, hurt, won, hint } = frame;
+  const { squares, sprites, blades, bits, badges, width, height, camX: cam_x, camY: cam_y, angle, playing, level, title, titleStrength, score, night, hurt, won, hint } = frame;
   if (frame.editing) return drawEditor(frame);
   if (!playing) return drawMenu(frame);
   status.textContent = `Level ${level} · Score ${score}`;
@@ -212,12 +212,20 @@ function draw(frame) {
   context.fillRect(0, 0, w, h);
 
   // The world, in board pixels, with the camera at the middle and the board
-  // turned about it by the angle, which is in hundredths of a degree.
+  // turned about it by the angle, which is in hundredths of a degree. A death
+  // shakes it, less and less as the flash fades, the way the original's
+  // render does. The shake is in pixels of the window, so it is the same at
+  // any turn of the board.
+  const flash = hurt / 60;
+  const [shakeX, shakeY] = [Math.sin(flash * 92) * flash * 22, Math.cos(flash * 71) * flash * 22];
+  const world = () => {
+    context.translate(w / 2 + shakeX, h / 2 + shakeY);
+    context.rotate((angle / 100) * (Math.PI / 180));
+    context.scale(ZOOM, ZOOM);
+    context.translate(-cam_x, -cam_y);
+  };
   context.save();
-  context.translate(w / 2, h / 2);
-  context.rotate((angle / 100) * (Math.PI / 180));
-  context.scale(ZOOM, ZOOM);
-  context.translate(-cam_x, -cam_y);
+  world();
 
   const [fieldWidth, fieldHeight] = [width * CELL, height * CELL];
   const cells = new Map(squares.map((s) => [s.y * width + s.x, s]));
@@ -350,7 +358,7 @@ function draw(frame) {
     context.fillRect(0, 0, w, h);
   };
   if (night) overlay('rgba(42, 76, 156, 0.16)');
-  if (hurt) overlay('rgba(192, 57, 43, 0.35)');
+  if (hurt > 0) overlay(`rgba(192, 57, 43, ${Math.min(1, flash * 1.5)})`);
   // The won banner, with what comes next under it.
   context.textAlign = 'center';
   context.textBaseline = 'middle';
@@ -362,6 +370,23 @@ function draw(frame) {
     context.fillStyle = '#e6e6e6';
     context.font = '18px system-ui, sans-serif';
     context.fillText(hint, w / 2, h / 2 + 34);
+  }
+  // The confetti and the shell, over everything and the banner too, but in
+  // the world, so each bit flies from where its egg was. Each is a square
+  // that fades as it ages.
+  if (bits.length > 0) {
+    context.save();
+    world();
+    for (const { x, y, size, colour, left } of bits) {
+      context.globalAlpha = Math.min(1, Math.max(0, left / 100));
+      context.fillStyle = colour;
+      for (const bx of laps(x, cam_x, fieldWidth, reach[0])) {
+        for (const by of laps(y, cam_y, fieldHeight, reach[1])) {
+          context.fillRect(bx - size / 2, by - size / 2, size, size);
+        }
+      }
+    }
+    context.restore();
   }
   // The title card, with a dark shadow so it reads over any tile.
   if (titleStrength > 0) {
@@ -551,7 +576,8 @@ function between(from, to, t, fieldWidth, fieldHeight) {
   const x = near(from.x, to.x, fieldWidth);
   const y = near(from.y, to.y, fieldHeight);
   if (Math.abs(x - to.x) > 3 * CELL || Math.abs(y - to.y) > 3 * CELL) return to;
-  return { ...to, x: x + (to.x - x) * t, y: y + (to.y - y) * t, turn: from.turn + (to.turn - from.turn) * t };
+  const turn = to.turn === undefined ? {} : { turn: from.turn + (to.turn - from.turn) * t };
+  return { ...to, x: x + (to.x - x) * t, y: y + (to.y - y) * t, ...turn };
 }
 
 function blend(a, b, t) {
@@ -568,6 +594,8 @@ function blend(a, b, t) {
     ...b,
     sprites: move(b.sprites, eggs),
     blades: move(b.blades, blades),
+    bits: move(b.bits, by(a.bits)),
+    hurt: a.hurt + (b.hurt - a.hurt) * t,
     camX: camera.x,
     camY: camera.y,
     angle: a.angle + (b.angle - a.angle) * t,
@@ -583,6 +611,7 @@ function inPixels(frame) {
     ...frame,
     sprites: frame.sprites.map(scale),
     blades: frame.blades.map(scale),
+    bits: frame.bits.map((b) => ({ ...scale(b), size: b.size / UNIT })),
     camX: frame.camX / UNIT,
     camY: frame.camY / UNIT,
   };

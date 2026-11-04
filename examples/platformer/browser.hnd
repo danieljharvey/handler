@@ -18,6 +18,7 @@ import "./game.hnd" (game, target, from_level, step, live_eggs, live_blades, egg
 import "./touch.hnd" (stick, ring_of, stick_of);
 import "./app.hnd" (app, layout, opening, step_app, title_strength, win_hint, show_number, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, palette_tile, palette_pad, Play, Edit, Save, Pick, Stay);
 import "./enemies.hnd" (blade, blade_size);
+import "./bits.hnd" (bit);
 import "./physics.hnd" (egg, input, nothing, unit, egg_size);
 import "./tiles.hnd" (cell, image, tint, egg_tint, sprite_image, palette, title_of, Sky, Enemy, SawVertical);
 
@@ -47,12 +48,19 @@ type sprite =
 -- swaps the world.
 type badge = { x: int, y: int, img: string, tint: string, elsewhere: bool }
 
+-- A bit of confetti or shell, by its centre and its size in 256ths of a
+-- pixel, with how much of its life is left in hundredths, so it fades. id
+-- is the same bit from one frame to the next.
+type fleck = { x: int, y: int, size: int, colour: string, left: int, id: int }
+
 -- A ring round an egg, in pixels of the view.
 type hold_ring = { x: int, y: int, progress: int }
 
 -- What a frame says besides its tiles and eggs: the badges, the board's
 -- size, where the camera looks in 256ths of a pixel, the score, and whether
--- the night layer is live, an egg has just died, or the level is won.
+-- the night layer is live or the level is won. hurt is how many steps are
+-- left of the red flash and the shake a death gives, out of 15. bits is the
+-- confetti and the shell in the air, drawn over everything in the world.
 --
 -- playing says whether this is the game or the menu. In the game, level is
 -- its number from 1, title the title card's text and title_strength how
@@ -74,6 +82,7 @@ type scene =
   { squares: array<square>
   , sprites: array<sprite>
   , blades: array<sprite>
+  , bits: array<fleck>
   , badges: array<badge>
   , width: int
   , height: int
@@ -86,7 +95,7 @@ type scene =
   , title_strength: int
   , score: int
   , night: bool
-  , hurt: bool
+  , hurt: int
   , won: bool
   , hint: string
   , rows: array<string>
@@ -154,6 +163,17 @@ let blade_sprite view n b: int -> int -> blade -> sprite =
     layers: 0,
     turn: 0,
     id: n
+  };
+
+-- A bit as the host draws it.
+let fleck_of b: bit -> fleck =
+  {
+    x: b.x,
+    y: b.y,
+    size: b.size,
+    colour: b.colour,
+    left: b.life * 100 / b.max_life,
+    id: b.id
   };
 
 -- A tile as the host draws it.
@@ -249,6 +269,7 @@ let draw view a: { w: int, h: int } -> app -> scene =
         from_list (map_with_index (blade_sprite g.view) (live_blades g))
       else
         [],
+      bits: if playing then from_list (map fleck_of g.spray.bits) else [],
       badges: if playing then from_list (badges_of g view) else [],
       width: if editing then edited.width else g.board.width,
       height: if editing then edited.height else g.board.height,
@@ -261,7 +282,7 @@ let draw view a: { w: int, h: int } -> app -> scene =
       title_strength: title_strength a,
       score: g.score,
       night: playing && g.night,
-      hurt: playing && g.hurt > 0,
+      hurt: if playing then g.hurt else 0,
       won: playing && g.won,
       hint: win_hint (campaign_level a),
       rows: names,
@@ -310,6 +331,7 @@ let empty =
     squares: [],
     sprites: [],
     blades: [],
+    bits: [],
     badges: [],
     width: 0,
     height: 0,
@@ -322,7 +344,7 @@ let empty =
     title_strength: 0,
     score: 0,
     night: false,
-    hurt: false,
+    hurt: 0,
     won: false,
     hint: "",
     rows: [],
