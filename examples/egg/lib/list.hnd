@@ -354,3 +354,27 @@ test "nub_by and last" =
       want: None
     }
   );
+property "reverse twice is the list" xs: list<int> -> unit =
+  perform equal { title: "the same", got: reverse (reverse xs), want: xs };
+property "append adds the sizes" xs ys: list<int> -> list<int> -> unit =
+  perform equal {
+    title: "the sum",
+    got: size (append xs ys),
+    want: size xs + size ys
+  };
+-- A sort keeps every element, and puts each one no later than the next.
+property "a sort is in order and keeps every element" xs: list<int> -> unit =
+  (
+    let sorted = sort_by (\a -> \b -> a <= b) xs;
+    let rec ordered ys =
+      match ys with {
+        Cons c ->
+          match c.tail with {
+            Cons d -> c.head <= d.head && ordered c.tail,
+            Nil -> true
+          },
+        Nil -> true
+      };
+    perform equal { title: "every element", got: size sorted, want: size xs };
+    perform check { title: "in order", ok: ordered sorted }
+  );

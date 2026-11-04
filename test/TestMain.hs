@@ -27,7 +27,10 @@ main = do
   components <- componentTests
   printing <- printTests
   units <- unitTests
-  examples <- exampleTests
+  -- A property in an example plays the game itself, for a hundred cases,
+  -- which takes tens of seconds on the reference machine. So the examples
+  -- may run long, and everything else still has five seconds.
+  examples <- localOption (mkTimeout 300000000) <$> exampleTests
   -- Recursion means a case can fail to stop. Five seconds is far more than
   -- any of them needs.
   defaultMain

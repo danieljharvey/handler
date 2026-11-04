@@ -84,6 +84,7 @@ library
                     , Compiler.Unit
                     , Compiler.Load
                     , Compiler.Cache
+                    , Compiler.Property
                     , Compiler.Test
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify

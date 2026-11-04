@@ -12,6 +12,7 @@
 -- draws them from Park and Miller's generator, worked by Schrage's method so
 -- that no product grows past 32 bits.
 import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, any_of, size as size_of);
+import "../egg/lib/number.hnd" (modulo);
 import "./sine.hnd" (sine, cosine);
 
 -- colour is a CSS colour. id is the same bit from one frame to the next, so
@@ -199,4 +200,11 @@ test "a bit falls, and is gone when its time is up" =
       got: (run 54 s).next,
       want: 44
     }
+  );
+-- From any state the generator can be in, the next is one it can be in.
+property "the generator stays in its range" s: int -> unit =
+  (
+    let seed = 1 + modulo s 2147483646;
+    let next = next_seed seed;
+    perform check { title: "in range", ok: next >= 1 && next <= 2147483646 }
   );

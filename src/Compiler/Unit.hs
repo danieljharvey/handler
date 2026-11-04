@@ -345,9 +345,15 @@ testHash test =
   hashBuilder $
     B.char7 't'
       <> encText (T.pack (testTitle test))
+      <> kind (testKind test)
       <> encodeExpr (const mempty) (renameExpr (numbered (exprIds body)) body)
   where
     body = () <$ testBody test
+    -- Nothing for a test, so a test's hash is what it was before
+    -- properties.
+    kind = \case
+      Example -> mempty
+      property -> encText (T.pack (show property))
 
 -- | The body with no spans: none on the tree, and none on a declaration.
 stripBody :: UnitBody a -> UnitBody ()

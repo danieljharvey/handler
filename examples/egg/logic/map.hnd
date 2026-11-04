@@ -4,6 +4,7 @@ import "../lib/list.hnd" (list, Cons, Nil, map, find, one, two, three);
 import "../lib/option.hnd" (with_default, map_option);
 import "../lib/grid.hnd" (grid, indexed_map, to_indexed, get);
 import "../lib/map.hnd" (table, lookup);
+import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (board_size, generic_render_item);
 import "../types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
 import "../types/coord.hnd" (coord, center, create_coord, create_full_coord);
@@ -263,4 +264,26 @@ test "Map / switchTiles" =
       ),
       want: board_from_array (one (two second_tile first_tile))
     }
+  );
+-- Turning a cell and then reading where it came from finds the cell.
+property "a turned cell comes from where it was" x y turn: int -> int -> clockwise -> unit =
+  (
+    let c =
+      create_coord (modulo x board_size.width) (modulo y board_size.height);
+    perform equal {
+      title: "the same cell",
+      got: rotation_source
+        board_size
+        (translate_rotation board_size c turn)
+        turn,
+      want: c
+    }
+  );
+-- Four quarter turns the same way go round to where they began.
+property "four turns go round" x y turn: int -> int -> clockwise -> unit =
+  (
+    let c =
+      create_coord (modulo x board_size.width) (modulo y board_size.height);
+    let once d = translate_rotation board_size d turn;
+    perform equal { title: "back", got: once (once (once (once c))), want: c }
   );

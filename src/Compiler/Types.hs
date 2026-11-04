@@ -28,6 +28,7 @@ module Compiler.Types
     ImportKind (..),
     kindKeyword,
     TestDecl (..),
+    TestKind (..),
     testEffect,
     optionType,
     builtinNullary,
@@ -414,12 +415,31 @@ data Program a = Program
 --
 -- A test is a statement of a file's own block. It may perform 'testEffect'
 -- and nothing else, and what it checks is reported when the file is tested.
+--
+-- A property is a test that takes arguments, which the harness makes up:
+-- @property "add commutes" a b = perform equal { .. }@. Its parameters are
+-- lambdas round its body, the way a binding's are.
 data TestDecl a = TestDecl
   { testSpan :: Span,
     testTitle :: String,
+    testKind :: TestKind,
     testBody :: Expr a
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | Whether a test takes arguments.
+--
+-- A property's body is its function bound to the name @property@, with the
+-- signature it wrote, and then that name: @let property = \\a -> \\b ->
+-- body; property@. So its signature is in the tree, where everything that
+-- renames or checks a binding's signature finds it, and no program can
+-- write the name, because it is a keyword.
+data TestKind
+  = Example
+  | -- | How many parameters it names, so that many lambdas of the bound
+    -- function are its own.
+    Property Int
+  deriving (Eq, Ord, Show)
 
 -- | The effect every program has, so a test has something to perform.
 --

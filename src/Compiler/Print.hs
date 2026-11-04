@@ -44,6 +44,7 @@ import Compiler.Types
     RecBinding (..),
     Span (..),
     TestDecl (..),
+    TestKind (..),
     Ty (..),
     TyName (..),
     TyVar (..),
@@ -131,10 +132,22 @@ libraryEnd (Expr at body) = case body of
   Lit LUnit -> spanStart at == spanEnd at
   _ -> False
 
--- | @test "title" = body;@, laid out the way a binding is.
+-- | @test "title" = body;@, laid out the way a binding is, and a property
+-- with its parameters and its signature, the way a binding has them.
 testDecl :: Env -> TestDecl Span -> String
-testDecl env t =
-  header env "test" (literalText (LString (T.pack (testTitle t)))) Nothing False 0 (testBody t) <> ";"
+testDecl env t = case testKind t of
+  Example -> header env "test" title Nothing False 0 (testBody t) <> ";"
+  Property count
+    | Let _ said bound _ <- exprBody (testBody t) ->
+        let (params, core) = takeLambdas count bound
+         in header env "property" (unwords (title : map (spell env) params)) said False 0 core <> ";"
+    | otherwise -> header env "test" title Nothing False 0 (testBody t) <> ";"
+  where
+    title = literalText (LString (T.pack (testTitle t)))
+    takeLambdas 0 e = ([], e)
+    takeLambdas n e = case exprBody e of
+      Lambda param inner -> let (params, core) = takeLambdas (n - 1 :: Int) inner in (param : params, core)
+      _ -> ([], e)
 
 -- | @import "./list.hnd" (list, Cons, length as size);@
 importDecl :: ImportDecl -> String

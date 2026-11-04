@@ -23,7 +23,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
 import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, preparedTestsCached, render, run, runCached)
-import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestCached)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestCachedWith, newCases)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -71,13 +71,14 @@ import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
+import Text.Read (readMaybe)
 import System.Exit (die, exitFailure)
 import System.FilePath (takeExtension, (</>))
 import System.IO (hFlush, hIsTerminalDevice, hPutStrLn, stderr, stdout)
 
 main :: IO ()
 main = do
-  args <- getArgs
+  (cases, args) <- casesFrom <$> getArgs
   case args of
     [path] -> do
       (input, program) <- linkedFor path
@@ -99,7 +100,7 @@ main = do
     -- A folder: the tests of every file in it, on every change to any.
     ["--watch", path] -> do
       folder <- doesDirectoryExist path
-      if folder then watchFolder path else watch path
+      if folder then watchFolder cases path else watch cases path
     -- A failed check, or a test that did not finish, fails the command, so
     -- a script can run the tests.
     --
@@ -112,7 +113,7 @@ main = do
       folder <- doesDirectoryExist path
       if folder
         then do
-          ok <- testFolder path
+          ok <- testFolder cases path
           unless ok exitFailure
         else do
           input <- inputFor path
@@ -122,7 +123,7 @@ main = do
               putStr (render source outcome)
               exitFailure
             Right prepared -> do
-              (runs, found) <- testsKept prepared
+              (runs, found) <- testsKept cases prepared
               putStr (renderRuns source runs)
               hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
               unless (all passed runs) exitFailure
@@ -163,8 +164,8 @@ main = do
 -- A file with no tests says nothing. A file that does not compile says
 -- why, because it cannot be tested, and that fails the folder. Each place
 -- is written with the file's path, since there is more than one file.
-testFolder :: FilePath -> IO Bool
-testFolder dir = do
+testFolder :: Int -> FilePath -> IO Bool
+testFolder cases dir = do
   paths <- filesUnder dir
   -- One cache for the folder: a library several files import is checked
   -- for the first of them, and found for the rest.
@@ -191,7 +192,7 @@ testFolder dir = do
           pure (False, 0, 0)
         Right [] -> pure (True, 0, 0)
         Right prepared -> do
-          (runs, found) <- testsKept prepared
+          (runs, found) <- testsKept cases prepared
           putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
           pure (all passed runs, length runs - found, found)
       pure (cache', result : done)
@@ -216,8 +217,8 @@ filesUnder dir = do
 -- Every file is read each time and compared with what was tested last. The
 -- results kept in the cache are what make that cheap: a test that passed
 -- runs again only when something it runs has changed.
-watchFolder :: FilePath -> IO ()
-watchFolder dir = do
+watchFolder :: Int -> FilePath -> IO ()
+watchFolder cases dir = do
   clear <- clearer
   let snapshot = do
         paths <- filesUnder dir
@@ -225,7 +226,7 @@ watchFolder dir = do
       report = do
         clear
         putStrLn ("-- " <> dir)
-        _ <- try' (testFolder dir)
+        _ <- try' (testFolder cases dir)
         hFlush stdout
       step previous = do
         threadDelay 200_000
@@ -239,11 +240,11 @@ watchFolder dir = do
 
 -- | Run every test, taking what can be taken from the cache, and say how
 -- many were.
-testsKept :: [Prepared] -> IO ([TestRun], Int)
-testsKept prepared = do
+testsKept :: Int -> [Prepared] -> IO ([TestRun], Int)
+testsKept cases prepared = do
   cache <- openCache
   compiler <- compilerIdentity
-  results <- traverse (runTestCached cache compiler) prepared
+  results <- traverse (runTestCachedWith cases cache compiler) prepared
   pure (map fst results, length (filter snd results))
 
 -- | Whether every check of a test passed and it ran to the end.
@@ -253,6 +254,15 @@ passed tested =
     && case runEnd tested of
       Finished -> True
       _ -> False
+
+-- | @--cases n@, anywhere in the arguments: how many new cases a property
+-- runs each time, and how many it may list every one of. It is taken out,
+-- and the rest are the command.
+casesFrom :: [String] -> (Int, [String])
+casesFrom = \case
+  "--cases" : n : rest | Just cases <- readMaybe n, cases > 0 -> (cases, snd (casesFrom rest))
+  arg : rest -> let (cases, more) = casesFrom rest in (cases, arg : more)
+  [] -> (newCases, [])
 
 -- | The file a build starts from, and every file it imports.
 inputFor :: FilePath -> IO Input
@@ -296,8 +306,8 @@ showUnits program =
 -- editor writes a file in more than one step, so a read can land on a
 -- half-written file, and the writes that follow can carry the same time. A
 -- save that changes nothing also runs nothing.
-watch :: FilePath -> IO ()
-watch path = do
+watch :: Int -> FilePath -> IO ()
+watch cases path = do
   clear <- clearer
   let step previous cache = do
         threadDelay 200_000
@@ -327,7 +337,7 @@ watch path = do
               -- The tests run on every change too, after the program.
               case (outcome, preparedTests input) of
                 (Succeeded {}, Right prepared@(_ : _)) -> do
-                  (runs, _) <- testsKept prepared
+                  (runs, _) <- testsKept cases prepared
                   putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
                 _ -> pure ()
             either (putStrLn . show) pure printed

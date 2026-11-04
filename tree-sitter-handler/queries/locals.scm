@@ -7,12 +7,14 @@
 (arm) @local.scope
 (operation_clause) @local.scope
 (return_clause) @local.scope
+(property_declaration) @local.scope
 
 (binding name: (name) @local.definition.var)
 (binding parameter: (name) @local.definition.parameter)
 (recursive_binding name: (name) @local.definition.function)
 (recursive_binding parameter: (name) @local.definition.parameter)
 (lambda parameter: (name) @local.definition.parameter)
+(property_declaration parameter: (name) @local.definition.parameter)
 (case_pattern payload: (name) @local.definition.var)
 (field_pattern pattern: (name) @local.definition.var)
 (operation_clause parameter: (name) @local.definition.parameter)

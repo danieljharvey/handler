@@ -2,6 +2,10 @@
 
 -- | Tests written beside the code: what each one may see, and running it.
 --
+-- A property is a test that takes arguments, which are made up from their
+-- types. See "Compiler.Property" for how, and "Property tests" in the
+-- roadmap for how many cases a run checks and which.
+--
 -- A test is checked and run on its own. Its program is the bindings it
 -- reaches, in the order the file has them, around its body. Each of those
 -- runs nothing when it is bound, so building them is the same whenever it
@@ -21,8 +25,11 @@ module Compiler.Test
     prepareTests,
     runTest,
     runTestCached,
+    runTestWith,
+    runTestCachedWith,
     resultKey,
     stepBudget,
+    newCases,
     renderTestError,
     renderRuns,
     renderRunsIn,
@@ -31,6 +38,7 @@ where
 
 import Compiler
   ( Env (..),
+    Frame (..),
     State (..),
     Step (..),
     Value (..),
@@ -39,9 +47,15 @@ import Compiler
     step,
   )
 import Compiler.Cache (Cache, lookupCache, storeCache)
+import Compiler.Property (Seed, Shape, arbitrary, caseSize, countOf, listed, renderArgument, runGen, seedOf, shapeOf, shrinks)
 import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (TypeCache, renderTypeError, typecheckOpenCached)
-import Compiler.Typecheck.Types (TypeError, Typed (..))
+import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
+import Crypto.Hash.SHA256 qualified as SHA256
+import Data.ByteString qualified as BS
+import Data.List (intercalate, nubBy)
+import Data.Text.Encoding qualified as TE
+import Numeric (showHex)
 import Compiler.Types
 import Compiler.Unit (UnitHash, freeVars, hashText, performsNothingWritten, renderHash, splitUnits, unitHashes)
 import Data.ByteString.Lazy.Char8 qualified as L8
@@ -60,19 +74,26 @@ data TestError
   | -- | The test performs an effect other than the test effect, and nothing
     -- in it handles that effect.
     TestPerforms Span String Effect
+  | -- | Nothing can be made up for a property's parameter, and why.
+    PropertyParameter Span String Identifier String
   deriving (Show)
 
--- | A test, ready to run: its title, the block that runs it, and the hash
--- of that block.
+-- | A test, ready to run: its title, the block that runs it, the hash of
+-- that block, and for a property what its arguments are made of.
 --
 -- The block is the bindings the test reaches around its body, so its hash
 -- is the deep hash of the test: of its body and of everything it reaches,
--- however far down, and of every declaration any of it names.
-data Prepared = Prepared String (Expr Span) UnitHash
+-- however far down, and of every declaration any of it names. A property's
+-- block evaluates to its function.
+data Prepared = Prepared String (Expr Span) UnitHash (Maybe Plan)
+
+-- | A property's parameters, each with what its arguments are made of, the
+-- declared types those name, and the seed its arguments come from.
+data Plan = Plan [(Identifier, Shape)] TypeTable Seed
 
 -- | What a test is called, for a harness that names each test.
 preparedTitle :: Prepared -> String
-preparedTitle (Prepared title _ _) = title
+preparedTitle (Prepared title _ _ _) = title
 
 -- | One binding at the head of the file's block.
 data Head = Head
@@ -127,16 +148,44 @@ prepare cache program test = do
           [] -> Nothing
           found -> Just (last found)
   reached <- reach reaches (length above) (S.toList (freeVars (testBody test))) mempty
+  -- A property's body is its function, bound with its signature, so the
+  -- typechecker checks it the way it checks a binding. See 'TestKind'.
   let body = foldr (\(_, h) inner -> headWrap h inner) (testBody test) (M.toAscList reached)
       alone = program {pBody = body, pTests = [], pEntry = True}
   -- What runs is what the typechecker built, which has no spread left in
   -- it, and not the tree as it was written.
   let (checked, _, _) = typecheckOpenCached cache alone
   (built, performed) <- either (Left . TestType) Right checked
-  case filter (/= edName testEffect) performed of
+  let ty = typedType (exprAnn built)
+  plan <- case testKind test of
+    Example -> pure Nothing
+    Property count -> Just <$> planOf (take count (arguments ty))
+  case filter (/= edName testEffect) (performed <> maybe [] (const (arrowEffects ty)) plan) of
     (other : _) -> Left (TestPerforms (testSpan test) (testTitle test) other)
-    [] -> pure (Prepared (testTitle test) (typedSpan <$> built) (snd (unitHashes (splitUnits alone))))
+    [] -> pure (Prepared (testTitle test) (typedSpan <$> built) (snd (unitHashes (splitUnits alone))) plan)
   where
+    table = typeTable (pTypes program)
+    params = case exprBody (testBody test) of
+      Let _ _ bound _ -> fst (lambdas bound)
+      _ -> []
+    -- Each parameter's shape, from the arrows of the function's type.
+    planOf types = do
+      shapes <- traverse shaped (zip params types)
+      pure (Plan (zip params shapes) table (seedOf (SHA256.hash (TE.encodeUtf8 (T.pack (testTitle test))))))
+    shaped (name, t) = either (Left . PropertyParameter (testSpan test) (testTitle test) name) Right (shapeOf table t)
+    arguments = \case
+      TypeFun from _ to -> from : arguments to
+      _ -> []
+    -- What applying the function may perform: every effect on its arrows.
+    arrowEffects = \case
+      TypeFun _ row to -> rowEffects row <> arrowEffects to
+      _ -> []
+    rowEffects = \case
+      RowExtend e _ rest -> e : rowEffects rest
+      _ -> []
+    lambdas e = case exprBody e of
+      Lambda param inner -> let (more, core) = lambdas inner in (param : more, core)
+      _ -> ([], e)
     -- Every binding the names reach, and every one those reach. A name
     -- that reaches nothing is left for the typechecker, which says it is
     -- not in scope.
@@ -165,7 +214,10 @@ data Verdict
 data TestRun = TestRun
   { runTitle :: String,
     runChecks :: [Check],
-    runEnd :: End
+    runEnd :: End,
+    -- | For a property that failed, the arguments of the smallest case that
+    -- did, by parameter, the way a program would write them.
+    runArguments :: [(String, String)]
   }
 
 data End
@@ -175,22 +227,159 @@ data End
   | -- | The machine could not go on. A test that typechecks never does this.
     Stopped String
 
--- | How many steps a test may take.
+-- | How many steps a test may take. A property's case has as many.
 stepBudget :: Int
 stepBudget = 100000000
 
+-- | How many new cases a property runs, unless asked for more.
+newCases :: Int
+newCases = 100
+
+-- | How many cases a property may list every one of, at least. Asking for
+-- more new cases than this raises it to that many.
+listLimit :: Int -> Int
+listLimit cases = max 1000 cases
+
+-- | How many smaller cases a failing property may run, looking for the
+-- smallest that fails.
+shrinkRuns :: Int
+shrinkRuns = 1000
+
 runTest :: Prepared -> TestRun
-runTest (Prepared title body _) = go stepBudget [] (Eval body (Env mempty) [])
+runTest = runTestWith newCases
+
+-- | Run a test. A property runs the first new cases of its sequence, or
+-- every case when it lists them, so the answer is the same every time.
+runTestWith :: Int -> Prepared -> TestRun
+runTestWith cases prepared@(Prepared title body _ plan) = case plan of
+  Nothing -> let (checks, end) = runCase body [] in TestRun title checks end []
+  Just p ->
+    let (run, _) = runProperty cases prepared p S.empty Nothing
+     in either (failed title p body) (passedAll title) run
+
+-- | The cases of a property: listed, or made up one after another.
+data Sequence = Listed [[Value Span]] | Made [[Value Span]]
+
+-- | Every case, in order. All of them when every parameter can be listed
+-- and there are few enough. Otherwise the parameters that can be listed go
+-- round in order, and the rest are made up from the seed, at a size that
+-- goes round from 0 to 99.
+sequenceOf :: Int -> Plan -> Sequence
+sequenceOf cases (Plan params table seed)
+  | Just counts <- traverse (countOf table) shapes,
+    product counts <= fromIntegral (listLimit cases) =
+      Listed (traverse (listed table) shapes)
+  | otherwise = Made (go seed 0)
   where
-    finish done = TestRun title (reverse done)
-    go 0 done _ = finish done OutOfSteps
-    go budget done state = case step state of
-      More next -> go (budget - 1) done next
-      Done _ -> finish done Finished
+    shapes = map snd params
+    -- Which parameters go round, and every combination of them.
+    listedAt =
+      let each = [(i, shape) | (i, shape) <- zip [0 :: Int ..] shapes, Just _ <- [countOf table shape]]
+       in if product [n | (_, shape) <- each, Just n <- [countOf table shape]] <= fromIntegral (listLimit cases) then each else []
+    rounds = traverse (listed table . snd) listedAt
+    go s n =
+      let made = [shape | (i, shape) <- zip [0 ..] shapes, i `notElem` map fst listedAt]
+          (values, next) = runGen (traverse (arbitrary table (caseSize n)) made) s
+          fixed = M.fromList (zip (map fst listedAt) (rounds !! (n `mod` length rounds)))
+          merge i made' = case M.lookup i fixed of
+            Just v -> (v, made')
+            Nothing -> case made' of
+              (v : more) -> (v, more)
+              [] -> (VLit LUnit, [])
+          assemble i made' = if i >= length shapes then [] else let (v, rest) = merge i made' in v : assemble (i + 1) rest
+       in assemble 0 values : go next (n + 1)
+
+-- | What a case is kept by: its arguments, the way a program would write
+-- them. Two cases that write the same are the same case.
+caseKey :: [Value Span] -> String
+caseKey args = hex (BS.take 8 (SHA256.hash (TE.encodeUtf8 (T.pack (intercalate "\0" (map renderArgument args))))))
+  where
+    hex = concatMap (\b -> let h = showHex b "" in if length h == 1 then '0' : h else h) . BS.unpack
+
+-- | Run a property's cases. Every listed case, or the first new cases of its
+-- sequence: one is new when its key is not among the kept ones, and not one
+-- already run in this run. A failure seen before runs first.
+--
+-- It gives back the run, and the keys of the cases that passed in it with
+-- the place in the sequence of the case that failed, if one did.
+runProperty :: Int -> Prepared -> Plan -> S.Set String -> Maybe Int -> (Either ([Value Span], ([Check], End)) [([Check], End)], (S.Set String, Maybe Int))
+runProperty cases (Prepared _ body _ _) _plan kept known = case sequenceOf cases _plan of
+  Listed all' -> walk (zip [0 ..] all') (length all') S.empty
+  Made made ->
+    let first = case known of
+          Just n | n >= 0 -> [(n, made !! n)]
+          _ -> []
+     in walk (first <> zip [0 ..] made) cases S.empty
+  where
+    walk _ 0 passed = (Right [], (passed, Nothing))
+    walk [] _ passed = (Right [], (passed, Nothing))
+    walk ((n, args) : more) left passed
+      | S.member key passed || S.member key kept = walk more left passed
+      | failing ran = (Left (args, ran), (passed, Just n))
+      | otherwise =
+          let (rest, end) = walk more (left - 1) (S.insert key passed)
+           in (fmap (ran :) rest, end)
+      where
+        key = caseKey args
+        ran = runCase body args
+
+-- | The report of a property every case of which passed: each check once.
+passedAll :: String -> [([Check], End)] -> TestRun
+passedAll title ran = TestRun title (nubBy (\a b -> checkTitle a == checkTitle b) (concatMap fst ran)) Finished []
+
+-- | The report of a property that failed: the smallest case that still
+-- fails, and its arguments.
+failed :: String -> Plan -> Expr Span -> ([Value Span], ([Check], End)) -> TestRun
+failed title (Plan params table _) body (args, ran) =
+  let (smallest, (checks, end)) = smaller shrinkRuns args ran
+   in TestRun title checks end [(spell name, renderArgument v) | ((name, _), v) <- zip params smallest]
+  where
+    shapes = map snd params
+    spell (Identifier n) = T.unpack n
+    -- The first smaller set of arguments that still fails, again and again,
+    -- until none does or the runs are used up.
+    smaller budget now result = go budget (candidates now)
+      where
+        go _ [] = (now, result)
+        go left (next : more)
+          | left <= 0 = (now, result)
+          | failing tried = smaller (left - 1) next tried
+          | otherwise = go (left - 1) more
+          where
+            tried = runCase body next
+    candidates now =
+      [ take i now <> [v] <> drop (i + 1) now
+      | (i, (shape, arg)) <- zip [0 ..] (zip shapes now),
+        v <- shrinks table shape arg
+      ]
+
+-- | Whether a case failed: a check said so, or it did not finish.
+failing :: ([Check], End) -> Bool
+failing (checks, end) = not (all passes checks) || not (finished end)
+  where
+    passes c = case checkVerdict c of
+      Pass -> True
+      Fail _ -> False
+    finished = \case
+      Finished -> True
+      _ -> False
+
+-- | Run a test's block, applied to these arguments one after another, and
+-- what each check said.
+runCase :: Expr Span -> [Value Span] -> ([Check], End)
+runCase body = go stepBudget [] (Eval body (Env mempty) [])
+  where
+    finish done end = (reverse done, end)
+    go 0 done _ _ = finish done OutOfSteps
+    go budget done state pending = case step state of
+      More next -> go (budget - 1) done next pending
+      Done value -> case pending of
+        (arg : more) -> go (budget - 1) done (Apply arg [FFun value]) more
+        [] -> finish done Finished
       Stuck err -> finish done (Stopped (show err))
       Blocked at _ (Operation operation) value k ->
         case checked operation value of
-          Just one -> go (budget - 1) (one at : done) (Apply (VLit LUnit) k)
+          Just one -> go (budget - 1) (one at : done) (Apply (VLit LUnit) k) pending
           Nothing -> finish done (Stopped ("the test performed " <> T.unpack operation))
 
     checked operation value = case (operation, value) of
@@ -222,8 +411,17 @@ runTest (Prepared title body _) = go stepBudget [] (Eval body (Env mempty) [])
 -- | What a test's result is kept under: the compiler, the test's title, and
 -- its deep hash. Spans are in none of these.
 resultKey :: String -> Prepared -> UnitHash
-resultKey compiler (Prepared title _ deep) =
+resultKey compiler (Prepared title _ deep _) =
   hashText (unlines ["test result", compiler, title, renderHash deep])
+
+-- | Where a property keeps something else under its deep hash: the cases
+-- that passed, and the place of one that failed.
+propertyKey :: String -> String -> Prepared -> UnitHash
+propertyKey what compiler (Prepared title _ deep _) =
+  hashText (unlines ["property " <> what, compiler, title, renderHash deep])
+
+runTestCached :: Cache -> String -> Prepared -> IO (TestRun, Bool)
+runTestCached = runTestCachedWith newCases
 
 -- | Run a test, or find what it said the last time nothing it runs had
 -- changed. The 'Bool' says whether it was found.
@@ -233,19 +431,33 @@ resultKey compiler (Prepared title _ deep) =
 -- spans finds it after any edit that moved the test. A failure is reported
 -- with where the check is, which a moved test changes, so a failure runs
 -- again. It is the test being worked on, so it would anyway.
-runTestCached :: Cache -> String -> Prepared -> IO (TestRun, Bool)
-runTestCached cache compiler prepared@(Prepared title _ _) = do
-  found <- lookupCache cache key
-  case found >>= readMaybe . L8.unpack of
-    Just titles -> pure (TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished, True)
-    Nothing -> do
-      let ran = runTest prepared
-      case keepable ran of
-        Just titles -> storeCache cache key (L8.pack (show titles))
-        Nothing -> pure ()
-      pure (ran, False)
+--
+-- A property that lists every case is kept the same way. One that makes
+-- its cases up is never found: each run checks new cases, and keeps the key
+-- of each that passed, and the place of one that failed, to run it first.
+runTestCachedWith :: Int -> Cache -> String -> Prepared -> IO (TestRun, Bool)
+runTestCachedWith cases cache compiler prepared@(Prepared title body _ plan) = case plan of
+  Just p | Made _ <- sequenceOf cases p -> do
+    keptCases <- maybe S.empty S.fromList . (>>= readMaybe . L8.unpack) <$> lookupCache cache passedKey
+    known <- (>>= readMaybe . L8.unpack) <$> lookupCache cache failedKey
+    let (run, (passed, failedAt)) = runProperty cases prepared p keptCases known
+    storeCache cache passedKey (L8.pack (show (S.toList (S.union keptCases passed))))
+    storeCache cache failedKey (L8.pack (show (maybe (-1) id failedAt :: Int)))
+    pure (either (failed title p body) (passedAll title) run, False)
+  _ -> do
+    found <- lookupCache cache key
+    case found >>= readMaybe . L8.unpack of
+      Just titles -> pure (TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished [], True)
+      Nothing -> do
+        let ran = runTestWith cases prepared
+        case keepable ran of
+          Just titles -> storeCache cache key (L8.pack (show titles))
+          Nothing -> pure ()
+        pure (ran, False)
   where
     key = resultKey compiler prepared
+    passedKey = propertyKey "passed" compiler prepared
+    failedKey = propertyKey "failed" compiler prepared
     -- 'show' writes a title as ASCII, escapes and all, so a byte is a
     -- character both ways.
     keepable run = case runEnd run of
@@ -278,6 +490,14 @@ renderTestError source = \case
         <> "\" performs "
         <> T.unpack (baseName effect)
         <> ", and nothing in it handles that"
+  PropertyParameter at title (Identifier name) why ->
+    reportAt Plain source at $
+      "the property \""
+        <> title
+        <> "\" takes "
+        <> T.unpack name
+        <> ", and nothing can be made up for it: its type is "
+        <> why
 
 -- | One line for each check, and the values of an @equal@ that failed.
 renderRuns :: Text -> [TestRun] -> String
@@ -288,17 +508,21 @@ renderRunsIn :: String -> Text -> [TestRun] -> String
 renderRunsIn file source = unlines . concatMap one
   where
     one run =
-      concatMap (check (runTitle run)) (runChecks run)
+      concatMap (check run) (runChecks run)
         <> [ "nothing checked: " <> runTitle run
            | null (runChecks run),
              Finished <- [runEnd run]
            ]
         <> case runEnd run of
           Finished -> []
-          OutOfSteps -> ["did not finish: " <> runTitle run <> ", after " <> show stepBudget <> " steps"]
-          Stopped why -> ["stopped: " <> runTitle run <> ": " <> why]
-    check title c = case checkVerdict c of
-      Pass -> ["pass: " <> title <> " / " <> checkTitle c]
+          OutOfSteps -> ("did not finish: " <> runTitle run <> ", after " <> show stepBudget <> " steps") : with run
+          Stopped why -> ("stopped: " <> runTitle run <> ": " <> why) : with run
+    check run c = case checkVerdict c of
+      Pass -> ["pass: " <> runTitle run <> " / " <> checkTitle c]
       Fail shown ->
-        ("fail: " <> title <> " / " <> checkTitle c <> "   " <> renderPositionIn file source (checkAt c))
-          : maybe [] (\(got, want) -> ["  got:  " <> got, "  want: " <> want]) shown
+        ("fail: " <> runTitle run <> " / " <> checkTitle c <> "   " <> renderPositionIn file source (checkAt c))
+          : with run
+          <> maybe [] (\(got, want) -> ["  got:  " <> got, "  want: " <> want]) shown
+    -- The arguments a failed property was given.
+    with run =
+      ["  with " <> intercalate ", " [name <> " = " <> v | (name, v) <- runArguments run] | not (null (runArguments run))]

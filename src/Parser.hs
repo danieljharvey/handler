@@ -35,6 +35,7 @@ import Compiler.Types
     RecBinding (..),
     Span (..),
     TestDecl (..),
+    TestKind (..),
     Ty (..),
     TyName (..),
     TyVar (..),
@@ -315,6 +316,7 @@ keywords =
   [ "let",
     "import",
     "test",
+    "property",
     "in",
     "handle",
     "with",
@@ -1204,7 +1206,7 @@ blockParserWith top = do
     -- program runs.
     testNotHere = do
       at <- getOffset
-      keyword "test"
+      keyword "test" <|> keyword "property"
       failAt at "a test goes in the block a file is, where it sees only the bindings above it"
 
     -- A @let@ commits as soon as its keyword is read, so a missing @;@ is
@@ -1228,17 +1230,36 @@ blockParserWith top = do
     wrap start build body =
       Expr (Span start (spanEnd (exprAnn body))) (build body)
 
--- | @test "title" = body@. The body is one expression, so one that binds
--- needs brackets, the way a binding's does.
+-- | @test "title" = body@, or @property "title" a b = body@. The body is
+-- one expression, so one that binds needs brackets, the way a binding's
+-- does.
+--
+-- A property names its parameters and may say their types the way a
+-- binding does. @property "t" a b: int -> int -> unit = body@ is the
+-- binding @let property: int -> int -> unit = \\a -> \\b -> body@ and then
+-- @property@. See 'TestKind'.
 testParser :: Parser (TestDecl Span)
 testParser = do
   start <- getOffset
-  keyword "test"
+  kind <- (Example <$ keyword "test") <|> (Property 0 <$ keyword "property")
   title <- stringLiteral
-  _ <- symbol "="
-  body <- exprParser
-  end <- getOffset
-  pure (TestDecl (Span start end) title body)
+  case kind of
+    Example -> do
+      _ <- symbol "="
+      body <- exprParser
+      end <- getOffset
+      pure (TestDecl (Span start end) title Example body)
+    Property _ -> do
+      params <- some identifier
+      signature <- optional (symbol ":" *> typeParser)
+      _ <- symbol "="
+      body <- exprParser
+      end <- getOffset
+      let at = Span start end
+          nested param inner = Expr (exprAnn inner) (Lambda param inner)
+          named = Identifier "property"
+          bound = Expr at (Let named signature (foldr nested body params) (Expr at (Var named)))
+      pure (TestDecl at title (Property (length params)) bound)
 
 -- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
 -- what it binds: @let f x : int -> int = e@.

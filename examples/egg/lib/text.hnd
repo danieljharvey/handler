@@ -20,3 +20,9 @@ test "show_bool" =
     perform equal { title: "true", got: show_bool true, want: "true" };
     perform equal { title: "false", got: show_bool false, want: "false" }
   );
+property "a number shown reads back" n: int -> unit =
+  perform equal {
+    title: "the same number",
+    got: to_int (show_int n),
+    want: Some n
+  };
