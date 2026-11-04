@@ -98,3 +98,10 @@ test "from_list and union_with" =
       want: Some 10
     }
   );
+-- Whatever a map held, a key put in it is found with the value put.
+property "a key put in is found" pairs k v: list<entry<int, int>> -> int -> int -> unit =
+  perform equal {
+    title: "the value put",
+    got: lookup (insert (from_list same_int pairs) k v) k,
+    want: Some v
+  };

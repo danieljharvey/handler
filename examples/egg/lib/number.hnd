@@ -48,3 +48,19 @@ test "max and min" =
     perform equal { title: "min", got: min 3 (-4), want: -4 };
     perform equal { title: "negate", got: negate 5, want: -5 }
   );
+property "modulo is never below zero, and below what it divides by" a b: int -> int -> unit =
+  if b > 0 then
+    perform check { title: "in range", ok: modulo a b >= 0 && modulo a b < b }
+  else
+    ();
+-- Division rounded down and the remainder that never goes below zero put
+-- a number back together, whatever the signs, as PureScript's do.
+property "floor_div and modulo put a number back together" a b: int -> int -> unit =
+  if b > 0 then
+    perform equal {
+      title: "the same number",
+      got: floor_div a b * b + modulo a b,
+      want: a
+    }
+  else
+    ();

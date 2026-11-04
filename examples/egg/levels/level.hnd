@@ -1,7 +1,7 @@
 -- Reading a level back into its board of tile ids. The levels themselves
 -- are in levels.hnd, written out from the original's JSON.
 import "./levels.hnd" (level, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19, level20, level21, level22);
-import "../lib/list.hnd" (list, Cons, Nil, find, all_of, size);
+import "../lib/list.hnd" (list, Cons, Nil, all_of, size, nth);
 import "../lib/grid.hnd" (grid, get, from_rows);
 import "../lib/array.hnd" (from_list, to_list);
 
@@ -60,7 +60,13 @@ let levels =
     level22
   ];
 
-let numbered n: int -> option<level> = find (\l -> l.id == n) levels;
+-- Level n, from 1. The original fetches levels/n.json, so a level is its
+-- file's number, which is its place here: convert.mjs writes them in that
+-- order. It is not the level's id, which the JSON gets wrong for several:
+-- levels 9, 11, 15 and 20 say 0, and 21 and 22 say 4 and 2. Finding a level
+-- by its id ended the game after level 8.
+let numbered n: int -> option<level> =
+  if n < 1 then None else nth levels (n - 1);
 test "level one" =
   (
     let board = decode level1;
@@ -84,5 +90,30 @@ test "every level" =
     perform check {
       title: "no tile is unknown",
       ok: all_of levels (\l -> place_in l.tiles "?" 0 == -1)
+    }
+  );
+test "a level is found by its file's number, not its id" =
+  (
+    perform check {
+      title: "level 9 says 0",
+      ok: match numbered 9 with {
+        Some l -> l.tiles == level9.tiles,
+        None -> false
+      }
+    };
+    perform check {
+      title: "and 22 is the last",
+      ok: match numbered 22 with {
+        Some l -> l.tiles == level22.tiles,
+        None -> false
+      }
+    };
+    perform check {
+      title: "with none after it",
+      ok: match numbered 23 with { Some -> false, None -> true }
+    };
+    perform check {
+      title: "and none before 1",
+      ok: match numbered 0 with { Some -> false, None -> true }
     }
   );

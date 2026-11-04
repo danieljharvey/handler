@@ -143,3 +143,13 @@ test "the board wraps" =
       ok: not (solid_at b 0 (-1))
     }
   );
+-- The board is a torus: a cell a whole board away is the same cell.
+property "a cell a board away is the same cell" x y: int -> int -> unit =
+  (
+    let b = layer 3 2 "#.P..#" "000100";
+    perform equal {
+      title: "the same",
+      got: cell_at b (x + 3) (y - 2),
+      want: cell_at b x y
+    }
+  );

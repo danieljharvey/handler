@@ -322,3 +322,25 @@ test "every tile in the palette keeps its character" =
     title: "decode_tile reads back what encode_tile writes",
     ok: all_tiles_round_trip 0
   };
+
+-- Whether the original can have a tile. One colour type serves a door, a
+-- switch and a plate as well as a teleporter, so the type has a blue door,
+-- which the original does not: its doors are pink or green.
+let real t: tile -> bool =
+  match t with {
+    Door d -> d.colour == Pink || d.colour == Green,
+    Switch c -> c == Pink || c == Green,
+    Plate c -> c == Pink || c == Green,
+    _ -> true
+  };
+-- Every tile there is, not only the palette's: a tile is a closed variant
+-- with a few cases, so the harness lists all of them.
+property "a tile keeps its character" t: tile -> unit =
+  if real t then
+    perform equal {
+      title: "decode_tile reads back what encode_tile writes",
+      got: decode_tile (encode_tile t),
+      want: t
+    }
+  else
+    ();

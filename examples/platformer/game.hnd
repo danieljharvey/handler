@@ -17,7 +17,7 @@ import "./levels/levels.hnd" (level_data, level1);
 import "./sine.hnd" (sine, cosine);
 import "./bits.hnd" (spray, calm, shatter, celebrate, step_bits);
 import "./board.hnd" (board, spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
-import "./physics.hnd" (egg, input, spot, direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit);
+import "./physics.hnd" (egg, input, spot, direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit, insets, solid_column);
 import "./enemies.hnd" (blade, blade_size, blades_of, move_blade, works_switches);
 import "./tiles.hnd" (cell, tile, colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Enemy, Saw, Drifter, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky, is_solid);
 
@@ -2821,4 +2821,53 @@ test "a blade sends every egg back to its start" =
       got: hit.active.x,
       want: g.active.x
     }
+  );
+
+-- Whether an egg is clear of every solid cell, but for the corners its
+-- moves let into a wall. A move across looks at the egg's whole length but
+-- its feet, and a move along its gravity at its whole width but its sides,
+-- as the original's FOOT_INSET does, so a jump beside a ledge can put a
+-- corner a few pixels into it.
+let clear_of_walls b e: board -> egg -> bool =
+  (
+    let inset = insets e;
+    let rec columns gx last =
+      gx > last || not (solid_column b gx (cell_of (e.y + inset.x)) (cell_of (e.y + egg_size - 1 - inset.x))) && columns
+        (gx + 1)
+        last;
+    columns (cell_of (e.x + inset.y)) (cell_of (e.x + egg_size - 1 - inset.y))
+  );
+-- Whatever keys are held, and for however long, the egg the player moves
+-- never ends a step in a wall. Level one has crates the heavy egg smashes,
+-- a goal, and walls on every side. A key is held for up to 30 steps, so a
+-- smaller number is a shorter hold.
+property "no keys put the egg in a wall" keys: list<{ left: bool, right: bool, jump: bool, steps: int }> -> unit =
+  (
+    let rec play g ks =
+      match ks with {
+        Nil -> (),
+        Cons k ->
+          let held =
+            {
+              ...nothing,
+              left: k.head.left,
+              right: k.head.right,
+              jump: k.head.jump
+            };
+          let after =
+            run
+              (
+                min
+                  30
+                  (if k.head.steps < 0 then 0 - k.head.steps else k.head.steps)
+              )
+              held
+              g;
+          perform check {
+            title: "out of the walls",
+            ok: clear_of_walls after.board after.active
+          };
+          play after k.tail
+      };
+    play (from_level level1) keys
   );

@@ -8,6 +8,9 @@ import "./logic/initialise_level.hnd" (initialise_game_state);
 import "./logic/take_turn.hnd" (go);
 import "./types/game_state.hnd" (game_state);
 import "./types/input_event.hnd" (input_event, LeftArrow, RightArrow);
+import "./lib/list.hnd" (list, Cons, Nil, all_of);
+import "./lib/number.hnd" (modulo, min);
+import "./logic/board.hnd" (board_size_from_board);
 
 -- How long a tick is. The rules move a player by the time passed, so this is
 -- also the time each tick says has passed. A turn and an egg's roll move one
@@ -58,3 +61,61 @@ let rec play show wait read n gs =
           }
       }
   );
+-- Whatever keys are pressed on whichever level, and for however many
+-- ticks, every egg stays on the board and the score never falls. A key is
+-- held for up to 30 ticks, so a smaller number is a shorter hold.
+property "no keys take an egg off the board or lose points" n keys: int -> list<{ left: bool, right: bool, ticks: int }> -> unit =
+  match start (1 + modulo n 22) with {
+    None -> perform check { title: "a level", ok: false },
+    Some first ->
+      let rec hold t key gs =
+        if t <= 0 then
+          Some gs
+        else
+          match go tick key gs with {
+            Some next -> hold (t - 1) key next,
+            None -> None
+          };
+      let rec play gs ks =
+        match ks with {
+          Nil -> (),
+          Cons k ->
+            let key =
+              if k.head.left then
+                Some LeftArrow
+              else if k.head.right then
+                Some RightArrow
+              else
+                None;
+            match
+              hold
+                (
+                  min 30 (
+                    if k.head.ticks < 0 then
+                      0 - k.head.ticks
+                    else
+                      k.head.ticks
+                  )
+                )
+                key
+                gs
+            with {
+              None -> (),
+              Some next ->
+                let size = board_size_from_board next.board;
+                perform check {
+                  title: "on the board",
+                  ok: all_of next.players (
+                    \p -> p.coords.x >= 0 && p.coords.x
+                      < size.width && p.coords.y >= 0 && p.coords.y < size.height
+                  )
+                };
+                perform check {
+                  title: "the score never falls",
+                  ok: next.score >= gs.score
+                };
+                play next k.tail
+            }
+        };
+      play first keys
+  };

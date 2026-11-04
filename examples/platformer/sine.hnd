@@ -132,3 +132,20 @@ test "the sine table" =
       want: (5000 + 5150) / 2
     }
   );
+property "the sine goes round every 360 degrees" a: int -> unit =
+  perform equal { title: "the same", got: sine (a + 36000), want: sine a };
+property "the sine of a turn back is the sine turned over" a: int -> unit =
+  perform equal { title: "turned over", got: sine (0 - a), want: 0 - sine a };
+-- The table and the straight lines between its degrees are near enough
+-- that the sine and the cosine squared add to one, in ten thousandths, to
+-- within two thousandths.
+property "the sine and the cosine squared add to one" a: int -> unit =
+  (
+    let s = sine a;
+    let c = cosine a;
+    let total = s * s + c * c;
+    perform check {
+      title: "near one",
+      ok: total > 99800000 && total < 100200000
+    }
+  );
