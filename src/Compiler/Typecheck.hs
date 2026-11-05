@@ -19,9 +19,12 @@ module Compiler.Typecheck
     TypeCache,
     emptyTypeCache,
     unionTypeCache,
+    typecheckEveryUnit,
     CacheStats (..),
     toSurface,
     renderTypeError,
+    typeErrorMessage,
+    typeErrorSpan,
   )
 where
 
@@ -403,6 +406,93 @@ typecheckOpenCached cache program =
     subst <- currentSubst
     body' <- expandSpreads (fmap (zonkTyped subst) body)
     pure (body', nub (map fst labels))
+
+-- | Every type error of a program, one for each unit that has one, and the
+-- entry point's, for an editor that shows them all at once.
+--
+-- A unit that fails gives each name it binds a type that agrees with
+-- anything: a variable, quantified, so each use is fresh. The units after it
+-- are checked as if it had worked, and a use of its names reports nothing of
+-- its own. What is not a unit at the head of the block is checked as one
+-- block at the end, the way 'typecheckCached' checks it, so an error there
+-- ends what that block reports.
+typecheckEveryUnit :: TypeCache -> Program Span -> ([TypeError], TypeCache)
+typecheckEveryUnit (TypeCache cache) program =
+  walk values (pBody program) mempty declInterfaces mempty []
+  where
+    table = typeTable (pTypes program)
+    ops = declsOf program
+    units = splitUnits program
+    (hashes, _) = unitHashes units
+    numbered = zip3 (map UnitId [0 ..]) (unitList units) hashes
+    isDecl = \case
+      UnitTypes _ -> True
+      UnitEffect _ -> True
+      _ -> False
+    declInterfaces = M.fromList [(unitId, hash) | (unitId, unit, hash) <- numbered, isDecl (unitBody unit)]
+    declHashes =
+      M.fromList
+        [ (ref, hash)
+        | (_, unit, hash) <- numbered,
+          isDecl (unitBody unit),
+          ref <- unitDefines (unitBody unit)
+        ]
+    values = [(unitId, unit) | (unitId, unit, _) <- numbered, not (isDecl (unitBody unit))]
+    -- A type that agrees with anything, and an interface no real unit has.
+    hole = Scheme [TypeVarId 0] [] (TypeVar (TypeVarId 0))
+    holeInterface = hashText "a unit that did not check"
+
+    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces used errors =
+      case M.lookup key cache of
+        Just entry -> accept (schemesOf (entryChecked entry)) (entryInterface entry) (M.insert key entry used) errors
+        Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
+          Left err -> accept (map (const hole) bound) holeInterface used (err : errors)
+          Right Nothing -> rest
+          Right (Just checked) ->
+            let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
+             in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors
+      where
+        start = spanStart ann
+        key = typeKey start unit interfaces
+        seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
+        rest = finish expr env used errors
+        (bound, after) = case body of
+          Let name _ _ letBody -> ([name], Just letBody)
+          LetRec group letBody -> (map rbName group, Just letBody)
+          _ -> ([], Nothing)
+        accept schemes interface used' errors' = case after of
+          Just letBody ->
+            walk
+              more
+              letBody
+              (foldr (\(name, scheme) -> M.insert name (canonicalScheme scheme)) env (zip bound schemes))
+              (M.insert unitId interface interfaces)
+              used'
+              errors'
+          Nothing -> rest
+    walk _ expr env _ used errors = finish expr env used errors
+
+    finish expr env used errors =
+      let lastErrors = case runInferFrom (pastSchemes env) table (checkRest env expr) of
+            Left err -> [err]
+            Right () -> []
+       in (reverse errors <> lastErrors, TypeCache used)
+
+    checkRest env expr = do
+      (_, row) <- infer ops env expr
+      closeRow row
+
+    interfaceOf checked =
+      hashText . unlines $
+        "interface"
+          : concat
+            [ show (canonicalScheme scheme)
+                : [ show ref <> " " <> renderHash hash
+                  | ref <- schemeRefs scheme,
+                    Just hash <- [M.lookup ref declHashes]
+                  ]
+            | scheme <- schemesOf checked
+            ]
 
 first3 :: (a -> a') -> (a, b, c) -> (a', b, c)
 first3 f (a, b, c) = (f a, b, c)

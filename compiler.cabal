@@ -88,6 +88,7 @@ library
                     , Compiler.Wasm.Embedded
                     , Compiler.Test
                     , Compiler.TestReport
+                    , Compiler.Diagnose
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run
@@ -135,12 +136,13 @@ executable compiler
     main-is:          Main.hs
 
     -- Modules included in this executable, other than Main.
-    -- other-modules:
+    other-modules:    Server
 
     -- LANGUAGE extensions used by modules in this package.
     -- other-extensions:
 
-    -- Other library packages from which modules are imported.
+    -- Other library packages from which modules are imported. lsp is the
+    -- language server's protocol; see app/Server.hs.
     build-depends:
         base ^>=4.20.2.0,
         bytestring,
@@ -148,6 +150,9 @@ executable compiler
         containers,
         directory,
         filepath,
+        lsp,
+        lsp-types,
+        lens,
         text
 
     -- Directories containing source files.
@@ -186,6 +191,7 @@ test-suite compiler-test
                     , MachineSpec
                     , WasmSpec
                     , WasmTestsSpec
+                    , DiagnoseSpec
                     , ParserSpec
                     , PrintSpec
                     , ExamplesSpec

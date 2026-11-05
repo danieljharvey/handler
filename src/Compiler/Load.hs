@@ -24,6 +24,8 @@ module Compiler.Load
     parseFile,
     readFiles,
     renderLoadError,
+    importMessage,
+    importSpan,
     relabel,
     tidy,
     joinedSource,

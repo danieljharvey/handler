@@ -32,6 +32,9 @@ module Compiler.Test
     stepBudget,
     newCases,
     renderTestError,
+    testErrorSpan,
+    testErrorMessage,
+    prepareEachTest,
     renderRuns,
     renderRunsIn,
   )
@@ -54,7 +57,7 @@ import Compiler.Property (Seed, Shape, arbitrary, caseSize, countOf, listed, ren
 import Compiler.Wasm.Embedded (Ending (..), Event (..), runEmbedded)
 import Compiler.Wasm.Emit (Host (Component), answerOf, emitModule)
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typecheckCached, typecheckOpenCached)
+import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typeErrorMessage, typeErrorSpan, typecheckCached, typecheckOpenCached)
 import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString qualified as BS
@@ -136,6 +139,11 @@ heads = go True
          in Head (spanStart at) names free units (\inner -> Expr at (LetRec group inner))
               : go units rest
       _ -> []
+
+-- | Each test of a program on its own, so one that does not check does not
+-- hide the others. An editor shows every one.
+prepareEachTest :: TypeCache -> Program Span -> [Either TestError Prepared]
+prepareEachTest cache program = map (prepare cache program) (pTests program)
 
 -- | Check every test of a program, and make each one ready to run.
 --
@@ -488,6 +496,24 @@ runTestCachedWith cases cache compiler prepared@(Prepared title body _ plan) = c
 -------------------------------------------------------------------------------
 -- reports
 -------------------------------------------------------------------------------
+
+-- | Where a test's error is, and what it says, with no source around it.
+testErrorSpan :: TestError -> Span
+testErrorSpan = \case
+  TestType err -> typeErrorSpan err
+  TestUses at _ _ -> at
+  TestPerforms at _ _ -> at
+  PropertyParameter at _ _ _ -> at
+
+testErrorMessage :: TestError -> String
+testErrorMessage = \case
+  TestType err -> typeErrorMessage err
+  TestUses _ title (Identifier name) ->
+    "the test \"" <> title <> "\" uses " <> T.unpack name <> ", which performs or handles something where it is bound, so a test cannot have it"
+  TestPerforms _ title (Effect effect) ->
+    "the test \"" <> title <> "\" performs " <> T.unpack (baseName effect) <> ", and nothing in it handles that"
+  PropertyParameter _ title (Identifier name) why ->
+    "the property \"" <> title <> "\" takes " <> T.unpack name <> ", and nothing can be made up for it: its type is " <> why
 
 renderTestError :: Text -> TestError -> String
 renderTestError source = \case
