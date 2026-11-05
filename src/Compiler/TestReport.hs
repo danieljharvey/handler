@@ -26,14 +26,16 @@ data Tally = Tally
     unfinishedCount :: Int,
     onWasmCount :: Int,
     keptCount :: Int,
+    -- | Properties that made up new cases this run, which are never kept.
+    exploredCount :: Int,
     fileCount :: Int
   }
 
 instance Semigroup Tally where
-  Tally a b c d e f <> Tally a' b' c' d' e' f' = Tally (a + a') (b + b') (c + c') (d + d') (e + e') (f + f')
+  Tally a b c d e g f <> Tally a' b' c' d' e' g' f' = Tally (a + a') (b + b') (c + c') (d + d') (e + e') (g + g') (f + f')
 
 instance Monoid Tally where
-  mempty = Tally 0 0 0 0 0 0
+  mempty = Tally 0 0 0 0 0 0 0
 
 -- | The tally of one file's runs, with how many ran on Wasm and how many
 -- were kept from before.
@@ -45,6 +47,7 @@ tally runs onWasm kept =
       unfinishedCount = length (filter ((== Unfinished) . outcome) runs),
       onWasmCount = onWasm,
       keptCount = kept,
+      exploredCount = length [() | run <- runs, outcome run == Passed, Just _ <- [runNewCases run]],
       fileCount = 1
     }
 
@@ -91,11 +94,17 @@ prettyFileBrief colour path source runs note
   where
     failing = filter ((/= Passed) . outcome . fst) runs
     passing = length runs - length failing
-    cachedOf rs = case length (filter snd rs) of
+    -- How many came from the cache, and how many were properties that
+    -- made up new cases, which never can.
+    cachedOf rs = cached rs <> explored rs
+    cached rs = case length (filter snd rs) of
       0 -> ""
       n
         | n == length rs -> "  💨"
         | otherwise -> "  💨 " <> show n
+    explored rs = case length [() | (run, _) <- rs, Just _ <- [runNewCases run]] of
+      0 -> ""
+      n -> "  🎲 " <> show n
 
 -- | The lines of one test. Only a test that passed can have been kept, so
 -- only its line can say it was cached: 💨, since it came at once.
@@ -113,7 +122,10 @@ test colour path source run cached = case outcome run of
       <> stopped
       <> (if any (not . passes) (runChecks run) then [] else arguments)
   where
-    kept = if cached then "  💨" else ""
+    kept
+      | cached = "  💨"
+      | Just n <- runNewCases run = "  🎲 " <> count n "new case"
+      | otherwise = ""
     check c = case checkVerdict c of
       Pass -> ["      " <> paint colour green "✓ " <> paint colour dim (checkTitle c)]
       Fail shown ->
@@ -154,6 +166,7 @@ prettyTotal colour t seconds =
             <> [paint colour dim "·"]
             <> [paint colour dim ("⚡ " <> show (onWasmCount t) <> " on wasm")]
             <> [paint colour dim ("💨 " <> show (keptCount t) <> " cached") | keptCount t > 0]
+            <> [paint colour dim ("🎲 " <> count (exploredCount t) "property" <> " explored") | exploredCount t > 0]
             <> [paint colour dim ("📁 " <> count (fileCount t) "file") | fileCount t > 1]
             <> [paint colour dim ("⏱️  " <> showFFloat (Just 2) seconds "s")]
         )
@@ -165,6 +178,7 @@ prettyTotal colour t seconds =
 
 count :: Int -> String -> String
 count 1 thing = "1 " <> thing
+count n "property" = show n <> " properties"
 count n thing = show n <> " " <> thing <> "s"
 
 withCommas :: Int -> String
