@@ -87,6 +87,7 @@ library
                     , Compiler.Property
                     , Compiler.Wasm.Embedded
                     , Compiler.Test
+                    , Compiler.TestReport
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run

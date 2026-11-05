@@ -23,6 +23,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
 import Compiler.Run (Input (..), Outcome (..), entrySource, preparedSuite, preparedSuiteCached, render, run, runCached)
+import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
 import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestsCachedWith, newCases)
 import Compiler.Typecheck
   ( CacheStats (..),
@@ -70,7 +71,9 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
-import System.Environment (getArgs)
+import Data.Maybe (isJust)
+import GHC.Clock (getMonotonicTime)
+import System.Environment (getArgs, lookupEnv)
 import Text.Read (readMaybe)
 import System.Exit (die, exitFailure)
 import System.FilePath (takeExtension, (</>))
@@ -123,9 +126,20 @@ main = do
               putStr (render source outcome)
               exitFailure
             Right (program, prepared) -> do
-              (runs, found) <- testsKept cases program prepared
-              putStr (renderRuns source runs)
-              hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
+              (pretty, colour) <- display
+              started <- getMonotonicTime
+              (results, onWasm, note) <- testsKept cases program prepared
+              ended <- getMonotonicTime
+              let runs = map fst results
+                  found = length (filter snd results)
+              if pretty
+                then do
+                  putStr (prettyFile colour path source results note)
+                  putStr (prettyTotal colour (tally runs onWasm found) (ended - started))
+                else do
+                  putStr (renderRuns source runs)
+                  plainCounts onWasm note
+                  hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
               unless (all passed runs) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     ["--format", path] -> do
@@ -166,35 +180,48 @@ main = do
 -- is written with the file's path, since there is more than one file.
 testFolder :: Int -> FilePath -> IO Bool
 testFolder cases dir = do
+  (pretty, colour) <- display
+  started <- getMonotonicTime
   paths <- filesUnder dir
   -- One cache for the folder: a library several files import is checked
   -- for the first of them, and found for the rest.
-  (_, backwards) <- foldM one (emptyTypeCache, []) paths
+  (_, backwards) <- foldM (one pretty colour) (emptyTypeCache, []) paths
+  ended <- getMonotonicTime
   let results = reverse backwards
   let total f = sum [f r | r <- results]
-  hPutStrLn stderr $
-    "-- "
-      <> show (length paths)
-      <> " files, "
-      <> show (total (\(_, ran, _) -> ran))
-      <> " run, "
-      <> show (total (\(_, _, found) -> found))
-      <> " kept from before"
-  pure (and [ok | (ok, _, _) <- results])
+  if pretty
+    then putStr (prettyTotal colour (mconcat [t | (_, _, _, t) <- results]) (ended - started))
+    else
+      hPutStrLn stderr $
+        "-- "
+          <> show (length paths)
+          <> " files, "
+          <> show (total (\(_, ran, _, _) -> ran))
+          <> " run, "
+          <> show (total (\(_, _, found, _) -> found))
+          <> " kept from before"
+  pure (and [ok | (ok, _, _, _) <- results])
   where
-    one (cache, done) path = do
+    one pretty colour (cache, done) path = do
       input <- inputFor path
       let source = entrySource input
           (checked, cache') = preparedSuiteCached cache input
       result <- case checked of
         Left outcome -> do
-          putStr ("-- " <> path <> "\n" <> relabel path (render source outcome))
-          pure (False, 0, 0)
-        Right (_, []) -> pure (True, 0, 0)
+          putStr ((if pretty then "🛑 " else "-- ") <> path <> "\n" <> relabel path (render source outcome))
+          pure (False, 0, 0, mempty {failedCount = 1, fileCount = 1})
+        Right (_, []) -> pure (True, 0, 0, mempty)
         Right (program, prepared) -> do
-          (runs, found) <- testsKept cases program prepared
-          putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
-          pure (all passed runs, length runs - found, found)
+          (results, onWasm, note) <- testsKept cases program prepared
+          let runs = map fst results
+              found = length (filter snd results)
+          if pretty
+            then putStr (prettyFileBrief colour path source results note)
+            else do
+              plainCounts onWasm note
+              putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
+          pure (all passed runs, length runs - found, found, tally runs onWasm found)
+      hFlush stdout
       pure (cache', result : done)
 
 -- | Every @.hnd@ file under a folder, in order.
@@ -225,7 +252,8 @@ watchFolder cases dir = do
         traverse (\path -> (,) path <$> try' (TIO.readFile path)) paths
       report = do
         clear
-        putStrLn ("-- " <> dir)
+        (pretty, _) <- display
+        putStrLn ((if pretty then "👀 " else "-- ") <> dir)
         _ <- try' (testFolder cases dir)
         hFlush stdout
       step previous = do
@@ -238,18 +266,33 @@ watchFolder cases dir = do
   report
   step first
 
--- | Run every test, taking what can be taken from the cache, and say how
--- many were.
---
--- How many ran on Wasm, and why Wasm stopped if it did, goes to standard
--- error, so what a run prints on standard output is the same either way.
-testsKept :: Int -> Program Span -> [Prepared] -> IO ([TestRun], Int)
+-- | Run every test, taking what can be taken from the cache: each run with
+-- whether it was kept, how many ran on Wasm, and why Wasm stopped if it
+-- did.
+testsKept :: Int -> Program Span -> [Prepared] -> IO ([(TestRun, Bool)], Int, Maybe String)
 testsKept cases program prepared = do
   cache <- openCache
   compiler <- compilerIdentity
-  (results, onWasm, note) <- runTestsCachedWith cases cache compiler program prepared
+  runTestsCachedWith cases cache compiler program prepared
+
+-- | How many ran on Wasm, and why it stopped if it did, in the plain form.
+-- It goes to standard error, so what a run prints on standard output is
+-- the same either way, and standard output is flushed first, so the two
+-- never land in the middle of each other's lines.
+plainCounts :: Int -> Maybe String -> IO ()
+plainCounts onWasm note = do
+  hFlush stdout
   hPutStrLn stderr ("-- " <> show onWasm <> " on wasm" <> maybe "" (": " <>) note)
-  pure (map fst results, length (filter snd results))
+
+-- | Whether results are for a person, and whether in colour. A terminal
+-- gets marks and a line for each test; anything else gets the plain form,
+-- a line for each check, which scripts and recorded files read. NO_COLOR
+-- keeps the marks and drops the colour. See "Compiler.TestReport".
+display :: IO (Bool, Bool)
+display = do
+  pretty <- hIsTerminalDevice stdout
+  noColour <- isJust <$> lookupEnv "NO_COLOR"
+  pure (pretty, pretty && not noColour)
 
 -- | Whether every check of a test passed and it ran to the end.
 passed :: TestRun -> Bool
@@ -335,14 +378,25 @@ watch cases path = do
             -- A bad edit must not end the loop, and neither must a
             -- compiler that gives up on one. Report it and wait.
             let (outcome, cache', stats) = runCached cache input
-            putStrLn ("-- " <> path <> maybe "" counted stats)
+            (pretty, colour) <- display
+            putStrLn ((if pretty then "👀 " else "-- ") <> path <> maybe "" counted stats)
             printed <- try' $ do
               putStr (render (entrySource input) outcome)
               -- The tests run on every change too, after the program.
               case (outcome, preparedSuite input) of
                 (Succeeded {}, Right (program, prepared@(_ : _))) -> do
-                  (runs, _) <- testsKept cases program prepared
-                  putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
+                  started <- getMonotonicTime
+                  (results, onWasm, note) <- testsKept cases program prepared
+                  ended <- getMonotonicTime
+                  let runs = map fst results
+                      found = length (filter snd results)
+                  if pretty
+                    then do
+                      putStr ("\n" <> prettyFile colour path (entrySource input) results note)
+                      putStr (prettyTotal colour (tally runs onWasm found) (ended - started))
+                    else do
+                      plainCounts onWasm note
+                      putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
                 _ -> pure ()
             either (putStrLn . show) pure printed
             hFlush stdout
