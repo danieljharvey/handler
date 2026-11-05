@@ -70,6 +70,10 @@
             # loads. See tree-sitter-handler.
             pkgs.tree-sitter
           ];
+          # The C compiler finds libwasmtime through the flags the package
+          # gives it, but GHCi loads it itself, and looks on this path. So
+          # cabal repl, and the language server, can load the library.
+          LIBRARY_PATH = "${pkgs.wasmtime.lib}/lib";
         };
 
         formatter = pkgs.nixpkgs-fmt;

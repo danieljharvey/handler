@@ -5,13 +5,19 @@
 -- test it holds passes, it is in the layout "Compiler.Print" gives, and a
 -- file that ends in something to run builds all the way to a component and
 -- its world. A new example is checked as soon as its folder exists.
+--
+-- A file's tests run the way @--test@ runs them: as one WasmGC module,
+-- inside the compiler, with anything that fails run again on the reference
+-- machine for its report. See 'runTestsCachedWith'. Nothing is kept from
+-- one run to the next.
 module ExamplesSpec (exampleTests) where
 
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Load (Files, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Run (Input (..), entrySource, frontEnd, preparedTests, render)
-import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), preparedTitle, renderRuns, runTest)
+import Compiler.Cache (noCache)
+import Compiler.Run (Input (..), entrySource, frontEnd, preparedSuite, render)
+import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), newCases, preparedTitle, renderRuns, runTestsCachedWith)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types (Expr (..), Program (..), typeTable)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
@@ -68,20 +74,27 @@ sourcesIn dir = do
       entries
 
 -- | Every test the file holds, each a case of its own, named by its title.
--- A test has a budget of its own, so a file with many of them may take more
--- than the suite gives one case, and each case says which test it is.
+-- They run once, together, and each case reads its own result, so each
+-- says which test it is. One more case says they ran on Wasm, so a harness
+-- that quietly fell back to the reference machine is found.
 testsPass :: FilePath -> Files -> TestTree
 testsPass path files =
-  case preparedTests input of
+  case preparedSuite input of
     Left outcome -> testCase "its tests pass" (assertFailure (render source outcome))
-    Right prepared ->
-      testGroup "its tests pass" [testCase (preparedTitle p) (one p) | p <- prepared]
+    Right (_, []) -> testGroup "its tests pass" []
+    Right (program, prepared) ->
+      withResource (runTestsCachedWith newCases noCache "compiler" program prepared) (const (pure ())) $ \ran ->
+        testGroup "its tests pass" $
+          testCase "on wasm" (ran >>= \(_, _, note) -> assertEqual "why Wasm stopped" Nothing note)
+            : [testCase (preparedTitle p) (one i ran) | (i, p) <- zip [0 :: Int ..] prepared]
   where
     input = Input (tidy path) files
     source = entrySource input
-    one p = do
-      let ran = runTest p
-      if passed ran then pure () else assertFailure (renderRuns source [ran])
+    one i ran = do
+      (results, _, _) <- ran
+      case drop i results of
+        ((run, _) : _) -> if passed run then pure () else assertFailure (renderRuns source [run])
+        [] -> assertFailure "no result"
     passed run =
       all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks run)
         && case runEnd run of

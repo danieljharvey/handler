@@ -30,8 +30,8 @@ module Compiler.Core.Simplify (simplify, Supply, runSupply, fresh, freshen, subs
 
 import Compiler.Core.Free (freeVars)
 import Compiler.Core.Types
-import Compiler.Typecheck.Types (Subst (..), Type (..), applyType)
-import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isValuePrim)
+import Compiler.Typecheck.Types (Row (..), Subst (..), Type (..))
+import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isValuePrim, sortFields)
 import Control.Monad.State.Strict (State, evalState, gets, modify)
 import Data.Foldable (toList)
 import Data.Map qualified as M
@@ -227,9 +227,16 @@ walk known seen counts start (Core ann body) = case body of
             rest' <- walk knownThere seenThere counts start rest
             -- Its one call is a copy now, so nothing else can need it, and
             -- a caller copied later would copy it too.
+            --
+            -- Unless a copy made in this round calls it as well. The count
+            -- is from the start of the round, and a recursive function given
+            -- this one has a copy that calls it, so one read can be several
+            -- by now. Dropping it then left those calls naming nothing: the
+            -- egg's switch_tiles, given to indexed_map, did that. So it goes
+            -- only when nothing after it names it.
             copied <- gets (S.member name . spent)
             pure $
-              if copied && readCount name == 1 && pure' bound'
+              if copied && readCount name == 1 && pure' bound' && not (S.member name (freeVars rest'))
                 then rest'
                 else Core ann (CLet name bound' rest')
     inside = case body of
@@ -401,6 +408,47 @@ instantiate fnType argType resultType = Subst (go mempty pairs) mempty
     matching :: [(Label, Type)] -> [(Label, Type)] -> [(Type, Type)]
     matching xs ys = [(x, y) | (label, x) <- xs, Just y <- [lookup label ys]]
 
+-- | Put the types at a call in for a function's own type variables, all at
+-- once, and nothing more.
+--
+-- 'Compiler.Typecheck.Types.applyType' applies a substitution again to
+-- what it puts in, which is right for the typechecker's, solved one
+-- variable at a time. This one is not that kind. A type at the call can
+-- hold a variable with the same number as one of the function's own,
+-- brought there by an earlier copy, and the two are different variables.
+-- Applied again, @a@ for @list<a>@ goes on for ever: the type is built
+-- lazily and never ends, and the first @==@ on it never answers. The
+-- example that found it was @to_list (map (\e -> e.value) m)@ in a
+-- function of @m@, applied to an array of records.
+--
+-- A record's or a variant's tail put in for still joins the fields or the
+-- cases it brings, the way applyType joins them.
+applyOnce :: Subst -> Type -> Type
+applyOnce subst = go
+  where
+    assigned var = M.lookup var (substTypes subst)
+    go = \case
+      TypeVar var -> fromMaybe (TypeVar var) (assigned var)
+      TypeRecord fields tailVar ->
+        let applied = [(name, go ty) | (name, ty) <- fields]
+         in case tailVar >>= assigned of
+              Just (TypeRecord more deeper) -> TypeRecord (sortFields (applied <> more)) deeper
+              Just (TypeVar renamed) -> TypeRecord applied (Just renamed)
+              _ -> TypeRecord applied tailVar
+      TypeVariant cases tailVar ->
+        let applied = [(name, go ty) | (name, ty) <- cases]
+         in case tailVar >>= assigned of
+              Just (TypeVariant more deeper) -> TypeVariant (sortFields (applied <> more)) deeper
+              Just (TypeVar renamed) -> TypeVariant applied (Just renamed)
+              _ -> TypeVariant applied tailVar
+      TypeNamed name args -> TypeNamed name (map go args)
+      TypeArray held -> TypeArray (go held)
+      TypeFun from row to -> TypeFun (go from) (goRow row) (go to)
+      other -> other
+    goRow = \case
+      RowExtend label args rest -> RowExtend label (map go args) (goRow rest)
+      other -> other
+
 -- | Put atoms in for names. Every name is unique, so nothing can capture.
 substitute :: M.Map Name Atom -> Core a -> Core a
 substitute assign (Core ann body) = Core ann $ case body of
@@ -436,13 +484,13 @@ freshen given assign core = do
   let renamed = M.map AVar renames <> M.map retypeAtom given
   pure (retypeAll renames (substitute renamed core))
   where
-    retype name = name {nameType = applyType assign (nameType name)}
+    retype name = name {nameType = applyOnce assign (nameType name)}
     retypeAtom = \case
       AVar name -> AVar name
       lit -> lit
     -- Binders are renamed by the map, and every annotation gets the types.
     retypeAll renames (Core ann body) =
-      Core ann {annType = applyType assign (annType ann)} $ case body of
+      Core ann {annType = applyOnce assign (annType ann)} $ case body of
         CLam param inner -> CLam (rename param) (retypeAll renames inner)
         CLet name bound rest -> CLet (rename name) (retypeAll renames bound) (retypeAll renames rest)
         CLetRec group rest ->

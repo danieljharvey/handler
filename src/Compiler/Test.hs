@@ -62,7 +62,9 @@ import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.Foldable (toList)
 import Data.Word (Word64)
+import Control.Exception (evaluate)
 import System.Environment (lookupEnv)
+import System.Timeout (timeout)
 import Data.List (intercalate, nubBy)
 import Data.Text.Encoding qualified as TE
 import Numeric (showHex)
@@ -570,7 +572,16 @@ runTestsCachedWith cases cache compiler program prepared = do
       needs <- traverse need (zip (pTests program) prepared)
       let wanted = [(decl, work) | (decl, Right work) <- zip (pTests program) needs]
           slots = numbered wanted
-          built = harnessModule program slots
+      -- The build is pure, and a bug in the compiler can make it run on and
+      -- on. The tests must not wait for it, so it has a time of its own, and
+      -- a build that takes longer leaves every test to the reference
+      -- machine.
+      built <-
+        if null wanted
+          then pure (Left "nothing to build")
+          else
+            maybe (Left ("the module took more than " <> show (buildSeconds :: Int) <> " seconds to build")) id
+              <$> timeout (buildSeconds * 1000000) (evaluate (forceBuilt (harnessModule program slots)))
       results <-
         if null wanted
           then pure Nothing
@@ -678,6 +689,18 @@ runTestsCachedWith cases cache compiler program prepared = do
       Just _ -> True
       Nothing -> False
     checksOf said = nubBy (\a b -> checkTitle a == checkTitle b) [Check (T.unpack t) (Span 0 0) Pass | Just ts <- said, t <- ts]
+
+-- | How long building the module may take before the tests go to the
+-- reference machine. The platformer's game builds in under three.
+buildSeconds :: Int
+buildSeconds = 30
+
+-- | A build, worked out to its last byte, so a timeout around it covers all
+-- of the work.
+forceBuilt :: Either String BS.ByteString -> Either String BS.ByteString
+forceBuilt built = case built of
+  Left why -> length why `seq` built
+  Right bytes -> BS.length bytes `seq` built
 
 -- | Where a test's answer came from.
 data From = Kept | Wasm | Reference
