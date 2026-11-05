@@ -34,43 +34,43 @@ diagnoseTests =
         assertEqual "none" [] (places "let double x = x * 2;\ndouble 4\n"),
       testCase "the type of what is under the cursor" $ do
         let at prefix = typeIn hovered (fst (T.breakOn prefix hovered) <> prefix)
-        assertEqual "a binding's name, with no effect row" (Just "double: int -> int") (at "let dou")
-        assertEqual "a use of a parameter" (Just "int") (at "let double x = x")
-        assertEqual "a string" (Just "string") (at "let greet name = \"hel")
+        assertEqual "a binding's name, with no effect row" (Just "double: Int -> Int") (at "let dou")
+        assertEqual "a use of a parameter" (Just "Int") (at "let double x = x")
+        assertEqual "a string" (Just "String") (at "let greet name = \"hel")
         assertEqual "a generic binding" (Just "first: a -> b -> a") (at "let fir")
-        assertEqual "a perform, not the lambda round it" (Just "unit") (at "let say s = perf")
-        assertEqual "an effect it performs is kept" (Just "say: string -{console}-> unit") (at "let sa"),
+        assertEqual "a perform, not the lambda round it" (Just "Unit") (at "let say s = perf")
+        assertEqual "an effect it performs is kept" (Just "say: String -{console}-> Unit") (at "let sa"),
       testCase "a type declaration, and a parameter in the head of a binding" $ do
         let source =
-              "type colour = < Red, Green >\n\n"
+              "type Colour = < Red, Green >\n\n"
                 <> "let name c = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
                 <> "let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1);\n\n"
                 <> "0\n"
             at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
-        assertEqual "the type's name" (Just "type colour = < Red, Green >") (at "type c")
-        assertEqual "the binding's name" (Just "name: colour -> string") (at "let na")
-        assertEqual "its parameter" (Just "colour") (at "let name c")
-        assertEqual "a recursive binding's second parameter" (Just "int") (at "let rec count n ac")
-        assertEqual "its first" (Just "int") (at "let rec count n"),
+        assertEqual "the type's name" (Just "type Colour = < Red, Green >") (at "type C")
+        assertEqual "the binding's name" (Just "name: Colour -> String") (at "let na")
+        assertEqual "its parameter" (Just "Colour") (at "let name c")
+        assertEqual "a recursive binding's second parameter" (Just "Int") (at "let rec count n ac")
+        assertEqual "its first" (Just "Int") (at "let rec count n"),
       testCase "a case in an arm, and a type's name in a signature or a declaration" $ do
         let source =
-              "type colour = < Red, Green >\n\n"
-                <> "type box = < Full: int, Empty >\n\n"
-                <> "type wrap<a> = < Wrap: a >\n\n"
-                <> "type pair = { left: colour, right: colour }\n\n"
-                <> "let name c: colour -> string = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
+              "type Colour = < Red, Green >\n\n"
+                <> "type Box = < Full: Int, Empty >\n\n"
+                <> "type Wrap<a> = < Wrap: a >\n\n"
+                <> "type Pair = { left: Colour, right: Colour }\n\n"
+                <> "let name c: Colour -> String = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
                 <> "let full = Full 3;\n\n"
                 <> "0\n"
             at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
-        assertEqual "a case in an arm" (Just "Red: colour") (at "{ Re")
-        assertEqual "a case with a payload" (Just "Full: int -> box") (at "= Fu")
-        assertEqual "a generic case" (Just "Wrap: a -> wrap<a>") (at "< Wra")
-        assertEqual "a type in a signature" (Just "type colour = < Red, Green >") (at "c: colo")
-        assertEqual "a type inside another declaration" (Just "type colour = < Red, Green >") (at "left: colo")
-        assertEqual "the declared name itself" (Just "type pair = { left: colour, right: colour }") (at "type pa"),
+        assertEqual "a case in an arm" (Just "Red: Colour") (at "{ Re")
+        assertEqual "a case with a payload" (Just "Full: Int -> Box") (at "= Fu")
+        assertEqual "a generic case" (Just "Wrap: a -> Wrap<a>") (at "< Wra")
+        assertEqual "a type in a signature" (Just "type Colour = < Red, Green >") (at "c: Colo")
+        assertEqual "a type inside another declaration" (Just "type Colour = < Red, Green >") (at "left: Colo")
+        assertEqual "the declared name itself" (Just "type Pair = { left: Colour, right: Colour }") (at "type Pa"),
       testCase "a type next to an error, and none for what did not check" $ do
         let at = typeIn ("let broken = 1 + true;\n" <> "let fine = 2;\n" <> "0\n")
-        assertEqual "the binding that checked" (Just "fine: int") (at "let broken = 1 + true;\nlet fi")
+        assertEqual "the binding that checked" (Just "fine: Int") (at "let broken = 1 + true;\nlet fi")
         assertEqual "the one that did not" Nothing (at "let bro")
     ]
 
@@ -82,7 +82,7 @@ typeIn source prefix =
 
 hovered :: Text
 hovered =
-  "effect console { print: string -> unit }\n"
+  "effect console { print: String -> Unit }\n"
     <> "let double x = x * 2;\n"
     <> "let greet name = \"hello \" ++ name;\n"
     <> "let first a b = a;\n"

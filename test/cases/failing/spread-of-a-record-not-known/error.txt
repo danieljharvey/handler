@@ -1,4 +1,4 @@
-[error]: a spread copies every field of its record, and {x: int | a} could have more. A signature says which record it is
+[error]: a spread copies every field of its record, and {x: Int | a} could have more. A signature says which record it is
      ╭──▶ input@3:14-3:28
      │
    3 │ let move p = { ...p, x: 1 };

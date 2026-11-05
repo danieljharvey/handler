@@ -1,20 +1,20 @@
 -- Egg.Logic.TakeTurn: one frame of the game. resizeBoard keeps only the
 -- action to go back to: the screen size it also set is the browser's, and
 -- the game state here has none.
-import "../lib/list.hnd" (list, Cons, Nil, map, filter, size, fold_right, first);
+import "../lib/list.hnd" (List, Cons, Nil, map, filter, size, fold_right, first);
 import "../lib/option.hnd" (with_default, map_option);
-import "../lib/grid.hnd" (grid, set, to_indexed);
-import "../lib/map.hnd" (table, lookup);
-import "../types/action.hnd" (action, Paused, Playing, Turning, Resize);
+import "../lib/grid.hnd" (Grid, set, to_indexed);
+import "../lib/map.hnd" (Table, lookup);
+import "../types/action.hnd" (Action, Paused, Playing, Turning, Resize);
 import "../types/board.hnd" (empty_board);
-import "../types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
-import "../types/game_state.hnd" (game_state);
-import "../types/input_event.hnd" (input_event, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause);
-import "../types/outcome.hnd" (outcome, KeepPlaying, BackAtTheEggCup);
-import "../types/player.hnd" (player);
-import "../types/player_type.hnd" (player_kind, RainbowEgg, player_value);
-import "../types/tile.hnd" (tile);
-import "../types/tile_action.hnd" (tile_action, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
+import "../types/clockwise.hnd" (Clockwise, AntiClockwise);
+import "../types/game_state.hnd" (GameState);
+import "../types/input_event.hnd" (InputEvent, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause);
+import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup);
+import "../types/player.hnd" (Player);
+import "../types/player_type.hnd" (PlayerKind, RainbowEgg, player_value);
+import "../types/tile.hnd" (Tile);
+import "../types/tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
 import "../data/tile_set.hnd" (tiles);
 import "./action.hnd" (check_all_actions);
 import "./board.hnd" (board_size_from_board);
@@ -26,7 +26,7 @@ import "./movement.hnd" (move_players);
 
 let spin_speed = 3;
 
-let is_turning a: action -> bool =
+let is_turning a: Action -> Bool =
   match a with {
     Turning -> true,
     Paused -> false,
@@ -35,7 +35,7 @@ let is_turning a: action -> bool =
   };
 
 -- take input and current game state and work out what we should be doing next
-let calc_next_action current input: action -> option<input_event> -> action =
+let calc_next_action current input: Action -> Option<InputEvent> -> Action =
   if is_turning current then
     current
   else
@@ -66,19 +66,18 @@ let calc_next_action current input: action -> option<input_event> -> action =
         }
     };
 
-let resize_board width height old_action gs: int -> int -> action -> game_state -> game_state =
+let resize_board width height old_action gs: Int -> Int -> Action -> GameState -> GameState =
   { ...gs, current: old_action };
 
-let increment_turn_count gs: game_state -> game_state =
+let increment_turn_count gs: GameState -> GameState =
   { ...gs, turns: gs.turns + 1 };
 
-let check_collisions old: game_state -> game_state =
+let check_collisions old: GameState -> GameState =
   { ...old, players: check_all_collisions old.players };
 
-let set_action a old: action -> game_state -> game_state =
-  { ...old, current: a };
+let set_action a old: Action -> GameState -> GameState = { ...old, current: a };
 
-let do_turn turn angle gs: clockwise -> int -> game_state -> game_state =
+let do_turn turn angle gs: Clockwise -> Int -> GameState -> GameState =
   (
     let next = Turning { clockwise: turn, angle: angle + spin_speed };
     match turn with {
@@ -87,10 +86,10 @@ let do_turn turn angle gs: clockwise -> int -> game_state -> game_state =
     }
   );
 
-let do_player_move i old: int -> game_state -> game_state =
+let do_player_move i old: Int -> GameState -> GameState =
   { ...old, players: move_players old.board i old.players };
 
-let do_rotate gs turn: game_state -> clockwise -> game_state =
+let do_rotate gs turn: GameState -> Clockwise -> GameState =
   (
     let board_size = board_size_from_board gs.board;
     {
@@ -104,14 +103,14 @@ let do_rotate gs turn: game_state -> clockwise -> game_state =
     }
   );
 
-let reset_outcome gs: game_state -> game_state = { ...gs, outcome: KeepPlaying };
+let reset_outcome gs: GameState -> GameState = { ...gs, outcome: KeepPlaying };
 
-let is_playable_egg p: player -> bool = player_value p.player_type.kind > 0;
+let is_playable_egg p: Player -> Bool = player_value p.player_type.kind > 0;
 
-let count_players players: list<player> -> int =
+let count_players players: List<Player> -> Int =
   size (filter is_playable_egg players);
 
-let to_collectable_score t: tile -> int =
+let to_collectable_score t: Tile -> Int =
   match t.action with {
     Collectable a -> a,
     NoOp -> 0,
@@ -121,26 +120,26 @@ let to_collectable_score t: tile -> int =
     SplitEggs -> 0
   };
 
-let count_collectables board: grid<tile> -> int =
+let count_collectables board: Grid<Tile> -> Int =
   fold_right (\item -> \total -> total + to_collectable_score item.value) 0 (
     to_indexed
       board
   );
 
-let is_level_done gs: game_state -> bool =
+let is_level_done gs: GameState -> Bool =
   count_players gs.players < 2 && count_collectables gs.board < 1;
 
-let change_to_rainbow_egg p: player -> player =
+let change_to_rainbow_egg p: Player -> Player =
   if is_playable_egg p then change_player_kind p RainbowEgg else p;
 
-let check_nearly_finished gs: game_state -> game_state =
+let check_nearly_finished gs: GameState -> GameState =
   if is_level_done gs then
     { ...gs, players: map change_to_rainbow_egg gs.players }
   else
     gs;
 
 -- None is the level finished.
-let check_if_weve_completed_the_level gs: game_state -> option<game_state> =
+let check_if_weve_completed_the_level gs: GameState -> Option<GameState> =
   match gs.outcome with {
     KeepPlaying -> Some gs,
     BackAtTheEggCup -> if is_level_done gs then None else Some gs
@@ -148,7 +147,7 @@ let check_if_weve_completed_the_level gs: game_state -> option<game_state> =
 
 -- The original composes these right to left with <<<, so resetOutcome is
 -- first.
-let do_game_move i gs: int -> game_state -> option<game_state> =
+let do_game_move i gs: Int -> GameState -> Option<GameState> =
   check_if_weve_completed_the_level (
     check_all_actions (
       check_nearly_finished (
@@ -159,7 +158,7 @@ let do_game_move i gs: int -> game_state -> option<game_state> =
     )
   );
 
-let do_action old a i: game_state -> action -> int -> option<game_state> =
+let do_action old a i: GameState -> Action -> Int -> Option<GameState> =
   match a with {
     Paused -> Some old,
     Playing -> if i >= 1 then do_game_move i old else Some old,
@@ -172,28 +171,28 @@ let do_action old a i: game_state -> action -> int -> option<game_state> =
       Some (resize_board width height action old)
   };
 
-let go i input gs: int -> option<input_event> -> game_state -> option<game_state> =
+let go i input gs: Int -> Option<InputEvent> -> GameState -> Option<GameState> =
   (
     let next_action = calc_next_action gs.current input;
     do_action (set_action next_action gs) next_action i
   );
 
 -- The spec's fixtures.
-let add_tile i x board: int -> int -> grid<tile> -> grid<tile> =
+let add_tile i x board: Int -> Int -> Grid<Tile> -> Grid<Tile> =
   match lookup tiles i with { Some t -> set board x x t, None -> board };
 
-let add_one_egg_cup i board: int -> grid<tile> -> grid<tile> =
+let add_one_egg_cup i board: Int -> Grid<Tile> -> Grid<Tile> =
   add_tile 12 i board;
 
-let add_cacti i board: int -> grid<tile> -> grid<tile> = add_tile 3 i board;
+let add_cacti i board: Int -> Grid<Tile> -> Grid<Tile> = add_tile 3 i board;
 
-let test_game_state: game_state =
+let test_game_state: GameState =
   {
     ...initialise_game_state (add_one_egg_cup 1 (empty_board 10)),
     outcome: BackAtTheEggCup
   };
 
-let game_state_not_finished: game_state =
+let game_state_not_finished: GameState =
   initialise_game_state (
     add_one_egg_cup 2 (
       add_one_egg_cup 3 (

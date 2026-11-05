@@ -2,6 +2,6 @@
 -- serve every choice. Here fail answers with any type, the perform wants a
 -- string, and the clause tries to resume with an int. Without this error the
 -- program would add "x" to 5 at run time.
-effect fail { fail: unit -> a }
+effect fail { fail: Unit -> a }
 
 handle perform fail () ++ "x" with fail { fail u k -> k 5 }

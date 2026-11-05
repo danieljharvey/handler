@@ -152,9 +152,9 @@ examples =
       testCase "types that mention each other are one unit" $ do
         let units =
               unitList . splitUnits . parsed $
-                "type tree = < Leaf, Node: forest >\n"
-                  <> "type forest = < Empty, More: { first: tree, rest: forest } >\n"
-                  <> "type alone = { x: int }\n"
+                "type Tree = < Leaf, Node: Forest >\n"
+                  <> "type Forest = < Empty, More: { first: Tree, rest: Forest } >\n"
+                  <> "type Alone = { x: Int }\n"
                   <> "1"
         -- The first is option, which every program has.
         assertEqual
@@ -164,19 +164,19 @@ examples =
       testCase "a statement that runs something ends the units" $ do
         let units =
               splitUnits . parsed $
-                "effect writer { print: int -> unit }\n"
+                "effect writer { print: Int -> Unit }\n"
                   <> "let a = 1 + 2;\n"
                   <> "perform print a;\n"
                   <> "let b x = x;\n"
                   <> "b 1"
         assertEqual
           "the effects and a"
-          [[RefType (TyName "option")], [RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefValue (Identifier "a")]]
+          [[RefType (TyName "Option")], [RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefValue (Identifier "a")]]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do
         let units =
               unitList . splitUnits . parsed $
-                "effect ask { ask: unit -> int }\n"
+                "effect ask { ask: Unit -> Int }\n"
                   <> "let k = 1;\n"
                   <> "let h u = handle perform ask () with ask { ask x k -> k 2 };\n"
                   <> "h ()"

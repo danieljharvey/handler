@@ -1,7 +1,7 @@
 -- Two resumes of one flip, each threading state through a handler that
 -- answers a function. Neither resume is the last thing its clause does.
-effect state { get: unit -> int, put: int -> unit }
-effect choose { flip: unit -> bool }
+effect state { get: Unit -> Int, put: Int -> Unit }
+effect choose { flip: Unit -> Bool }
 
 let body u =
   (

@@ -1,16 +1,16 @@
 -- Egg.Logic.PathFinder: the way a seeking blade finds its way to an egg.
 -- The JavaScript left in a comment at the end of the original is not ported.
-import "../lib/list.hnd" (list, Cons, Nil, map, filter, concat, any_of, present, sort_by, first, size as list_size, reverse, nth, last, two);
+import "../lib/list.hnd" (List, Cons, Nil, map, filter, concat, any_of, present, sort_by, first, size as list_size, reverse, nth, last, two);
 import "../lib/option.hnd" (with_default, map_option);
-import "../lib/grid.hnd" (grid, get, at);
+import "../lib/grid.hnd" (Grid, get, at);
 import "../lib/array.hnd" (from_list);
 import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (board_size);
-import "../types/coord.hnd" (coord, small_coord, add_small_coord, same_small_coord, from_coord, to_coord, direction_coord, create_coord);
+import "../types/board.hnd" (BoardSize);
+import "../types/coord.hnd" (Coord, SmallCoord, add_small_coord, same_small_coord, from_coord, to_coord, direction_coord, create_coord);
 import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
-import "../types/path_list.hnd" (path_entry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
+import "../types/path_list.hnd" (PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
 
-let rec overflow max num: int -> int -> int =
+let rec overflow max num: Int -> Int -> Int =
   if num < 0 then
     overflow max (max + num)
   else if num < max then
@@ -18,12 +18,12 @@ let rec overflow max num: int -> int -> int =
   else
     modulo num max;
 
-let wrap_coord size c: board_size -> small_coord -> small_coord =
+let wrap_coord size c: BoardSize -> SmallCoord -> SmallCoord =
   { x: overflow size.width c.x, y: overflow size.height c.y };
 
 -- The four squares round c that are open and not in a path already. found
 -- says whether a square is in one.
-let find_adjacent_by path_map found c: grid<bool> -> (small_coord -> bool) -> small_coord -> list<small_coord> =
+let find_adjacent_by path_map found c: Grid<Bool> -> (SmallCoord -> Bool) -> SmallCoord -> List<SmallCoord> =
   (
     let item at =
       if check_square path_map at && not (found at) then
@@ -48,7 +48,7 @@ let find_adjacent_by path_map found c: grid<bool> -> (small_coord -> bool) -> sm
   );
 
 -- findAdjacent as the original has it, with the squares found as a list.
-let find_adjacent path_map previous c: grid<bool> -> list<small_coord> -> small_coord -> list<small_coord> =
+let find_adjacent path_map previous c: Grid<Bool> -> List<SmallCoord> -> SmallCoord -> List<SmallCoord> =
   find_adjacent_by path_map (\at -> any_of previous (same_small_coord at)) c;
 
 -- What the original's iteratePathList asks of getPreviouslyFound is only
@@ -57,9 +57,9 @@ let find_adjacent path_map previous c: grid<bool> -> list<small_coord> -> small_
 -- square is numbered row by row, the numbers are sorted into an array, and a
 -- square is looked for by halving. The answer is the same: a square off the
 -- grid is never open, so it is never looked up, and it is left out.
-let ascending a b: int -> int -> bool = a < b;
+let ascending a b: Int -> Int -> Bool = a < b;
 
-let found_numbers path_map coords: grid<bool> -> list<small_coord> -> array<int> =
+let found_numbers path_map coords: Grid<Bool> -> List<SmallCoord> -> Array<Int> =
   (
     let on_grid =
       filter
@@ -73,7 +73,7 @@ let found_numbers path_map coords: grid<bool> -> list<small_coord> -> array<int>
   );
 
 -- Whether n is in the sorted numbers between low and high.
-let rec has_number numbers n low high: array<int> -> int -> int -> int -> bool =
+let rec has_number numbers n low high: Array<Int> -> Int -> Int -> Int -> Bool =
   if low >= high then
     false
   else
@@ -91,10 +91,10 @@ let rec has_number numbers n low high: array<int> -> int -> int -> int -> bool =
       }
     );
 
-let on_a_path path_map numbers c: grid<bool> -> array<int> -> small_coord -> bool =
+let on_a_path path_map numbers c: Grid<Bool> -> Array<Int> -> SmallCoord -> Bool =
   has_number numbers (c.y * path_map.width + c.x) 0 (size numbers);
 
-let item_list_to_new_list_by path_map found items: grid<bool> -> (small_coord -> bool) -> list<small_coord> -> list<path_entry> =
+let item_list_to_new_list_by path_map found items: Grid<Bool> -> (SmallCoord -> Bool) -> List<SmallCoord> -> List<PathEntry> =
   match items with {
     Nil -> Nil,
     Cons { head, tail } ->
@@ -106,13 +106,13 @@ let item_list_to_new_list_by path_map found items: grid<bool> -> (small_coord ->
   };
 
 -- itemListToNewList as the original has it.
-let item_list_to_new_list path_map previous items: grid<bool> -> list<small_coord> -> list<small_coord> -> list<path_entry> =
+let item_list_to_new_list path_map previous items: Grid<Bool> -> List<SmallCoord> -> List<SmallCoord> -> List<PathEntry> =
   item_list_to_new_list_by
     path_map
     (\at -> any_of previous (same_small_coord at))
     items;
 
-let iterate_path_list path_map items: grid<bool> -> list<path_entry> -> list<path_entry> =
+let iterate_path_list path_map items: Grid<Bool> -> List<PathEntry> -> List<PathEntry> =
   (
     let found = found_numbers path_map (concat (list_to_items items));
     fold_map_path_list
@@ -122,7 +122,7 @@ let iterate_path_list path_map items: grid<bool> -> list<path_entry> -> list<pat
 
 -- iteratively search through available spaces for seek
 -- limit stops us recursing forever
-let rec seek_until path_map seek limit paths: grid<bool> -> small_coord -> int -> list<path_entry> -> option<list<small_coord>> =
+let rec seek_until path_map seek limit paths: Grid<Bool> -> SmallCoord -> Int -> List<PathEntry> -> Option<List<SmallCoord>> =
   if not (is_key seek paths) && limit > 0 then
     seek_until path_map seek (limit - 1) (iterate_path_list path_map paths)
   else if is_key seek paths then
@@ -130,7 +130,7 @@ let rec seek_until path_map seek limit paths: grid<bool> -> small_coord -> int -
   else
     None;
 
-let list_to_direction path: list<small_coord> -> coord =
+let list_to_direction path: List<SmallCoord> -> Coord =
   (
     let current =
       match last path with { Some c -> to_coord c, None -> create_coord 0 0 };
@@ -140,12 +140,12 @@ let list_to_direction path: list<small_coord> -> coord =
   );
 
 -- compareNEALengths: the shorter path first.
-let shorter_first a b: list<small_coord> -> list<small_coord> -> bool =
+let shorter_first a b: List<SmallCoord> -> List<SmallCoord> -> Bool =
   list_size a < list_size b;
 
 -- pass a map, a list of possible locations, a current location
 -- and it will return a direction towards the closest one (if any)
-let choose_direction path_map targets current: grid<bool> -> list<coord> -> coord -> option<coord> =
+let choose_direction path_map targets current: Grid<Bool> -> List<Coord> -> Coord -> Option<Coord> =
   (
     let limit = (get_map_size path_map).width;
     let initial = singleton (from_coord current);
@@ -158,7 +158,7 @@ let choose_direction path_map targets current: grid<bool> -> list<coord> -> coor
     map_option list_to_direction (first (sort_by shorter_first possibilities))
   );
 
-let is_found o: option<list<small_coord>> -> bool =
+let is_found o: Option<List<SmallCoord>> -> Bool =
   match o with { Some -> true, None -> false };
 test "PathFinder / overflow" =
   (

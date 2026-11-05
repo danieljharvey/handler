@@ -4,7 +4,7 @@
 -- Nothing here compares two elements, because == has to know what it
 -- compares where it is written. A function that would, takes a test instead.
 
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let rec map f xs =
   match xs with {
@@ -305,7 +305,7 @@ test "ranges, zips and sorting" =
       want: three { k: 0, v: "b" } { k: 1, v: "a" } { k: 1, v: "c" }
     }
   );
-let same_k a b: { k: int, v: string } -> { k: int, v: string } -> bool =
+let same_k a b: { k: Int, v: String } -> { k: Int, v: String } -> Bool =
   a.k == b.k;
 test "split_at and merge" =
   (
@@ -354,16 +354,16 @@ test "nub_by and last" =
       want: None
     }
   );
-property "reverse twice is the list" xs: list<int> -> unit =
+property "reverse twice is the list" xs: List<Int> -> Unit =
   perform equal { title: "the same", got: reverse (reverse xs), want: xs };
-property "append adds the sizes" xs ys: list<int> -> list<int> -> unit =
+property "append adds the sizes" xs ys: List<Int> -> List<Int> -> Unit =
   perform equal {
     title: "the sum",
     got: size (append xs ys),
     want: size xs + size ys
   };
 -- A sort keeps every element, and puts each one no later than the next.
-property "a sort is in order and keeps every element" xs: list<int> -> unit =
+property "a sort is in order and keeps every element" xs: List<Int> -> Unit =
   (
     let sorted = sort_by (\a -> \b -> a <= b) xs;
     let rec ordered ys =

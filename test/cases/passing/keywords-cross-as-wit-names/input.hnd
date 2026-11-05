@@ -1,11 +1,11 @@
 -- A name WIT keeps for itself is written with a % in front: a type, a
 -- field, a case, an effect and an operation alike. Only the world's text
 -- has it, so the name the core module imports is still list.
-type record = { func: int, flags: bool }
+type Record = { func: Int, flags: Bool }
 
-type variant = < Use: record, Enum >
+type Variant = < Use: Record, Enum >
 
-effect list { discard: variant -> unit }
+effect list { discard: Variant -> Unit }
 
 perform discard (Use { func: 1, flags: true });
 Use { func: 2, flags: false }

@@ -1,4 +1,4 @@
 -- Some is a case of option, which every program has.
-type found = < Some: int, Nothing >
+type Found = < Some: Int, Nothing >
 
 1

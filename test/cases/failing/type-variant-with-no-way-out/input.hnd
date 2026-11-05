@@ -1,5 +1,5 @@
 -- A variant needs one case that stops. This one has none, and neither does
 -- the pair below, which need each other.
-type never = < Only: never >
+type Never = < Only: Never >
 
 1

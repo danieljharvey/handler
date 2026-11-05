@@ -7,9 +7,11 @@
 (label) @property
 (constructor) @constructor
 (type_name) @type
+((type_name) @type.builtin
+  (#match? @type.builtin "^(Int|Bool|String|Unit|Array|Option)$"))
+(type_variable) @type.parameter
 ; A type parameter is a name that stands for a type, not a type of its own.
 (type_parameter) @type.parameter
-(primitive_type) @type.builtin
 (effect_name) @module
 (operation_name) @function.call
 

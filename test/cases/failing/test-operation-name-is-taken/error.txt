@@ -1,6 +1,6 @@
 [error]: check is part of the effect test, which every program has
      ╭──▶ input@2:16-2:34
      │
-   2 │ effect audit { check: int -> unit }
+   2 │ effect audit { check: Int -> Unit }
      •                ┬─────────────────
 ─────╯

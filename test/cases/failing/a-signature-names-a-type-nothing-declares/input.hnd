@@ -1,4 +1,4 @@
--- path_map is declared nowhere, so it is a type variable, and the body
--- needs a record there. The message says no type has that name.
-let width m: path_map -> int = m.width;
+-- PathMap is declared nowhere. A capitalised name in a type is a type's
+-- name, so this is an error where it is written, and not a variable.
+let width m: PathMap -> Int = m.width;
 width { width: 3 }

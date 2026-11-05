@@ -1,2 +1,2 @@
 -- A point in space.
-type point = { x: int, y: int, z: int }
+type Point = { x: Int, y: Int, z: Int }

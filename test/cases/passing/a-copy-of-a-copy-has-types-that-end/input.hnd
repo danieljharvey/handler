@@ -4,7 +4,7 @@
 -- in again and again made a type that never ended: this program never
 -- finished building. Each is put in once now.
 import "./array.hnd" (to_list, map as map_array);
-import "./list.hnd" (list, Cons, Nil);
+import "./list.hnd" (List, Cons, Nil);
 
 let values m = to_list (map_array (\e -> e.value) m);
 

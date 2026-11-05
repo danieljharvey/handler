@@ -1,4 +1,4 @@
-[error]: cannot match bool with int
+[error]: cannot match Bool with Int
      ╭──▶ input@2:37-2:60
      │
    2 │ test "ok is a bool" = perform check { title: "one", ok: 1 };

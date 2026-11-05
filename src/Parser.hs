@@ -206,8 +206,8 @@ resolveMessage = \case
   ImportsNeedFiles _ -> "this file imports another, so it has to be read with the files it imports"
   ReservedName _ n -> T.unpack n <> " is part of the effect test, which every program has"
   BuiltInName _ n
-    | n `elem` ["option", "array"] -> T.unpack n <> " is built in, so a program may not declare it"
-    | otherwise -> T.unpack n <> " is a case of option, which is built in"
+    | n `elem` ["Option", "Array", "Int", "Bool", "String", "Unit"] -> T.unpack n <> " is built in, so a program may not declare it"
+    | otherwise -> T.unpack n <> " is a case of Option, which is built in"
   TypeArity _ (TyName t) wanted given ->
     named t
       <> " takes "
@@ -412,7 +412,11 @@ spanned parser = do
 -- types
 -------------------------------------------------------------------------------
 
--- | @int -> unit@. The arrow goes to the right.
+-- | @Int -> Unit@. The arrow goes to the right.
+--
+-- A type's name starts with a capital letter, the built-in ones too, and a
+-- type variable starts in lower case. So the spelling says which a name is,
+-- and nothing has to ask what is declared.
 typeParser :: Parser Ty
 typeParser = do
   from <- atomTypeParser
@@ -427,23 +431,32 @@ atomTypeParser =
       appliedType
     ]
   where
-    -- @list<int>@. Angles after a name are its arguments, and angles at the
+    -- @List<Int>@. Angles after a name are its arguments, and angles at the
     -- start of a type are a variant, so the two never read the same way.
-    -- Resolve turns the name into a 'TNamed' once it knows what is declared.
-    appliedType = do
-      spelled <- name
+    appliedType = typeVariable <|> do
+      Label spelled <- constructor
       args <- option [] (angles (typeParser `sepEndBy1` symbol ","))
       pure (toType spelled args)
-    toType "int" [] = TInt
-    toType "bool" [] = TBool
-    toType "string" [] = TString
-    toType "unit" [] = TUnit
-    toType "array" [held] = TArray held
-    -- A bare name may still be a parameter, so it stays a variable until
-    -- resolve knows what is declared. A name with arguments can only be a
-    -- declared type: there are no higher-kinded parameters.
-    toType other [] = TVar (TyVar other)
+    toType "Int" [] = TInt
+    toType "Bool" [] = TBool
+    toType "String" [] = TString
+    toType "Unit" [] = TUnit
+    toType "Array" [held] = TArray held
     toType other args = TNamed (TyName other) args
+    -- A variable takes no arguments: there are no higher-kinded ones. A
+    -- lowercase name with angles after it is a type written the old way.
+    typeVariable = do
+      at <- getOffset
+      spelled <- name
+      bracketed <- optional (lookAhead (symbol "<"))
+      case bracketed of
+        Just _ -> failAt at ("a type's name starts with a capital letter: " <> T.unpack (capitalised spelled) <> ", not " <> T.unpack spelled)
+        Nothing -> pure (TVar (TyVar spelled))
+
+-- | A name with its first letter a capital, for a message about a type
+-- written in lower case.
+capitalised :: Text -> Text
+capitalised = T.concat . map (\part -> T.toUpper (T.take 1 part) <> T.drop 1 part) . T.splitOn "_"
 
 angles :: Parser a -> Parser a
 angles = between (symbol "<") (symbol ">")
@@ -537,6 +550,8 @@ importParser = do
       (kind, written, same) <-
         choice
           [ (\(Label l) -> (Nothing, l, (\(Label a) -> a) <$> constructor)) <$> constructor,
+            -- A type's name is capitalised, so @type Point@ names one.
+            (\(Label l) -> (Just KindType, l, (\(Label a) -> a) <$> constructor)) <$> (try (keyword "type" *> lookAhead upperChar) *> constructor),
             (\k n -> (k, n, name)) <$> optional kindParser <*> name
           ]
       alias <- optional (keyword "as" *> same)
@@ -573,7 +588,8 @@ typeDeclParser :: Parser TypeDecl
 typeDeclParser = do
   start <- getOffset
   keyword "type"
-  tdName <- TyName <$> name
+  at <- getOffset
+  tdName <- TyName <$> typeName at
   tdParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   _ <- symbol "="
   tdType <- typeParser
@@ -582,6 +598,12 @@ typeDeclParser = do
 
 typeParamParser :: Parser TyVar
 typeParamParser = TyVar <$> name
+
+-- | The name a type declaration gives: it starts with a capital.
+typeName :: Int -> Parser Text
+typeName at = (\(Label n) -> n) <$> constructor <|> do
+  spelled <- name
+  failAt at ("a type's name starts with a capital letter: type " <> T.unpack (capitalised spelled) <> ", not type " <> T.unpack spelled)
 
 -- | @effect console { print_int : int -> unit, read : unit -> int }@, or
 -- @effect error<e> { throw : e -> a }@ with parameters.
@@ -1597,11 +1619,12 @@ resolve program = do
   traverse_
     (\o -> Left (ReservedName (opSpan o) (unOperation (opName o))))
     [o | d <- written, o <- edOps d, opName o `elem` map opName (edOps testEffect)]
-  -- So is option, and nothing the program declares may take its name or
-  -- the name of one of its cases.
+  -- So is Option, and nothing the program declares may take its name or
+  -- the name of one of its cases. Nor the name of a built-in type, which a
+  -- signature would read as the built-in one.
   traverse_
     (\t -> Left (BuiltInName (tdSpan t) (unTyName (tdName t))))
-    [t | t <- ownTypes, tdName t `elem` [tdName optionType, TyName "array"]]
+    [t | t <- ownTypes, tdName t `elem` (tdName optionType : map TyName ["Array", "Int", "Bool", "String", "Unit"])]
   traverse_
     (\(t, Label c) -> Left (BuiltInName (tdSpan t) c))
     [(t, c) | t <- ownTypes, TVariant cases <- [tdType t], (c, _) <- cases, c `elem` builtinCases]

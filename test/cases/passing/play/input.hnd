@@ -1,21 +1,21 @@
-type expr =
-  < Var: string
-  , IntLit: int
-  , BoolLit: bool
-  , Add: { l: expr, r: expr }
-  , If: { p: expr, then_expr: expr, else_expr: expr }
-  , Let: { var: string, body_expr: expr, rest_expr: expr }
+type Expr =
+  < Var: String
+  , IntLit: Int
+  , BoolLit: Bool
+  , Add: { l: Expr, r: Expr }
+  , If: { p: Expr, then_expr: Expr, else_expr: Expr }
+  , Let: { var: String, body_expr: Expr, rest_expr: Expr }
   >
 
-type ty = < TyInt, TyBool >
+type Ty = < TyInt, TyBool >
 
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-type binding = { var: string, ty: ty }
+type Binding = { var: String, ty: Ty }
 
 effect error<e> { throw: e -> a }
-effect writer { print_string: string -> unit }
-effect vars { bind_var: binding -> unit, lookup_var: string -> option<ty> }
+effect writer { print_string: String -> Unit }
+effect vars { bind_var: Binding -> Unit, lookup_var: String -> Option<Ty> }
 
 let unify tyL tyR =
   match tyL with {
@@ -35,7 +35,7 @@ let store_var var ty = perform bind_var { var: var, ty: ty };
 
 -- The signature says what st holds, so == knows what it compares and the
 -- field pattern knows the record it reads.
-let rec find_var needle_var st: string -> list<binding> -> option<ty> =
+let rec find_var needle_var st: String -> List<Binding> -> Option<Ty> =
   match st with {
     Cons { head: { var, ty }, tail } ->
       if needle_var == var then Some ty else find_var needle_var tail,

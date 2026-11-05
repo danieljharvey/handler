@@ -1,4 +1,4 @@
-effect a { dup: unit -> int }
-effect b { dup: unit -> int }
+effect a { dup: Unit -> Int }
+effect b { dup: Unit -> Int }
 
 1

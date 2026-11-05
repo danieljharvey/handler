@@ -1,4 +1,4 @@
-[error]: there is no field z in {x: int, y: int}
+[error]: there is no field z in {x: Int, y: Int}
      ╭──▶ input@4:1-4:20
      │
    4 │ { ...origin, z: 1 }

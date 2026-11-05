@@ -240,15 +240,15 @@ effectSignature decl = group 0 shape
 -- an operation's parameter and the left of an arrow both need.
 printType :: Int -> Int -> Ty -> String
 printType col level ty = case ty of
-  TInt -> "int"
-  TBool -> "bool"
-  TString -> "string"
-  TUnit -> "unit"
+  TInt -> "Int"
+  TBool -> "Bool"
+  TString -> "String"
+  TUnit -> "Unit"
   TVar (TyVar name) -> T.unpack name
   TNamed (TyName name) [] -> T.unpack name
   TNamed (TyName name) args ->
     T.unpack name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
-  TArray held -> "array<" <> printType col 0 held <> ">"
+  TArray held -> "Array<" <> printType col 0 held <> ">"
   TRecord [] -> "{}"
   TVariant [] -> "<>"
   TRecord fields -> group col (listShape fieldText col "{" "}" fields)

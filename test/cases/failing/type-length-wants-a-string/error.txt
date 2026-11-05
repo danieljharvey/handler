@@ -1,4 +1,4 @@
-[error]: cannot match string with int
+[error]: cannot match String with Int
      ╭──▶ input@2:8-2:9
      │
    2 │ length 1

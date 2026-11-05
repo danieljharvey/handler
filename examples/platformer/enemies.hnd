@@ -10,42 +10,42 @@
 -- This file is how they move on the board. What they do to switches, doors
 -- and eggs is in game.hnd.
 import "../egg/lib/number.hnd" (modulo, min);
-import "../egg/lib/list.hnd" (list, map, filter, map_with_index);
+import "../egg/lib/list.hnd" (List, map, filter, map_with_index);
 import "../egg/lib/grid.hnd" (to_indexed);
-import "./board.hnd" (board, solid_at, by_column);
+import "./board.hnd" (Board, solid_at, by_column);
 import "./physics.hnd" (unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of);
-import "./tiles.hnd" (enemy_kind, Enemy, Saw, Drifter, SawVertical);
+import "./tiles.hnd" (EnemyKind, Enemy, Saw, Drifter, SawVertical);
 
 -- A blade is 26 pixels square.
 let blade_size = 26 * unit;
 
 -- dir is 1 to the right, or down for an up-down saw, and -1 the other way.
-type blade =
-  { x: int
-  , y: int
-  , vy: int
-  , dir: int
-  , speed: int
-  , on_ground: bool
-  , kind: enemy_kind
-  , anim: int
-  , teleport_lock: bool
-  , switch_lock: bool
-  , night: bool
+type Blade =
+  { x: Int
+  , y: Int
+  , vy: Int
+  , dir: Int
+  , speed: Int
+  , on_ground: Bool
+  , kind: EnemyKind
+  , anim: Int
+  , teleport_lock: Bool
+  , switch_lock: Bool
+  , night: Bool
   }
 
 -- 85 pixels a second for a saw, 130 for a drifter, which is most of what
 -- tells the two apart to look at, and 120 for an up-down saw.
-let speed_of k: enemy_kind -> int =
+let speed_of k: EnemyKind -> Int =
   match k with { Saw -> 363, Drifter -> 555, SawVertical -> 512 };
 
 -- Only a drifter's weight counts on a switch or a plate.
-let works_switches k: enemy_kind -> bool = k == Drifter;
+let works_switches k: EnemyKind -> Bool = k == Drifter;
 
 -- The blades a layer's enemy tiles place, in the middle of the bottom of
 -- their cells, column by column. They set off left and right by turns, the
 -- first right, counted from first, across both layers.
-let blades_of night first b: bool -> int -> board -> list<blade> =
+let blades_of night first b: Bool -> Int -> Board -> List<Blade> =
   map_with_index
     (
       \i -> \at -> match at.value.tile with {
@@ -87,7 +87,7 @@ let blades_of night first b: bool -> int -> board -> list<blade> =
     );
 
 -- One step of a blade's own movement on the board.
-let move_blade b e: board -> blade -> blade =
+let move_blade b e: Board -> Blade -> Blade =
   match e.kind with {
     SawVertical ->
       -- It rides its track, and turns back at a solid cell or the board's edge.

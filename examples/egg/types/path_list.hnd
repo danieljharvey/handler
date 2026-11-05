@@ -7,18 +7,18 @@
 -- list of entries kept sorted by key, the way Data.Map keeps them, and not
 -- the game's table, which keeps the order things were put in. It has no
 -- name of its own, and is written out as list<path_entry> where it is used.
-import "../lib/list.hnd" (list, Cons, Nil, map, find, any_of, concat, size, nub_by, fold_right);
+import "../lib/list.hnd" (List, Cons, Nil, map, find, any_of, concat, size, nub_by, fold_right);
 import "../lib/option.hnd" (map_option);
-import "./coord.hnd" (small_coord, small_coord_before, same_small_coord);
+import "./coord.hnd" (SmallCoord, small_coord_before, same_small_coord);
 
-type path_entry = { key: small_coord, value: list<small_coord> }
+type PathEntry = { key: SmallCoord, value: List<SmallCoord> }
 
 -- The shorter of two paths, the left one when they are the same length.
-let shorter a b: list<small_coord> -> list<small_coord> -> list<small_coord> =
+let shorter a b: List<SmallCoord> -> List<SmallCoord> -> List<SmallCoord> =
   if size b < size a then b else a;
 
 -- PathList's Semigroup: Data.Map's unionWith, keeping the shorter path.
-let rec append_path_list a b: list<path_entry> -> list<path_entry> -> list<path_entry> =
+let rec append_path_list a b: List<PathEntry> -> List<PathEntry> -> List<PathEntry> =
   match a with {
     Nil -> b,
     Cons l ->
@@ -41,35 +41,35 @@ let rec append_path_list a b: list<path_entry> -> list<path_entry> -> list<path_
   };
 
 -- PathList's Monoid.
-let empty_path_list: list<path_entry> = Nil;
+let empty_path_list: List<PathEntry> = Nil;
 
 -- foldMap for a PathList: f on each item, and the answers joined.
 let fold_map_path_list f xs =
   fold_right (\x -> \acc -> append_path_list (f x) acc) Nil xs;
 
 -- A path is filed under where it ends, which is its head.
-let item_to_list arr: list<small_coord> -> list<path_entry> =
+let item_to_list arr: List<SmallCoord> -> List<PathEntry> =
   match arr with {
     Nil -> Nil,
     Cons { head, tail } -> Cons { head: { key: head, value: arr }, tail: Nil }
   };
 
-let list_to_items p: list<path_entry> -> list<list<small_coord>> =
+let list_to_items p: List<PathEntry> -> List<List<SmallCoord>> =
   map (\e -> e.value) p;
 
-let list_length p: list<path_entry> -> int = size p;
+let list_length p: List<PathEntry> -> Int = size p;
 
-let is_key c p: small_coord -> list<path_entry> -> bool =
+let is_key c p: SmallCoord -> List<PathEntry> -> Bool =
   any_of p (\e -> same_small_coord e.key c);
 
-let lookup c p: small_coord -> list<path_entry> -> option<list<small_coord>> =
+let lookup c p: SmallCoord -> List<PathEntry> -> Option<List<SmallCoord>> =
   map_option (\e -> e.value) (find (\e -> same_small_coord e.key c) p);
 
-let get_previously_found p: list<path_entry> -> list<small_coord> =
+let get_previously_found p: List<PathEntry> -> List<SmallCoord> =
   nub_by same_small_coord (concat (list_to_items p));
 
 -- starting point for any path finding
-let singleton c: small_coord -> list<path_entry> =
+let singleton c: SmallCoord -> List<PathEntry> =
   Cons { head: { key: c, value: Cons { head: c, tail: Nil } }, tail: Nil };
 
 let a = { x: 0, y: 0 };

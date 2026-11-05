@@ -1,17 +1,17 @@
 -- Egg.Types.Action: what the game is doing between frames. PureScript's
 -- constructors with several fields carry a record here.
 import "../lib/text.hnd" (show_int);
-import "./clockwise.hnd" (clockwise, Clockwise, AntiClockwise, show_clockwise);
+import "./clockwise.hnd" (Clockwise, AntiClockwise, show_clockwise);
 
-type action =
+type Action =
   < Paused
   , Playing
-  , Turning: { clockwise: clockwise, angle: int }
-  , Resize: { width: int, height: int, action: action }
+  , Turning: { clockwise: Clockwise, angle: Int }
+  , Resize: { width: Int, height: Int, action: Action }
   >
 
 -- Action's Show.
-let rec show_action a: action -> string =
+let rec show_action a: Action -> String =
   match a with {
     Playing -> "Playing",
     Paused -> "Paused",

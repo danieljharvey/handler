@@ -1,4 +1,4 @@
 -- An arm that tests nothing takes every value of its case, so an arm after
 -- it for the same case could never run.
-type t = < A: int, B: int >
+type T = < A: Int, B: Int >
 match A 1 with { A n -> n, A 0 -> 1, B n -> n }

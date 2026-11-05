@@ -1,4 +1,4 @@
-[error]: cannot match int with unit
+[error]: cannot match Int with Unit
      ╭──▶ input@1:21-1:23
      │
    1 │ if true then 1 else ()

@@ -1,2 +1,2 @@
 -- A counter, as an effect with two operations.
-effect counter { next: unit -> int, reset: int -> unit }
+effect counter { next: Unit -> Int, reset: Int -> Unit }

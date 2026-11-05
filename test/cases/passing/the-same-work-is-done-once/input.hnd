@@ -1,7 +1,7 @@
 -- An operator on the same operands, or a field read from the same record,
 -- is worked out once, and the second time is the first answer. A perform
 -- between the two cannot change it.
-effect reader { read: unit -> int }
+effect reader { read: Unit -> Int }
 
 let rec go n acc =
   if n == 0 then

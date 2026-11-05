@@ -1,24 +1,24 @@
 -- Egg.Types.PlayerType: the kinds of egg and blade, and what each one is.
-import "./resource_url.hnd" (resource_url, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
+import "./resource_url.hnd" (ResourceUrl, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
 
-type player_kind =
+type PlayerKind =
   < Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade >
 
 -- type_ in the original. A kind is what the type says the player is.
-type player_type =
-  { frames: int
-  , img: resource_url
-  , multiplier: int
-  , title: string
-  , kind: player_kind
-  , fall_speed: int
-  , move_speed: int
-  , flying: bool
-  , move_pattern: string
+type PlayerType =
+  { frames: Int
+  , img: ResourceUrl
+  , multiplier: Int
+  , title: String
+  , kind: PlayerKind
+  , fall_speed: Int
+  , move_speed: Int
+  , flying: Bool
+  , move_pattern: String
   }
 
 -- PlayerKind's Show.
-let show_player_kind k: player_kind -> string =
+let show_player_kind k: PlayerKind -> String =
   match k with {
     Egg -> "Egg",
     RedEgg -> "Red Egg",
@@ -31,10 +31,10 @@ let show_player_kind k: player_kind -> string =
   };
 
 -- What an egg is worth when two merge. Only the plain coloured eggs are.
-let player_value k: player_kind -> int =
+let player_value k: PlayerKind -> Int =
   match k with { Egg -> 1, RedEgg -> 2, BlueEgg -> 3, YellowEgg -> 4, _ -> 0 };
 
-let value_to_player n: int -> option<player_kind> =
+let value_to_player n: Int -> Option<PlayerKind> =
   match n with {
     1 -> Some Egg,
     2 -> Some RedEgg,

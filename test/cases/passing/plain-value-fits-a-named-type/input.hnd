@@ -1,10 +1,10 @@
 -- Two names are the same type only when they are the same name. A name and a
 -- shape are compared by looking under the name, so a plain literal still fits
 -- where a named type is wanted.
-type inches = int
-type point = { x: int, y: int }
+type Inches = Int
+type Point = { x: Int, y: Int }
 
-effect host { discard: point -> unit, read_int: unit -> inches }
+effect host { discard: Point -> Unit, read_int: Unit -> Inches }
 
 let here = perform read_int ();
 let a = perform discard { x: 1, y: 2 };

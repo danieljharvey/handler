@@ -3,22 +3,22 @@
 -- The board is a torus. The column left of the first is the last, and the
 -- row above the first is the last, so every lookup lands. That is what makes
 -- the floor along the bottom row the ceiling above the top row too.
-import "../egg/lib/grid.hnd" (grid, repeat, indexed_map, get, set, to_indexed);
+import "../egg/lib/grid.hnd" (Grid, repeat, indexed_map, get, set, to_indexed);
 import "../egg/lib/number.hnd" (modulo);
-import "../egg/lib/list.hnd" (list, Cons, Nil, filter, map, concat_map, range);
-import "./tiles.hnd" (cell, tile, egg_kind, sky, decode_tile, is_solid, PlayerStart, Enemy, Sky, Normal);
-import "./levels/levels.hnd" (level_data);
+import "../egg/lib/list.hnd" (List, Cons, Nil, filter, map, concat_map, range);
+import "./tiles.hnd" (Cell, Tile, EggKind, sky, decode_tile, is_solid, PlayerStart, Enemy, Sky, Normal);
+import "./levels/levels.hnd" (LevelData);
 
-type board = grid<cell>
+type Board = Grid<Cell>
 
 -- Where an egg starts: the cell its start tile is in, and its kind.
-type spawn = { x: int, y: int, kind: egg_kind, turn: int }
+type Spawn = { x: Int, y: Int, kind: EggKind, turn: Int }
 
 -- The character at i, or "" past the end.
-let char_at s i: string -> int -> string = take (drop s i) 1;
+let char_at s i: String -> Int -> String = take (drop s i) 1;
 
 -- One layer of a level. turns is empty or has a digit for each cell.
-let layer width height tiles turns: int -> int -> string -> string -> board =
+let layer width height tiles turns: Int -> Int -> String -> String -> Board =
   indexed_map
     (
       \x -> \y -> \u -> (
@@ -32,24 +32,24 @@ let layer width height tiles turns: int -> int -> string -> string -> board =
     (repeat width height ());
 
 -- The cell at a place, wrapped onto the board.
-let cell_at b gx gy: board -> int -> int -> cell =
+let cell_at b gx gy: Board -> Int -> Int -> Cell =
   match get b (modulo gx b.width) (modulo gy b.height) with {
     Some c -> c,
     None -> sky
   };
 
 -- The board with one cell changed, at a place wrapped onto the board.
-let set_cell b gx gy c: board -> int -> int -> cell -> board =
+let set_cell b gx gy c: Board -> Int -> Int -> Cell -> Board =
   set b (modulo gx b.width) (modulo gy b.height) c;
 
-let solid_at b gx gy: board -> int -> int -> bool =
+let solid_at b gx gy: Board -> Int -> Int -> Bool =
   is_solid (cell_at b gx gy).tile;
 
 -- Every cell with where it is, column by column: the first column top to
 -- bottom, then the next. That is the order from_grids in game.rs meets them
 -- in, and it decides which egg play starts with, the order Tab goes round,
 -- and which way each blade sets off.
-let by_column b: board -> list<{ x: int, y: int, value: cell }> =
+let by_column b: Board -> List<{ x: Int, y: Int, value: Cell }> =
   concat_map
     (
       \x -> map (\y -> { x: x, y: y, value: cell_at b x y }) (
@@ -61,7 +61,7 @@ let by_column b: board -> list<{ x: int, y: int, value: cell }> =
     (range 0 (b.width - 1));
 
 -- Every start tile, column by column.
-let spawns b: board -> list<spawn> =
+let spawns b: Board -> List<Spawn> =
   (
     let found =
       filter
@@ -80,11 +80,11 @@ let spawns b: board -> list<spawn> =
   );
 
 -- The day layer of a level, start tiles and all.
-let day_layer level: level_data -> board =
+let day_layer level: LevelData -> Board =
   layer level.width level.height level.tiles level.turns;
 
 -- The night layer of a level, or all sky for a level without one.
-let night_layer level: level_data -> board =
+let night_layer level: LevelData -> Board =
   if level.night == "" then
     repeat level.width level.height sky
   else
@@ -94,7 +94,7 @@ let night_layer level: level_data -> board =
 -- enemy tile where a blade does, and neither is part of the board, so they
 -- become sky. Ask 'spawns' of the layer where the eggs
 -- begin, since this has none left.
-let without_starts b: board -> board =
+let without_starts b: Board -> Board =
   indexed_map
     (
       \x -> \y -> \c -> match c.tile with {
@@ -105,7 +105,7 @@ let without_starts b: board -> board =
     )
     b;
 
-let day_board level: level_data -> board = without_starts (day_layer level);
+let day_board level: LevelData -> Board = without_starts (day_layer level);
 test "a layer reads its characters" =
   (
     let b = layer 3 2 "#.@m.." "000100";
@@ -144,7 +144,7 @@ test "the board wraps" =
     }
   );
 -- The board is a torus: a cell a whole board away is the same cell.
-property "a cell a board away is the same cell" x y: int -> int -> unit =
+property "a cell a board away is the same cell" x y: Int -> Int -> Unit =
   (
     let b = layer 3 2 "#.P..#" "000100";
     perform equal {

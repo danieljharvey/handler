@@ -3,8 +3,8 @@
 -- the last one, so this is runState: the answer and the state together. The
 -- first value is worked out before the body, outside the handler, so it may
 -- perform what a handler further out serves.
-effect state { get: unit -> int, put: int -> unit }
-effect reader { read: unit -> int }
+effect state { get: Unit -> Int, put: Int -> Unit }
+effect reader { read: Unit -> Int }
 
 let rec count n =
   if n == 0 then

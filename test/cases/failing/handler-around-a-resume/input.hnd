@@ -6,8 +6,8 @@
 --
 -- The machine runs this program. It prints 1, because the resume reinstalls
 -- the outer handler and the inner handler never serves anything.
-effect reader { read: unit -> int }
-effect writer { print: int -> unit }
+effect reader { read: Unit -> Int }
+effect writer { print: Int -> Unit }
 
 handle
   (let a = perform read (); let b = perform read (); perform print b)

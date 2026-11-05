@@ -2,7 +2,7 @@
 -- name the pattern does not bind, here the n the function takes, is not one,
 -- and the printer keeps it an if. It once folded the test into the pattern,
 -- which dropped it.
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let rec nth xs n =
   match xs with {

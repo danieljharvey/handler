@@ -3,7 +3,7 @@
 --
 -- A level is its board as a string, one character for each tile id, 0 to 9
 -- and then a to z, row after row. decode in level.hnd reads it back.
-type level = { id: int, width: int, height: int, tiles: string }
+type Level = { id: Int, width: Int, height: Int, tiles: String }
 
 let level1 =
   {

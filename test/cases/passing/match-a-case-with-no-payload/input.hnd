@@ -1,6 +1,6 @@
 -- A case that carries a unit has nothing worth naming, so the pattern may
 -- be left out. Nil u -> 0 said u three times for no reason.
-type list = < Nil, Cons: { head: int, tail: list } >
+type List = < Nil, Cons: { head: Int, tail: List } >
 
 let rec total xs =
   match xs with { Nil -> 0, Cons { head, tail } -> head + total tail };

@@ -1,6 +1,6 @@
-[error]: option is built in, so a program may not declare it
+[error]: Option is built in, so a program may not declare it
      ╭──▶ input@2:1-2:35
      │
-   2 │ type option<a> = < Some: a, None >
+   2 │ type Option<a> = < Some: a, None >
      • ┬─────────────────────────────────
 ─────╯

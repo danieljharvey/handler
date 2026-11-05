@@ -1,47 +1,47 @@
 -- Egg.Logic.Action: what the tiles do to the players on them, and what the
 -- players do to the tiles below them.
-import "../lib/list.hnd" (list, Cons, Nil, fold_right, any_of, one, two);
+import "../lib/list.hnd" (List, Cons, Nil, fold_right, any_of, one, two);
 import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (grid, to_indexed);
-import "../lib/map.hnd" (table, lookup);
-import "../types/coord.hnd" (coord, add_coord, create_coord, create_full_coord, is_centered);
-import "../types/game_state.hnd" (game_state);
-import "../types/outcome.hnd" (outcome, KeepPlaying, BackAtTheEggCup);
-import "../types/player.hnd" (player, default_player);
-import "../types/score.hnd" (score);
-import "../types/tile.hnd" (tile, default_tile, empty_tile);
-import "../types/tile_action.hnd" (tile_action, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, switch_colour, Pink, Green);
+import "../lib/grid.hnd" (Grid, to_indexed);
+import "../lib/map.hnd" (Table, lookup);
+import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, is_centered);
+import "../types/game_state.hnd" (GameState);
+import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup);
+import "../types/player.hnd" (Player, default_player);
+import "../types/score.hnd" (Score);
+import "../types/tile.hnd" (Tile, default_tile, empty_tile);
+import "../types/tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, SwitchColour, Pink, Green);
 import "../data/tile_set.hnd" (tiles);
 import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array);
 import "./map.hnd" (switch_tiles);
 
-type tile_return = { outcome: outcome, board: grid<tile>, score: score }
+type TileReturn = { outcome: Outcome, board: Grid<Tile>, score: Score }
 
-let player_is_over_tile p: player -> bool = is_centered p.coords && p.moved;
+let player_is_over_tile p: Player -> Bool = is_centered p.coords && p.moved;
 
-let get_player_tile p board: player -> grid<tile> -> option<tile> =
+let get_player_tile p board: Player -> Grid<Tile> -> Option<Tile> =
   if player_is_over_tile p then
     Some (get_tile_by_coord board p.coords)
   else
     None;
 
-let return_outcome new_outcome vals: outcome -> tile_return -> tile_return =
+let return_outcome new_outcome vals: Outcome -> TileReturn -> TileReturn =
   { ...vals, outcome: new_outcome };
 
-let collect_item add_score c vals: score -> coord -> tile_return -> tile_return =
+let collect_item add_score c vals: Score -> Coord -> TileReturn -> TileReturn =
   {
     outcome: vals.outcome,
     board: replace_tile vals.board c empty_tile,
     score: vals.score + add_score
   };
 
-let do_switch colour vals: switch_colour -> tile_return -> tile_return =
+let do_switch colour vals: SwitchColour -> TileReturn -> TileReturn =
   match colour with {
     Pink -> { ...vals, board: switch_tiles 15 16 vals.board },
     Green -> { ...vals, board: switch_tiles 18 19 vals.board }
   };
 
-let do_tile_action a c vals: tile_action -> coord -> tile_return -> tile_return =
+let do_tile_action a c vals: TileAction -> Coord -> TileReturn -> TileReturn =
   match a with {
     Collectable i -> collect_item i c vals,
     CompleteLevel -> return_outcome BackAtTheEggCup vals,
@@ -51,14 +51,14 @@ let do_tile_action a c vals: tile_action -> coord -> tile_return -> tile_return 
     SplitEggs -> vals
   };
 
-let check_player_tile_action p board s o: player -> grid<tile> -> score -> outcome -> tile_return =
+let check_player_tile_action p board s o: Player -> Grid<Tile> -> Score -> Outcome -> TileReturn =
   match get_player_tile p board with {
     Some t ->
       do_tile_action t.action p.coords { outcome: o, board: board, score: s },
     None -> { outcome: o, board: board, score: s }
   };
 
-let check_all_player_tile_actions gs: game_state -> game_state =
+let check_all_player_tile_actions gs: GameState -> GameState =
   fold_right
     (
       \p -> \state -> (
@@ -75,7 +75,7 @@ let check_all_player_tile_actions gs: game_state -> game_state =
     gs
     gs.players;
 
-let check_tile_below_player board p: grid<tile> -> player -> grid<tile> =
+let check_tile_below_player board p: Grid<Tile> -> Player -> Grid<Tile> =
   (
     let below_coords = add_coord p.coords (create_coord 0 1);
     let below_tile = get_tile_by_coord board below_coords;
@@ -85,7 +85,7 @@ let check_tile_below_player board p: grid<tile> -> player -> grid<tile> =
       board
   );
 
-let check_all_tiles_below_player gs: game_state -> game_state =
+let check_all_tiles_below_player gs: GameState -> GameState =
   {
     ...gs,
     board: fold_right
@@ -96,24 +96,24 @@ let check_all_tiles_below_player gs: game_state -> game_state =
 
 -- checkAllPlayerTileActions <<< checkAllTilesBelowPlayer: the tiles below
 -- first.
-let check_all_actions gs: game_state -> game_state =
+let check_all_actions gs: GameState -> GameState =
   check_all_player_tile_actions (check_all_tiles_below_player gs);
 
 -- The spec's fixtures.
-let collectable: tile = { ...default_tile, action: Collectable 100 };
-let collectable_board: grid<tile> = board_from_array (one (one collectable));
-let complete_level: tile = { ...default_tile, action: CompleteLevel };
-let complete_board: grid<tile> = board_from_array (one (one complete_level));
-let pink_switch_tile: tile = { ...default_tile, action: Switch Pink };
-let pink_block_tile: tile = with_default empty_tile (lookup tiles 15);
-let pink_switch_board: grid<tile> =
+let collectable: Tile = { ...default_tile, action: Collectable 100 };
+let collectable_board: Grid<Tile> = board_from_array (one (one collectable));
+let complete_level: Tile = { ...default_tile, action: CompleteLevel };
+let complete_board: Grid<Tile> = board_from_array (one (one complete_level));
+let pink_switch_tile: Tile = { ...default_tile, action: Switch Pink };
+let pink_block_tile: Tile = with_default empty_tile (lookup tiles 15);
+let pink_switch_board: Grid<Tile> =
   board_from_array (one (two pink_switch_tile pink_block_tile));
-let board_contains_id i board: int -> grid<tile> -> bool =
+let board_contains_id i board: Int -> Grid<Tile> -> Bool =
   any_of (to_indexed board) (\item -> item.value.id == i);
-let crate_tile: tile = { ...default_tile, breakable: true };
-let empty_board: grid<tile> =
+let crate_tile: Tile = { ...default_tile, breakable: true };
+let empty_board: Grid<Tile> =
   board_from_array (two (one empty_tile) (one empty_tile));
-let smashable_board: grid<tile> =
+let smashable_board: Grid<Tile> =
   board_from_array (two (one empty_tile) (one crate_tile));
 test "Action / checkPlayerTileAction" =
   (

@@ -5,40 +5,40 @@
 -- The board is drawn the way the original draws it. It is turned back by
 -- rotate_angle, and the page turns the whole canvas forward by the angle
 -- frame gives, so a turn animates and the eggs stay upright.
-import "./lib/list.hnd" (list, map, filter);
+import "./lib/list.hnd" (List, map, filter);
 import "./lib/array.hnd" (from_list);
-import "./lib/grid.hnd" (grid, to_indexed);
+import "./lib/grid.hnd" (Grid, to_indexed);
 import "./game.hnd" (start, play);
 import "./logic/map.hnd" (rotate_board, rotate_player, rotate_offset);
 import "./logic/board.hnd" (board_size_from_board);
 import "./logic/render_map.hnd" (add_edge_players);
-import "./types/board.hnd" (board_size);
-import "./types/clockwise.hnd" (clockwise, Clockwise, AntiClockwise);
+import "./types/board.hnd" (BoardSize);
+import "./types/clockwise.hnd" (Clockwise, AntiClockwise);
 import "./types/coord.hnd" (add_coord, total_x, total_y);
-import "./types/game_state.hnd" (game_state);
-import "./types/player.hnd" (player);
-import "./types/render_angle.hnd" (render_angle, increase);
+import "./types/game_state.hnd" (GameState);
+import "./types/player.hnd" (Player);
+import "./types/render_angle.hnd" (RenderAngle, increase);
 import "./types/resource_url.hnd" (show_resource_url);
-import "./types/tile.hnd" (tile);
+import "./types/tile.hnd" (Tile);
 
 -- A frame is one call: each tile at a place on the board, each player at a
 -- place in pixels with which of its picture's frames to show, and what the
 -- frame is. An array crosses as one list, so a frame is one trip to the host
 -- and not one for each tile.
 effect canvas {
-  frame: { squares: array<{ x: int, y: int, img: string }>
-  , sprites: array<{ x: int, y: int, img: string, frame: int }>
-  , level: int
-  , score: int
-  , angle: int
-  , width: int
-  , height: int
-  } -> unit
+  frame: { squares: Array<{ x: Int, y: Int, img: String }>
+  , sprites: Array<{ x: Int, y: Int, img: String, frame: Int }>
+  , level: Int
+  , score: Int
+  , angle: Int
+  , width: Int
+  , height: Int
+  } -> Unit
 }
-effect keys { key: unit -> int }
-effect clock { sleep: int -> unit }
+effect keys { key: Unit -> Int }
+effect clock { sleep: Int -> Unit }
 
-let board_for_render angle board: render_angle -> grid<tile> -> grid<tile> =
+let board_for_render angle board: RenderAngle -> Grid<Tile> -> Grid<Tile> =
   if angle == 90 then
     rotate_board AntiClockwise board
   else if angle == 180 then
@@ -49,7 +49,7 @@ let board_for_render angle board: render_angle -> grid<tile> -> grid<tile> =
     board;
 
 -- A player turned with the board, the part of a tile it is into as well.
-let turn_player size turn p: board_size -> clockwise -> player -> player =
+let turn_player size turn p: BoardSize -> Clockwise -> Player -> Player =
   (
     let rotated = rotate_player size turn p;
     {
@@ -58,7 +58,7 @@ let turn_player size turn p: board_size -> clockwise -> player -> player =
     }
   );
 
-let player_for_render angle size p: render_angle -> board_size -> player -> player =
+let player_for_render angle size p: RenderAngle -> BoardSize -> Player -> Player =
   if angle == 90 then
     turn_player size AntiClockwise p
   else if angle == 180 then
@@ -68,7 +68,7 @@ let player_for_render angle size p: render_angle -> board_size -> player -> play
   else
     p;
 
-let show n gs: int -> game_state -> unit =
+let show n gs: Int -> GameState -> Unit =
   (
     let board = board_for_render gs.rotate_angle gs.board;
     let size = board_size_from_board gs.board;
@@ -104,8 +104,8 @@ let show n gs: int -> game_state -> unit =
     }
   );
 
-let wait ms: int -> unit = perform sleep ms;
-let read u: unit -> int = perform key ();
+let wait ms: Int -> Unit = perform sleep ms;
+let read u: Unit -> Int = perform key ();
 
 -- The first frame of the first level, and then quit. Level 1 is fourteen
 -- tiles square and starts with one egg.

@@ -1,23 +1,23 @@
 -- When every parameter's type has few enough values, the harness runs each
 -- case once, from the smallest, and makes nothing up. The first case that
 -- fails is the smallest, so it is reported as it is.
-type light = < Red, Amber, Green >
+type Light = < Red, Amber, Green >
 
 let next l = match l with { Red -> Green, Green -> Amber, Amber -> Red };
 
-property "and is or" a b: bool -> bool -> unit =
+property "and is or" a b: Bool -> Bool -> Unit =
   perform equal { title: "same", got: a && b, want: a || b };
 
-property "not twice" a: bool -> unit =
+property "not twice" a: Bool -> Unit =
   perform equal { title: "same", got: not (not a), want: a };
 
-property "three steps go round" l: light -> unit =
+property "three steps go round" l: Light -> Unit =
   perform equal { title: "back", got: next (next (next l)), want: l };
 
-property "a step changes the light" l: light -> unit =
+property "a step changes the light" l: Light -> Unit =
   perform check { title: "different", ok: next l != l };
 
-property "one step goes round" l: light -> unit =
+property "one step goes round" l: Light -> Unit =
   perform equal { title: "back", got: next l, want: l };
 
 1

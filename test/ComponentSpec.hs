@@ -363,9 +363,9 @@ fromTheHost =
   where
     eventProgram =
       unlines
-        [ "type event = < Key: string, Click: { x: int, y: int }, Quiet >",
-          "type light = < Red, Amber, Green >",
-          "effect input { poll: unit -> event, signal: unit -> light, peek: unit -> option<int> }",
+        [ "type Event = < Key: String, Click: { x: Int, y: Int }, Quiet >",
+          "type Light = < Red, Amber, Green >",
+          "effect input { poll: Unit -> Event, signal: Unit -> Light, peek: Unit -> Option<Int> }",
           "let colour = match perform signal () with { Red -> 0, Amber -> 100, Green -> 200 };",
           "let peeked = match perform peek () with { Some n -> n, None -> 0 - 1 };",
           "match perform poll () with {",
@@ -393,7 +393,7 @@ fromTheHost =
     fields = ["f" <> show n | n <- [1 .. 17 :: Int]]
     wideProgram =
       unlines
-        [ "effect wide { total: { " <> intercalate ", " [f <> ": int" | f <- fields] <> " } -> int }",
+        [ "effect wide { total: { " <> intercalate ", " [f <> ": Int" | f <- fields] <> " } -> Int }",
           "perform total { " <> intercalate ", " [f <> ": " <> show n | (f, n) <- zip fields [1 :: Int ..]] <> " }"
         ]
     -- The fields in WIT's order, which is the record's: f1, f10, f11 .. f17,
@@ -403,8 +403,8 @@ fromTheHost =
         (foldr (\offset rest -> "(i32.add (i32.load (i32.add (local.get 0) (i32.const " <> show offset <> "))) " <> rest <> ")") "(i32.const 0)" [0, 4 .. 64 :: Int])
     measureProgram =
       unlines
-        [ "type shape = < Box: { width: int, height: int }, Dot: int, Gone >",
-          "effect ruler { measure: shape -> int }",
+        [ "type Shape = < Box: { width: Int, height: Int }, Dot: Int, Gone >",
+          "effect ruler { measure: Shape -> Int }",
           "perform measure (Box { width: 3, height: 4 }) + perform measure (Dot 5) + perform measure Gone"
         ]
     -- shape flattens to its discriminant and two words. box(0) gives width

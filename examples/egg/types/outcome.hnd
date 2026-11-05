@@ -1,8 +1,8 @@
 -- Egg.Types.Outcome: whether the level goes on.
-type outcome = < KeepPlaying, BackAtTheEggCup >
+type Outcome = < KeepPlaying, BackAtTheEggCup >
 
 -- Outcome's Show.
-let show_outcome o: outcome -> string =
+let show_outcome o: Outcome -> String =
   match o with {
     KeepPlaying -> "KeepPlaying",
     BackAtTheEggCup -> "BackAtTheEggCup"

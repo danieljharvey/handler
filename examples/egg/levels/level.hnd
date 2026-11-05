@@ -1,8 +1,8 @@
 -- Reading a level back into its board of tile ids. The levels themselves
 -- are in levels.hnd, written out from the original's JSON.
-import "./levels.hnd" (level, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19, level20, level21, level22);
-import "../lib/list.hnd" (list, Cons, Nil, all_of, size, nth);
-import "../lib/grid.hnd" (grid, get, from_rows);
+import "./levels.hnd" (Level, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19, level20, level21, level22);
+import "../lib/list.hnd" (List, Cons, Nil, all_of, size, nth);
+import "../lib/grid.hnd" (Grid, get, from_rows);
 import "../lib/array.hnd" (from_list, to_list);
 
 let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -65,7 +65,7 @@ let levels =
 -- order. It is not the level's id, which the JSON gets wrong for several:
 -- levels 9, 11, 15 and 20 say 0, and 21 and 22 say 4 and 2. Finding a level
 -- by its id ended the game after level 8.
-let numbered n: int -> option<level> =
+let numbered n: Int -> Option<Level> =
   if n < 1 then None else nth levels (n - 1);
 test "level one" =
   (

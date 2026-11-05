@@ -1,4 +1,4 @@
-[error]: cannot match unit with int
+[error]: cannot match Unit with Int
      ╭──▶ input@3:52-3:53
      │
    3 │ handle 1 with reader { return r -> (), read x k -> 1 }

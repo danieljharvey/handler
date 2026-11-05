@@ -4,9 +4,9 @@
 --
 -- A record's fields are in label order wherever they are built, so the walk
 -- compares them by position and needs no second scan for labels.
-type point = { x: int, y: int }
-type line = { a: point, b: point }
-type outcome = < Ok: point, Err: string >
+type Point = { x: Int, y: Int }
+type Line = { a: Point, b: Point }
+type Outcome = < Ok: Point, Err: String >
 
 let show b = if b then "true" else "false";
 

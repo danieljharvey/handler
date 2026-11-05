@@ -1,8 +1,8 @@
 -- inches and feet are both int, and neither is the other. That is the whole
 -- point of naming them.
-type inches = int
-type feet = int
+type Inches = Int
+type Feet = Int
 
-effect host { read_int: unit -> feet, discard: inches -> unit }
+effect host { read_int: Unit -> Feet, discard: Inches -> Unit }
 
 perform discard (perform read_int ())

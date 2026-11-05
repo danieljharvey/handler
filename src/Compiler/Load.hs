@@ -524,11 +524,10 @@ checkCases failed program scope reachable done =
         ]
     definesCase renamed m = or [l == Label renamed | ExCase l _ <- concat (M.elems (modExports m))]
 
--- | A name in a signature that is not a type in scope is a type variable,
--- which is how @a@ says "any type". A type the file forgot to import is one
--- too, and the error is then about a variable that cannot be what the body
--- needs. So a variable in a signature is an error when a type the file can
--- reach through its imports has that name.
+-- | A type's name in a signature that is not in scope is an error, and one
+-- that a file the program reaches declares is a type the file forgot to
+-- import. This says so, and names the file to import it from. A name in
+-- lower case is a variable, and never a type, so it is not asked about.
 checkTypeNames ::
   (ImportError -> LoadError) ->
   Program Span ->
@@ -538,7 +537,7 @@ checkTypeNames ::
   Either LoadError ()
 checkTypeNames failed program scope reachable done =
   case [ (at, n, file)
-       | (TyVar n, at) <- sortOn (spanStart . snd) (concatMap signatureVars (pBody program : map testBody (pTests program))),
+       | (TyName n, at) <- sortOn (spanStart . snd) (concatMap signatureNames (pBody program : map testBody (pTests program))),
          not (S.member n known),
          Just renamed <- [M.lookup n reachableTypes],
          file <- take 1 [path | (path, m) <- M.toList done, definesType renamed m]
@@ -554,21 +553,20 @@ checkTypeNames failed program scope reachable done =
     reachableTypes = M.fromList [(baseName t, TyName t) | TypeDecl {tdName = TyName t} <- reachable]
     definesType renamed m = or [t == renamed | ExType t <- concat (M.elems (modExports m))]
 
--- | Every type variable a signature in a tree names, where it is written.
-signatureVars :: Expr Span -> [(TyVar, Span)]
-signatureVars (Expr at body) = here <> foldMap signatureVars body
+-- | Every type's name a signature in a tree names, where it is written.
+signatureNames :: Expr Span -> [(TyName, Span)]
+signatureNames (Expr at body) = here <> foldMap signatureNames body
   where
     here = case body of
-      Let _ (Just said) _ _ -> [(v, at) | v <- tyVars said]
-      LetRec group _ -> [(v, at) | Just said <- map rbSignature group, v <- tyVars said]
+      Let _ (Just said) _ _ -> [(n, at) | n <- tyNames' said]
+      LetRec group _ -> [(n, at) | Just said <- map rbSignature group, n <- tyNames' said]
       _ -> []
-    tyVars = \case
-      TVar v -> [v]
-      TNamed _ args -> concatMap tyVars args
-      TFun from to -> tyVars from <> tyVars to
-      TArray inner -> tyVars inner
-      TRecord fields -> concatMap (tyVars . snd) fields
-      TVariant cases -> concatMap (tyVars . snd) cases
+    tyNames' = \case
+      TNamed n args -> n : concatMap tyNames' args
+      TFun from to -> tyNames' from <> tyNames' to
+      TArray inner -> tyNames' inner
+      TRecord fields -> concatMap (tyNames' . snd) fields
+      TVariant cases -> concatMap (tyNames' . snd) cases
       _ -> []
 
 -- | Where the first of a file's bindings that calls a function is, outside

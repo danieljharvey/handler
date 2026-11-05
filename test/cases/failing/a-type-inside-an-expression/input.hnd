@@ -1,5 +1,5 @@
 -- A type is declared in the block a file is, and not in a block inside it.
 (
-  type light = < Red, Green >
+  type Light = < Red, Green >
   1
 )

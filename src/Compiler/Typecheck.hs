@@ -1578,8 +1578,11 @@ typeErrorMessage = \case
       <> renderOne got
       <> " there"
       -- A one-letter name is meant as a variable. A longer one may be a
-      -- type that is misspelt, or that nothing here declares or imports.
-      <> (if T.length wrote > 1 then ". No type called " <> T.unpack wrote <> " is declared or imported here" else "")
+      -- type written in lower case, which is always a variable.
+      <> ( if T.length wrote > 1
+             then ". A type's name starts with a capital letter, so " <> T.unpack wrote <> " is a variable here"
+             else ""
+         )
   SignatureVariableTied _ (TyVar wrote) ->
     "the signature says "
       <> T.unpack wrote
@@ -1634,9 +1637,9 @@ renderType :: Names -> Type -> String
 renderType names@(Names typeNames _) = \case
   TypeVar var -> M.findWithDefault "?" var typeNames
   TypeRigid (TyVar name) _ -> T.unpack name
-  TypeInt -> "int"
-  TypeBool -> "bool"
-  TypeString -> "string"
+  TypeInt -> "Int"
+  TypeBool -> "Bool"
+  TypeString -> "String"
   TypeRecord fields tailVar ->
     "{"
       <> intercalate ", " [T.unpack name <> ": " <> renderType names ty | (Label name, ty) <- fields]
@@ -1652,8 +1655,8 @@ renderType names@(Names typeNames _) = \case
   TypeNamed (TyName name) [] -> T.unpack (baseName name)
   TypeNamed (TyName name) args ->
     T.unpack (baseName name) <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
-  TypeArray held -> "array<" <> renderType names held <> ">"
-  TypeUnit -> "unit"
+  TypeArray held -> "Array<" <> renderType names held <> ">"
+  TypeUnit -> "Unit"
   TypeFun from row to ->
     renderAtom names from <> arrow names row <> renderType names to
 

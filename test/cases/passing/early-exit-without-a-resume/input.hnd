@@ -8,7 +8,7 @@
 -- failing/type-polymorphic-effect-at-the-boundary.
 --
 -- 8 is the first n where n * n is over 50, so fail is never performed.
-effect abort { fail: unit -> a }
+effect abort { fail: Unit -> a }
 
 let rec find n =
   if n > 100 then perform fail () else if n * n > 50 then n else find (n + 1);

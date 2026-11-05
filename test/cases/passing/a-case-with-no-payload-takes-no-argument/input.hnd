@@ -1,7 +1,7 @@
 -- A case a declaration gives a unit takes no argument at all, so the atom
 -- after it belongs to the application it is part of. Without that rule
 -- same TyInt TyBool reads as one TyInt that carries a TyBool.
-type ty = < TyInt, TyBool >
+type Ty = < TyInt, TyBool >
 
 let same l r =
   match l with {

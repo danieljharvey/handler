@@ -4,7 +4,7 @@
 --
 -- Every field is bound before the tests run, so a test reads a name and not
 -- a field. That is what keeps the fields in the order they were written.
-type shape = < Box: { width: int, height: int }, Dot: int, Gone >
+type Shape = < Box: { width: Int, height: Int }, Dot: Int, Gone >
 
 let area s =
   match s with {

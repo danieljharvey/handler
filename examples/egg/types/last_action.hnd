@@ -1,9 +1,9 @@
 -- Egg.Types.LastAction: something a player did that should not happen again
 -- straight away.
-type last_action = < Split, Teleported >
+type LastAction = < Split, Teleported >
 
 -- LastAction's Show.
-let show_last_action a: last_action -> string =
+let show_last_action a: LastAction -> String =
   match a with { Split -> "Split", Teleported -> "Teleported" };
 test "show" =
   perform equal {

@@ -61,7 +61,13 @@ module.exports = grammar({
         field('name', $.name),
         optional(seq('as', field('alias', $.name))),
       ),
-      seq(field('name', $.constructor), optional(seq('as', field('alias', $.constructor)))),
+      // A case, or a type: a type's name is capitalised, so @type Point@
+      // says it means the type.
+      seq(
+        optional(field('kind', 'type')),
+        field('name', $.constructor),
+        optional(seq('as', field('alias', $.constructor))),
+      ),
     ),
 
     comment: _ => token(choice(
@@ -73,9 +79,11 @@ module.exports = grammar({
     // declarations
     // -----------------------------------------------------------------
 
+    // A type's name starts with a capital letter, and a type variable in
+    // lower case, so the spelling says which a name in a type is.
     type_declaration: $ => seq(
       'type',
-      field('name', alias($.name, $.type_name)),
+      field('name', alias($.constructor, $.type_name)),
       optional($.type_parameters),
       '=',
       field('type', $._type),
@@ -118,20 +126,20 @@ module.exports = grammar({
       seq('(', $._type, ')'),
       $.record_type,
       $.variant_type,
-      $.primitive_type,
       $.applied_type,
-      alias($.name, $.type_name),
+      alias($.constructor, $.type_name),
+      alias($.name, $.type_variable),
     ),
 
-    // @list<int>@. A declared type with its arguments.
+    // @List<Int>@. A type with its arguments. The built-in types are type
+    // names like any other: Int, Bool, String, Unit, Array and Option.
     applied_type: $ => seq(
-      field('name', alias($.name, $.type_name)),
+      field('name', alias($.constructor, $.type_name)),
       '<',
       sepEnd1(',', field('argument', $._type)),
       '>',
     ),
 
-    primitive_type: _ => choice('int', 'bool', 'string', 'unit'),
 
     record_type: $ => seq('{', sepEnd(',', $.field_type), '}'),
 

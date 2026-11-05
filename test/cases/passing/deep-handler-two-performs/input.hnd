@@ -1,5 +1,5 @@
 -- A resume reinstalls the handler, so both performs reach it.
-effect reader { read: unit -> int }
+effect reader { read: Unit -> Int }
 
 handle (let a = perform read (); let b = perform read (); b) with reader {
   read x k -> k 42

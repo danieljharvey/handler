@@ -1,8 +1,8 @@
 -- A variant goes to the host flattened: its discriminant, then the words of
 -- its widest case.
-type shape = < Box: { width: int, height: int }, Label: string, Gone >
+type Shape = < Box: { width: Int, height: Int }, Label: String, Gone >
 
-effect sink { discard: shape -> unit }
+effect sink { discard: Shape -> Unit }
 
 perform discard (Box { width: 3, height: 4 });
 perform discard (Label "a label");

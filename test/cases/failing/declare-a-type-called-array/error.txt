@@ -1,6 +1,6 @@
-[error]: array is built in, so a program may not declare it
+[error]: Array is built in, so a program may not declare it
      ╭──▶ input@2:1-2:29
      │
-   2 │ type array<a> = { first: a }
+   2 │ type Array<a> = { first: a }
      • ┬───────────────────────────
 ─────╯

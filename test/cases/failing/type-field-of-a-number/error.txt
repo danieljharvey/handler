@@ -1,4 +1,4 @@
-[error]: cannot read the field x of int
+[error]: cannot read the field x of Int
      ╭──▶ input@1:1-1:4
      │
    1 │ 1.x

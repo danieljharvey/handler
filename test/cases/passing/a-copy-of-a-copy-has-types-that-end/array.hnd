@@ -3,7 +3,7 @@
 -- joined. Each value is copied once for each level of halving, so building
 -- n values copies about n log n of them. One push at a time would copy n
 -- squared.
-import "./list.hnd" (list, Cons, Nil, size as list_size);
+import "./list.hnd" (List, Cons, Nil, size as list_size);
 
 -- The first n values of xs as an array, and what is left of xs.
 let rec take_array xs n =
@@ -22,20 +22,20 @@ let rec take_array xs n =
       { values: append left.values right.values, rest: right.rest }
     );
 
-let from_list xs: list<a> -> array<a> = (take_array xs (list_size xs)).values;
+let from_list xs: List<a> -> Array<a> = (take_array xs (list_size xs)).values;
 
 -- The values from i down to 0, put in front of done.
-let rec to_list_from xs i done: array<a> -> int -> list<a> -> list<a> =
+let rec to_list_from xs i done: Array<a> -> Int -> List<a> -> List<a> =
   match get xs i with {
     Some v -> to_list_from xs (i - 1) (Cons { head: v, tail: done }),
     None -> done
   };
 
-let to_list xs: array<a> -> list<a> = to_list_from xs (size xs - 1) Nil;
+let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil;
 
 -- The values one gives for each index from low up to high. one gives an
 -- array of one value, or none to leave the index out.
-let rec build_range one low high: (int -> array<a>) -> int -> int -> array<a> =
+let rec build_range one low high: (Int -> Array<a>) -> Int -> Int -> Array<a> =
   if high - low <= 0 then
     []
   else if high - low == 1 then
@@ -47,17 +47,17 @@ let rec build_range one low high: (int -> array<a>) -> int -> int -> array<a> =
     );
 
 -- f of each value with where it is.
-let indexed_map f xs: (int -> a -> b) -> array<a> -> array<b> =
+let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
   build_range (\i -> match get xs i with { Some v -> [f i v], None -> [] }) 0 (
     size
       xs
   );
 
-let map f xs: (a -> b) -> array<a> -> array<b> =
+let map f xs: (a -> b) -> Array<a> -> Array<b> =
   indexed_map (\i -> \v -> f v) xs;
 
 -- f of the values at each place both arrays have.
-let zip_with f xs ys: (a -> b -> c) -> array<a> -> array<b> -> array<c> =
+let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
   build_range
     (
       \i -> match get xs i with {

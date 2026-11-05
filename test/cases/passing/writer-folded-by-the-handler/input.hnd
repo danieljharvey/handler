@@ -4,7 +4,7 @@
 -- rest instead of collecting them. `return x -> 0` supplies the empty case.
 --
 -- walk performs tell with 4, 3, 2 and 1, so the answer is 10.
-effect log { tell: int -> unit }
+effect log { tell: Int -> Unit }
 
 let rec walk n = if n == 0 then () else (let x = perform tell n; walk (n - 1));
 handle walk 4 with log { return x -> 0, tell v k -> v + k () }

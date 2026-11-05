@@ -1,6 +1,6 @@
 [error]: two things here are called Yes
      ╭──▶ input@3:32-3:35
      │
-   3 │ import "./answer.hnd" (answer, Yes, No);
+   3 │ import "./answer.hnd" (Answer, Yes, No);
      •                                ┬──
 ─────╯

@@ -1,7 +1,7 @@
 -- The writer's handler sits inside what read captures. A copy of those
 -- frames has to point every frame at the copied mark, not at the old one.
-effect reader { read: unit -> int }
-effect writer { print: int -> unit }
+effect reader { read: Unit -> Int }
+effect writer { print: Int -> Unit }
 
 let rec go n =
   if n == 0 then

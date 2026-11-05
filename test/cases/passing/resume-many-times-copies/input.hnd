@@ -1,7 +1,7 @@
 -- Each flip resumes twice, so the captured frames are put back twice.
 -- The second time they cannot be shared, because the first resume is not
 -- finished: they are copied.
-effect choose { flip: unit -> bool }
+effect choose { flip: Unit -> Bool }
 
 let rec count n =
   if n == 0 then 0 else (if perform flip () then 1 else 0) + count (n - 1);

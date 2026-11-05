@@ -1,9 +1,9 @@
 -- A record built only from values is generalised, like a function is. If it
 -- were not, the function in it would keep one effect row for every use, and
 -- use_ping would need the pong handler too, because use_pong calls it.
-effect pinger { ping: unit -> int }
+effect pinger { ping: Unit -> Int }
 
-effect ponger { pong: unit -> int }
+effect ponger { pong: Unit -> Int }
 
 let base = { step: \x -> x + 1, n: 0 };
 let shown = { ...base, n: 1 };

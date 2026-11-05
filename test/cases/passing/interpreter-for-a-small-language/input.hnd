@@ -2,23 +2,23 @@
 --
 -- Every helper is a top level binding, so the file reads as a list of
 -- declarations and then the program that uses them.
-type expr =
-  < Lit: int
-  , Var: string
-  , Add: { left: expr, right: expr }
-  , Sub: { left: expr, right: expr }
-  , Mul: { left: expr, right: expr }
-  , Bind: { name: string, bound: expr, body: expr }
-  , When: { condition: expr, yes: expr, no: expr }
+type Expr =
+  < Lit: Int
+  , Var: String
+  , Add: { left: Expr, right: Expr }
+  , Sub: { left: Expr, right: Expr }
+  , Mul: { left: Expr, right: Expr }
+  , Bind: { name: String, bound: Expr, body: Expr }
+  , When: { condition: Expr, yes: Expr, no: Expr }
   >
 
-type scope = < Top, Push: { key: string, held: int, under: scope } >
+type Scope = < Top, Push: { key: String, held: Int, under: Scope } >
 
-type answer = < Ok: { value: int, steps: int }, Missing: string >
+type Answer = < Ok: { value: Int, steps: Int }, Missing: String >
 
-effect broken { unbound: string -> a }
-effect tick { step: unit -> unit }
-effect writer { print_string: string -> unit }
+effect broken { unbound: String -> a }
+effect tick { step: Unit -> Unit }
+effect writer { print_string: String -> Unit }
 
 -- A number as a string. / truncates, so n / 10 is every digit but the last
 -- and n - 10 * (n / 10) is the last one.

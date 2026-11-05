@@ -1,4 +1,4 @@
-type shape = < Circle: int, Square: int >
+type Shape = < Circle: Int, Square: Int >
 
-let area s: shape -> int =
+let area s: Shape -> Int =
   match s with { Circle r -> 3 * r * r, Square w -> w * w };

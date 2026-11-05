@@ -1,4 +1,4 @@
 -- option is every program's, so a program may not declare its own.
-type option<a> = < Some: a, None >
+type Option<a> = < Some: a, None >
 
 1

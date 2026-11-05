@@ -3,7 +3,7 @@
 -- The clause runs the rest of the program twice and folds both answers into
 -- one, so the handler reports how many ways there were and the best of them.
 -- Counting alone would have needed no record; reporting two things does.
-effect choice { flip: unit -> bool }
+effect choice { flip: Unit -> Bool }
 
 handle
   (

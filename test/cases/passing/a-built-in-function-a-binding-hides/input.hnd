@@ -1,6 +1,6 @@
 -- get is a built-in function, but a binding of the name hides it, the way a
 -- binding hides any name. So a program that had its own get still has it.
-effect state { get: unit -> int }
+effect state { get: Unit -> Int }
 
 let size xs = 7;
 

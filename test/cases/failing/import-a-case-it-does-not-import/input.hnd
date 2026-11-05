@@ -1,6 +1,6 @@
 -- Square is a case of shape, which this file imports, but Square itself is
 -- not imported. It would have been a new variant of its own, and the error a
 -- page of types that do not match.
-import "./shapes.hnd" (shape, Circle, area);
+import "./shapes.hnd" (Shape, Circle, area);
 
 area (Square 3)

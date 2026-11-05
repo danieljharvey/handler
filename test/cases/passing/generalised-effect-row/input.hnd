@@ -1,6 +1,6 @@
 -- A lambda is a value, so let generalises its effect row as well as its
 -- type. Each use gets a fresh row that the call site fills in.
-effect writer { print: int -> unit }
+effect writer { print: Int -> Unit }
 
 let p x = perform print x;
 let a = p 1;

@@ -1,1 +1,1 @@
-type answer = < Yes, No >
+type Answer = < Yes, No >

@@ -1,4 +1,5 @@
--- point.hnd has a type called point and a function, but no effect.
+-- point.hnd has a type called Point and a function called point, but no
+-- effect.
 import "./point.hnd" (effect point);
 
 1

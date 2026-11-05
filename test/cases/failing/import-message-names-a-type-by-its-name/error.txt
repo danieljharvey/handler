@@ -1,4 +1,4 @@
-[error]: cannot match int with <No: unit, Yes: unit>
+[error]: cannot match Int with <No: Unit, Yes: Unit>
      ╭──▶ input@4:1-4:6
      │
    4 │ agree + 1

@@ -6,12 +6,12 @@
 --
 -- The entries are an array, so a map written out is a record of values,
 -- and a record of values is generalised like a function is.
-import "./list.hnd" (list, Cons, Nil, fold_left);
+import "./list.hnd" (List, Cons, Nil, fold_left);
 import "./array.hnd" (to_list, map as map_array);
 
-type entry<k, v> = { key: k, value: v }
+type Entry<k, v> = { key: k, value: v }
 
-type table<k, v> = { same: k -> k -> bool, entries: array<entry<k, v>> }
+type Table<k, v> = { same: k -> k -> Bool, entries: Array<Entry<k, v>> }
 
 let empty same = { same: same, entries: [] };
 
@@ -30,7 +30,7 @@ let lookup m k =
 let member m k = place m k >= 0;
 
 -- A key already there keeps its place and takes the new value.
-let insert m k v: table<k, v> -> k -> v -> table<k, v> =
+let insert m k v: Table<k, v> -> k -> v -> Table<k, v> =
   (
     let at = place m k;
     let made = { key: k, value: v };
@@ -59,7 +59,7 @@ let union_with f a b =
     a
     (to_list b.entries);
 
-let same_int a b: int -> int -> bool = a == b;
+let same_int a b: Int -> Int -> Bool = a == b;
 test "lookup and insert" =
   (
     let m = insert (insert (empty same_int) 1 "one") 2 "two";
@@ -99,7 +99,7 @@ test "from_list and union_with" =
     }
   );
 -- Whatever a map held, a key put in it is found with the value put.
-property "a key put in is found" pairs k v: list<entry<int, int>> -> int -> int -> unit =
+property "a key put in is found" pairs k v: List<Entry<Int, Int>> -> Int -> Int -> Unit =
   perform equal {
     title: "the value put",
     got: lookup (insert (from_list same_int pairs) k v) k,

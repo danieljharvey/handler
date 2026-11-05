@@ -3,8 +3,8 @@
 -- clause reads the state, one clause uses what the rest answered, one
 -- hands its resume on to be applied later, and one performs an effect of
 -- an outer handler. Applied twice, the handler is left as it is.
-effect state { get: unit -> int, put: int -> unit, bump: unit -> unit }
-effect log { say: int -> unit }
+effect state { get: Unit -> Int, put: Int -> Unit, bump: Unit -> Unit }
+effect log { say: Int -> Unit }
 
 let apply f x = f x;
 let body u =

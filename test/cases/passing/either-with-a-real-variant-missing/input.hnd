@@ -1,7 +1,7 @@
 -- The same search, given a limit it cannot reach.
-type outcome = < Found: int, Missing >
+type Outcome = < Found: Int, Missing >
 
-effect abort { fail: unit -> a }
+effect abort { fail: Unit -> a }
 
 let search limit =
   (

@@ -1,5 +1,5 @@
 -- A type may mention itself, but only from inside a record field or a
 -- variant case. This one says nothing at all.
-type loop = loop
+type Loop = Loop
 
 1

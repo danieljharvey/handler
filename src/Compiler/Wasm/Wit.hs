@@ -419,8 +419,8 @@ interfaceName decl = fileQualified (edFile decl) (kebab effect)
 -- files may each have a @point@, and one world cannot declare two.
 typeName :: [TypeDecl] -> TyName -> String
 typeName types name@(TyName named)
-  | any clashes types = fileQualified (tdFile =<< own) (kebab named)
-  | otherwise = kebab named
+  | any clashes types = fileQualified (tdFile =<< own) (kebabType named)
+  | otherwise = kebabType named
   where
     clashes d = tdName d /= name && baseOf (tdName d) == baseName named
     own = case [d | d <- types, tdName d == name] of
@@ -451,5 +451,15 @@ functionName (Operation operation) = kebab operation
 
 -- | A name as WIT writes it. A name linking made, @log#ab12cd34@, crosses
 -- under the name its file gave it.
+-- | A type's name as WIT writes it: lower case with hyphens, so
+-- @HoldRing@ is @hold-ring@, the way a case's name is written.
+kebabType :: Text -> String
+kebabType name = dropWhile (== '-') (concatMap word (T.unpack (baseName name)))
+  where
+    word c
+      | isAsciiUpper c = ['-', toLower c]
+      | c == '_' = "-"
+      | otherwise = [c]
+
 kebab :: Text -> String
 kebab = T.unpack . T.map (\c -> if c == '_' then '-' else c) . baseName

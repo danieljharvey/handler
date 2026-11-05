@@ -3,7 +3,7 @@
 -- something wants it as a value: then it is built from the fields. A case
 -- that carries a type variable is never flat, whatever the variable turns
 -- out to be, because code that does not know builds it the same way.
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let r = { head: 1, tail: Nil };
 let shared = Cons r;
