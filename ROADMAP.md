@@ -1303,6 +1303,37 @@ is left is the back end, which is goal (b).
 - **A trap ends the module.** The test that trapped, and every test after
   it, go to the reference machine. A test that never ends uses up 4 billion
   units of fuel first, about 1.3 s.
+- **A build has 30 seconds.** Building is pure, and a bug in the compiler
+  can make it run on, so a build that takes longer leaves every test to the
+  reference machine.
+- **The suite's examples run on Wasm too.** Each file's tests run once, as
+  `--test` runs them, and each test is a case that reads its own result.
+  One more case for each file requires that nothing went to the reference
+  machine but a failure. The examples group went from 61 s to 27 s, and the
+  suite from 78 s to 46 s.
+
+**Two bugs in the simplifier, found by building every file's tests.** No
+component had ever been built from these bindings before, since a game
+only builds what it reaches.
+
+- **Types that never ended.** Copying a generic function gives the copy the
+  types at its call, and `freshen` put them in with `applyType`, which
+  applies a substitution again to what it puts in. A type at the call can
+  hold a variable with the same number as one of the function's own,
+  brought there by an earlier copy, and `a` for `list<a>` then goes on for
+  ever. The type is built lazily, so nothing failed until `==` compared
+  two, and the build never ended. The egg's `player_types.hnd` did this.
+  Now the types are put in once, by `applyOnce`. See the case
+  `a-copy-of-a-copy-has-types-that-end`.
+- **A binding dropped while a copy still called it.** A function read once
+  and copied into its call is dropped. The read count is from the start of
+  the round, and a recursive function given that function, copied in the
+  same round, calls it too, so the drop left those calls naming nothing,
+  and lowering to the machine said `NameNotReachable`. The egg's
+  `switch_tiles`, given to `indexed_map`, did this in `logic/action.hnd`.
+  Now it is dropped only when nothing after it names it. No small program
+  found the bug, so the examples group's check that `action.hnd` runs on
+  Wasm is what guards it.
 
 **What the plan said before it was built.** A test runs on the reference
 machine because that is what the harness has. The Haskell compiler can build a

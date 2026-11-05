@@ -11,6 +11,7 @@
 module Compiler.Cache
   ( Cache,
     openCache,
+    noCache,
     compilerIdentity,
     buildKey,
     cached,
@@ -44,6 +45,12 @@ import System.IO (hClose, openBinaryTempFile)
 
 -- | Where results are kept, or 'Nothing' when the cache is off.
 newtype Cache = Cache (Maybe FilePath)
+
+-- | A cache that keeps nothing and finds nothing, the way
+-- @HANDLER_CACHE=off@ does, for a caller that wants a run from nothing
+-- without setting the environment.
+noCache :: Cache
+noCache = Cache Nothing
 
 -- | The cache directory. @HANDLER_CACHE@ names another, and
 -- @HANDLER_CACHE=off@ turns the cache off.
