@@ -18,11 +18,11 @@ module Main (main) where
 
 import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
-import Compiler.Load (link, parseFile, readFiles, relabel, renderLoadError, tidy)
+import Compiler.Load (LoadError (..), link, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), entrySource, preparedSuite, preparedSuiteCached, render, run, runCached)
+import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedSuite, preparedSuiteCached, render, run, runCached)
 import Compiler.Diagnose (Diagnostic (..), diagnose)
 import Server (serve)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
@@ -70,6 +70,7 @@ import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.Map qualified as M
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
@@ -200,7 +201,7 @@ testFolder cases dir = do
   paths <- filesUnder dir
   -- One cache for the folder: a library several files import is checked
   -- for the first of them, and found for the rest.
-  (_, backwards) <- foldM (one pretty colour) (emptyTypeCache, []) paths
+  (_, backwards, _) <- foldM (one pretty colour (S.fromList (map tidy paths))) (emptyTypeCache, [], S.empty) paths
   ended <- getMonotonicTime
   let results = reverse backwards
   let total f = sum [f r | r <- results]
@@ -217,15 +218,29 @@ testFolder cases dir = do
           <> " kept from before"
   pure (and [ok | (ok, _, _, _) <- results])
   where
-    one pretty colour (cache, done) path = do
+    -- A library that does not compile fails every file that imports it,
+    -- and its error is the same in each. So it is shown in full once: where
+    -- the library is in the folder, under its own name, and otherwise at the
+    -- first file that imports it. Every other file that imports it gets a
+    -- line that says so.
+    one pretty colour inFolder (cache, done, shown) path = do
       input <- inputFor path
       let source = entrySource input
           (checked, cache') = preparedSuiteCached cache input
-      result <- case checked of
+          heading = (if pretty then "🛑 " else "-- ") <> path
+      (result, shown') <- case checked of
+        Left (Failed (LoadFailed err))
+          | Just library <- brokenLibrary err,
+            S.member (tidy library) inFolder || S.member (tidy library) shown -> do
+              putStrLn (heading <> "  imports " <> library <> ", which does not compile")
+              pure ((False, 0, 0, mempty {failedCount = 1, fileCount = 1}), shown)
         Left outcome -> do
-          putStr ((if pretty then "🛑 " else "-- ") <> path <> "\n" <> relabel path (render source outcome))
-          pure (False, 0, 0, mempty {failedCount = 1, fileCount = 1})
-        Right (_, []) -> pure (True, 0, 0, mempty)
+          putStr (heading <> "\n" <> relabel path (render source outcome))
+          let shownNow = case outcome of
+                Failed (LoadFailed err) | Just library <- brokenLibrary err -> S.insert (tidy library) shown
+                _ -> shown
+          pure ((False, 0, 0, mempty {failedCount = 1, fileCount = 1}), shownNow)
+        Right (_, []) -> pure ((True, 0, 0, mempty), shown)
         Right (program, prepared) -> do
           (results, onWasm, note) <- testsKept cases program prepared
           let runs = map fst results
@@ -235,9 +250,16 @@ testFolder cases dir = do
             else do
               plainCounts onWasm note
               putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
-          pure (all passed runs, length runs - found, found, tally runs onWasm found)
+          pure ((all passed runs, length runs - found, found, tally runs onWasm found), shown)
       hFlush stdout
-      pure (cache', result : done)
+      pure (cache', result : done, shown')
+
+-- | The library a load error is in, when it is one that does not compile.
+brokenLibrary :: LoadError -> Maybe FilePath
+brokenLibrary = \case
+  LibraryParse library _ _ -> Just library
+  LibraryType library _ _ -> Just library
+  _ -> Nothing
 
 -- | Every @.hnd@ file under a folder, in order.
 filesUnder :: FilePath -> IO [FilePath]

@@ -20,7 +20,7 @@
 --
 -- Printing a printed program gives the same text again, and every case file
 -- is already in that form. "PrintSpec" checks both.
-module Compiler.Print (printProgram, printExpr, printType, comments) where
+module Compiler.Print (printProgram, printExpr, printType, typeDecl, effectSignature, comments) where
 
 import Compiler.Types
   ( Arm (..),

@@ -20,6 +20,9 @@ module Compiler.Typecheck
     emptyTypeCache,
     unionTypeCache,
     typecheckEveryUnit,
+    TypedUnit (..),
+    renderTypeAlone,
+    renderSchemeAlone,
     CacheStats (..),
     toSurface,
     renderTypeError,
@@ -416,9 +419,12 @@ typecheckOpenCached cache program =
 -- its own. What is not a unit at the head of the block is checked as one
 -- block at the end, the way 'typecheckCached' checks it, so an error there
 -- ends what that block reports.
-typecheckEveryUnit :: TypeCache -> Program Span -> ([TypeError], TypeCache)
+--
+-- Beside the errors come the units that did check, each with its typed
+-- tree, for an editor that asks what type something has.
+typecheckEveryUnit :: TypeCache -> Program Span -> ([TypeError], [TypedUnit], TypeCache)
 typecheckEveryUnit (TypeCache cache) program =
-  walk values (pBody program) mempty declInterfaces mempty []
+  walk values (pBody program) mempty declInterfaces mempty [] []
   where
     table = typeTable (pTypes program)
     ops = declsOf program
@@ -442,25 +448,31 @@ typecheckEveryUnit (TypeCache cache) program =
     hole = Scheme [TypeVarId 0] [] (TypeVar (TypeVarId 0))
     holeInterface = hashText "a unit that did not check"
 
-    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces used errors =
+    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces used errors typed =
       case M.lookup key cache of
-        Just entry -> accept (schemesOf (entryChecked entry)) (entryInterface entry) (M.insert key entry used) errors
+        Just entry ->
+          let checked = shiftChecked start (entryChecked entry)
+           in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors (typedOf checked : typed)
         Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
-          Left err -> accept (map (const hole) bound) holeInterface used (err : errors)
+          Left err -> accept (map (const hole) bound) holeInterface used (err : errors) typed
           Right Nothing -> rest
           Right (Just checked) ->
             let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
-             in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors
+             in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors (typedOf checked : typed)
       where
         start = spanStart ann
         key = typeKey start unit interfaces
         seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
-        rest = finish expr env used errors
+        rest = finish expr env used errors typed
         (bound, after) = case body of
           Let name _ _ letBody -> ([name], Just letBody)
           LetRec group letBody -> (map rbName group, Just letBody)
           _ -> ([], Nothing)
-        accept schemes interface used' errors' = case after of
+        typedOf checked = TypedUnit (Span start (spanEnd ann)) (zip bound (schemesOf checked)) (treesOf checked)
+        treesOf = \case
+          CheckedLet tree _ -> [tree]
+          CheckedGroup group _ _ -> map rbBody group
+        accept schemes interface used' errors' typed' = case after of
           Just letBody ->
             walk
               more
@@ -469,18 +481,21 @@ typecheckEveryUnit (TypeCache cache) program =
               (M.insert unitId interface interfaces)
               used'
               errors'
-          Nothing -> rest
-    walk _ expr env _ used errors = finish expr env used errors
+              typed'
+          Nothing -> finish expr env used' errors' typed'
+    walk _ expr env _ used errors typed = finish expr env used errors typed
 
-    finish expr env used errors =
-      let lastErrors = case runInferFrom (pastSchemes env) table (checkRest env expr) of
-            Left err -> [err]
-            Right () -> []
-       in (reverse errors <> lastErrors, TypeCache used)
+    finish expr env used errors typed =
+      let (lastErrors, lastTyped) = case runInferFrom (pastSchemes env) table (checkRest env expr) of
+            Left err -> ([err], [])
+            Right tree -> ([], [TypedUnit (exprAnn expr) [] [tree]])
+       in (reverse errors <> lastErrors, reverse typed <> lastTyped, TypeCache used)
 
     checkRest env expr = do
-      (_, row) <- infer ops env expr
+      (tree, row) <- infer ops env expr
       closeRow row
+      subst <- currentSubst
+      pure (fmap (zonkTyped subst) tree)
 
     interfaceOf checked =
       hashText . unlines $
@@ -493,6 +508,39 @@ typecheckEveryUnit (TypeCache cache) program =
                   ]
             | scheme <- schemesOf checked
             ]
+
+-- | A unit that checked: where it is, the scheme of each name it binds,
+-- and its typed trees, every node with its span and its type.
+data TypedUnit = TypedUnit
+  { typedUnitSpan :: Span,
+    typedUnitNames :: [(Identifier, Scheme)],
+    typedUnitTrees :: [Expr Typed]
+  }
+
+-- | A type on its own, its variables named a, b and on in the order it
+-- meets them.
+--
+-- An arrow's row that is only a variable is left out: it says the function
+-- performs whatever its caller may, which is what a pure function's type
+-- says, and every function would wear it. A row with an effect in it keeps
+-- the effect, and loses only its tail.
+renderTypeAlone :: Type -> String
+renderTypeAlone ty = renderType (nameVars (typeVarsInOrder plain) (rowVarsOfTypeInOrder plain)) plain
+  where
+    plain = quiet ty
+    quiet = \case
+      TypeFun from row to -> TypeFun (quiet from) (quietRow row) (quiet to)
+      TypeRecord fields tailVar -> TypeRecord [(label, quiet t) | (label, t) <- fields] tailVar
+      TypeVariant cases tailVar -> TypeVariant [(label, quiet t) | (label, t) <- cases] tailVar
+      TypeNamed name args -> TypeNamed name (map quiet args)
+      TypeArray held -> TypeArray (quiet held)
+      other -> other
+    quietRow = \case
+      RowExtend label args rest -> RowExtend label (map quiet args) (quietRow rest)
+      _ -> RowEmpty
+
+renderSchemeAlone :: Scheme -> String
+renderSchemeAlone = renderTypeAlone . schemeType
 
 first3 :: (a -> a') -> (a, b, c) -> (a', b, c)
 first3 f (a, b, c) = (f a, b, c)

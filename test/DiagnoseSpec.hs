@@ -4,12 +4,13 @@
 -- "Compiler.Diagnose".
 module DiagnoseSpec (diagnoseTests) where
 
-import Compiler.Diagnose (Diagnostic (..), diagnose)
+import Compiler.Diagnose (Diagnostic (..), analyse, diagnose, typeAt)
 import Compiler.Typecheck (emptyTypeCache)
 import Compiler.Types (renderPositionIn)
 import Data.List (isInfixOf)
 import Data.Map qualified as M
 import Data.Text (Text)
+import Data.Text qualified as T
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -30,8 +31,63 @@ diagnoseTests =
         let found = places typeErrors
         assertEqual "three, and none for uses_wrong" 3 (length found),
       testCase "a file with nothing wrong has nothing to say" $
-        assertEqual "none" [] (places "let double x = x * 2;\ndouble 4\n")
+        assertEqual "none" [] (places "let double x = x * 2;\ndouble 4\n"),
+      testCase "the type of what is under the cursor" $ do
+        let at prefix = typeIn hovered (fst (T.breakOn prefix hovered) <> prefix)
+        assertEqual "a binding's name, with no effect row" (Just "double: int -> int") (at "let dou")
+        assertEqual "a use of a parameter" (Just "int") (at "let double x = x")
+        assertEqual "a string" (Just "string") (at "let greet name = \"hel")
+        assertEqual "a generic binding" (Just "first: a -> b -> a") (at "let fir")
+        assertEqual "a perform, not the lambda round it" (Just "unit") (at "let say s = perf")
+        assertEqual "an effect it performs is kept" (Just "say: string -{console}-> unit") (at "let sa"),
+      testCase "a type declaration, and a parameter in the head of a binding" $ do
+        let source =
+              "type colour = < Red, Green >\n\n"
+                <> "let name c = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
+                <> "let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1);\n\n"
+                <> "0\n"
+            at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
+        assertEqual "the type's name" (Just "type colour = < Red, Green >") (at "type c")
+        assertEqual "the binding's name" (Just "name: colour -> string") (at "let na")
+        assertEqual "its parameter" (Just "colour") (at "let name c")
+        assertEqual "a recursive binding's second parameter" (Just "int") (at "let rec count n ac")
+        assertEqual "its first" (Just "int") (at "let rec count n"),
+      testCase "a case in an arm, and a type's name in a signature or a declaration" $ do
+        let source =
+              "type colour = < Red, Green >\n\n"
+                <> "type box = < Full: int, Empty >\n\n"
+                <> "type wrap<a> = < Wrap: a >\n\n"
+                <> "type pair = { left: colour, right: colour }\n\n"
+                <> "let name c: colour -> string = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
+                <> "let full = Full 3;\n\n"
+                <> "0\n"
+            at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
+        assertEqual "a case in an arm" (Just "Red: colour") (at "{ Re")
+        assertEqual "a case with a payload" (Just "Full: int -> box") (at "= Fu")
+        assertEqual "a generic case" (Just "Wrap: a -> wrap<a>") (at "< Wra")
+        assertEqual "a type in a signature" (Just "type colour = < Red, Green >") (at "c: colo")
+        assertEqual "a type inside another declaration" (Just "type colour = < Red, Green >") (at "left: colo")
+        assertEqual "the declared name itself" (Just "type pair = { left: colour, right: colour }") (at "type pa"),
+      testCase "a type next to an error, and none for what did not check" $ do
+        let at = typeIn ("let broken = 1 + true;\n" <> "let fine = 2;\n" <> "0\n")
+        assertEqual "the binding that checked" (Just "fine: int") (at "let broken = 1 + true;\nlet fi")
+        assertEqual "the one that did not" Nothing (at "let bro")
     ]
+
+-- | The type at the end of a prefix of the source: the cursor goes where
+-- the prefix stops.
+typeIn :: Text -> Text -> Maybe String
+typeIn source prefix =
+  typeAt (fst (analyse emptyTypeCache (M.singleton "input.hnd" source) "input.hnd")) (T.length prefix)
+
+hovered :: Text
+hovered =
+  "effect console { print: string -> unit }\n"
+    <> "let double x = x * 2;\n"
+    <> "let greet name = \"hello \" ++ name;\n"
+    <> "let first a b = a;\n"
+    <> "let say s = perform print s;\n"
+    <> "0\n"
 
 -- | Each error as the CLI's --check writes its place, with its message.
 places :: Text -> [(String, String)]
