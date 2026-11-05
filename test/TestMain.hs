@@ -18,6 +18,7 @@ import PrintSpec (printTests)
 import ExamplesSpec (exampleTests)
 import Test.Tasty
 import UnifySpec (unifyTests)
+import WasmTestsSpec (wasmTestTests)
 import UnitSpec (unitTests)
 
 main :: IO ()
@@ -31,16 +32,19 @@ main = do
   -- which takes tens of seconds on the reference machine. So the examples
   -- may run long, and everything else still has five seconds.
   examples <- localOption (mkTimeout 300000000) <$> exampleTests
+  -- A test that never ends uses up its fuel on Wasm before the reference
+  -- machine reports it, which takes longer than five seconds.
+  onWasm <- localOption (mkTimeout 60000000) <$> wasmTestTests
   -- Recursion means a case can fail to stop. Five seconds is far more than
   -- any of them needs.
   defaultMain
     ( localOption
         (mkTimeout 5000000)
-        (tests cases wellFormed components printing units examples)
+        (tests cases wellFormed components printing units examples onWasm)
     )
 
-tests :: TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree
-tests cases wellFormed components printing units examples =
+tests :: TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree -> TestTree
+tests cases wellFormed components printing units examples onWasm =
   testGroup
     "Tests"
     [ cases,
@@ -49,6 +53,7 @@ tests cases wellFormed components printing units examples =
       printing,
       units,
       examples,
+      onWasm,
       freeVarTests,
       cacheTests,
       parserTests,
