@@ -11,6 +11,7 @@ module TestMain (main) where
 import CacheSpec (cacheTests)
 import ComponentSpec (componentTests)
 import CoreSpec (freeVarTests)
+import DiagnoseSpec (diagnoseTests)
 import GoldenSpec (goldenTests)
 import MachineSpec (machineTests)
 import ParserSpec (declarationTests, parserTests, spanTests)
@@ -56,6 +57,7 @@ tests cases wellFormed components printing units examples onWasm =
       onWasm,
       freeVarTests,
       cacheTests,
+      diagnoseTests,
       parserTests,
       spanTests,
       declarationTests,

@@ -9,6 +9,7 @@ module Parser
     ParseError (..),
     ResolveError (..),
     resolveSpan,
+    resolveMessage,
     renderParseError,
   )
 where

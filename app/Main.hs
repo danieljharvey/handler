@@ -23,6 +23,8 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
 import Compiler.Run (Input (..), Outcome (..), entrySource, preparedSuite, preparedSuiteCached, render, run, runCached)
+import Compiler.Diagnose (Diagnostic (..), diagnose)
+import Server (serve)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
 import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestsCachedWith, newCases)
 import Compiler.Typecheck
@@ -44,6 +46,7 @@ import Compiler.Types
     pDecls,
     pTypes,
     renderPosition,
+    renderPositionIn,
     typeTable,
   )
 import Compiler.Unit
@@ -61,7 +64,7 @@ import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
-import Control.Monad (foldM, forM, unless)
+import Control.Monad (foldM, forM, forM_, unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -83,6 +86,8 @@ main :: IO ()
 main = do
   (cases, args) <- casesFrom <$> getArgs
   case args of
+    -- The language server, over standard input and output. See "Server".
+    ["--lsp"] -> serve >>= \code -> unless (code == 0) exitFailure
     [path] -> do
       (input, program) <- linkedFor path
       key <- keyFor "wasi" program
@@ -142,6 +147,16 @@ main = do
                   hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
               unless (all passed runs) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
+    -- Every error in the file, not only the first: what an editor shows.
+    -- A syntax error skips its statement, and a type error does not stop
+    -- the units after it. See "Compiler.Diagnose".
+    ["--check", path] -> do
+      files <- readFiles path
+      let source = M.findWithDefault T.empty (tidy path) files
+          (found, _) = diagnose emptyTypeCache files path
+      forM_ found $ \(Diagnostic at message) ->
+        putStrLn (renderPositionIn path source at <> ": " <> message)
+      unless (null found) exitFailure
     ["--format", path] -> do
       input <- inputFor path
       let source = entrySource input
@@ -170,7 +185,7 @@ main = do
       L.writeFile (dir </> "core.wat") core
     _ ->
       die
-        "usage: compiler [--run | --watch | --test | --format | --units | --component <dir>] <file.hnd>"
+        "usage: compiler [--run | --watch | --test | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
 
 -- | Test every file under a folder, each on its own, and say whether all of
 -- it passed.

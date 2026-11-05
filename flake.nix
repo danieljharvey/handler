@@ -69,6 +69,9 @@
             # grammar.js, and a C compiler turns that into the parser Neovim
             # loads. See tree-sitter-handler.
             pkgs.tree-sitter
+            # The language server's protocol library, lsp, depends on zlib,
+            # which links the C library. See app/Server.hs.
+            pkgs.zlib
           ];
           # The C compiler finds libwasmtime through the flags the package
           # gives it, but GHCi loads it itself, and looks on this path. So

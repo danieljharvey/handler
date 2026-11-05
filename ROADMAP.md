@@ -1177,7 +1177,11 @@ Every step is done.
 
 ## A language server
 
-Not started. An editor shows every error in a file as it is typed, the type
+Diagnostics are done: `compiler --lsp` reports every syntax error and every
+unit's type error in a file as it is edited, and `compiler --check file`
+prints the same. See `Compiler.Diagnose`, `app/Server.hs`, and
+`DiagnoseSpec`. The type under the cursor, where a name is bound, and test
+results are still to do. An editor shows every error in a file as it is typed, the type
 of a name under the cursor, and where a name is bound. One syntax error
 must not hide every other diagnostic in the file.
 
@@ -1226,15 +1230,38 @@ save, and a failed check is a diagnostic at its span. A property can take
 tens of seconds, so its result comes when it is ready, and never holds back
 the diagnostics of the code.
 
+**What it measured.** With the library compiled, `-O1`: parsing the
+platformer's `game.hnd`, about 2,900 lines, takes 60 ms. Linking it, with
+every file it imports parsed, resolved and checked, takes 225 ms. Checking
+its 209 units, nothing cached, takes 47 ms. So parsing is not the slow part
+of an edit, and Megaparsec stays the parser that decides. The libraries are
+most of the time, and the server keeps their units in its type cache.
+
+**How recovery is built.** It needed no change to the parser. The file is
+linked, and when that fails on a syntax error in it, the error is kept, the
+statement it is in is replaced with spaces, and the file is linked again.
+Spaces keep every offset after it where it was. An error at the very start
+of a statement is the one before it missing its `;`, so that one is
+skipped. A skipped binding's name is not in scope after it, so "not in
+scope" for that name is left out. A unit that does not check gives its
+names a quantified variable, so its uses say nothing, and the units after
+it are checked: see `typecheckEveryUnit`. Each test is prepared on its own,
+so one that does not check does not hide another.
+
+**What is left out.** The boundary check of the entry point's effects,
+which the build does, is not in `typecheckEveryUnit`. A file that imports a
+file with an error reports it at the top. Only the file the editor has open
+is read from the editor; what it imports is read from disk.
+
 ### The order to build it
 
 1. Measure how long parsing, resolving and checking the platformer's
-   `game.hnd` take, each on its own.
+   `game.hnd` take, each on its own. Done.
 2. Recovery in the parser at each statement, and every syntax error
-   reported. A failing case with three syntax errors in it.
+   reported. A failing case with three syntax errors in it. Done.
 3. A hole for each statement skipped and each unit that fails, and every
-   unit's type error reported.
-4. `--lsp`, with diagnostics on each change.
+   unit's type error reported. Done.
+4. `--lsp`, with diagnostics on each change. Done.
 5. The type under the cursor, and where a name is bound, across imports.
 6. Test results as diagnostics.
 
