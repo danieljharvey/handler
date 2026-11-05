@@ -6,7 +6,8 @@ module CacheSpec (cacheTests) where
 import Compiler.Cache (buildKey, cached, openCache)
 import Compiler.Load (link)
 import Compiler.Test (Check (..), TestRun (..), Verdict (..), prepareTests, resultKey, runTest, runTestCached)
-import Compiler.Typecheck (emptyTypeCache)
+import Compiler.Run (Input (..), runCached)
+import Compiler.Typecheck (CacheStats (..), emptyTypeCache)
 import Compiler.Types (Program, Span)
 import Compiler.Unit (UnitHash)
 import Data.ByteString.Lazy qualified as L
@@ -91,6 +92,19 @@ cacheTests =
       testCase "a pure run of a property starts from the first case every time" $
         let ready = either (error . show) id (prepareTests emptyTypeCache (linked rare))
          in assertBool "passes" (all (passedRun . runTest) ready && all (passedRun . runTest) ready),
+      -- Checking what a file imports gave back a cache with only the
+      -- library's units, so a file that imported anything lost its own
+      -- from one build to the next, and watch mode checked all of it on
+      -- every edit.
+      testCase "a file that imports keeps its own units from one build to the next" $
+        let input = Input "input.hnd" (M.fromList [("input.hnd", importer), ("lib.hnd", library)])
+            (_, cache, _) = runCached emptyTypeCache input
+            (_, _, again) = runCached cache input
+            edited = input {inputFiles = M.insert "input.hnd" ("-- a comment\n" <> importer) (inputFiles input)}
+            (_, _, afterComment) = runCached cache edited
+         in do
+              assertEqual "the same file again" (Just 0) (cacheMisses <$> again)
+              assertEqual "a comment added" (Just 0) (cacheMisses <$> afterComment),
       testCase "a property's key follows what it reaches" $
         assertBool "key" (testKeys rare /= testKeys (T.replace "1000000000" "999" rare))
     ]
@@ -108,6 +122,17 @@ tested =
     <> "test \"double\" = perform equal { title: \"four\", got: double 2, want: 4 };\n"
     <> "test \"next\" = perform equal { title: \"one\", got: next 0, want: 1 };\n"
     <> "1\n"
+
+-- | A file that imports another, and has bindings of its own.
+importer :: Text
+importer =
+  "import \"./lib.hnd\" (twice);\n"
+    <> "let four = twice 2;\n"
+    <> "let eight = twice four;\n"
+    <> "eight\n"
+
+library :: Text
+library = "let twice x = x * 2;\n"
 
 -- | A property that fails only for a big number.
 rare :: Text

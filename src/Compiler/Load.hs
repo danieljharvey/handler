@@ -31,7 +31,7 @@ module Compiler.Load
 where
 
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typecheckCached)
+import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typecheckCached, unionTypeCache)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
 import Compiler.Unit
@@ -387,7 +387,14 @@ visitAs role files path stack done = do
         [] -> pure ()
         ((Effect e, _) : _) ->
           Left (importFailed (LibraryPerforms (firstCall program) (baseName e)))
-      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) cache', resolved, program)
+      -- The check gives back only the entries it used: the library's own.
+      -- The cache it was given has the entries of the file being built,
+      -- from the build before, which a check that ends with only its own
+      -- would drop. Then a file that imports anything found none of its
+      -- own units next time, and watch mode checked all of it on every
+      -- edit. So both are kept, and the check of the file itself, which
+      -- comes last, gives back what a build used.
+      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) (unionTypeCache cache' (doneCache done')), resolved, program)
 
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.

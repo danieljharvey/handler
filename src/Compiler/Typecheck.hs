@@ -18,6 +18,7 @@ module Compiler.Typecheck
     typecheckOpenCached,
     TypeCache,
     emptyTypeCache,
+    unionTypeCache,
     CacheStats (..),
     toSurface,
     renderTypeError,
@@ -317,6 +318,11 @@ newtype TypeCache = TypeCache (M.Map UnitHash Entry)
 
 emptyTypeCache :: TypeCache
 emptyTypeCache = TypeCache mempty
+
+-- | Both caches' entries. An entry is what checking one unit gave, under
+-- that unit's key, so two caches never disagree about a key.
+unionTypeCache :: TypeCache -> TypeCache -> TypeCache
+unionTypeCache (TypeCache a) (TypeCache b) = TypeCache (M.union a b)
 
 data Entry = Entry
   { entryChecked :: Checked,
