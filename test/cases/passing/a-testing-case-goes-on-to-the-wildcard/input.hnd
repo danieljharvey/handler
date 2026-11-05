@@ -1,9 +1,9 @@
 -- When a match ends in _, a case whose arms all test goes on to the _ for
 -- what they leave. Box { height: 0 } tests, and a Box with any other height
 -- takes the _, as Gone does.
-type shape = < Box: { width: int, height: int }, Dot: int, Gone >
+type Shape = < Box: { width: Int, height: Int }, Dot: Int, Gone >
 
-type expr = < Lit: int, Neg: expr >
+type Expr = < Lit: Int, Neg: Expr >
 
 let flat s = match s with { Box { height: 0 } -> 1, Dot 0 -> 1, _ -> 0 };
 

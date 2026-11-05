@@ -1,14 +1,14 @@
 -- Egg.Data.PlayerTypes: what each kind of egg and blade is.
-import "../lib/list.hnd" (list, Cons, Nil, map);
+import "../lib/list.hnd" (List, Cons, Nil, map);
 import "../lib/option.hnd" (with_default);
-import "../lib/map.hnd" (table, values, lookup);
-import "../types/player_type.hnd" (player_kind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, player_type, default_player_type);
-import "../types/resource_url.hnd" (resource_url, SpriteResource);
+import "../lib/map.hnd" (Table, values, lookup);
+import "../types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, PlayerType, default_player_type);
+import "../types/resource_url.hnd" (ResourceUrl, SpriteResource);
 
-let same_kind a b: player_kind -> player_kind -> bool = a == b;
+let same_kind a b: PlayerKind -> PlayerKind -> Bool = a == b;
 
 -- A table written out.
-let player_types: table<player_kind, player_type> =
+let player_types: Table<PlayerKind, PlayerType> =
   {
     same: same_kind,
     entries: [
@@ -106,10 +106,10 @@ let player_types: table<player_kind, player_type> =
     ]
   };
 
-let sprite_resources: list<resource_url> =
+let sprite_resources: List<ResourceUrl> =
   map (\t -> t.img) (values player_types);
 
-let get_player_type k: player_kind -> player_type =
+let get_player_type k: PlayerKind -> PlayerType =
   with_default default_player_type (lookup player_types k);
 test "player types" =
   (

@@ -41,13 +41,13 @@ import Test.Tasty.HUnit
 -- before it can perform one.
 decls :: Text
 decls =
-  "effect reader { read : unit -> int } \
-  \effect writer { print : int -> unit } "
+  "effect reader { read : Unit -> Int } \
+  \effect writer { print : Int -> Unit } "
 
 -- | An effect with more than one operation.
 consoleDecl :: Text
 consoleDecl =
-  "effect console { print_int : int -> unit, read_int : unit -> int } "
+  "effect console { print_int : Int -> Unit, read_int : Unit -> Int } "
 
 -- | Build a node with no annotation. Tests compare trees, not spans.
 e :: ExprF (Expr ()) -> Expr ()
@@ -268,12 +268,12 @@ declarationTests =
       testCase "A signature takes a type variable" $
         fmap
           resultTypes
-          (parseProgram "effect abort { fail : unit -> a } 1")
+          (parseProgram "effect abort { fail : Unit -> a } 1")
           @?= Right [TVar (TyVar "a")],
       testCase "A signature arrow goes to the right" $
         fmap
           resultTypes
-          (parseProgram "effect f { g : int -> int -> unit } 1")
+          (parseProgram "effect f { g : Int -> Int -> Unit } 1")
           @?= Right [TFun TInt TUnit]
     ]
   where

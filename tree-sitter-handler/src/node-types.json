@@ -142,15 +142,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -545,15 +545,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -839,15 +839,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -1047,15 +1047,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -1177,15 +1177,15 @@
           "named": true
         },
         {
-          "type": "primitive_type",
-          "named": true
-        },
-        {
           "type": "record_type",
           "named": true
         },
         {
           "type": "type_name",
+          "named": true
+        },
+        {
+          "type": "type_variable",
           "named": true
         },
         {
@@ -2099,15 +2099,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -2137,15 +2137,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -2285,11 +2285,6 @@
     }
   },
   {
-    "type": "primitive_type",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "property_declaration",
     "named": true,
     "fields": {
@@ -2402,15 +2397,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -2525,15 +2520,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -3014,15 +3009,15 @@
             "named": true
           },
           {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
             "type": "record_type",
             "named": true
           },
           {
             "type": "type_name",
+            "named": true
+          },
+          {
+            "type": "type_variable",
             "named": true
           },
           {
@@ -3261,10 +3256,6 @@
     "named": false
   },
   {
-    "type": "bool",
-    "named": false
-  },
-  {
     "type": "comment",
     "named": true,
     "extra": true
@@ -3307,10 +3298,6 @@
   },
   {
     "type": "import",
-    "named": false
-  },
-  {
-    "type": "int",
     "named": false
   },
   {
@@ -3362,10 +3349,6 @@
     "named": false
   },
   {
-    "type": "string",
-    "named": false
-  },
-  {
     "type": "take",
     "named": false
   },
@@ -3394,8 +3377,8 @@
     "named": true
   },
   {
-    "type": "unit",
-    "named": false
+    "type": "type_variable",
+    "named": true
   },
   {
     "type": "with",

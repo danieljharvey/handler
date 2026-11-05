@@ -1,3 +1,3 @@
-effect reader { read: unit -> int }
+effect reader { read: Unit -> Int }
 
 handle perform read () with reader { read x k -> k x }

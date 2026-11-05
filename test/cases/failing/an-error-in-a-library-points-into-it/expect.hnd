@@ -1,4 +1,4 @@
 -- A helper for tests. Only a test may perform the test effect, and a
 -- function a library gives another file is not part of a test.
-let same_int title a b: string -> int -> int -> unit =
+let same_int title a b: String -> Int -> Int -> Unit =
   perform equal { title: title, got: a, want: b };

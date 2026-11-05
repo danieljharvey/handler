@@ -3,8 +3,8 @@
 -- performs first has to run outside its handler, so the outer one answers
 -- it, and one with a way through that never resumes throws the rest away.
 -- Neither of those two can run in place.
-effect reader { read: unit -> int }
-effect choose { flip: unit -> bool }
+effect reader { read: Unit -> Int }
+effect choose { flip: Unit -> Bool }
 
 let rec sum n = if n == 0 then 0 else perform read () + sum (n - 1);
 let a = handle sum 10 with reader { read u k -> let x = 2 * 3; k (x + 1) };

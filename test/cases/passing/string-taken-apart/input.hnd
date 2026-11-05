@@ -5,7 +5,7 @@
 -- take and drop clamp rather than fail. A count past the end is the whole
 -- string and a count below zero is none of it, so neither one needs an
 -- answer for a character that is not there.
-effect writer { print_string: string -> unit }
+effect writer { print_string: String -> Unit }
 
 let show_bool b = if b then "true" else "false";
 let word = "hello, world";

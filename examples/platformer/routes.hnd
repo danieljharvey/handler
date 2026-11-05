@@ -3,13 +3,13 @@
 -- own, so each has its own budget.
 --
 -- Larder and Featherweight have no route in the original either.
-import "./game.hnd" (game, step, from_level);
-import "./physics.hnd" (input, nothing);
-import "./levels/levels.hnd" (level1, level2, level3, level5, level6, level7, level_data);
-import "../egg/lib/list.hnd" (list, Cons, Nil, fold_left);
+import "./game.hnd" (Game, step, from_level);
+import "./physics.hnd" (Input, nothing);
+import "./levels/levels.hnd" (level1, level2, level3, level5, level6, level7, LevelData);
+import "../egg/lib/list.hnd" (List, Cons, Nil, fold_left);
 
 -- The keys a route holds, the way game.rs's tests write them.
-let keys k: string -> input =
+let keys k: String -> Input =
   if k == ">" then
     { ...nothing, right: true }
   else if k == "<" then
@@ -23,17 +23,17 @@ let keys k: string -> input =
   else
     nothing;
 
-let rec hold n held g: int -> input -> game -> game =
+let rec hold n held g: Int -> Input -> Game -> Game =
   if n <= 0 || g.won then g else hold (n - 1) held (step held g);
 
 -- A route is steps and the keys held for them, one after another.
-let rec play route g: list<{ n: int, k: string }> -> game -> game =
+let rec play route g: List<{ n: Int, k: String }> -> Game -> Game =
   match route with {
     Nil -> g,
     Cons r -> play r.tail (hold r.head.n (keys r.head.k) g)
   };
 
-let rec listed xs i: array<{ n: int, k: string }> -> int -> list<{ n: int, k: string }> =
+let rec listed xs i: Array<{ n: Int, k: String }> -> Int -> List<{ n: Int, k: String }> =
   match get xs i with {
     Some v -> Cons { head: v, tail: listed xs (i + 1) },
     None -> Nil
@@ -41,7 +41,7 @@ let rec listed xs i: array<{ n: int, k: string }> -> int -> list<{ n: int, k: st
 
 let r n k = { n: n, k: k };
 
-let finishes level route: level_data -> array<{ n: int, k: string }> -> bool =
+let finishes level route: LevelData -> Array<{ n: Int, k: String }> -> Bool =
   (play (listed route 0) (from_level level)).won;
 test "letterbox can be finished" =
   perform check {

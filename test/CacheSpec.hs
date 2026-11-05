@@ -136,7 +136,7 @@ library = "let twice x = x * 2;\n"
 
 -- | A property that fails only for a big number.
 rare :: Text
-rare = "property \"under a billion\" a: int -> unit = perform check { title: \"small\", ok: a < 1000000000 };\n1\n"
+rare = "property \"under a billion\" a: Int -> Unit = perform check { title: \"small\", ok: a < 1000000000 };\n1\n"
 
 passedRun :: TestRun -> Bool
 passedRun run = all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks run)

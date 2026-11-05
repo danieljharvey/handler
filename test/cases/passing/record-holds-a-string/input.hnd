@@ -1,4 +1,4 @@
-effect writer { print_string: string -> unit }
+effect writer { print_string: String -> Unit }
 
 let person = { name: "ada", greeting: "hello, " };
 perform print_string (person.greeting ++ person.name)

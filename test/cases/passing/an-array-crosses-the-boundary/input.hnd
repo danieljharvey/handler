@@ -3,10 +3,10 @@
 -- full, a string in that record is copied out too, and a list may hold
 -- lists.
 effect sink {
-  discard: { items: array<{ x: int, name: string }>
-  , rows: array<array<int>>
-  , count: int
-  } -> unit
+  discard: { items: Array<{ x: Int, name: String }>
+  , rows: Array<Array<Int>>
+  , count: Int
+  } -> Unit
 }
 
 let items = [{ x: 1, name: "one" }, { x: 2, name: "two" }];

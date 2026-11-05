@@ -3,15 +3,15 @@
 import "../lib/text.hnd" (show_int);
 import "./game_play_type.hnd" (show_level_url);
 
-type resource_url =
-  < TileResource: string
-  , SpriteResource: string
-  , LevelResource: int
-  , RemoteLevelResource: string
+type ResourceUrl =
+  < TileResource: String
+  , SpriteResource: String
+  , LevelResource: Int
+  , RemoteLevelResource: String
   >
 
 -- ResourceUrl's Show.
-let show_resource_url r: resource_url -> string =
+let show_resource_url r: ResourceUrl -> String =
   match r with {
     TileResource path -> "/img/tiles/" ++ path ++ ".png",
     SpriteResource path -> "/img/sprites/" ++ path ++ ".png",

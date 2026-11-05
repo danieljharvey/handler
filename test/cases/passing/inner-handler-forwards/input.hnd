@@ -1,5 +1,5 @@
 -- An inner handler forwards to the outer one by performing again.
-effect reader { read: unit -> int }
+effect reader { read: Unit -> Int }
 
 handle
   (handle perform read () with reader { read x k -> k (perform read ()) })

@@ -1,28 +1,28 @@
 -- Egg.Types.GameState: everything about a level being played. The screen
 -- size is left out: it is how big the browser window is, and only the
 -- browser draws.
-import "../lib/list.hnd" (list, Nil);
-import "./action.hnd" (action, Playing);
-import "../lib/grid.hnd" (grid);
-import "./tile.hnd" (tile);
-import "./outcome.hnd" (outcome, KeepPlaying);
-import "./player.hnd" (player);
-import "./render_angle.hnd" (render_angle);
-import "./score.hnd" (score);
+import "../lib/list.hnd" (List, Nil);
+import "./action.hnd" (Action, Playing);
+import "../lib/grid.hnd" (Grid);
+import "./tile.hnd" (Tile);
+import "./outcome.hnd" (Outcome, KeepPlaying);
+import "./player.hnd" (Player);
+import "./render_angle.hnd" (RenderAngle);
+import "./score.hnd" (Score);
 
-type game_state =
-  { players: list<player>
-  , board: grid<tile>
-  , score: score
-  , rotations: int
-  , rotate_angle: render_angle
-  , render_angle: render_angle
-  , outcome: outcome
-  , turns: int
-  , current: action
+type GameState =
+  { players: List<Player>
+  , board: Grid<Tile>
+  , score: Score
+  , rotations: Int
+  , rotate_angle: RenderAngle
+  , render_angle: RenderAngle
+  , outcome: Outcome
+  , turns: Int
+  , current: Action
   }
 
-let create_game_state board: grid<tile> -> game_state =
+let create_game_state board: Grid<Tile> -> GameState =
   {
     players: Nil,
     board: board,

@@ -1,15 +1,15 @@
 -- Snake. The rules are in rules.hnd, and this is the loop that plays them:
 -- it draws, waits, reads a key and moves, until the snake runs into itself
 -- or the player quits. What it answers is the score.
-import "./rules.hnd" (game, width, height, start, turn, advance, place, render);
+import "./rules.hnd" (Game, width, height, start, turn, advance, place, render);
 
-effect screen { draw: string -> unit }
-effect keys { key: unit -> int }
-effect clock { sleep: int -> unit }
-effect dice { roll: int -> int }
+effect screen { draw: String -> Unit }
+effect keys { key: Unit -> Int }
+effect clock { sleep: Int -> Unit }
+effect dice { roll: Int -> Int }
 
 -- A snake that has just eaten gets new food, somewhere the dice say.
-let feed g: game -> game =
+let feed g: Game -> Game =
   if g.grew then
     (
       let n = perform roll (width * height);

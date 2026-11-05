@@ -1,4 +1,4 @@
 -- array is built in, so a program may not declare its own.
-type array<a> = { first: a }
+type Array<a> = { first: a }
 
 1

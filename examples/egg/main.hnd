@@ -1,22 +1,22 @@
 -- It Is The Egg, in a terminal. The rules are the original's, in logic/; this
 -- draws the board as text and plays the levels one after another. Left and
 -- right turn the board; q quits. What it answers is the score.
-import "./lib/list.hnd" (list, Cons, Nil, map, find, fold_left);
-import "./lib/grid.hnd" (grid, get, set, to_indexed, indexed_map, to_rows);
+import "./lib/list.hnd" (List, Cons, Nil, map, find, fold_left);
+import "./lib/grid.hnd" (Grid, get, set, to_indexed, indexed_map, to_rows);
 import "./lib/text.hnd" (show_int);
 import "./game.hnd" (start, play);
-import "./types/game_state.hnd" (game_state);
-import "./types/player.hnd" (player);
-import "./types/player_type.hnd" (player_kind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
+import "./types/game_state.hnd" (GameState);
+import "./types/player.hnd" (Player);
+import "./types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
 import "./types/coord.hnd" (subparts, total_x, total_y);
-import "./types/tile.hnd" (tile);
+import "./types/tile.hnd" (Tile);
 
-effect screen { draw: string -> unit }
-effect keys { key: unit -> int }
-effect clock { sleep: int -> unit }
+effect screen { draw: String -> Unit }
+effect keys { key: Unit -> Int }
+effect clock { sleep: Int -> Unit }
 
 -- Two characters a cell, so the board is about as wide as it is tall.
-let tile_text t: tile -> string =
+let tile_text t: Tile -> String =
   if t.id == 2 || t.id == 8 || t.id == 9 || t.id == 10 || t.id == 11 then
     "##"
   else if t.id == 3 then
@@ -50,7 +50,7 @@ let tile_text t: tile -> string =
   else
     "  ";
 
-let player_text k: player_kind -> string =
+let player_text k: PlayerKind -> String =
   match k with {
     Egg -> "()",
     RedEgg -> "(r",
@@ -64,18 +64,18 @@ let player_text k: player_kind -> string =
 
 -- The cell a player is nearest. A player between two cells is drawn in the
 -- one it is more than half way into.
-let nearest total: int -> int = (total + subparts / 2) / subparts;
+let nearest total: Int -> Int = (total + subparts / 2) / subparts;
 
-let rec row_text cells: list<string> -> string =
+let rec row_text cells: List<String> -> String =
   match cells with { Nil -> "", Cons { head, tail } -> head ++ row_text tail };
 
-let rec rows_text rows: list<list<string>> -> string =
+let rec rows_text rows: List<List<String>> -> String =
   match rows with {
     Nil -> "",
     Cons { head, tail } -> row_text head ++ "\n" ++ rows_text tail
   };
 
-let render gs: game_state -> string =
+let render gs: GameState -> String =
   (
     let cells = indexed_map (\x -> \y -> \t -> tile_text t) gs.board;
     let drawn =
@@ -93,10 +93,10 @@ let render gs: game_state -> string =
   );
 
 -- The terminal's three functions for the loop.
-let show n gs: int -> game_state -> unit =
+let show n gs: Int -> GameState -> Unit =
   perform draw ("level " ++ show_int n ++ "\n" ++ render gs);
-let wait ms: int -> unit = perform sleep ms;
-let read u: unit -> int = perform key ();
+let wait ms: Int -> Unit = perform sleep ms;
+let read u: Unit -> Int = perform key ();
 
 -- The first level, played for twenty ticks with no key and then quit. Every
 -- tick draws a frame, and the one before quitting makes twenty-one.

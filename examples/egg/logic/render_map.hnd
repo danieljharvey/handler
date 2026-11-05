@@ -2,37 +2,37 @@
 -- the copies of a player half off one edge that are drawn at the other. It
 -- serves drawing, but nothing in it is the browser's, so a terminal can use
 -- it too.
-import "../lib/list.hnd" (list, Cons, Nil, map, filter, fold_right, concat_map, append, range, one, two);
+import "../lib/list.hnd" (List, Cons, Nil, map, filter, fold_right, concat_map, append, range, one, two);
 import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (grid, get, set, repeat, to_indexed, zip_cells);
+import "../lib/grid.hnd" (Grid, get, set, repeat, to_indexed, zip_cells);
 import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (board_size, generic_render_item, empty_board);
-import "../types/coord.hnd" (coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y);
-import "../types/game_state.hnd" (game_state, create_game_state);
-import "../types/player.hnd" (player, default_player);
-import "../types/tile.hnd" (tile, tile_size);
+import "../types/board.hnd" (BoardSize, GenericRenderItem, empty_board);
+import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y);
+import "../types/game_state.hnd" (GameState, create_game_state);
+import "../types/player.hnd" (Player, default_player);
+import "../types/tile.hnd" (Tile, tile_size);
 import "./board.hnd" (board_size_from_board);
 
-let needs_full_refresh old new: game_state -> game_state -> bool =
+let needs_full_refresh old new: GameState -> GameState -> Bool =
   old.rotate_angle != new.rotate_angle || old.turns == 0;
 
-let fill_whole_board value board: bool -> grid<tile> -> grid<bool> =
+let fill_whole_board value board: Bool -> Grid<Tile> -> Grid<Bool> =
   repeat board.width board.height value;
 
-let blank_render_map board: grid<tile> -> grid<bool> =
+let blank_render_map board: Grid<Tile> -> Grid<Bool> =
   fill_whole_board false board;
 
-let tile_changed a b: tile -> tile -> bool = a != b;
+let tile_changed a b: Tile -> Tile -> Bool = a != b;
 
 -- Matrix.zipWith gives Nothing for two sizes, and then nothing is marked.
-let create_render_map before after: grid<tile> -> grid<tile> -> grid<bool> =
+let create_render_map before after: Grid<Tile> -> Grid<Tile> -> Grid<Bool> =
   if before.width == after.width && before.height == after.height then
     zip_cells tile_changed before after
   else
     blank_render_map before;
 
 -- The squares round a player, and the player's own, wrapping at the edges.
-let get_player_coord_list rmap p: grid<bool> -> player -> list<coord> =
+let get_player_coord_list rmap p: Grid<Bool> -> Player -> List<Coord> =
   concat_map
     (
       \xs -> map
@@ -41,17 +41,17 @@ let get_player_coord_list rmap p: grid<bool> -> player -> list<coord> =
     )
     (range (p.coords.x - 1) (p.coords.x + 1));
 
-let add_player_to_render_map p rmap: player -> grid<bool> -> grid<bool> =
+let add_player_to_render_map p rmap: Player -> Grid<Bool> -> Grid<Bool> =
   fold_right (\c -> \marked -> set marked c.x c.y true) rmap (
     get_player_coord_list
       rmap
       p
   );
 
-let add_players_to_render_map players rmap: list<player> -> grid<bool> -> grid<bool> =
+let add_players_to_render_map players rmap: List<Player> -> Grid<Bool> -> Grid<Bool> =
   fold_right add_player_to_render_map rmap players;
 
-let game_states_to_render_map old new: game_state -> game_state -> grid<bool> =
+let game_states_to_render_map old new: GameState -> GameState -> Grid<Bool> =
   if needs_full_refresh old new then
     fill_whole_board true new.board
   else
@@ -61,7 +61,7 @@ let game_states_to_render_map old new: game_state -> game_state -> grid<bool> =
         (create_render_map old.board new.board)
     );
 
-let get_render_list rmap: grid<bool> -> list<coord> =
+let get_render_list rmap: Grid<Bool> -> List<Coord> =
   map (\item -> create_coord item.x item.y) (
     filter (\item -> item.value) (
       to_indexed
@@ -69,19 +69,19 @@ let get_render_list rmap: grid<bool> -> list<coord> =
     )
   );
 
-let should_draw rmap c: grid<bool> -> coord -> bool =
+let should_draw rmap c: Grid<Bool> -> Coord -> Bool =
   with_default false (get rmap c.x c.y);
 
-let should_draw_item rmap item: grid<bool> -> generic_render_item<tile> -> bool =
+let should_draw_item rmap item: Grid<Bool> -> GenericRenderItem<Tile> -> Bool =
   should_draw rmap (create_coord item.x item.y) && item.value.draw_me;
 
-let build_render_array rmap board: grid<bool> -> grid<tile> -> list<generic_render_item<tile>> =
+let build_render_array rmap board: Grid<Bool> -> Grid<Tile> -> List<GenericRenderItem<Tile>> =
   filter (\item -> should_draw rmap (create_coord item.x item.y)) (
     to_indexed
       board
   );
 
-let add_players size p: board_size -> player -> list<player> =
+let add_players size p: BoardSize -> Player -> List<Player> =
   (
     let height = size.height - 1;
     let width = size.width - 1;
@@ -115,7 +115,7 @@ let add_players size p: board_size -> player -> list<player> =
   );
 
 -- when a player is on the edge of the map, add a duplicate on other side for rendering
-let add_edge_players board players: grid<tile> -> list<player> -> list<player> =
+let add_edge_players board players: Grid<Tile> -> List<Player> -> List<Player> =
   concat_map (add_players (board_size_from_board board)) players;
 test "RenderMap" =
   (

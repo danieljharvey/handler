@@ -1,4 +1,4 @@
-[error]: cannot match int with string
+[error]: cannot match Int with String
      ╭──▶ input@3:39-3:40
      │
    3 │ match Ok 1 with { Ok n -> n, Err e -> e }

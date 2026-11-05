@@ -1,6 +1,6 @@
 -- Every way of building one of these needs another one first, and the
 -- machine is strict, so it would never stop. Putting rest behind a function
 -- would give it somewhere to end.
-type stream = { head: int, rest: stream }
+type Stream = { head: Int, rest: Stream }
 
 1

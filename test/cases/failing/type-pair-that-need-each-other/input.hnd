@@ -1,4 +1,4 @@
-type a = < X: b >
-type b = < Y: a >
+type A = < X: B >
+type B = < Y: A >
 
 1

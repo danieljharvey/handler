@@ -3,8 +3,8 @@
 -- handlers reaches each in turn, the inner of two handlers for one effect
 -- wins, and a continuation handed out of an inner handler reaches the
 -- handler where it is resumed, not the one it was made under.
-effect reader { read: unit -> int }
-effect choose { flip: unit -> bool }
+effect reader { read: Unit -> Int }
+effect choose { flip: Unit -> Bool }
 
 let rec sum n = if n == 0 then 0 else perform read () + sum (n - 1);
 let a = handle sum 3 with reader { read u k -> k 1 };

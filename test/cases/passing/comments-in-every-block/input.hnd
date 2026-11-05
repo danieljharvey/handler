@@ -2,9 +2,9 @@
 -- whole program, inside brackets, a match arm body, and a handler clause
 -- body. This case is one of each, and PrintSpec is what says none of them is
 -- dropped or moved.
-type t = < A: int, B: int >
+type T = < A: Int, B: Int >
 
-effect reader { get: unit -> int }
+effect reader { get: Unit -> Int }
 
 let g =
   (

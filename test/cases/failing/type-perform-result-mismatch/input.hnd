@@ -1,4 +1,4 @@
-effect reader { read: unit -> unit }
-effect writer { print: int -> unit }
+effect reader { read: Unit -> Unit }
+effect writer { print: Int -> Unit }
 
 handle perform print (perform read ()) with reader { read x k -> k () }

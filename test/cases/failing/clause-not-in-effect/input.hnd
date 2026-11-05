@@ -1,4 +1,4 @@
-effect console { print_int: int -> unit, read_int: unit -> int }
+effect console { print_int: Int -> Unit, read_int: Unit -> Int }
 
 handle 1 with console {
   print_int i k -> k (),

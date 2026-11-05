@@ -195,6 +195,22 @@
           "type": "SEQ",
           "members": [
             {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "FIELD",
+                  "name": "kind",
+                  "content": {
+                    "type": "STRING",
+                    "value": "type"
+                  }
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            },
+            {
               "type": "FIELD",
               "name": "name",
               "content": {
@@ -283,7 +299,7 @@
             "type": "ALIAS",
             "content": {
               "type": "SYMBOL",
-              "name": "name"
+              "name": "constructor"
             },
             "named": true,
             "value": "type_name"
@@ -560,11 +576,16 @@
         },
         {
           "type": "SYMBOL",
-          "name": "primitive_type"
+          "name": "applied_type"
         },
         {
-          "type": "SYMBOL",
-          "name": "applied_type"
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "constructor"
+          },
+          "named": true,
+          "value": "type_name"
         },
         {
           "type": "ALIAS",
@@ -573,7 +594,7 @@
             "name": "name"
           },
           "named": true,
-          "value": "type_name"
+          "value": "type_variable"
         }
       ]
     },
@@ -587,7 +608,7 @@
             "type": "ALIAS",
             "content": {
               "type": "SYMBOL",
-              "name": "name"
+              "name": "constructor"
             },
             "named": true,
             "value": "type_name"
@@ -645,27 +666,6 @@
         {
           "type": "STRING",
           "value": ">"
-        }
-      ]
-    },
-    "primitive_type": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "int"
-        },
-        {
-          "type": "STRING",
-          "value": "bool"
-        },
-        {
-          "type": "STRING",
-          "value": "string"
-        },
-        {
-          "type": "STRING",
-          "value": "unit"
         }
       ]
     },

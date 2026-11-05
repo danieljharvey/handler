@@ -1,4 +1,4 @@
-[error]: cannot match int with int -{e}-> int
+[error]: cannot match Int with Int -{e}-> Int
      ╭──▶ input@6:14-6:17
      │
    6 │   get u k -> k s + 1,

@@ -1,4 +1,4 @@
-[error]: cannot match int with int -{e}-> a
+[error]: cannot match Int with Int -{e}-> a
      ╭──▶ input@1:1-1:2
      │
    1 │ 1 2

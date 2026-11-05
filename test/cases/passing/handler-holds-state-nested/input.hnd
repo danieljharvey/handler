@@ -2,7 +2,7 @@
 -- serves every perform the body makes. Its clause performs the same
 -- operation again, which runs outside the inner handler and so reaches the
 -- outer one, holding a value of its own.
-effect log { note: int -> unit }
+effect log { note: Int -> Unit }
 
 handle
   (

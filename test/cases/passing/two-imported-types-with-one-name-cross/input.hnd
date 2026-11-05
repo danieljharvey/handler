@@ -1,10 +1,10 @@
 -- Two files each declare a type called point, and both reach the host. One
 -- world cannot declare two records with one name, so each is named after
 -- its file as well, the way an imported effect is.
-import "./flat.hnd" (point);
-import "./deep.hnd" (point as solid);
+import "./flat.hnd" (Point);
+import "./deep.hnd" (Point as Solid);
 
-effect sink { discard: { near: point, far: solid } -> unit }
+effect sink { discard: { near: Point, far: Solid } -> Unit }
 
 perform discard { near: { x: 1, y: 2 }, far: { x: 3, y: 4, z: 5 } };
 6

@@ -1,7 +1,7 @@
 -- A group shares one captured environment, and both members read the same
 -- outside name. A member may perform too, because a body of a group is an
 -- ordinary block.
-effect writer { print_int: int -> unit }
+effect writer { print_int: Int -> Unit }
 
 let step = 2;
 let rec down n = if n == 0 then 0 else up (n - step)

@@ -6,9 +6,9 @@ import "./data/tile_set.hnd" (tiles);
 import "./logic/load_level.hnd" (convert, to_json_level);
 import "./logic/initialise_level.hnd" (initialise_game_state);
 import "./logic/take_turn.hnd" (go);
-import "./types/game_state.hnd" (game_state);
-import "./types/input_event.hnd" (input_event, LeftArrow, RightArrow);
-import "./lib/list.hnd" (list, Cons, Nil, all_of);
+import "./types/game_state.hnd" (GameState);
+import "./types/input_event.hnd" (InputEvent, LeftArrow, RightArrow);
+import "./lib/list.hnd" (List, Cons, Nil, all_of);
 import "./lib/number.hnd" (modulo, min);
 import "./logic/board.hnd" (board_size_from_board);
 
@@ -19,7 +19,7 @@ import "./logic/board.hnd" (board_size_from_board);
 let tick = 16;
 
 -- A level ready to play, when there is one with that number.
-let start n: int -> option<game_state> =
+let start n: Int -> Option<GameState> =
   match numbered n with {
     None -> None,
     Some l ->
@@ -30,7 +30,7 @@ let start n: int -> option<game_state> =
   };
 
 -- Key 3 and 4 are left and right, and 5 is quit.
-let input_of key: int -> option<input_event> =
+let input_of key: Int -> Option<InputEvent> =
   if key == 3 then
     Some LeftArrow
   else if key == 4 then
@@ -38,7 +38,7 @@ let input_of key: int -> option<input_event> =
   else
     None;
 
-let is_quit key: int -> bool = key == 5;
+let is_quit key: Int -> Bool = key == 5;
 
 -- show draws level n, wait lets a tick go by, and read is the last key.
 -- None from the rules is a level finished, and then the next one starts with
@@ -64,7 +64,7 @@ let rec play show wait read n gs =
 -- Whatever keys are pressed on whichever level, and for however many
 -- ticks, every egg stays on the board and the score never falls. A key is
 -- held for up to 30 ticks, so a smaller number is a shorter hold.
-property "no keys take an egg off the board or lose points" n keys: int -> list<{ left: bool, right: bool, ticks: int }> -> unit =
+property "no keys take an egg off the board or lose points" n keys: Int -> List<{ left: Bool, right: Bool, ticks: Int }> -> Unit =
   match start (1 + modulo n 22) with {
     None -> perform check { title: "a level", ok: false },
     Some first ->

@@ -1,4 +1,4 @@
-type point = { x: int }
-type point = { y: int }
+type Point = { x: Int }
+type Point = { y: Int }
 
 1

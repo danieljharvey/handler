@@ -1,6 +1,6 @@
-[error]: Some is a case of option, which is built in
+[error]: Some is a case of Option, which is built in
      ╭──▶ input@2:1-2:36
      │
-   2 │ type found = < Some: int, Nothing >
+   2 │ type Found = < Some: Int, Nothing >
      • ┬──────────────────────────────────
 ─────╯

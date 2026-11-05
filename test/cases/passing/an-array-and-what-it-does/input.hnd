@@ -3,7 +3,7 @@
 -- get and no change for set, and slice clamps both ends.
 let xs = [10, 20, 30];
 
-let ys: array<int> = push (set xs 1 99) 40;
+let ys: Array<Int> = push (set xs 1 99) 40;
 
 let or_zero o = match o with { Some n -> n, None -> 0 };
 

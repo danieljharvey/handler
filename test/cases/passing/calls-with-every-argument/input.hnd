@@ -1,7 +1,7 @@
 -- A call that gives a known function every argument it takes is one call,
 -- with no closure built for the arguments it has so far. Every other call
 -- still goes one argument at a time, and both have to agree.
-effect reader { read: unit -> int }
+effect reader { read: Unit -> Int }
 
 let rec sum3 a b c = if a == 0 then b + c else sum3 (a - 1) (b + 1) c;
 let add x y = x + y;

@@ -1,4 +1,4 @@
-effect log { say: string -> unit }
+effect log { say: String -> Unit }
 
 let shout s = perform say s;
 let done = shout "hello";

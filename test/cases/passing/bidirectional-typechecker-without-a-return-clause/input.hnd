@@ -8,26 +8,26 @@
 -- bindings, so every exit under it has to end in \s -> ..., down to the
 -- error handler nested inside it. See bidirectional-typechecker for the
 -- same program with return clauses.
-type expr =
-  < Var: string
-  , IntLit: int
-  , BoolLit: bool
-  , Add: { l: expr, r: expr }
-  , If: { p: expr, then_expr: expr, else_expr: expr }
-  , Let: { var: string, body_expr: expr, rest_expr: expr }
+type Expr =
+  < Var: String
+  , IntLit: Int
+  , BoolLit: Bool
+  , Add: { l: Expr, r: Expr }
+  , If: { p: Expr, then_expr: Expr, else_expr: Expr }
+  , Let: { var: String, body_expr: Expr, rest_expr: Expr }
   >
 
-type ty = < TyInt, TyBool >
+type Ty = < TyInt, TyBool >
 
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-type binding = { var: string, ty: ty }
+type Binding = { var: String, ty: Ty }
 
 effect error<e> { throw: e -> a }
-effect writer { print_string: string -> unit }
-effect vars { bind_var: binding -> unit, lookup_var: string -> option<ty> }
+effect writer { print_string: String -> Unit }
+effect vars { bind_var: Binding -> Unit, lookup_var: String -> Option<Ty> }
 
-let unify want got: ty -> ty -> ty =
+let unify want got: Ty -> Ty -> Ty =
   match want with {
     TyInt ->
       match got with {
@@ -43,14 +43,14 @@ let unify want got: ty -> ty -> ty =
 
 let store_var var ty = perform bind_var { var: var, ty: ty };
 
-let rec find_var needle st: string -> list<binding> -> option<ty> =
+let rec find_var needle st: String -> List<Binding> -> Option<Ty> =
   match st with {
     Cons { head: { var, ty }, tail } ->
       if needle == var then Some ty else find_var needle tail,
     Nil -> None
   };
 
-let rec infer e: expr -> ty =
+let rec infer e: Expr -> Ty =
   match e with {
     Var var ->
       match perform lookup_var var with {
@@ -69,7 +69,7 @@ let rec infer e: expr -> ty =
       let bound = store_var var ty_body;
       infer rest_expr
   }
-and check e want: expr -> ty -> ty =
+and check e want: Expr -> Ty -> Ty =
   match e with {
     If { p, then_expr, else_expr } ->
       let tyP = check p TyBool;

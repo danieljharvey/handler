@@ -1,15 +1,15 @@
 -- Egg.Data.TileSet: every tile the levels are made of, by id.
-import "../lib/list.hnd" (list, Cons, Nil, map);
-import "../lib/map.hnd" (table, values, lookup);
-import "../types/player_type.hnd" (player_kind, Egg, SilverEgg, Blade, FindBlade);
-import "../types/resource_url.hnd" (resource_url, TileResource);
-import "../types/tile.hnd" (tile, default_tile, empty_tile);
-import "../types/tile_action.hnd" (tile_action, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, switch_colour, Pink, Green);
+import "../lib/list.hnd" (List, Cons, Nil, map);
+import "../lib/map.hnd" (Table, values, lookup);
+import "../types/player_type.hnd" (PlayerKind, Egg, SilverEgg, Blade, FindBlade);
+import "../types/resource_url.hnd" (ResourceUrl, TileResource);
+import "../types/tile.hnd" (Tile, default_tile, empty_tile);
+import "../types/tile_action.hnd" (TileAction, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, SwitchColour, Pink, Green);
 
-let same_id a b: int -> int -> bool = a == b;
+let same_id a b: Int -> Int -> Bool = a == b;
 
 -- A table written out.
-let tiles: table<int, tile> =
+let tiles: Table<Int, Tile> =
   {
     same: same_id,
     entries: [
@@ -254,7 +254,7 @@ let tiles: table<int, tile> =
     ]
   };
 
-let tile_resources: list<resource_url> = map (\t -> t.img) (values tiles);
+let tile_resources: List<ResourceUrl> = map (\t -> t.img) (values tiles);
 test "the tile set" =
   (
     perform equal {

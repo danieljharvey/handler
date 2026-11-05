@@ -1,4 +1,4 @@
 -- check is an operation of the effect test, which every program has.
-effect audit { check: int -> unit }
+effect audit { check: Int -> Unit }
 
 perform check 1

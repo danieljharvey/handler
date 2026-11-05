@@ -1,4 +1,4 @@
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let reverse xs =
   (

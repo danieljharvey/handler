@@ -1,12 +1,12 @@
 -- A record answer is written into memory, and a variant in it is laid out
 -- in its place: a discriminant, then its payload where every case's payload
 -- starts. A bool takes one byte there.
-type light = < Red, Amber, Green >
+type Light = < Red, Amber, Green >
 
-type either<a, b> = < Left: a, Right: b >
+type Either<a, b> = < Left: a, Right: b >
 
 -- Right alone leaves Left's type open, and an open type cannot cross.
-let pick: either<int, string> = Right "right";
+let pick: Either<Int, String> = Right "right";
 {
   lights: [Red, Green, Amber],
   maybe: Some "text",

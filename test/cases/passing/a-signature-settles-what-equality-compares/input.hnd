@@ -2,8 +2,8 @@
 -- inside it. == has to know what it compares where it is written, and this
 -- is where a program says so. Without the signature both of these need a
 -- use to settle them, and a use is too late.
-type binding = { var: string, held: int }
+type Binding = { var: String, held: Int }
 
-let same a b: string -> string -> bool = a == b;
-let rec holds b needle: binding -> string -> bool = same b.var needle;
+let same a b: String -> String -> Bool = a == b;
+let rec holds b needle: Binding -> String -> Bool = same b.var needle;
 if holds { var: "a", held: 1 } "a" then 1 else 0

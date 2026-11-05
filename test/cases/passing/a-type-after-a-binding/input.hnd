@@ -5,10 +5,10 @@
 let start = 1;
 let pick f = f Green start;
 
-type light = < Red, Green >
+type Light = < Red, Green >
 
 -- An effect after a binding.
-effect beep { beep: unit -> unit }
+effect beep { beep: Unit -> Unit }
 
 let flip l = match l with { Red -> Green, Green -> Red };
 let none = Red;

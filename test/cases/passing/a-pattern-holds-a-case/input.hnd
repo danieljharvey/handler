@@ -3,7 +3,7 @@
 -- match goes on to the arms after it.
 --
 -- A case after a case name needs brackets: Neg (Lit n).
-type expr = < Lit: int, Neg: expr, Add: { left: expr, right: expr } >
+type Expr = < Lit: Int, Neg: Expr, Add: { left: Expr, right: Expr } >
 
 let rec simplify e =
   match e with {

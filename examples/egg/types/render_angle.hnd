@@ -4,15 +4,15 @@
 -- canvas, and only the browser draws with one.
 import "../lib/number.hnd" (modulo);
 
-type render_angle = int
+type RenderAngle = Int
 
-let invert_angle angle: render_angle -> render_angle = -1 * angle;
+let invert_angle angle: RenderAngle -> RenderAngle = -1 * angle;
 
 -- RenderAngle's Semigroup.
-let increase a b: render_angle -> render_angle -> render_angle =
+let increase a b: RenderAngle -> RenderAngle -> RenderAngle =
   (let total = a + b; if total > 359 then total - 360 else total);
 
-let decrease a b: render_angle -> render_angle -> render_angle =
+let decrease a b: RenderAngle -> RenderAngle -> RenderAngle =
   (let total = a - b; if total < 0 then total + 360 else total);
 test "angles" =
   (
@@ -21,7 +21,7 @@ test "angles" =
     perform equal { title: "invert", got: invert_angle 90, want: -90 }
   );
 -- On the circle, taking away what was added gives back the angle.
-property "decrease undoes increase" a b: int -> int -> unit =
+property "decrease undoes increase" a b: Int -> Int -> Unit =
   (
     let angle = modulo a 360;
     let turn = modulo b 360;

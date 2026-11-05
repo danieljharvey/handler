@@ -1,5 +1,5 @@
 -- A variant whose cases carry nothing is a WIT enum, and it crosses as one
 -- word.
-type light = < Red, Amber, Green >
+type Light = < Red, Amber, Green >
 
 Amber

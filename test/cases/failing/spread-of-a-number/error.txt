@@ -1,4 +1,4 @@
-[error]: cannot match {x: a | b} with int
+[error]: cannot match {x: a | b} with Int
      ╭──▶ input@2:6-2:7
      │
    2 │ { ...1, x: 2 }

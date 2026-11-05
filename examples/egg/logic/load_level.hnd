@@ -2,33 +2,33 @@
 -- a level's JSON with Data.Argonaut, which is not ported: the levels are
 -- written out as source in ../levels, and what is left here is turning a
 -- board of tile ids into a level.
-import "../lib/list.hnd" (list, Cons, Nil, map, all_of, filter, size);
+import "../lib/list.hnd" (List, Cons, Nil, map, all_of, filter, size);
 import "../lib/option.hnd" (with_default, map_option);
-import "../lib/grid.hnd" (grid, indexed_map, from_rows, get);
-import "../lib/map.hnd" (table, lookup);
-import "../types/board.hnd" (board_size);
-import "../types/level.hnd" (level, json_level);
-import "../types/tile.hnd" (tile, json_tile, empty_tile);
+import "../lib/grid.hnd" (Grid, indexed_map, from_rows, get);
+import "../lib/map.hnd" (Table, lookup);
+import "../types/board.hnd" (BoardSize);
+import "../types/level.hnd" (Level, JsonLevel);
+import "../types/tile.hnd" (Tile, JsonTile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
 import "../levels/levels.hnd" (level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19);
 import "../levels/level.hnd" (rows);
 
-let get_tile_by_id tile_map i: table<int, tile> -> int -> tile =
+let get_tile_by_id tile_map i: Table<Int, Tile> -> Int -> Tile =
   with_default empty_tile (lookup tile_map i);
 
-let tile_from_json tile_map json: table<int, tile> -> json_tile -> tile =
+let tile_from_json tile_map json: Table<Int, Tile> -> JsonTile -> Tile =
   get_tile_by_id tile_map json.id;
 
 -- Ragged rows are no board, the way Matrix.fromArray says.
-let create_board tile_map json: table<int, tile> -> list<list<json_tile>> -> option<grid<tile>> =
+let create_board tile_map json: Table<Int, Tile> -> List<List<JsonTile>> -> Option<Grid<Tile>> =
   map_option
     (\g -> indexed_map (\x -> \y -> \t -> tile_from_json tile_map t) g)
     (from_rows json);
 
-let check_width_and_height board bs: grid<tile> -> board_size -> option<board_size> =
+let check_width_and_height board bs: Grid<Tile> -> BoardSize -> Option<BoardSize> =
   if bs.width == board.width && bs.height == board.height then Some bs else None;
 
-let convert tile_map json: table<int, tile> -> json_level -> option<level> =
+let convert tile_map json: Table<Int, Tile> -> JsonLevel -> Option<Level> =
   match create_board tile_map json.board with {
     None -> None,
     Some board ->
@@ -39,32 +39,32 @@ let convert tile_map json: table<int, tile> -> json_level -> option<level> =
       }
   };
 
-let is_space c: string -> bool = c == " " || c == "\n" || c == "\t" || c == "\n";
+let is_space c: String -> Bool = c == " " || c == "\n" || c == "\t" || c == "\n";
 
-let rec trim_start s: string -> string =
+let rec trim_start s: String -> String =
   if length s > 0 && is_space (take s 1) then trim_start (drop s 1) else s;
 
-let rec trim_end s: string -> string =
+let rec trim_end s: String -> String =
   if length s > 0 && is_space (drop s (length s - 1)) then
     trim_end (take s (length s - 1))
   else
     s;
 
 -- Data.String.trim, for the spaces a level file might have round it.
-let clean_string s: string -> string = trim_end (trim_start s);
+let clean_string s: String -> String = trim_end (trim_start s);
 
 -- A level as ../levels has it, as the JSON level it was written from.
-let to_json_level l: { id: int, width: int, height: int, tiles: string } -> json_level =
+let to_json_level l: { id: Int, width: Int, height: Int, tiles: String } -> JsonLevel =
   {
     board: map (\row -> map (\i -> { id: i }) row) (rows l.tiles l.width),
     board_size: { width: l.width, height: l.height },
     level_id: l.id
   };
 
-let reads l: { id: int, width: int, height: int, tiles: string } -> bool =
+let reads l: { id: Int, width: Int, height: Int, tiles: String } -> Bool =
   match convert tiles (to_json_level l) with { Some -> true, None -> false };
 
-let small_board: list<list<json_tile>> =
+let small_board: List<List<JsonTile>> =
   Cons {
     head: Cons { head: { id: 2 }, tail: Cons { head: { id: 12 }, tail: Nil } },
     tail: Cons {

@@ -1,23 +1,23 @@
 -- Egg.Types.Tile: one square of the board. A TileMap is a table<int, tile>,
 -- written out where it is used.
-import "./player_type.hnd" (player_kind);
-import "./resource_url.hnd" (resource_url, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
-import "./tile_action.hnd" (tile_action, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
+import "./player_type.hnd" (PlayerKind);
+import "./resource_url.hnd" (ResourceUrl, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
+import "./tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
 
-type tile =
-  { id: int
-  , title: string
-  , img: resource_url
-  , draw_me: bool
-  , background: bool
-  , front_layer: bool
-  , breakable: bool
-  , action: tile_action
-  , dont_add: bool
-  , create_player: option<player_kind>
+type Tile =
+  { id: Int
+  , title: String
+  , img: ResourceUrl
+  , draw_me: Bool
+  , background: Bool
+  , front_layer: Bool
+  , breakable: Bool
+  , action: TileAction
+  , dont_add: Bool
+  , create_player: Option<PlayerKind>
   }
 
-type json_tile = { id: int }
+type JsonTile = { id: Int }
 
 -- tile of actual tile image
 let tile_size = 64;

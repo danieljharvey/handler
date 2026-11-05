@@ -4,9 +4,9 @@
 --
 -- A parameter is in scope in the body and nowhere else, so the a of option
 -- and the a of result are unrelated.
-type result<a, e> = < Ok: a, Err: e >
+type Result<a, e> = < Ok: a, Err: e >
 
-effect writer { print_string: string -> unit }
+effect writer { print_string: String -> Unit }
 
 -- option says whether there is an answer. It carries no reason, which is the
 -- whole difference between the two.

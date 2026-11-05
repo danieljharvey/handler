@@ -1,8 +1,8 @@
 -- A handler that holds state, outside one that resumes twice. The second
 -- resume runs with the state the clause started with, because the first
 -- one's puts went to a continuation of its own.
-effect state { get: unit -> int, put: int -> unit }
-effect choose { flip: unit -> bool }
+effect state { get: Unit -> Int, put: Int -> Unit }
+effect choose { flip: Unit -> Bool }
 
 let body u =
   (

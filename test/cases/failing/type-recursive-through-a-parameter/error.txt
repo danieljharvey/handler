@@ -1,6 +1,6 @@
-[error]: the type t stands for itself
+[error]: the type T stands for itself
      ╭──▶ input@4:1-4:16
      │
-   4 │ type t = box<t>
+   4 │ type T = Box<T>
      • ┬──────────────
 ─────╯

@@ -3,7 +3,7 @@
 -- Without a record a handler could only fold what it was told, throwing the
 -- body's own answer away. A record carries both: what the program worked
 -- out, and what it said on the way.
-effect log { tell: int -> unit }
+effect log { tell: Int -> Unit }
 
 handle (let a = perform tell 1; let b = perform tell 2; 99) with log {
   return x -> { value: x, total: 0 },

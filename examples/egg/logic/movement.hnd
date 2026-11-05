@@ -1,21 +1,21 @@
 -- Egg.Logic.Movement: how a player moves across the board in one frame.
-import "../lib/list.hnd" (list, Cons, Nil, map, filter, first, one, two, three);
-import "../lib/grid.hnd" (grid, to_indexed);
+import "../lib/list.hnd" (List, Cons, Nil, map, filter, first, one, two, three);
+import "../lib/grid.hnd" (Grid, to_indexed);
 import "../lib/number.hnd" (modulo, floor_div);
-import "../types/board.hnd" (board_size, generic_render_item);
-import "../types/coord.hnd" (coord, add_coord, create_coord, create_full_coord, create_move_coord, eq_ints, invert);
-import "../types/current_frame.hnd" (current_frame, create_current_frame, inc, dec, get_current_frame);
-import "../types/last_action.hnd" (last_action, Split, Teleported);
-import "../types/player.hnd" (player, default_player);
-import "../types/tile.hnd" (tile, default_tile);
-import "../types/tile_action.hnd" (tile_action, NoOp, Teleport);
+import "../types/board.hnd" (BoardSize, GenericRenderItem);
+import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, create_move_coord, eq_ints, invert);
+import "../types/current_frame.hnd" (CurrentFrame, create_current_frame, inc, dec, get_current_frame);
+import "../types/last_action.hnd" (LastAction, Split, Teleported);
+import "../types/player.hnd" (Player, default_player);
+import "../types/tile.hnd" (Tile, default_tile);
+import "../types/tile_action.hnd" (TileAction, NoOp, Teleport);
 import "./board.hnd" (board_size_from_board, get_tile_by_coord, board_from_array);
 
 let move_division = 64;
 
 let speed_const = 20;
 
-let change_frame_if_moving p: player -> player =
+let change_frame_if_moving p: Player -> Player =
   if p.direction.x < 0 then
     { ...p, current_frame: dec p.current_frame }
   else if p.direction.x > 0 then
@@ -27,25 +27,25 @@ let change_frame_if_moving p: player -> player =
   else
     p;
 
-let is_stationary c: coord -> bool =
+let is_stationary c: Coord -> Bool =
   c.x == 0 && c.y == 0 && c.offset_x == 0 && c.offset_y == 0;
 
-let reset_direction_when_stationary p: player -> player =
+let reset_direction_when_stationary p: Player -> Player =
   if is_stationary p.coords then
     { ...p, old_direction: create_coord 0 0 }
   else
     p;
 
-let increment_player_frame p: player -> player =
+let increment_player_frame p: Player -> Player =
   reset_direction_when_stationary (change_frame_if_moving p);
 
 -- floor (1 / 64 * moveSpeed * 20 * timePassed) in the original. There are
 -- no Numbers here, and a 64th is exact in a Number, so dividing the whole
 -- numbers and rounding down gives the same answer.
-let calc_move_amount move_speed time_passed: int -> int -> int =
+let calc_move_amount move_speed time_passed: Int -> Int -> Int =
   floor_div (move_speed * speed_const * time_passed) move_division;
 
-let increment_player_direction time_passed p: int -> player -> player =
+let increment_player_direction time_passed p: Int -> Player -> Player =
   (
     let move_amount = calc_move_amount p.player_type.move_speed time_passed;
     let fall_amount = calc_move_amount p.player_type.fall_speed time_passed;
@@ -57,10 +57,10 @@ let increment_player_direction time_passed p: int -> player -> player =
     { ...p, coords: new_coords }
   );
 
-let map_coords f p: (coord -> coord) -> player -> player =
+let map_coords f p: (Coord -> Coord) -> Player -> Player =
   { ...p, coords: f p.coords };
 
-let rec correct_tile_overflow c: coord -> coord =
+let rec correct_tile_overflow c: Coord -> Coord =
   if c.offset_x >= move_division then
     create_coord (c.x + 1) c.y
   else if c.offset_x <= -1 * move_division then
@@ -72,19 +72,19 @@ let rec correct_tile_overflow c: coord -> coord =
   else
     c;
 
-let correct_player_overflow p: player -> player =
+let correct_player_overflow p: Player -> Player =
   (
     let moved = map_coords correct_tile_overflow p;
     if moved.coords == p.coords then p else { ...moved, last_action: None }
   );
 
-let correct_map_overflow size c: board_size -> coord -> coord =
+let correct_map_overflow size c: BoardSize -> Coord -> Coord =
   { ...c, x: modulo c.x size.width, y: modulo c.y size.height };
 
-let correct_player_map_overflow board p: grid<tile> -> player -> player =
+let correct_player_map_overflow board p: Grid<Tile> -> Player -> Player =
   map_coords (correct_map_overflow (board_size_from_board board)) p;
 
-let check_floor_below_player board p: grid<tile> -> player -> player =
+let check_floor_below_player board p: Grid<Tile> -> Player -> Player =
   (
     let can_fall = not p.player_type.flying;
     let below_tile =
@@ -94,13 +94,13 @@ let check_floor_below_player board p: grid<tile> -> player -> player =
     { ...p, falling: can_fall && (breakable || hollow) }
   );
 
-let player_has_moved old new: player -> player -> bool =
+let player_has_moved old new: Player -> Player -> Bool =
   old.coords != new.coords;
 
-let mark_player_if_moved old new: player -> player -> player =
+let mark_player_if_moved old new: Player -> Player -> Player =
   { ...new, moved: player_has_moved old new };
 
-let check_player_direction board p: grid<tile> -> player -> player =
+let check_player_direction board p: Grid<Tile> -> Player -> Player =
   (
     let next_tile = get_tile_by_coord board (add_coord p.coords p.direction);
     {
@@ -114,13 +114,13 @@ let check_player_direction board p: grid<tile> -> player -> player =
 
 -- filterFunc in the original. == has to know what it compares where it is
 -- written, so the test is a named function with a signature, not a lambda.
-let is_other_teleport c item: coord -> generic_render_item<tile> -> bool =
+let is_other_teleport c item: Coord -> GenericRenderItem<Tile> -> Bool =
   item.value.action == Teleport && not (eq_ints c item.x item.y);
 
-let get_all_teleports c board: coord -> grid<tile> -> list<generic_render_item<tile>> =
+let get_all_teleports c board: Coord -> Grid<Tile> -> List<GenericRenderItem<Tile>> =
   filter (is_other_teleport c) (to_indexed board);
 
-let check_movement_tile board p: grid<tile> -> player -> player =
+let check_movement_tile board p: Grid<Tile> -> Player -> Player =
   if p.last_action == Some Teleported then
     p
   else if (get_tile_by_coord board p.coords).action == Teleport then
@@ -138,7 +138,7 @@ let check_movement_tile board p: grid<tile> -> player -> player =
 
 -- The original composes these right to left with <<<, so the first applied
 -- is incrementPlayerDirection and the last markPlayerIfMoved.
-let move_player board time_passed p: grid<tile> -> int -> player -> player =
+let move_player board time_passed p: Grid<Tile> -> Int -> Player -> Player =
   mark_player_if_moved p (
     correct_player_map_overflow board (
       increment_player_frame
@@ -154,15 +154,15 @@ let move_player board time_passed p: grid<tile> -> int -> player -> player =
     )
   );
 
-let move_players board i players: grid<tile> -> int -> list<player> -> list<player> =
+let move_players board i players: Grid<Tile> -> Int -> List<Player> -> List<Player> =
   map (move_player board i) players;
 
 -- The spec's fixtures.
-let bg_tile: tile = { ...default_tile, background: true, breakable: false };
-let breakable: tile = { ...default_tile, background: false, breakable: true };
-let teleport: tile = { ...default_tile, action: Teleport };
-let empty: tile = { ...default_tile, background: false, breakable: false };
-let flying_player: player =
+let bg_tile: Tile = { ...default_tile, background: true, breakable: false };
+let breakable: Tile = { ...default_tile, background: false, breakable: true };
+let teleport: Tile = { ...default_tile, action: Teleport };
+let empty: Tile = { ...default_tile, background: false, breakable: false };
+let flying_player: Player =
   {
     ...default_player,
     player_type: { ...default_player.player_type, flying: true }

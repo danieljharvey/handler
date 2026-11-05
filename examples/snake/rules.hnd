@@ -1,19 +1,19 @@
 -- The rules of snake. Every one is a function of the game, and none of them
 -- performs anything: the loop in main.hnd does that.
-import "./list.hnd" (list, Cons, Nil, any_of, drop_last);
+import "./list.hnd" (List, Cons, Nil, any_of, drop_last);
 import "./text.hnd" (show_int);
 
-type point = { x: int, y: int }
-type heading = < North, South, East, West >
+type Point = { x: Int, y: Int }
+type Heading = < North, South, East, West >
 
 -- grew says the last step reached the food, so the loop knows to place more.
-type game =
-  { snake: list<point>
-  , heading: heading
-  , food: point
-  , score: int
-  , over: bool
-  , grew: bool
+type Game =
+  { snake: List<Point>
+  , heading: Heading
+  , food: Point
+  , score: Int
+  , over: Bool
+  , grew: Bool
   }
 
 let width = 20;
@@ -53,7 +53,7 @@ let opposite a b =
 
 -- A key turns the snake, but never straight back into itself. A spread has
 -- to know which record it copies, so the rules that copy one say.
-let turn g key: game -> int -> game =
+let turn g key: Game -> Int -> Game =
   (
     let wanted = heading_of key g.heading;
     { ...g, heading: if opposite wanted g.heading then g.heading else wanted }
@@ -61,7 +61,7 @@ let turn g key: game -> int -> game =
 
 -- The snake moves one step. It grows when the step reaches the food, and the
 -- game is over when it reaches the snake.
-let advance g: game -> game =
+let advance g: Game -> Game =
   match g.snake with {
     Nil -> g,
     Cons { head, tail } ->
@@ -112,7 +112,7 @@ let start =
   };
 
 -- == has to know what it compares where it is written, so this says.
-let glyph g p: game -> point -> string =
+let glyph g p: Game -> Point -> String =
   match g.snake with {
     Nil -> ".",
     Cons { head, tail } ->

@@ -1,7 +1,6 @@
--- shape is a type of shapes.hnd, which this file imports from, but shape
--- itself is not imported. It would have been a type variable, and the error
--- about a variable that cannot be what the body needs.
+-- Shape is a type of shapes.hnd, which this file imports from, but Shape
+-- itself is not imported. The error names the file to import it from.
 import "./shapes.hnd" (Circle, area);
 
-let twice s: shape -> int = area s * 2;
+let twice s: Shape -> Int = area s * 2;
 twice (Circle 1)

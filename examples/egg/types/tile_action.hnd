@@ -1,19 +1,19 @@
 -- Egg.Types.TileAction: what a tile does to a player that reaches it.
 import "../lib/text.hnd" (show_int);
 
-type switch_colour = < Pink, Green >
+type SwitchColour = < Pink, Green >
 
-type tile_action =
+type TileAction =
   < NoOp
-  , Collectable: int
+  , Collectable: Int
   , CompleteLevel
-  , Switch: switch_colour
+  , Switch: SwitchColour
   , Teleport
   , SplitEggs
   >
 
 -- TileAction's Show.
-let show_tile_action a: tile_action -> string =
+let show_tile_action a: TileAction -> String =
   match a with {
     NoOp -> "NoOp",
     Collectable i -> "Collectable " ++ show_int i,

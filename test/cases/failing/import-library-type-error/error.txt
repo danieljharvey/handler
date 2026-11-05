@@ -1,4 +1,4 @@
-[error]: cannot match int with string
+[error]: cannot match Int with String
      ╭──▶ broken.hnd@1:20-1:25
      │
    1 │ let broken x = x + "one";

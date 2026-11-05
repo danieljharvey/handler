@@ -1,1 +1,1 @@
-effect log { print_string: string -> unit }
+effect log { print_string: String -> Unit }

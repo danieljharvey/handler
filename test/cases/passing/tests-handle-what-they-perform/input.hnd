@@ -1,6 +1,6 @@
 -- A test may perform test and nothing else, so it handles what the code it
 -- tests performs. The handler it writes is the mock.
-effect state { get: unit -> int, put: int -> unit }
+effect state { get: Unit -> Int, put: Int -> Unit }
 
 let rec count n =
   if n == 0 then

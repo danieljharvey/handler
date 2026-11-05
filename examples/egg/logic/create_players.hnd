@@ -1,21 +1,21 @@
 -- Egg.Logic.CreatePlayers: the players a board starts with, one for each
 -- tile that makes one.
-import "../lib/list.hnd" (list, Cons, Nil, present, map_with_index, size, first);
+import "../lib/list.hnd" (List, Cons, Nil, present, map_with_index, size, first);
 import "../lib/option.hnd" (with_default, map_option);
-import "../lib/grid.hnd" (grid, to_indexed, set, repeat);
-import "../lib/map.hnd" (table, lookup);
-import "../types/board.hnd" (generic_render_item);
-import "../types/coord.hnd" (coord, create_coord);
+import "../lib/grid.hnd" (Grid, to_indexed, set, repeat);
+import "../lib/map.hnd" (Table, lookup);
+import "../types/board.hnd" (GenericRenderItem);
+import "../types/coord.hnd" (Coord, create_coord);
 import "../types/current_frame.hnd" (create_current_frame);
-import "../types/player.hnd" (player);
-import "../types/player_type.hnd" (player_kind, Egg, BlueEgg, player_type);
-import "../types/tile.hnd" (tile, empty_tile);
+import "../types/player.hnd" (Player);
+import "../types/player_type.hnd" (PlayerKind, Egg, BlueEgg, PlayerType);
+import "../types/tile.hnd" (Tile, empty_tile);
 import "../data/player_types.hnd" (player_types);
 
-let get_player_type_by_kind kind: player_kind -> option<player_type> =
+let get_player_type_by_kind kind: PlayerKind -> Option<PlayerType> =
   lookup player_types kind;
 
-let create_player i c t: int -> coord -> player_type -> player =
+let create_player i c t: Int -> Coord -> PlayerType -> Player =
   {
     player_type: t,
     coords: c,
@@ -29,7 +29,7 @@ let create_player i c t: int -> coord -> player_type -> player =
     moved: false
   };
 
-let create_player_from_tile i item: int -> generic_render_item<tile> -> option<player> =
+let create_player_from_tile i item: Int -> GenericRenderItem<Tile> -> Option<Player> =
   match item.value.create_player with {
     Some kind ->
       map_option (create_player i (create_coord item.x item.y)) (
@@ -40,10 +40,10 @@ let create_player_from_tile i item: int -> generic_render_item<tile> -> option<p
   };
 
 -- A player's id is where its tile is in the board, counting every tile.
-let get_players_from_board board: grid<tile> -> list<player> =
+let get_players_from_board board: Grid<Tile> -> List<Player> =
   present (map_with_index create_player_from_tile (to_indexed board));
 
-let change_player_kind p kind: player -> player_kind -> player =
+let change_player_kind p kind: Player -> PlayerKind -> Player =
   match get_player_type_by_kind kind with {
     Some t -> { ...p, player_type: t },
     None -> p

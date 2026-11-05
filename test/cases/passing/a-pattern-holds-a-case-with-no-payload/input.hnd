@@ -3,11 +3,11 @@
 -- A case whose variant has only that case always matches, so the arm after
 -- it is never reached. It still has to be there, because the last arm for a
 -- case takes every value of it.
-type list = < Nil, Cons: { head: int, tail: list } >
+type List = < Nil, Cons: { head: Int, tail: List } >
 
-type box = < Box: { inner: wrap } >
+type Box = < Box: { inner: Wrap } >
 
-type wrap = < Wrap: int >
+type Wrap = < Wrap: Int >
 
 let rec last xs =
   match xs with {

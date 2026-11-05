@@ -1,4 +1,4 @@
 -- A message names an imported type the way its file did.
-import "./answer.hnd" (answer, agree);
+import "./answer.hnd" (Answer, agree);
 
 agree + 1

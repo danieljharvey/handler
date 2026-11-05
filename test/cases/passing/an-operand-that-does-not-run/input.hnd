@@ -5,7 +5,7 @@
 -- Four operands are written and two run. left runs and settles nothing, so
 -- its partner runs too. skipped never runs, because false && anything is
 -- false and true || anything is true.
-effect writer { print_string: string -> unit }
+effect writer { print_string: String -> Unit }
 
 let shout s answer = (perform print_string s; answer);
 handle

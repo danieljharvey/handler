@@ -1,8 +1,8 @@
 -- A world keeps its types and its imports in one namespace, so the answer's
 -- type sink and the effect sink cannot both be in it.
-type sink = < Full, Empty >
+type Sink = < Full, Empty >
 
-effect sink { discard: int -> unit }
+effect sink { discard: Int -> Unit }
 
 perform discard 1;
 Full

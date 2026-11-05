@@ -9,52 +9,52 @@
 -- browser and hands it to the player as a file, pick asks the player for a
 -- level file, and picked gives the level read from it, when the keys say one
 -- is waiting.
-import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, find, concat_map, map_with_index, size as list_size);
+import "../egg/lib/list.hnd" (List, Cons, Nil, map, filter, find, concat_map, map_with_index, size as list_size);
 import "../egg/lib/number.hnd" (min);
 import "../egg/lib/array.hnd" (from_list, indexed_map);
 import "../egg/lib/grid.hnd" (to_indexed);
-import "./levels/levels.hnd" (levels, level_data);
-import "./game.hnd" (game, target, from_level, step, live_eggs, live_blades, egg_targets, all_eggs, goal_angle);
-import "./touch.hnd" (stick, ring_of, stick_of);
-import "./app.hnd" (app, layout, opening, step_app, title_strength, win_hint, show_number, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, palette_tile, palette_pad, Play, Edit, Save, Pick, Stay);
-import "./enemies.hnd" (blade, blade_size);
-import "./bits.hnd" (bit);
-import "./physics.hnd" (egg, input, nothing, unit, egg_size);
-import "./tiles.hnd" (cell, image, tint, egg_tint, sprite_image, palette, title_of, Sky, Enemy, SawVertical);
+import "./levels/levels.hnd" (levels, LevelData);
+import "./game.hnd" (Game, Target, from_level, step, live_eggs, live_blades, egg_targets, all_eggs, goal_angle);
+import "./touch.hnd" (Stick, ring_of, stick_of);
+import "./app.hnd" (App, Layout, layout, opening, step_app, title_strength, win_hint, show_number, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, palette_tile, palette_pad, Play, Edit, Save, Pick, Stay);
+import "./enemies.hnd" (Blade, blade_size);
+import "./bits.hnd" (Bit);
+import "./physics.hnd" (Egg, Input, nothing, unit, egg_size);
+import "./tiles.hnd" (Cell, image, tint, egg_tint, sprite_image, palette, title_of, Sky, Enemy, SawVertical);
 
 -- A tile to draw, by its cell, and how far it is turned.
-type square = { x: int, y: int, img: string, turn: int, tint: string }
+type Square = { x: Int, y: Int, img: String, turn: Int, tint: String }
 
 -- An egg or a blade to draw, by its centre in 256ths of a pixel, so it can
 -- be drawn between pixels, with which frame of its
 -- picture to show and which way it faces. id is the same sprite from one frame
 -- to the next, so the host can draw between them. active is the egg the player
 -- moves, and layers how many eggs are nested in it, up to five.
-type sprite =
-  { x: int
-  , y: int
-  , img: string
-  , frame: int
-  , facing: int
-  , tint: string
-  , active: bool
-  , layers: int
-  , turn: int
-  , id: int
+type Sprite =
+  { x: Int
+  , y: Int
+  , img: String
+  , frame: Int
+  , facing: Int
+  , tint: String
+  , active: Bool
+  , layers: Int
+  , turn: Int
+  , id: Int
   }
 
 -- An egg the view cannot show, as a badge on the edge nearest it, in pixels
 -- of the view. elsewhere is an egg in the layer that is not live: taking it
 -- swaps the world.
-type badge = { x: int, y: int, img: string, tint: string, elsewhere: bool }
+type Badge = { x: Int, y: Int, img: String, tint: String, elsewhere: Bool }
 
 -- A bit of confetti or shell, by its centre and its size in 256ths of a
 -- pixel, with how much of its life is left in hundredths, so it fades. id
 -- is the same bit from one frame to the next.
-type fleck = { x: int, y: int, size: int, colour: string, left: int, id: int }
+type Fleck = { x: Int, y: Int, size: Int, colour: String, left: Int, id: Int }
 
 -- A ring round an egg, in pixels of the view.
-type hold_ring = { x: int, y: int, progress: int }
+type HoldRing = { x: Int, y: Int, progress: Int }
 
 -- What a frame says besides its tiles and eggs: the badges, the board's
 -- size, where the camera looks in 256ths of a pixel, the score, and whether
@@ -78,51 +78,51 @@ type hold_ring = { x: int, y: int, progress: int }
 -- hold is the ring round an egg a finger rests on, at the egg's place in
 -- the view, and how full it is in hundredths. stick is where a walking
 -- finger landed and where it is.
-type scene =
-  { squares: array<square>
-  , sprites: array<sprite>
-  , blades: array<sprite>
-  , bits: array<fleck>
-  , badges: array<badge>
-  , width: int
-  , height: int
-  , cam_x: int
-  , cam_y: int
-  , angle: int
-  , playing: bool
-  , level: int
-  , title: string
-  , title_strength: int
-  , score: int
-  , night: bool
-  , hurt: int
-  , won: bool
-  , hint: string
-  , rows: array<string>
-  , picked: int
-  , layout: layout
-  , editing: bool
-  , palette: array<square>
-  , tool: int
-  , tool_title: string
-  , edit_night: bool
-  , editor_w: int
-  , editor_h: int
-  , header: int
-  , hold: option<hold_ring>
-  , stick: option<stick>
+type Scene =
+  { squares: Array<Square>
+  , sprites: Array<Sprite>
+  , blades: Array<Sprite>
+  , bits: Array<Fleck>
+  , badges: Array<Badge>
+  , width: Int
+  , height: Int
+  , cam_x: Int
+  , cam_y: Int
+  , angle: Int
+  , playing: Bool
+  , level: Int
+  , title: String
+  , title_strength: Int
+  , score: Int
+  , night: Bool
+  , hurt: Int
+  , won: Bool
+  , hint: String
+  , rows: Array<String>
+  , picked: Int
+  , layout: Layout
+  , editing: Bool
+  , palette: Array<Square>
+  , tool: Int
+  , tool_title: String
+  , edit_night: Bool
+  , editor_w: Int
+  , editor_h: Int
+  , header: Int
+  , hold: Option<HoldRing>
+  , stick: Option<Stick>
   }
 
-effect canvas { frame: scene -> unit }
+effect canvas { frame: Scene -> Unit }
 
-effect keys { held: unit -> input }
+effect keys { held: Unit -> Input }
 
-effect clock { sleep: int -> unit }
+effect clock { sleep: Int -> Unit }
 
 effect files {
-  save: level_data -> unit,
-  pick: unit -> unit,
-  picked: unit -> option<level_data>
+  save: LevelData -> Unit,
+  pick: Unit -> Unit,
+  picked: Unit -> Option<LevelData>
 }
 
 -- The egg sprite has eighteen frames, and plays at eighteen a second, but
@@ -131,7 +131,7 @@ effect files {
 -- turn is how far to turn the egg, in hundredths of a degree clockwise. The
 -- egg the player moves stays upright on the screen, since the board has
 -- turned to it. Every other egg has its feet toward its own gravity.
-let sprite_of view active e: int -> bool -> egg -> sprite =
+let sprite_of view active e: Int -> Bool -> Egg -> Sprite =
   {
     x: e.x + egg_size / 2,
     y: e.y + egg_size / 2,
@@ -151,7 +151,7 @@ let sprite_of view active e: int -> bool -> egg -> sprite =
 -- A blade as the host draws it. It spins at thirty frames a second, and it
 -- faces the way it walks, but an up-down saw spins in place and stays as it
 -- is. It turns with the board.
-let blade_sprite view n b: int -> int -> blade -> sprite =
+let blade_sprite view n b: Int -> Int -> Blade -> Sprite =
   {
     x: b.x + blade_size / 2,
     y: b.y + blade_size / 2,
@@ -166,7 +166,7 @@ let blade_sprite view n b: int -> int -> blade -> sprite =
   };
 
 -- A bit as the host draws it.
-let fleck_of b: bit -> fleck =
+let fleck_of b: Bit -> Fleck =
   {
     x: b.x,
     y: b.y,
@@ -177,7 +177,7 @@ let fleck_of b: bit -> fleck =
   };
 
 -- A tile as the host draws it.
-let square_of at: { x: int, y: int, value: cell } -> square =
+let square_of at: { x: Int, y: Int, value: Cell } -> Square =
   {
     x: at.x,
     y: at.y,
@@ -186,7 +186,7 @@ let square_of at: { x: int, y: int, value: cell } -> square =
     tint: tint at.value.tile
   };
 
-let not_sky at: { x: int, y: int, value: cell } -> bool =
+let not_sky at: { x: Int, y: Int, value: Cell } -> Bool =
   match at.value.tile with { Sky -> false, _ -> true };
 
 -- The palette as the host draws it: by column and row.
@@ -206,7 +206,7 @@ let palette_squares =
 -- Every tile but the sky, which the host draws behind everything, and the
 -- eggs of the live layer.
 -- A badge for a target that is one, and nothing for an egg in view.
-let badge_of g t: game -> target -> list<badge> =
+let badge_of g t: Game -> Target -> List<Badge> =
   match filter (\e -> e.id == t.id) (all_eggs g) with {
     Cons e ->
       if t.badge then
@@ -225,11 +225,11 @@ let badge_of g t: game -> target -> list<badge> =
     Nil -> Nil
   };
 
-let badges_of g view: game -> { w: int, h: int } -> list<badge> =
+let badges_of g view: Game -> { w: Int, h: Int } -> List<Badge> =
   concat_map (badge_of g) (egg_targets g view.w view.h);
 
 -- The hold ring, round the egg the finger is on, where the view shows it.
-let hold_of g view a: game -> { w: int, h: int } -> app -> option<hold_ring> =
+let hold_of g view a: Game -> { w: Int, h: Int } -> App -> Option<HoldRing> =
   match ring_of a.fingers with {
     Some r ->
       match find (\t -> t.id == r.target) (egg_targets g view.w view.h) with {
@@ -239,7 +239,7 @@ let hold_of g view a: game -> { w: int, h: int } -> app -> option<hold_ring> =
     None -> None
   };
 
-let draw view a: { w: int, h: int } -> app -> scene =
+let draw view a: { w: Int, h: Int } -> App -> Scene =
   (
     let g = a.game;
     let playing = a.mode == Play;
@@ -308,7 +308,7 @@ let draw view a: { w: int, h: int } -> app -> scene =
 -- said, since a frame is drawn before the keys are read. A level file read
 -- since the last step opens the editor first, and then the step's order
 -- goes to the host.
-let rec run view a: { w: int, h: int } -> app -> int =
+let rec run view a: { w: Int, h: Int } -> App -> Int =
   (
     perform frame (draw view a);
     perform sleep 16;
@@ -363,7 +363,7 @@ let empty =
   };
 
 -- The first frame, and then stop: the canvas clause does not resume.
-let first_frame u: unit -> scene =
+let first_frame u: Unit -> Scene =
   handle
     (
       handle

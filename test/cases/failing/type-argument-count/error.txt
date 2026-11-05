@@ -1,6 +1,6 @@
-[error]: pair takes 2 type arguments, not 1
+[error]: Pair takes 2 type arguments, not 1
      ╭──▶ input@4:1-4:33
      │
-   4 │ type wrong = { held: pair<int> }
+   4 │ type Wrong = { held: Pair<Int> }
      • ┬───────────────────────────────
 ─────╯

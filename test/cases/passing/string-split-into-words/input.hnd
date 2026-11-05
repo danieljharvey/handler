@@ -3,9 +3,9 @@
 --
 -- The list is the same one every other case uses, at string. It stays inside
 -- the program, because a recursive type does not cross the boundary.
-type list<a> = < Nil, Cons: { head: a, tail: list<a> } >
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-effect writer { print_string: string -> unit }
+effect writer { print_string: String -> Unit }
 
 -- Where the word starting at i ends: the first space at or after it, or the
 -- end of the string. length s is an int, so i is one too and == knows what

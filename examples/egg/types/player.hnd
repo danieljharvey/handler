@@ -1,24 +1,24 @@
 -- Egg.Types.Player: an egg or a blade on the board.
 --
-import "./coord.hnd" (coord, create_coord);
-import "./current_frame.hnd" (current_frame, create_current_frame);
-import "./last_action.hnd" (last_action);
-import "./player_type.hnd" (player_type, default_player_type);
+import "./coord.hnd" (Coord, create_coord);
+import "./current_frame.hnd" (CurrentFrame, create_current_frame);
+import "./last_action.hnd" (LastAction);
+import "./player_type.hnd" (PlayerType, default_player_type);
 
-type player =
-  { coords: coord
-  , direction: coord
-  , old_direction: coord
-  , current_frame: current_frame
-  , id: int
-  , falling: bool
-  , stop: bool
-  , last_action: option<last_action>
-  , moved: bool
-  , player_type: player_type
+type Player =
+  { coords: Coord
+  , direction: Coord
+  , old_direction: Coord
+  , current_frame: CurrentFrame
+  , id: Int
+  , falling: Bool
+  , stop: Bool
+  , last_action: Option<LastAction>
+  , moved: Bool
+  , player_type: PlayerType
   }
 
-let default_player: player =
+let default_player: Player =
   {
     coords: create_coord 0 0,
     current_frame: create_current_frame 1,

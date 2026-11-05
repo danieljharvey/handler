@@ -11,27 +11,27 @@
 -- original draws them from a 64 bit xorshift, and an int is 32 bits, so this
 -- draws them from Park and Miller's generator, worked by Schrage's method so
 -- that no product grows past 32 bits.
-import "../egg/lib/list.hnd" (list, Cons, Nil, map, filter, any_of, size as size_of);
+import "../egg/lib/list.hnd" (List, Cons, Nil, map, filter, any_of, size as size_of);
 import "../egg/lib/number.hnd" (modulo);
 import "./sine.hnd" (sine, cosine);
 
 -- colour is a CSS colour. id is the same bit from one frame to the next, so
 -- the host can draw between them.
-type bit =
-  { x: int
-  , y: int
-  , vx: int
-  , vy: int
-  , life: int
-  , max_life: int
-  , size: int
-  , colour: string
-  , id: int
+type Bit =
+  { x: Int
+  , y: Int
+  , vx: Int
+  , vy: Int
+  , life: Int
+  , max_life: Int
+  , size: Int
+  , colour: String
+  , id: Int
   }
 
 -- The bits in the air, the generator's state, and the id the next bit
 -- gets.
-type spray = { bits: list<bit>, seed: int, next: int }
+type Spray = { bits: List<Bit>, seed: Int, next: Int }
 
 let calm = { bits: Nil, seed: 20240917, next: 0 };
 
@@ -50,7 +50,7 @@ let confetti_speed = 1707;
 
 -- The next state of Park and Miller's generator, which goes round every
 -- number from 1 to 2,147,483,646.
-let next_seed s: int -> int =
+let next_seed s: Int -> Int =
   (
     let t = 16807 * (s % 127773) - 2836 * (s / 127773);
     if t > 0 then t else t + 2147483647
@@ -60,7 +60,7 @@ let next_seed s: int -> int =
 -- turn. Each goes out at its own angle and speed, a little upward so the
 -- burst rises like a fountain, and lives between 33 and 54 steps: 0.55 to
 -- 0.9 seconds.
-let burst cx cy count speed colours s0: int -> int -> int -> int -> array<string> -> spray -> spray =
+let burst cx cy count speed colours s0: Int -> Int -> Int -> Int -> Array<String> -> Spray -> Spray =
   (
     let rec go i s =
       if i >= count then
@@ -99,16 +99,16 @@ let burst cx cy count speed colours s0: int -> int -> int -> int -> array<string
   );
 
 -- The shell of an egg whose centre is there.
-let shatter cx cy s: int -> int -> spray -> spray =
+let shatter cx cy s: Int -> Int -> Spray -> Spray =
   burst cx cy 12 shell_speed shell s;
 
 -- The confetti for an egg whose centre is there.
-let celebrate cx cy s: int -> int -> spray -> spray =
+let celebrate cx cy s: Int -> Int -> Spray -> Spray =
   burst cx cy 44 confetti_speed confetti s;
 
 -- One step: each bit falls, moves, and ages, and a bit whose time is up is
 -- gone.
-let step_bits s: spray -> spray =
+let step_bits s: Spray -> Spray =
   {
     ...s,
     bits: filter (\b -> b.life > 0) (
@@ -202,7 +202,7 @@ test "a bit falls, and is gone when its time is up" =
     }
   );
 -- From any state the generator can be in, the next is one it can be in.
-property "the generator stays in its range" s: int -> unit =
+property "the generator stays in its range" s: Int -> Unit =
   (
     let seed = 1 + modulo s 2147483646;
     let next = next_seed seed;

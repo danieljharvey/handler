@@ -4,14 +4,14 @@
 -- Each layer is a string with one character for each cell, row after row,
 -- and its turns another, 0 to 3 quarter turns clockwise. A level with no
 -- night layer has empty strings for it.
-type level_data =
-  { name: string
-  , width: int
-  , height: int
-  , tiles: string
-  , turns: string
-  , night: string
-  , night_turns: string
+type LevelData =
+  { name: String
+  , width: Int
+  , height: Int
+  , tiles: String
+  , turns: String
+  , night: String
+  , night_turns: String
   }
 
 let level1 =

@@ -3,7 +3,7 @@
 -- A tag field stands in for the two cases. It is not a real Either, because
 -- nothing stops you reading value when ok is false, but the handler can now
 -- answer rather than exit with a number that means nothing.
-effect abort { fail: unit -> a }
+effect abort { fail: Unit -> a }
 
 let rec find n =
   if n > 20 then perform fail () else if n * n > 50 then n else find (n + 1);

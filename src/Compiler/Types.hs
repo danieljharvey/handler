@@ -473,7 +473,7 @@ optionType :: TypeDecl
 optionType =
   TypeDecl
     { tdSpan = Span 0 0,
-      tdName = TyName "option",
+      tdName = TyName "Option",
       tdParams = [TyVar "a"],
       tdType = TVariant [(Label "Some", TVar (TyVar "a")), (Label "None", TUnit)],
       tdFile = Nothing

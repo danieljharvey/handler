@@ -1426,6 +1426,85 @@ Haskell would not.
   as it steps. On Wasm, a program's output is its imports, so the same
   output needs the host to write it in the same form.
 
+## Type names are capitalised
+
+Done. A type's name starts with a capital letter: `type Colour = <
+Red, Green >`, `List<a>`, `Spray`. A type variable stays lowercase: `a`,
+`b`, `k`.
+
+**Why.** In a signature today, a name that starts in lower case is a
+declared type when one has that name, and a type variable when none does.
+So a type a file forgot to import becomes a variable, and the error is a
+variable that cannot be what the body needs. The loader has a rule of its
+own to catch that, and names the file to import the type from. With a
+capital for a type and lower case for a variable, the spelling says which
+it is: a capital name that is not declared is an error where it is
+written, and a lowercase one is always a variable. The rule in the loader,
+and the guess behind it, go.
+
+It also reads the way the cases already do. A case is capitalised, so in
+`Cons: { head: a, tail: List<a> }` every name that is declared somewhere
+starts with a capital, and every name that stands for something else does
+not.
+
+**What changes.**
+
+- **The parser.** A type name is a name that starts with a capital, in a
+  declaration and in a signature. A lowercase name in a type is a variable,
+  with no lookup. `typeParser` decides this now by asking what is declared.
+- **The built-in types too.** `Int`, `Bool`, `String`, `Unit`, `Array<a>`
+  and `Option<a>`, so every type follows the one rule.
+- **A type and a case may share a name**, since types and cases are apart:
+  `type Box = < Box: Int >`. Nothing a program writes puts the two in one
+  place. Hover does: it takes a capitalised word for a case before it asks
+  whether it is a type, so it has to ask where the word is first, in a
+  type or in an expression.
+- **WIT.** A WIT name is kebab case, and lower case. The world writes a
+  type's name lowered and with hyphens, so `SpriteSheet` is
+  `sprite-sheet`, and jco gives it back to JavaScript as `SpriteSheet`.
+  Two names that lower to the same WIT name are an error, as two that
+  share a name are now.
+- **Every file.** 193 type declarations in `examples/` and `test/cases/`,
+  and every signature that names them. The formatter can do the renaming,
+  since it prints from the tree: a rename on the tree, then `just format`.
+- **The tree-sitter grammar and its highlighting.** A type name gets its
+  own node, so an editor colours a type apart from a variable.
+
+**One change, with no transition.** Nothing outside this repository uses
+the language, so every file is renamed in the same change as the parser.
+
+**How it was done.** The files were renamed by the tree-sitter grammar,
+before the parser changed: every name in a type position that a file
+declares or imports as a type became PascalCase, `door_cell` as
+`DoorCell`, and every built-in type its capital. An import item that
+named a type and a value there became both, `Layout, layout`. A type and
+its case can now share a spelling, as the egg's `Clockwise` does, and one
+item imports both.
+
+- **The parser.** A capitalised name in a type is `Int`, `Bool`,
+  `String`, `Unit`, `Array<a>` or a declared type, and a lowercase one a
+  variable, which takes no arguments. A declaration's name must be
+  capitalised, and a program may not declare a built-in one. Each says
+  what to write instead.
+- **The loader** asks about a capitalised name in a signature that
+  nothing in scope declares, where it asked about a variable. A long
+  lowercase name in a signature says a type's name starts with a capital.
+- **WIT** writes `HoldRing` as `hold-ring`, which is what `hold_ring` gave,
+  so no world changed.
+- **The grammar** has `type_variable` beside `type_name`, and no
+  `primitive_type`: the built-in types are names, and the highlights pick
+  them out by their spelling.
+
+### The order to build it
+
+1. The built-in types are capitalised too. Decided.
+2. The parser and the printer take a capitalised type name, and a
+   lowercase name in a type is a variable. Done.
+3. Rename every type in `examples/` and `test/cases/`, by the tree, and
+   accept what the cases record. Done.
+4. WIT names lowered, and the components and their hosts checked. Done.
+5. The tree-sitter grammar and its queries. Done.
+
 ## A snake game you can play
 
 Playable. A real program, written in the language, that a person plays:

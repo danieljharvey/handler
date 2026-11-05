@@ -1,9 +1,9 @@
 -- An array built only from values is generalised, the way a record is. If
 -- it were not, the functions in it would keep one effect row for every use,
 -- and use_ping would need the pong handler too, because use_pong calls one.
-effect pinger { ping: unit -> int }
+effect pinger { ping: Unit -> Int }
 
-effect ponger { pong: unit -> int }
+effect ponger { pong: Unit -> Int }
 
 let steps = [\x -> x + 1, \x -> x * 2];
 let first steps x = match get steps 0 with { Some f -> f x, None -> x };

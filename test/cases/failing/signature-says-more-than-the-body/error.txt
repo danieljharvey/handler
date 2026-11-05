@@ -1,4 +1,4 @@
-[error]: the signature says a, which is any type, but the body needs int there
+[error]: the signature says a, which is any type, but the body needs Int there
      ╭──▶ input@4:21-4:26
      │
    4 │ let bad x: a -> a = x + 1;
