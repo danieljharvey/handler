@@ -22,8 +22,8 @@ import Compiler.Load (link, parseFile, readFiles, relabel, renderLoadError, tidy
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), entrySource, preparedTests, preparedTestsCached, render, run, runCached)
-import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestCachedWith, newCases)
+import Compiler.Run (Input (..), Outcome (..), entrySource, preparedSuite, preparedSuiteCached, render, run, runCached)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestsCachedWith, newCases)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -118,12 +118,12 @@ main = do
         else do
           input <- inputFor path
           let source = entrySource input
-          case preparedTests input of
+          case preparedSuite input of
             Left outcome -> do
               putStr (render source outcome)
               exitFailure
-            Right prepared -> do
-              (runs, found) <- testsKept cases prepared
+            Right (program, prepared) -> do
+              (runs, found) <- testsKept cases program prepared
               putStr (renderRuns source runs)
               hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
               unless (all passed runs) exitFailure
@@ -185,14 +185,14 @@ testFolder cases dir = do
     one (cache, done) path = do
       input <- inputFor path
       let source = entrySource input
-          (checked, cache') = preparedTestsCached cache input
+          (checked, cache') = preparedSuiteCached cache input
       result <- case checked of
         Left outcome -> do
           putStr ("-- " <> path <> "\n" <> relabel path (render source outcome))
           pure (False, 0, 0)
-        Right [] -> pure (True, 0, 0)
-        Right prepared -> do
-          (runs, found) <- testsKept cases prepared
+        Right (_, []) -> pure (True, 0, 0)
+        Right (program, prepared) -> do
+          (runs, found) <- testsKept cases program prepared
           putStr ("-- " <> path <> "\n" <> renderRunsIn path source runs)
           pure (all passed runs, length runs - found, found)
       pure (cache', result : done)
@@ -240,11 +240,15 @@ watchFolder cases dir = do
 
 -- | Run every test, taking what can be taken from the cache, and say how
 -- many were.
-testsKept :: Int -> [Prepared] -> IO ([TestRun], Int)
-testsKept cases prepared = do
+--
+-- How many ran on Wasm, and why Wasm stopped if it did, goes to standard
+-- error, so what a run prints on standard output is the same either way.
+testsKept :: Int -> Program Span -> [Prepared] -> IO ([TestRun], Int)
+testsKept cases program prepared = do
   cache <- openCache
   compiler <- compilerIdentity
-  results <- traverse (runTestCachedWith cases cache compiler) prepared
+  (results, onWasm, note) <- runTestsCachedWith cases cache compiler program prepared
+  hPutStrLn stderr ("-- " <> show onWasm <> " on wasm" <> maybe "" (": " <>) note)
   pure (map fst results, length (filter snd results))
 
 -- | Whether every check of a test passed and it ran to the end.
@@ -335,9 +339,9 @@ watch cases path = do
             printed <- try' $ do
               putStr (render (entrySource input) outcome)
               -- The tests run on every change too, after the program.
-              case (outcome, preparedTests input) of
-                (Succeeded {}, Right prepared@(_ : _)) -> do
-                  (runs, _) <- testsKept cases prepared
+              case (outcome, preparedSuite input) of
+                (Succeeded {}, Right (program, prepared@(_ : _))) -> do
+                  (runs, _) <- testsKept cases program prepared
                   putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
                 _ -> pure ()
             either (putStrLn . show) pure printed

@@ -1240,8 +1240,9 @@ the diagnostics of the code.
 
 ## A compiler in Rust
 
-Not started. Two goals: (a) tests run fast, as WasmGC on a wasmtime the
-compiler carries inside it, and (b) the compiler is faster in general.
+The port is not started. Two goals: (a) tests run fast, as WasmGC on a
+wasmtime the compiler carries inside it, and (b) the compiler is faster in
+general. Goal (a) is done without the port.
 
 **What it costs today.**
 
@@ -1259,8 +1260,52 @@ The compiler is about 19,700 lines of Haskell, with its executable and its
 tests, and the Wasm back end is 3,600 of them. The suite runs wasmtime as a
 separate process.
 
-**Goal (a) does not need the port.** A test runs on the reference machine
-because that is what the harness has. The Haskell compiler can build a
+**Goal (a) is done, in Haskell.** `--test` builds every test of a file
+that is not kept into one core module, and runs it inside the compiler with
+the `libwasmtime` it links. See `runTestsCachedWith` in `Compiler.Test`,
+`Compiler.Wasm.Embedded`, and `cbits/wasm_tests.c`.
+
+| File, cache off | Reference machine | Wasm |
+| --- | --- | --- |
+| `examples/platformer/game.hnd` | 37.2 s | 6.3 s |
+| `examples/egg/game.hnd` | 10.4 s | 1.9 s |
+| `examples/platformer/physics.hnd` | 1.15 s | 1.26 s |
+
+For the platformer, the Wasm run splits into 2.7 s to build the module in
+Haskell, 0.1 s to read its 6.9 MB of text, 0.8 s for wasmtime to compile
+it, and 1.9 s to run 46 tests and a hundred cases of the property. The
+typecheck is 0.16 s of the build, so most of the build is lowering and
+emitting, the same back end a component's build spends 1.8 s in. So what
+is left is the back end, which is goal (b).
+
+- **The module is the file.** Its bindings, up to the first that performs
+  where it is bound, with each test run where it is written, so it sees the
+  bindings above it and no others. A property is bound once and applied to
+  the arguments of each case, written as literals.
+- **`check` and `equal` become `report`.** `equal` takes two values of any
+  type, so the test effect cannot be an import. The harness performs an
+  effect of its own: `start` begins a test or a case and gives the store a
+  fresh budget of fuel, and `report` takes one string, `1` or `0` and then
+  the title. `equal` is a `report` of whether the two are `==`. A record
+  would cross as its fields in an order the world decides; a string is
+  always a pointer and a length.
+- **A pass on Wasm is a pass.** Every machine already has to agree with the
+  reference machine, and the suite checks that. Anything else, a failed
+  check, a trap, a test out of fuel, or a module that does not build, runs
+  again on the reference machine, which writes the report it always has and
+  shrinks a property's failure. So a failure costs what it did before, and
+  a pass costs a Wasm run.
+- **It says what it did.** `--test` writes how many tests ran on Wasm, and
+  why Wasm stopped if it did, to standard error. `HANDLER_WASM_TESTS=off`
+  runs everything on the reference machine. `WasmTestsSpec` runs every case
+  that records its tests through this path, and requires the same report
+  byte for byte, and every test that passed to have passed on Wasm.
+- **A trap ends the module.** The test that trapped, and every test after
+  it, go to the reference machine. A test that never ends uses up 4 billion
+  units of fuel first, about 1.3 s.
+
+**What the plan said before it was built.** A test runs on the reference
+machine because that is what the harness has. The Haskell compiler can build a
 file's tests as one module, with an export for each test, and run it under
 wasmtime as a process or through wasmtime's C API. A process costs about
 10 ms to start, once a file and not once a test. The steps are about eight
@@ -1307,17 +1352,18 @@ Haskell would not.
 
 1. Profile a cold build of the platformer, and say where the time goes.
 2. A file's tests built as one module and run under wasmtime, from the
-   Haskell compiler. Measure the two game properties and the suite against
-   the numbers above.
+   Haskell compiler. Done: in the process, through the C API.
 3. Decide on the port from those two results.
 4. If it goes ahead: the parser first, checked against every case file,
    and then each stage after it in order.
 
 ### Open questions
 
-- **A process or the C API.** Calling wasmtime through Haskell's FFI keeps
-  one process, but is more work than running it, and the start-up it saves
-  is only paid once a file.
+- **After a trap.** The tests after one that trapped could run in a second
+  module, which leaves that test out, instead of on the reference machine.
+- **Arguments as literals.** A property's cases are in the module, so the
+  module changes every run, and neither the build nor wasmtime's compile can
+  be kept. Arguments the host passes in would let both be kept.
 - **What `--run` runs.** The reference machine prints what a program does
   as it steps. On Wasm, a program's output is its imports, so the same
   output needs the host to write it in the same form.

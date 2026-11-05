@@ -49,7 +49,10 @@
             pkgs.git
             # The WasmGC backend. wasm-tools assembles and validates, and
             # wasmtime runs. Both are pinned here, so a check does not depend
-            # on whatever is on PATH.
+            # on whatever is on PATH. The compiler also links libwasmtime,
+            # to run a file's tests inside itself: this package brings its
+            # headers and its library into the C compiler's flags. See
+            # cbits/wasm_tests.c.
             pkgs.wasmtime
             pkgs.wasm-tools
             # wac links a component to the host that serves its imports.

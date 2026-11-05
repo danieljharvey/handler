@@ -27,6 +27,7 @@ module Compiler.Test
     runTestCached,
     runTestWith,
     runTestCachedWith,
+    runTestsCachedWith,
     resultKey,
     stepBudget,
     newCases,
@@ -47,12 +48,21 @@ import Compiler
     step,
   )
 import Compiler.Cache (Cache, lookupCache, storeCache)
+import Compiler.Core.Lower (lowerProgram)
+import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Property (Seed, Shape, arbitrary, caseSize, countOf, listed, renderArgument, runGen, seedOf, shapeOf, shrinks)
+import Compiler.Wasm.Embedded (Ending (..), Event (..), runEmbedded)
+import Compiler.Wasm.Emit (Host (Component), answerOf, emitModule)
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (TypeCache, renderTypeError, typecheckOpenCached)
+import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typecheckCached, typecheckOpenCached)
 import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as B
+import Data.ByteString.Lazy qualified as L
+import Data.Foldable (toList)
+import Data.Word (Word64)
+import System.Environment (lookupEnv)
 import Data.List (intercalate, nubBy)
 import Data.Text.Encoding qualified as TE
 import Numeric (showHex)
@@ -526,3 +536,288 @@ renderRunsIn file source = unlines . concatMap one
     -- The arguments a failed property was given.
     with run =
       ["  with " <> intercalate ", " [name <> " = " <> v | (name, v) <- runArguments run] | not (null (runArguments run))]
+
+-------------------------------------------------------------------------------
+-- tests on WasmGC
+-------------------------------------------------------------------------------
+
+-- | Run a file's tests, as WasmGC inside the compiler where it can, and on
+-- the reference machine where it cannot. The answer is the same as
+-- 'runTestCachedWith' gives for each test, in the same order.
+--
+-- Every test that is not found in the cache is built into one module, with
+-- the file's bindings and each test where it is written, and that module
+-- runs under the wasmtime the compiler links. A check that passed on Wasm
+-- passed: every machine has to agree with the reference machine, and the
+-- suite checks that they do. Anything else runs again on the reference
+-- machine, which writes the report as it always has: a check that failed,
+-- with where it is and what came and was wanted, a test that did not
+-- finish, and a property's smallest failing case. So a failure costs what
+-- it cost before, and a pass costs a Wasm run.
+--
+-- @HANDLER_WASM_TESTS=off@ runs every test on the reference machine.
+--
+-- Beside each test's result, and whether it was kept, comes how many tests
+-- Wasm answered, and why it answered none or stopped part way, if it did.
+runTestsCachedWith :: Int -> Cache -> String -> Program Span -> [Prepared] -> IO ([(TestRun, Bool)], Int, Maybe String)
+runTestsCachedWith cases cache compiler program prepared = do
+  off <- (== Just "off") <$> lookupEnv "HANDLER_WASM_TESTS"
+  if off || not (wasmable program)
+    then do
+      ran <- traverse (runTestCachedWith cases cache compiler) prepared
+      pure (ran, 0, if off then Nothing else Just "the file handles the test effect, or declares an effect named harness")
+    else do
+      needs <- traverse need (zip (pTests program) prepared)
+      let wanted = [(decl, work) | (decl, Right work) <- zip (pTests program) needs]
+          slots = numbered wanted
+          built = harnessModule program slots
+      results <-
+        if null wanted
+          then pure Nothing
+          else either (const (pure Nothing)) (fmap Just . flip runEmbedded wasmFuel) built
+      answered <- traverse (answer results slots) (zip3 [0 :: Int ..] prepared needs)
+      let note
+            | null wanted = Nothing
+            | otherwise = case (built, results) of
+                (Left why, _) -> Just ("the module did not build: " <> why)
+                (_, Just (_, Failed why)) -> Just why
+                (_, Just (_, OutOfFuel)) -> Just "a test used up its fuel on Wasm, so it and the tests after it ran on the reference machine"
+                (_, Just (_, Trapped)) -> Just "a test trapped on Wasm, so it and the tests after it ran on the reference machine"
+                _ -> Nothing
+      pure ([(run, from == Kept) | (run, from) <- answered], length [() | (_, Wasm) <- answered], note)
+  where
+    -- What a test needs: nothing, when its result is kept, or the work its
+    -- module runs.
+    need (_, p@(Prepared _ _ _ plan)) = do
+      found <- lookupCache cache (resultKey compiler p)
+      case (plan, found >>= readMaybe . L8.unpack) of
+        (Nothing, Just titles) -> pure (Left (kept p titles))
+        (Nothing, Nothing) -> pure (Right Once)
+        (Just pl, kept') -> case sequenceOf cases pl of
+          Listed all' -> pure (maybe (Right (Cases (zip [0 ..] all'))) (Left . kept p) kept')
+          Made made -> do
+            keptCases <- maybe S.empty S.fromList . (>>= readMaybe . L8.unpack) <$> lookupCache cache (propertyKey "passed" compiler p)
+            known <- (>>= readMaybe . L8.unpack) <$> lookupCache cache (propertyKey "failed" compiler p)
+            let first = case known of
+                  Just n | n >= (0 :: Int) -> [(n, made !! n)]
+                  _ -> []
+            pure (Right (Cases (first <> fresh keptCases (zip [0 ..] made))))
+    kept (Prepared title _ _ _) titles = TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished []
+    -- The first new cases of a sequence: not kept, and not one already
+    -- taken.
+    fresh keptCases = go S.empty cases
+      where
+        go _ 0 _ = []
+        go _ _ [] = []
+        go seen left ((n, args) : more)
+          | S.member key seen || S.member key keptCases = go seen left more
+          | otherwise = (n, args) : go (S.insert key seen) (left - 1) more
+          where
+            key = caseKey args
+
+    -- Each test's work, and the slots it fills: one for a test, and one for
+    -- each case of a property.
+    numbered wanted = go 0 wanted
+      where
+        go _ [] = []
+        go next ((decl, work) : more) =
+          let count = case work of
+                Once -> 1
+                Cases cs -> length cs
+           in (decl, work, [next .. next + count - 1]) : go (next + count) more
+
+    -- What each test says, from the module's run.
+    answer results slots (index, p@(Prepared title body _ plan), needed) = case needed of
+      Left run -> pure (run, Kept)
+      Right work -> case (results, lookupSlots index slots) of
+        (Just (events, ending), Just mine) -> case (work, plan) of
+          (Once, _) | [one] <- mine, Just checks <- passedSlot events ending one -> do
+            let run = TestRun title [Check (T.unpack t) (Span 0 0) Pass | t <- checks] Finished []
+            storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
+            pure (run, Wasm)
+          (Cases cs, Just pl@(Plan _ _ _)) -> property p pl body cs (map (passedSlot events ending) mine)
+          _ -> reference p
+        _ -> reference p
+      where
+        lookupSlots i _ = case [mine | (decl, _, mine) <- slots, Just i == position decl] of
+          (mine : _) -> Just mine
+          [] -> Nothing
+        position decl = lookup (testSpan decl) (zip (map testSpan (pTests program)) [0 :: Int ..])
+    reference p = (\(run, found) -> (run, if found then Kept else Reference)) <$> runTestCachedWith cases cache compiler p
+
+    -- A property: every case that passed on Wasm passed. The first that did
+    -- not runs on the reference machine, which shrinks it if it fails.
+    property p@(Prepared title _ _ _) pl body cs said = case sequenceOf cases pl of
+      Listed _
+        | all isJust' said -> do
+            let run = TestRun title (checksOf said) Finished []
+            storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
+            pure (run, Wasm)
+        | otherwise -> reference p
+      Made _ -> do
+        keptCases <- maybe S.empty S.fromList . (>>= readMaybe . L8.unpack) <$> lookupCache cache (propertyKey "passed" compiler p)
+        let passes = takeWhile (isJust' . snd) (zip cs said)
+            passed = S.fromList [caseKey args | ((_, args), _) <- passes]
+            store failedAt = do
+              storeCache cache (propertyKey "passed" compiler p) (L8.pack (show (S.toList (S.union keptCases passed))))
+              storeCache cache (propertyKey "failed" compiler p) (L8.pack (show (failedAt :: Int)))
+        case drop (length passes) cs of
+          [] -> do
+            store (-1)
+            pure (TestRun title (checksOf said) Finished [], Wasm)
+          ((n, args) : _) -> do
+            let ran = runCase body args
+            if failing ran
+              then do
+                store n
+                pure (failed title pl body (args, ran), Reference)
+              else do
+                store (-1)
+                reference p
+    isJust' = \case
+      Just _ -> True
+      Nothing -> False
+    checksOf said = nubBy (\a b -> checkTitle a == checkTitle b) [Check (T.unpack t) (Span 0 0) Pass | Just ts <- said, t <- ts]
+
+-- | Where a test's answer came from.
+data From = Kept | Wasm | Reference
+  deriving (Eq)
+
+-- | What the module runs for a test.
+data Work
+  = -- | A test's body, once.
+    Once
+  | -- | A property's function, once for each case, with its place in the
+    -- sequence.
+    Cases [(Int, [Value Span])]
+
+-- | How much fuel each test, and each case of a property, has on Wasm. A
+-- test that runs out goes to the reference machine, which has a budget of
+-- its own, so this is only how long Wasm tries first.
+wasmFuel :: Word64
+wasmFuel = 4000000000
+
+-- | The titles of a slot's checks when every one passed and it ran to the
+-- end: the next slot began, or the whole run finished.
+passedSlot :: [Event] -> Ending -> Int -> Maybe [Text]
+passedSlot events ending slot = case break (== Started slot) events of
+  (_, Started _ : rest) ->
+    let (mine, after) = break started rest
+        ended = not (null after) || ending == Completed
+        checks = [(ok, title) | Reported ok title <- mine]
+     in if ended && all fst checks then Just (map snd checks) else Nothing
+  _ -> Nothing
+  where
+    started = \case
+      Started _ -> True
+      _ -> False
+
+-- | Whether a program's tests can be built for Wasm. Nothing may handle the
+-- test effect, since its operations are rewritten, and nothing may take the
+-- harness's name.
+wasmable :: Program Span -> Bool
+wasmable program =
+  all (\d -> edName d /= edName harnessEffect) (pDecls program)
+    && not (any handlesTest (pBody program : map testBody (pTests program)))
+  where
+    handlesTest (Expr _ body) = case body of
+      Handle _ h | hEffect h == edName testEffect -> True
+      other -> any handlesTest other
+
+-- | The effect the module performs in place of the test effect. It has no
+-- type parameter, so both of its operations can be imports: @equal@ cannot,
+-- because what it compares can be any type.
+--
+-- A check is reported as one string, @1@ or @0@ and then its title. A
+-- record would cross as its fields in an order the world decides, and a
+-- string is always a pointer and a length.
+harnessEffect :: EffectDecl
+harnessEffect =
+  EffectDecl
+    { edSpan = Span 0 0,
+      edName = Effect "harness",
+      edParams = [],
+      edOps =
+        [ OpSig (Span 0 0) (Operation "start") TInt TUnit,
+          OpSig (Span 0 0) (Operation "report") TString TUnit
+        ],
+      edFile = Nothing
+    }
+
+-- | The module that runs these tests: the file's bindings, up to the first
+-- one that performs where it is bound, with each test run where it is
+-- written, so it sees the bindings above it and no others. A test can only
+-- reach those bindings, so nothing after them is needed.
+--
+-- Each slot begins with @start@. In a test, @check@ is @report@ of its
+-- verdict and title, and @equal@ the same of whether the two are @==@. A property is bound once,
+-- and applied to the arguments of each of its cases.
+harnessModule :: Program Span -> [(TestDecl Span, Work, [Int])] -> Either String BS.ByteString
+harnessModule program slots = do
+  harness <- harnessProgram program slots
+  let (checked, _, _) = typecheckCached emptyTypeCache harness
+  (typed, answerType, imports) <- either (Left . show) Right checked
+  core <- either (Left . show) Right (lowerProgram typed)
+  machine <- either (Left . show) Right (lowerMachine core)
+  answer <- maybe (Left "the harness answers with something wasm cannot carry") Right (answerOf (typeTable (pTypes harness)) answerType)
+  pure (L.toStrict (B.toLazyByteString (emitModule (Component imports) answer machine)))
+
+-- | The program the module is built from. See 'harnessModule'.
+harnessProgram :: Program Span -> [(TestDecl Span, Work, [Int])] -> Either String (Program Span)
+harnessProgram program slots = do
+  let prefix = takeWhile headIsUnit (heads (pBody program))
+      -- Where a test goes: after every binding above it, as 'prepare'
+      -- counts them.
+      after decl = length (takeWhile (\h -> imported h || headStart h < spanStart (testSpan decl)) prefix)
+      imported h = all (\(Identifier n) -> T.elem '#' n) (headNames h)
+      end = Expr (Span 0 0) (Lit (LInt 0))
+      runnersAt i rest = foldr run rest [(decl, work, mine) | (decl, work, mine) <- slots, after decl == i]
+      chain i hs = case hs of
+        [] -> runnersAt i end
+        (h : more) -> runnersAt i (headWrap h (chain (i + 1) more))
+      harness =
+        program
+          { pBody = chain 0 prefix,
+            pTests = [],
+            pDecls = pDecls program <> [harnessEffect],
+            pEntry = True
+          }
+  pure harness
+  where
+    at = Span 0 0
+    node = Expr at
+    andThen first rest = node (Let (Identifier "_") Nothing first rest)
+    start n = node (Perform (edName harnessEffect) (Operation "start") (node (Lit (LInt n))))
+    run (decl, work, mine) rest = case work of
+      Once -> case mine of
+        (n : _) -> andThen (start n) (andThen (rewrite (testBody decl)) rest)
+        [] -> rest
+      Cases cs ->
+        let named = Identifier "property"
+            apply args = foldl (\f a -> node (App f (valueExpr a))) (node (Var named)) args
+            one (n, (_, args)) more = andThen (start n) (andThen (apply args) more)
+         in node (Let named Nothing (rewrite (testBody decl)) (foldr one rest (zip mine cs)))
+    -- A check is a report of its verdict and title, and an equal is the
+    -- same of whether the two are ==. The record is bound to test, which no
+    -- program can name, since it is a keyword.
+    rewrite (Expr a body) = case body of
+      Perform e (Operation op) arg
+        | e == edName testEffect,
+          op == "check" || op == "equal" ->
+            let r = Identifier "test"
+                field l = Expr a (Field (Expr a (Var r)) (Label l))
+                ok =
+                  if op == "check"
+                    then field "ok"
+                    else Expr a (Prim PEq [field "got", field "want"])
+                verdict = Expr a (If ok (Expr a (Lit (LString "1"))) (Expr a (Lit (LString "0"))))
+                said = Expr a (Prim PConcat [verdict, field "title"])
+             in Expr a (Let r Nothing (rewrite arg) (Expr a (Perform (edName harnessEffect) (Operation "report") said)))
+      other -> Expr a (fmap rewrite other)
+    -- A made-up argument, written as the expression that builds it.
+    valueExpr = \case
+      VLit lit -> node (Lit lit)
+      VRecord fields -> node (Record [(label, valueExpr v) | (label, v) <- fields])
+      VVariant label payload -> node (Variant label (valueExpr payload))
+      VArray values -> node (Prim PArray (map valueExpr (toList values)))
+      _ -> node (Lit LUnit)

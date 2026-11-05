@@ -14,6 +14,8 @@ module Compiler.Run
     runTests,
     preparedTests,
     preparedTestsCached,
+    preparedSuite,
+    preparedSuiteCached,
     runViaCore,
     runViaOptimisedCore,
     runViaMachine,
@@ -221,13 +223,22 @@ preparedTests = fst . preparedTestsCached emptyTypeCache
 -- check each library they share once between them.
 preparedTestsCached :: TypeCache -> Input -> (Either Outcome [Prepared], TypeCache)
 preparedTestsCached cache input =
+  let (suite, cache') = preparedSuiteCached cache input in (fmap snd suite, cache')
+
+-- | The tests ready to run, with the program they are in, which running
+-- them as Wasm builds a module from.
+preparedSuite :: Input -> Either Outcome (Program Span, [Prepared])
+preparedSuite = fst . preparedSuiteCached emptyTypeCache
+
+preparedSuiteCached :: TypeCache -> Input -> (Either Outcome (Program Span, [Prepared]), TypeCache)
+preparedSuiteCached cache input =
   case loadOutcome (linkAnyCached cache (inputFiles input) (inputEntry input)) of
     Left failed -> (Left failed, cache)
     Right (program, fromLibraries) -> case typecheckCached fromLibraries program of
       (Left err, cache', _) -> (Left (Failed (TypeFailed err)), cache')
       (Right _, cache', _) -> case prepareTests cache' program of
         Left err -> (Left (Failed (TestFailed err)), cache')
-        Right prepared -> (Right prepared, cache')
+        Right prepared -> (Right (program, prepared), cache')
 
 -- | The reference machine reads the tree as the parser made it, so it sees
 -- only the spans.
