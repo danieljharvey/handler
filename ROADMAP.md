@@ -1998,6 +1998,24 @@ only what it used. On disk it needs the typed tree written out and read
 back, which nothing does yet, and every key then needs the compiler's hash
 too.
 
+**A file that imports kept nothing of its own, until it was fixed.** The
+check of a library gave back only the entries it used, and the linker took
+that as the whole cache, so the entry file's own units from the run before
+were dropped before it was checked. Watch mode on the platformer's
+`bits.hnd` checked all 17 of its units after a comment. The linker now
+keeps the cache it was given beside the library's entries, and the check of
+the file itself, which comes last, still gives back only what the build
+used. A comment or an unused type checks nothing now, and a changed
+constant checks its one unit. `CacheSpec` guards it.
+
+**Next: the cache on disk.** Each `--test`, and the first run of each
+`--watch`, typechecks every unit from nothing, since the cache goes with the
+process. The test results are already kept on disk, by deep hash, so a
+second `--test` skips running what passed, but not checking it. Keeping
+the type cache beside them needs `Checked` written out and read back, with
+each key also naming the compiler. The cache's directory, and its pruning
+of what is old, are already there.
+
 **What it measured.** A program of 400 functions in a chain, compiled with
 `-O1`:
 

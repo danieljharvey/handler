@@ -229,7 +229,13 @@ data TestRun = TestRun
     runEnd :: End,
     -- | For a property that failed, the arguments of the smallest case that
     -- did, by parameter, the way a program would write them.
-    runArguments :: [(String, String)]
+    runArguments :: [(String, String)],
+    -- | For a property that makes up its cases, how many new ones this run
+    -- checked. Such a property is never found in the cache, since each run
+    -- goes further along its sequence, so this is what says it ran on
+    -- purpose. A property that lists every case is kept whole, like a
+    -- test, and has none.
+    runNewCases :: Maybe Int
   }
 
 data End
@@ -264,7 +270,7 @@ runTest = runTestWith newCases
 -- every case when it lists them, so the answer is the same every time.
 runTestWith :: Int -> Prepared -> TestRun
 runTestWith cases prepared@(Prepared title body _ plan) = case plan of
-  Nothing -> let (checks, end) = runCase body [] in TestRun title checks end []
+  Nothing -> let (checks, end) = runCase body [] in TestRun title checks end [] Nothing
   Just p ->
     let (run, _) = runProperty cases prepared p S.empty Nothing
      in either (failed title p body) (passedAll title) run
@@ -337,14 +343,14 @@ runProperty cases (Prepared _ body _ _) _plan kept known = case sequenceOf cases
 
 -- | The report of a property every case of which passed: each check once.
 passedAll :: String -> [([Check], End)] -> TestRun
-passedAll title ran = TestRun title (nubBy (\a b -> checkTitle a == checkTitle b) (concatMap fst ran)) Finished []
+passedAll title ran = TestRun title (nubBy (\a b -> checkTitle a == checkTitle b) (concatMap fst ran)) Finished [] Nothing
 
 -- | The report of a property that failed: the smallest case that still
 -- fails, and its arguments.
 failed :: String -> Plan -> Expr Span -> ([Value Span], ([Check], End)) -> TestRun
 failed title (Plan params table _) body (args, ran) =
   let (smallest, (checks, end)) = smaller shrinkRuns args ran
-   in TestRun title checks end [(spell name, renderArgument v) | ((name, _), v) <- zip params smallest]
+   in TestRun title checks end [(spell name, renderArgument v) | ((name, _), v) <- zip params smallest] Nothing
   where
     shapes = map snd params
     spell (Identifier n) = T.unpack n
@@ -455,11 +461,11 @@ runTestCachedWith cases cache compiler prepared@(Prepared title body _ plan) = c
     let (run, (passed, failedAt)) = runProperty cases prepared p keptCases known
     storeCache cache passedKey (L8.pack (show (S.toList (S.union keptCases passed))))
     storeCache cache failedKey (L8.pack (show (maybe (-1) id failedAt :: Int)))
-    pure (either (failed title p body) (passedAll title) run, False)
+    pure (either (failed title p body) (\ran -> (passedAll title ran) {runNewCases = Just (length ran)}) run, False)
   _ -> do
     found <- lookupCache cache key
     case found >>= readMaybe . L8.unpack of
-      Just titles -> pure (TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished [], True)
+      Just titles -> pure (TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished [] Nothing, True)
       Nothing -> do
         let ran = runTestWith cases prepared
         case keepable ran of
@@ -613,7 +619,7 @@ runTestsCachedWith cases cache compiler program prepared = do
                   Just n | n >= (0 :: Int) -> [(n, made !! n)]
                   _ -> []
             pure (Right (Cases (first <> fresh keptCases (zip [0 ..] made))))
-    kept (Prepared title _ _ _) titles = TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished []
+    kept (Prepared title _ _ _) titles = TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished [] Nothing
     -- The first new cases of a sequence: not kept, and not one already
     -- taken.
     fresh keptCases = go S.empty cases
@@ -643,7 +649,7 @@ runTestsCachedWith cases cache compiler program prepared = do
       Right work -> case (results, lookupSlots index slots) of
         (Just (events, ending), Just mine) -> case (work, plan) of
           (Once, _) | [one] <- mine, Just checks <- passedSlot events ending one -> do
-            let run = TestRun title [Check (T.unpack t) (Span 0 0) Pass | t <- checks] Finished []
+            let run = TestRun title [Check (T.unpack t) (Span 0 0) Pass | t <- checks] Finished [] Nothing
             storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
             pure (run, Wasm)
           (Cases cs, Just pl@(Plan _ _ _)) -> property p pl body cs (map (passedSlot events ending) mine)
@@ -661,7 +667,7 @@ runTestsCachedWith cases cache compiler program prepared = do
     property p@(Prepared title _ _ _) pl body cs said = case sequenceOf cases pl of
       Listed _
         | all isJust' said -> do
-            let run = TestRun title (checksOf said) Finished []
+            let run = TestRun title (checksOf said) Finished [] Nothing
             storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
             pure (run, Wasm)
         | otherwise -> reference p
@@ -675,7 +681,7 @@ runTestsCachedWith cases cache compiler program prepared = do
         case drop (length passes) cs of
           [] -> do
             store (-1)
-            pure (TestRun title (checksOf said) Finished [], Wasm)
+            pure (TestRun title (checksOf said) Finished [] (Just (length cs)), Wasm)
           ((n, args) : _) -> do
             let ran = runCase body args
             if failing ran
