@@ -6,6 +6,7 @@
 -- > compiler --format <file.hnd>        print the program as source again
 -- > compiler --units <file.hnd>         print each unit and its hash
 -- > compiler --test <file.hnd>          run the tests written in it
+-- > compiler --bench <file.hnd>         time the benches written in it
 -- > compiler --component <dir> <file>   write the pieces a component needs
 --
 -- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
@@ -16,17 +17,17 @@
 -- > wasm-tools component new embedded.wasm -o component.wasm
 module Main (main) where
 
+import Compiler.Bench (benchPassed, renderBenches, runBenches)
 import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
+import Compiler.Diagnose (Diagnostic (..), diagnose)
 import Compiler.Load (LoadError (..), link, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedSuite, preparedSuiteCached, render, run, runCached)
-import Compiler.Diagnose (Diagnostic (..), diagnose)
-import Server (serve)
+import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedBenches, preparedSuite, preparedSuiteCached, render, run, runCached)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), newCases, prepareTests, renderRuns, renderRunsIn, renderTestError, runTestsCachedWith)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
-import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), prepareTests, renderRuns, renderRunsIn, renderTestError, runTestsCachedWith, newCases)
 import Compiler.Typecheck
   ( CacheStats (..),
     emptyTypeCache,
@@ -70,18 +71,19 @@ import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.Map qualified as M
+import Data.Maybe (isJust)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
-import Data.Maybe (isJust)
 import GHC.Clock (getMonotonicTime)
+import Server (serve)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Environment (getArgs, lookupEnv)
-import Text.Read (readMaybe)
 import System.Exit (die, exitFailure)
 import System.FilePath (takeExtension, (</>))
 import System.IO (hFlush, hIsTerminalDevice, hPutStrLn, stderr, stdout)
+import Text.Read (readMaybe)
 
 main :: IO ()
 main = do
@@ -147,6 +149,21 @@ main = do
                   plainCounts onWasm note
                   hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
               unless (all passed runs) exitFailure
+    -- Each bench, timed on Wasm. A check that fails, or a bench that cannot
+    -- run, fails the command. See "Compiler.Bench".
+    ["--bench", path] -> do
+      input <- inputFor path
+      let source = entrySource input
+      case preparedBenches input of
+        Left outcome -> do
+          putStr (render source outcome)
+          exitFailure
+        Right (_, []) -> putStrLn "there are no benches in this file"
+        Right (program, prepared) -> do
+          cache <- openCache
+          ran <- runBenches cache (tidy path) program prepared
+          putStr (renderBenches path source ran)
+          unless (all benchPassed ran) exitFailure
     -- Comments are not in the tree, so this drops them. See "Compiler.Print".
     -- Every error in the file, not only the first: what an editor shows.
     -- A syntax error skips its statement, and a type error does not stop
@@ -186,7 +203,7 @@ main = do
       L.writeFile (dir </> "core.wat") core
     _ ->
       die
-        "usage: compiler [--run | --watch | --test | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
+        "usage: compiler [--run | --watch | --test | --bench | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
 
 -- | Test every file under a folder, each on its own, and say whether all of
 -- it passed.

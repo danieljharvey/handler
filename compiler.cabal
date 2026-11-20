@@ -87,6 +87,7 @@ library
                     , Compiler.Property
                     , Compiler.Wasm.Embedded
                     , Compiler.Test
+                    , Compiler.Bench
                     , Compiler.TestReport
                     , Compiler.Diagnose
                     , Compiler.Typecheck.Types
@@ -121,8 +122,10 @@ library
     hs-source-dirs:   src
 
     -- The harness that runs a file's tests as WasmGC, inside the compiler,
-    -- with the wasmtime the dev shell provides. See Compiler.Wasm.Embedded.
+    -- with the wasmtime the dev shell provides, and the one that times its
+    -- benches. See Compiler.Wasm.Embedded and Compiler.Bench.
     c-sources:        cbits/wasm_tests.c
+                    , cbits/wasm_bench.c
     extra-libraries:  wasmtime
 
     -- Base language which the package is written in.
@@ -183,7 +186,8 @@ test-suite compiler-test
     -- The entrypoint to the test suite. The module inside is TestMain, not
     -- Main, so GHC needs -main-is to find the entrypoint.
     main-is:          TestMain.hs
-    other-modules:    CacheSpec
+    other-modules:    BenchSpec
+                    , CacheSpec
                     , ComponentSpec
                     , CoreSpec
                     , Golden

@@ -43,12 +43,12 @@ import Compiler.Types
     TypeDecl (..),
     TypeTable,
     baseName,
-    expand,
-    mergeSpan,
     builtinFunctions,
     builtinNullary,
-    primOperandTypes,
+    expand,
+    mergeSpan,
     optionType,
+    primOperandTypes,
     testEffect,
     wildcardCase,
   )
@@ -318,6 +318,7 @@ keywords =
     "import",
     "test",
     "property",
+    "bench",
     "in",
     "handle",
     "with",
@@ -433,10 +434,11 @@ atomTypeParser =
   where
     -- @List<Int>@. Angles after a name are its arguments, and angles at the
     -- start of a type are a variant, so the two never read the same way.
-    appliedType = typeVariable <|> do
-      Label spelled <- constructor
-      args <- option [] (angles (typeParser `sepEndBy1` symbol ","))
-      pure (toType spelled args)
+    appliedType =
+      typeVariable <|> do
+        Label spelled <- constructor
+        args <- option [] (angles (typeParser `sepEndBy1` symbol ","))
+        pure (toType spelled args)
     toType "Int" [] = TInt
     toType "Bool" [] = TBool
     toType "String" [] = TString
@@ -601,9 +603,11 @@ typeParamParser = TyVar <$> name
 
 -- | The name a type declaration gives: it starts with a capital.
 typeName :: Int -> Parser Text
-typeName at = (\(Label n) -> n) <$> constructor <|> do
-  spelled <- name
-  failAt at ("a type's name starts with a capital letter: type " <> T.unpack (capitalised spelled) <> ", not type " <> T.unpack spelled)
+typeName at =
+  (\(Label n) -> n)
+    <$> constructor <|> do
+      spelled <- name
+      failAt at ("a type's name starts with a capital letter: type " <> T.unpack (capitalised spelled) <> ", not type " <> T.unpack spelled)
 
 -- | @effect console { print_int : int -> unit, read : unit -> int }@, or
 -- @effect error<e> { throw : e -> a }@ with parameters.
@@ -1229,7 +1233,7 @@ blockParserWith top = do
     -- program runs.
     testNotHere = do
       at <- getOffset
-      keyword "test" <|> keyword "property"
+      keyword "test" <|> keyword "property" <|> keyword "bench"
       failAt at "a test goes in the block a file is, where it sees only the bindings above it"
 
     -- A @let@ commits as soon as its keyword is read, so a missing @;@ is
@@ -1261,10 +1265,13 @@ blockParserWith top = do
 -- binding does. @property "t" a b: int -> int -> unit = body@ is the
 -- binding @let property: int -> int -> unit = \\a -> \\b -> body@ and then
 -- @property@. See 'TestKind'.
+--
+-- A bench is a property with one parameter, its size: @bench "t" n = body@
+-- is @let bench = \\n -> body; bench@.
 testParser :: Parser (TestDecl Span)
 testParser = do
   start <- getOffset
-  kind <- (Example <$ keyword "test") <|> (Property 0 <$ keyword "property")
+  kind <- (Example <$ keyword "test") <|> (Property 0 <$ keyword "property") <|> (Bench <$ keyword "bench")
   title <- stringLiteral
   case kind of
     Example -> do
@@ -1272,17 +1279,22 @@ testParser = do
       body <- exprParser
       end <- getOffset
       pure (TestDecl (Span start end) title Example body)
-    Property _ -> do
-      params <- some identifier
+    Property _ -> function start title "property" (some identifier) (Property . length)
+    Bench -> function start title "bench" ((: []) <$> identifier) (const Bench)
+  where
+    -- Its parameters, its signature and its body, bound to its keyword,
+    -- which no program can name.
+    function start title word parameters kindOf = do
+      params <- parameters
       signature <- optional (symbol ":" *> typeParser)
       _ <- symbol "="
       body <- exprParser
       end <- getOffset
       let at = Span start end
           nested param inner = Expr (exprAnn inner) (Lambda param inner)
-          named = Identifier "property"
+          named = Identifier word
           bound = Expr at (Let named signature (foldr nested body params) (Expr at (Var named)))
-      pure (TestDecl at title (Property (length params)) bound)
+      pure (TestDecl at title (kindOf params) bound)
 
 -- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
 -- what it binds: @let f x : int -> int = e@.

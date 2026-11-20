@@ -10,7 +10,7 @@
 -- fails on a syntax error in this file, the error is kept, the statement it
 -- is in is replaced with spaces, and the file is linked again. A statement
 -- is everything from one line that starts with @let@, @type@, @effect@,
--- @test@, @property@ or @import@ to the next. Spaces keep every offset after
+-- @test@, @property@, @bench@ or @import@ to the next. Spaces keep every offset after
 -- it where it was, so the errors still point at the file the editor has.
 --
 -- __A type error does not stop the others.__ See
@@ -319,7 +319,7 @@ skip text at = case [s | s <- starts, s <= at] of
 statementStarts :: Text -> [Int]
 statementStarts text = [offset | (offset, line) <- lineStarts, any (`startsWord` line) keywords]
   where
-    keywords = ["let", "type", "effect", "test", "property", "import"]
+    keywords = ["let", "type", "effect", "test", "property", "bench", "import"]
     lineStarts = zip (scanl (\n line -> n + T.length line + 1) 0 ls) ls
     ls = T.splitOn "\n" text
     startsWord word line =

@@ -16,6 +16,7 @@ module Compiler.Run
     preparedTestsCached,
     preparedSuite,
     preparedSuiteCached,
+    preparedBenches,
     runViaCore,
     runViaOptimisedCore,
     runViaMachine,
@@ -56,7 +57,7 @@ import Compiler.Machine.Eval
   )
 import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
-import Compiler.Test (Prepared, TestError, TestRun, prepareTests, renderTestError, runTest)
+import Compiler.Test (Prepared, TestError, TestRun, prepareBenches, prepareTests, renderTestError, runTest)
 import Compiler.Typecheck
   ( CacheStats,
     TypeCache,
@@ -231,12 +232,24 @@ preparedSuite :: Input -> Either Outcome (Program Span, [Prepared])
 preparedSuite = fst . preparedSuiteCached emptyTypeCache
 
 preparedSuiteCached :: TypeCache -> Input -> (Either Outcome (Program Span, [Prepared]), TypeCache)
-preparedSuiteCached cache input =
+preparedSuiteCached = preparedWith prepareTests
+
+-- | The benches ready to time, with the program they are in. Every test is
+-- checked too, the way every build checks them.
+preparedBenches :: Input -> Either Outcome (Program Span, [Prepared])
+preparedBenches = fst . preparedWith prepareBenches emptyTypeCache
+
+preparedWith ::
+  (TypeCache -> Program Span -> Either TestError [Prepared]) ->
+  TypeCache ->
+  Input ->
+  (Either Outcome (Program Span, [Prepared]), TypeCache)
+preparedWith prepareSome cache input =
   case loadOutcome (linkAnyCached cache (inputFiles input) (inputEntry input)) of
     Left failed -> (Left failed, cache)
     Right (program, fromLibraries) -> case typecheckCached fromLibraries program of
       (Left err, cache', _) -> (Left (Failed (TypeFailed err)), cache')
-      (Right _, cache', _) -> case prepareTests cache' program of
+      (Right _, cache', _) -> case prepareSome cache' program of
         Left err -> (Left (Failed (TestFailed err)), cache')
         Right prepared -> (Right (program, prepared), cache')
 

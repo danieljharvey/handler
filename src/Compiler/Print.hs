@@ -24,7 +24,6 @@ module Compiler.Print (printProgram, printExpr, printType, typeDecl, effectSigna
 
 import Compiler.Types
   ( Arm (..),
-    builtinFunctions,
     Clause (..),
     Effect (..),
     EffectDecl (..),
@@ -34,7 +33,6 @@ import Compiler.Types
     Identifier (..),
     ImportDecl (..),
     ImportItem (..),
-    kindKeyword,
     Label (..),
     Lit (..),
     OpSig (..),
@@ -49,6 +47,8 @@ import Compiler.Types
     TyName (..),
     TyVar (..),
     TypeDecl (..),
+    builtinFunctions,
+    kindKeyword,
     testEffect,
     wildcardCase,
   )
@@ -133,16 +133,19 @@ libraryEnd (Expr at body) = case body of
   _ -> False
 
 -- | @test "title" = body;@, laid out the way a binding is, and a property
--- with its parameters and its signature, the way a binding has them.
+-- or a bench with its parameters and its signature, the way a binding has
+-- them.
 testDecl :: Env -> TestDecl Span -> String
 testDecl env t = case testKind t of
   Example -> header env "test" title Nothing False 0 (testBody t) <> ";"
-  Property count
-    | Let _ said bound _ <- exprBody (testBody t) ->
-        let (params, core) = takeLambdas count bound
-         in header env "property" (unwords (title : map (spell env) params)) said False 0 core <> ";"
-    | otherwise -> header env "test" title Nothing False 0 (testBody t) <> ";"
+  Property count -> function "property" count
+  Bench -> function "bench" 1
   where
+    function word count
+      | Let _ said bound _ <- exprBody (testBody t) =
+          let (params, core) = takeLambdas count bound
+           in header env word (unwords (title : map (spell env) params)) said False 0 core <> ";"
+      | otherwise = header env "test" title Nothing False 0 (testBody t) <> ";"
     title = literalText (LString (T.pack (testTitle t)))
     takeLambdas 0 e = ([], e)
     takeLambdas n e = case exprBody e of

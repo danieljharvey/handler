@@ -23,6 +23,9 @@ module Compiler.Test
     TestRun (..),
     End (..),
     prepareTests,
+    prepareBenches,
+    benchModule,
+    runBenchAt,
     runTest,
     runTestCached,
     runTestWith,
@@ -54,30 +57,30 @@ import Compiler.Cache (Cache, lookupCache, storeCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Property (Seed, Shape, arbitrary, caseSize, countOf, listed, renderArgument, runGen, seedOf, shapeOf, shrinks)
+import Compiler.Report (Colour (Plain), reportAt)
+import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeAlone, renderTypeError, typeErrorMessage, typeErrorSpan, typecheckCached, typecheckOpenCached)
+import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
+import Compiler.Types
+import Compiler.Unit (UnitHash, freeVars, hashText, performsNothingWritten, renderHash, splitUnits, unitHashes)
 import Compiler.Wasm.Embedded (Ending (..), Event (..), runEmbedded)
 import Compiler.Wasm.Emit (Host (Component), answerOf, emitModule)
-import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typeErrorMessage, typeErrorSpan, typecheckCached, typecheckOpenCached)
-import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
+import Control.Exception (evaluate)
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
-import Data.Foldable (toList)
-import Data.Word (Word64)
-import Control.Exception (evaluate)
-import System.Environment (lookupEnv)
-import System.Timeout (timeout)
-import Data.List (intercalate, nubBy)
-import Data.Text.Encoding qualified as TE
-import Numeric (showHex)
-import Compiler.Types
-import Compiler.Unit (UnitHash, freeVars, hashText, performsNothingWritten, renderHash, splitUnits, unitHashes)
 import Data.ByteString.Lazy.Char8 qualified as L8
+import Data.Foldable (toList)
+import Data.List (intercalate, nubBy)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Word (Word64)
+import Numeric (showHex)
+import System.Environment (lookupEnv)
+import System.Timeout (timeout)
 import Text.Read (readMaybe)
 
 data TestError
@@ -91,6 +94,8 @@ data TestError
     TestPerforms Span String Effect
   | -- | Nothing can be made up for a property's parameter, and why.
     PropertyParameter Span String Identifier String
+  | -- | A bench's size is not an int, and what it is.
+    BenchSize Span String Identifier String
   deriving (Show)
 
 -- | A test, ready to run: its title, the block that runs it, the hash of
@@ -142,6 +147,9 @@ heads = go True
 
 -- | Each test of a program on its own, so one that does not check does not
 -- hide the others. An editor shows every one.
+--
+-- A bench is checked here too, so an editor shows its errors the way it
+-- shows a test's.
 prepareEachTest :: TypeCache -> Program Span -> [Either TestError Prepared]
 prepareEachTest cache program = map (prepare cache program) (pTests program)
 
@@ -150,8 +158,19 @@ prepareEachTest cache program = map (prepare cache program) (pTests program)
 -- The cache is what checking the program left. A test is checked a unit at
 -- a time, so every binding it reaches is found there, and only its own body
 -- is checked again.
+--
+-- Every bench is checked too, so a build refuses one that does not check
+-- the way it refuses a test, but only the tests are given back.
 prepareTests :: TypeCache -> Program Span -> Either TestError [Prepared]
-prepareTests cache program = traverse (prepare cache program) (pTests program)
+prepareTests cache program = map snd . filter (not . isBench . fst) <$> prepareAll cache program
+
+-- | Check every test and bench of a program, and give back the benches,
+-- each ready to time. See "Compiler.Bench".
+prepareBenches :: TypeCache -> Program Span -> Either TestError [Prepared]
+prepareBenches cache program = map snd . filter (isBench . fst) <$> prepareAll cache program
+
+prepareAll :: TypeCache -> Program Span -> Either TestError [(TestDecl Span, Prepared)]
+prepareAll cache program = traverse (\t -> (,) t <$> prepare cache program t) (pTests program)
 
 prepare :: TypeCache -> Program Span -> TestDecl Span -> Either TestError Prepared
 prepare cache program test = do
@@ -180,7 +199,12 @@ prepare cache program test = do
   plan <- case testKind test of
     Example -> pure Nothing
     Property count -> Just <$> planOf (take count (arguments ty))
-  case filter (/= edName testEffect) (performed <> maybe [] (const (arrowEffects ty)) plan) of
+    Bench -> Nothing <$ sized (take 1 (arguments ty))
+  -- What a function performs is on its arrows, and the harness applies it.
+  let applied = case testKind test of
+        Example -> []
+        _ -> arrowEffects ty
+  case filter (/= edName testEffect) (performed <> applied) of
     (other : _) -> Left (TestPerforms (testSpan test) (testTitle test) other)
     [] -> pure (Prepared (testTitle test) (typedSpan <$> built) (snd (unitHashes (splitUnits alone))) plan)
   where
@@ -192,6 +216,13 @@ prepare cache program test = do
     planOf types = do
       shapes <- traverse shaped (zip params types)
       pure (Plan (zip params shapes) table (seedOf (SHA256.hash (TE.encodeUtf8 (T.pack (testTitle test))))))
+    -- A bench's size is an int, or a type that agrees with one, which a
+    -- bench that never reads its size has.
+    sized = \case
+      [TypeInt] -> Right ()
+      [TypeVar _] -> Right ()
+      [other] | (name : _) <- params -> Left (BenchSize (testSpan test) (testTitle test) name (renderTypeAlone other))
+      _ -> Right ()
     shaped (name, t) = either (Left . PropertyParameter (testSpan test) (testTitle test) name) Right (shapeOf table t)
     arguments = \case
       TypeFun from _ to -> from : arguments to
@@ -282,6 +313,14 @@ runTestWith cases prepared@(Prepared title body _ plan) = case plan of
   Just p ->
     let (run, _) = runProperty cases prepared p S.empty Nothing
      in either (failed title p body) (passedAll title) run
+
+-- | Run a bench at one size on the reference machine, which says where a
+-- check that failed is and what it compared. The size is reported the way
+-- a property's arguments are.
+runBenchAt :: String -> Prepared -> Int -> TestRun
+runBenchAt name (Prepared title body _ _) n =
+  let (checks, end) = runCase body [VLit (LInt (fromIntegral n))]
+   in TestRun title checks end [(name, show n)] Nothing
 
 -- | The cases of a property: listed, or made up one after another.
 data Sequence = Listed [[Value Span]] | Made [[Value Span]]
@@ -504,6 +543,7 @@ testErrorSpan = \case
   TestUses at _ _ -> at
   TestPerforms at _ _ -> at
   PropertyParameter at _ _ _ -> at
+  BenchSize at _ _ _ -> at
 
 testErrorMessage :: TestError -> String
 testErrorMessage = \case
@@ -514,6 +554,8 @@ testErrorMessage = \case
     "the test \"" <> title <> "\" performs " <> T.unpack (baseName effect) <> ", and nothing in it handles that"
   PropertyParameter _ title (Identifier name) why ->
     "the property \"" <> title <> "\" takes " <> T.unpack name <> ", and nothing can be made up for it: its type is " <> why
+  BenchSize _ title (Identifier name) what ->
+    benchSizeMessage title name what
 
 renderTestError :: Text -> TestError -> String
 renderTestError source = \case
@@ -542,6 +584,12 @@ renderTestError source = \case
         <> T.unpack name
         <> ", and nothing can be made up for it: its type is "
         <> why
+  BenchSize at title (Identifier name) what ->
+    reportAt Plain source at (benchSizeMessage title name what)
+
+benchSizeMessage :: String -> Text -> String -> String
+benchSizeMessage title name what =
+  "the bench \"" <> title <> "\" takes " <> T.unpack name <> ", which is its size and must be an Int, and its type is " <> what
 
 -- | One line for each check, and the values of an @equal@ that failed.
 renderRuns :: Text -> [TestRun] -> String
@@ -566,7 +614,7 @@ renderRunsIn file source = unlines . concatMap one
       Fail shown ->
         ("fail: " <> runTitle run <> " / " <> checkTitle c <> "   " <> renderPositionIn file source (checkAt c))
           : with run
-          <> maybe [] (\(got, want) -> ["  got:  " <> got, "  want: " <> want]) shown
+            <> maybe [] (\(got, want) -> ["  got:  " <> got, "  want: " <> want]) shown
     -- The arguments a failed property was given.
     with run =
       ["  with " <> intercalate ", " [name <> " = " <> v | (name, v) <- runArguments run] | not (null (runArguments run))]
@@ -594,7 +642,7 @@ renderRunsIn file source = unlines . concatMap one
 -- Beside each test's result, and whether it was kept, comes how many tests
 -- Wasm answered, and why it answered none or stopped part way, if it did.
 runTestsCachedWith :: Int -> Cache -> String -> Program Span -> [Prepared] -> IO ([(TestRun, Bool)], Int, Maybe String)
-runTestsCachedWith cases cache compiler program prepared = do
+runTestsCachedWith cases cache compiler whole prepared = do
   off <- (== Just "off") <$> lookupEnv "HANDLER_WASM_TESTS"
   if off || not (wasmable program)
     then do
@@ -629,6 +677,8 @@ runTestsCachedWith cases cache compiler program prepared = do
                 _ -> Nothing
       pure ([(run, from == Kept) | (run, from) <- answered], length [() | (_, Wasm) <- answered], note)
   where
+    -- The benches are timed by "Compiler.Bench", and are not tests here.
+    program = whole {pTests = filter (not . isBench) (pTests whole)}
     -- What a test needs: nothing, when its result is kept, or the work its
     -- module runs.
     need (_, p@(Prepared _ _ _ plan)) = do
@@ -667,6 +717,7 @@ runTestsCachedWith cases cache compiler program prepared = do
           let count = case work of
                 Once -> 1
                 Cases cs -> length cs
+                Sized -> 0
            in (decl, work, [next .. next + count - 1]) : go (next + count) more
 
     -- What each test says, from the module's run.
@@ -674,10 +725,12 @@ runTestsCachedWith cases cache compiler program prepared = do
       Left run -> pure (run, Kept)
       Right work -> case (results, lookupSlots index slots) of
         (Just (events, ending), Just mine) -> case (work, plan) of
-          (Once, _) | [one] <- mine, Just checks <- passedSlot events ending one -> do
-            let run = TestRun title [Check (T.unpack t) (Span 0 0) Pass | t <- checks] Finished [] Nothing
-            storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
-            pure (run, Wasm)
+          (Once, _)
+            | [one] <- mine,
+              Just checks <- passedSlot events ending one -> do
+                let run = TestRun title [Check (T.unpack t) (Span 0 0) Pass | t <- checks] Finished [] Nothing
+                storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
+                pure (run, Wasm)
           (Cases cs, Just pl@(Plan _ _ _)) -> property p pl body cs (map (passedSlot events ending) mine)
           _ -> reference p
         _ -> reference p
@@ -745,6 +798,9 @@ data Work
   | -- | A property's function, once for each case, with its place in the
     -- sequence.
     Cases [(Int, [Value Span])]
+  | -- | A bench's function, applied to each size the harness gives, until
+    -- it gives one below zero.
+    Sized
 
 -- | How much fuel each test, and each case of a property, has on Wasm. A
 -- test that runs out goes to the reference machine, which has a budget of
@@ -808,8 +864,30 @@ harnessEffect =
 -- verdict and title, and @equal@ the same of whether the two are @==@. A property is bound once,
 -- and applied to the arguments of each of its cases.
 harnessModule :: Program Span -> [(TestDecl Span, Work, [Int])] -> Either String BS.ByteString
-harnessModule program slots = do
-  harness <- harnessProgram program slots
+harnessModule program slots = harnessModuleWith harnessEffect program slots
+
+-- | The module that times one bench: the file's bindings it can see, and
+-- the bench applied to each size the harness asks for. See
+-- "Compiler.Bench" and @cbits/wasm_bench.c@.
+benchModule :: Program Span -> TestDecl Span -> Either String BS.ByteString
+benchModule program bench
+  | not (wasmable program) = Left "the file handles the test effect, or declares an effect named harness"
+  | otherwise = harnessModuleWith benchEffect program {pTests = []} [(bench, Sized, [])]
+
+-- | The harness effect a bench's module performs: a check is a report, as
+-- in a test's, and @size@ says what to run the bench at next.
+benchEffect :: EffectDecl
+benchEffect =
+  harnessEffect
+    { edOps =
+        [ OpSig (Span 0 0) (Operation "size") TInt TInt,
+          OpSig (Span 0 0) (Operation "report") TString TUnit
+        ]
+    }
+
+harnessModuleWith :: EffectDecl -> Program Span -> [(TestDecl Span, Work, [Int])] -> Either String BS.ByteString
+harnessModuleWith effect program slots = do
+  harness <- harnessProgram effect program slots
   let (checked, _, _) = typecheckCached emptyTypeCache harness
   (typed, answerType, imports) <- either (Left . show) Right checked
   core <- either (Left . show) Right (lowerProgram typed)
@@ -818,8 +896,8 @@ harnessModule program slots = do
   pure (L.toStrict (B.toLazyByteString (emitModule (Component imports) answer machine)))
 
 -- | The program the module is built from. See 'harnessModule'.
-harnessProgram :: Program Span -> [(TestDecl Span, Work, [Int])] -> Either String (Program Span)
-harnessProgram program slots = do
+harnessProgram :: EffectDecl -> Program Span -> [(TestDecl Span, Work, [Int])] -> Either String (Program Span)
+harnessProgram effect program slots = do
   let prefix = takeWhile headIsUnit (heads (pBody program))
       -- Where a test goes: after every binding above it, as 'prepare'
       -- counts them.
@@ -834,7 +912,7 @@ harnessProgram program slots = do
         program
           { pBody = chain 0 prefix,
             pTests = [],
-            pDecls = pDecls program <> [harnessEffect],
+            pDecls = pDecls program <> [effect],
             pEntry = True
           }
   pure harness
@@ -852,6 +930,36 @@ harnessProgram program slots = do
             apply args = foldl (\f a -> node (App f (valueExpr a))) (node (Var named)) args
             one (n, (_, args)) more = andThen (start n) (andThen (apply args) more)
          in node (Let named Nothing (rewrite (testBody decl)) (foldr one rest (zip mine cs)))
+      -- @let rec bench u = (let test = perform size 0; if test < 0 then ()
+      -- else (bench_function test; bench ()))@, and then @bench ()@. Both
+      -- names are keywords, so neither hides a binding of the program.
+      Sized ->
+        let named = Identifier "property"
+            loop = Identifier "bench"
+            size = Identifier "test"
+            unit = node (Lit LUnit)
+            asked = node (Perform (edName harnessEffect) (Operation "size") (node (Lit (LInt 0))))
+            again =
+              node
+                ( Let
+                    size
+                    Nothing
+                    asked
+                    ( node
+                        ( If
+                            (node (Prim PLess [node (Var size), node (Lit (LInt 0))]))
+                            unit
+                            (andThen (node (App (node (Var named)) (node (Var size)))) (node (App (node (Var loop)) unit)))
+                        )
+                    )
+                )
+         in node
+              ( Let
+                  named
+                  Nothing
+                  (rewrite (testBody decl))
+                  (node (LetRec [RecBinding loop Nothing (Identifier "_") again] (andThen (node (App (node (Var loop)) unit)) rest)))
+              )
     -- A check is a report of its verdict and title, and an equal is the
     -- same of whether the two are ==. The record is bound to test, which no
     -- program can name, since it is a keyword.

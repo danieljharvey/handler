@@ -17,7 +17,7 @@ module GoldenSpec (goldenTests) where
 import Compiler.Load (link)
 import Compiler.Run (Input (..), Outcome (..), entrySource, render, run, runTests, runViaCore, runViaMachine, runViaOptimisedCore)
 import Compiler.Test (renderRuns)
-import Compiler.Types (Program (..))
+import Compiler.Types (Program (..), isBench)
 import Data.ByteString qualified as BS
 import Data.List (sort)
 import Data.Maybe (catMaybes)
@@ -85,7 +85,7 @@ one running dir recorded check caseName = do
       then do
         input <- readCase (dir </> caseName)
         pure $ case link (inputFiles input) (inputEntry input) of
-          Right program -> not (null (pTests program))
+          Right program -> any (not . isBench) (pTests program)
           Left _ -> False
       else pure False
   pure $

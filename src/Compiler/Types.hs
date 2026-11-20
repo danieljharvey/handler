@@ -29,6 +29,7 @@ module Compiler.Types
     kindKeyword,
     TestDecl (..),
     TestKind (..),
+    isBench,
     testEffect,
     optionType,
     builtinNullary,
@@ -419,6 +420,10 @@ data Program a = Program
 -- A property is a test that takes arguments, which the harness makes up:
 -- @property "add commutes" a b = perform equal { .. }@. Its parameters are
 -- lambdas round its body, the way a binding's are.
+--
+-- A bench is written the way a property is, with one parameter, its size:
+-- @bench "sum" n = perform equal { .. }@. The harness times it on Wasm at
+-- sizes it chooses. See "Compiler.Bench".
 data TestDecl a = TestDecl
   { testSpan :: Span,
     testTitle :: String,
@@ -439,7 +444,14 @@ data TestKind
   | -- | How many parameters it names, so that many lambdas of the bound
     -- function are its own.
     Property Int
+  | -- | A bench: a function of its size, bound the way a property's is.
+    Bench
   deriving (Eq, Ord, Show)
+
+-- | Whether a declaration is a bench, which @--bench@ times, and not a
+-- test, which @--test@ runs.
+isBench :: TestDecl a -> Bool
+isBench t = testKind t == Bench
 
 -- | The effect every program has, so a test has something to perform.
 --
@@ -744,6 +756,7 @@ builtinFunctions =
       (Identifier "repeat", PRepeat),
       (Identifier "to_int", PToInt)
     ]
+
 -- | The effect label. Handlers match on this.
 newtype Effect = Effect Text
   deriving newtype (Eq, Ord, Show)

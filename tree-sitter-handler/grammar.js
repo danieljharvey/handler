@@ -165,7 +165,7 @@ module.exports = grammar({
     // anywhere else, so the grammar takes it in any block.
     _item: $ => choice(seq($._statement, ';'), $.type_declaration, $.effect_declaration),
 
-    _statement: $ => choice($.binding, $.recursive_binding, $.test_declaration, $.property_declaration, $._expression),
+    _statement: $ => choice($.binding, $.recursive_binding, $.test_declaration, $.property_declaration, $.bench_declaration, $._expression),
 
     // @test "title" = body@. The compiler takes one only in the block a file
     // is, and says so anywhere else, so the grammar takes it in any block.
@@ -182,6 +182,17 @@ module.exports = grammar({
       'property',
       field('title', $.string),
       repeat1(field('parameter', $.name)),
+      optional(seq(':', field('signature', $._type))),
+      '=',
+      field('body', $._expression),
+    ),
+
+    // @bench "title" n = body@: a function of its size, which the harness
+    // times. Its one parameter and its signature are a binding's.
+    bench_declaration: $ => seq(
+      'bench',
+      field('title', $.string),
+      field('parameter', $.name),
       optional(seq(':', field('signature', $._type))),
       '=',
       field('body', $._expression),

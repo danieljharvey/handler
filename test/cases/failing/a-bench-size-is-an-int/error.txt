@@ -1,0 +1,7 @@
+[error]: the bench "a word" takes s, which is its size and must be an Int, and its type is String
+     ╭──▶ input@2:1-3:53
+     │
+   2 │ ╭┤ bench "a word" s: String -> Unit =
+   3 │ ├┤   perform check { title: "short", ok: length s < 5 };
+     • │
+─────╯
