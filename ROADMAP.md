@@ -1175,6 +1175,86 @@ Every step is done.
    run first, and a whole result for a property that lists every case.
 6. `--cases n`.
 
+## Benches
+
+Done. A bench is a function of its size, written beside the code the way a
+property is, and `compiler --bench <file>` times it on Wasm. See
+`Compiler.Bench`, `cbits/wasm_bench.c`, the case `benches-beside-the-code`
+and `test/BenchSpec.hs`.
+
+```
+let rec count acc n = if n == 0 then acc else count (acc + 1) (n - 1);
+
+bench "count" n = perform equal { title: "counts", got: count 0 n, want: n };
+```
+
+```
+bench: count
+  n = 4194304   10.7 ms   ×4.0
+  n = 16777216  42.8 ms   ×4.0
+  n = 67108864  171 ms    ×4.0    was 173 ms, 1% faster
+```
+
+**A bench is a property with one parameter.** `bench "title" n = body;`
+names its size the way `property` names its arguments, and may say its type
+with a signature. The parser makes it `let bench = \n -> body; bench`, so
+everything that reads a property's signature reads this one. Its size is an
+`Int`, or a type that agrees with one, and anything else is refused where it
+is written. See `test/cases/failing/a-bench-size-is-an-int`.
+
+**Everything else is a test's rule.** It goes in the block a file is,
+performs `test` and nothing else, and runs only bindings that run nothing.
+Every build checks it, the way it checks a test. `--test` and the program
+leave it alone: it is in `pTests` with the kind `Bench`, and
+`prepareTests` gives back only the tests.
+
+**Wasm times it, and nothing else does.** The reference machine counts
+steps, which say nothing about the code we generate. Each bench is a module
+of its own: the file's bindings it can see, and a loop that asks the host
+for a size, runs the bench at it, and asks again. The module runs in the
+wasmtime the compiler links, as the tests do, but with no fuel, because
+counting fuel slows the code it times. A thread moves the engine's epoch on
+every millisecond, and a run that takes more than ten seconds traps.
+
+**The host chooses the sizes.** 1, then four times the last, five runs of
+each, until the best run of a size takes 100 ms, or the size reaches 2^28.
+The best of five is kept, because noise only ever adds. The report shows the
+last three sizes, and how many times longer each took than the one before:
+about ×4 is linear, and about ×16 is quadratic. The time of a run is from
+the host's answer to the next ask, so one call out and back is in it.
+
+**A check is what keeps the work.** The simplifier drops a binding that
+nothing reads when building it can do nothing, and a call it inlines can
+become operators that it drops. So a bench whose answer no check reads can
+time nothing. `bench/run.mjs` checks every answer for the same reason. A
+bench with no check says so, and one whose largest size takes less than the
+target says the work may not grow with its size.
+
+**A check that fails stops the bench.** The reference machine runs that size
+again, so the report says where the check is and what it compared, with the
+size the way a property's arguments are. When the reference machine passes
+it, the report says so: an `Int` on Wasm is 32 bits, so `n * (n + 1)` fails
+at `n = 65536` on Wasm only. `--bench` exits with a failure for a check that
+fails, a run that traps or takes too long, and a bench that cannot be built.
+
+**The last result is kept, by the file and the title.** Each size's best
+time goes into the build cache when a bench runs to its end. The next run
+says how much faster or slower the largest size is. The compiler is not in
+the key, because a change to the compiler is one of the things a bench
+measures. The deep hash is not in it either, because a change to the code is
+the other.
+
+### Open questions
+
+- **A folder.** `--bench` takes one file. `--test` takes a folder, and
+  `--bench` could do the same.
+- **A size the bench chooses.** Sizes four times apart suit linear work.
+  `fib n` at `n = 64` does not finish, so an exponential bench has to turn
+  its size into its argument itself.
+- **A literal past 32 bits.** `0 - 1000000000000` in a bench typechecks, and
+  the module then does not assemble. That is not the bench's to fix, but a
+  bench is where it was found.
+
 ## A language server
 
 Diagnostics are done: `compiler --lsp` reports every syntax error and every

@@ -24,6 +24,7 @@
 [
   "test"
   "property"
+  "bench"
   "import"
   "as"
   "type"

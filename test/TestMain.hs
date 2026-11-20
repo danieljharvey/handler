@@ -8,19 +8,20 @@
 -- which nothing calls yet.
 module TestMain (main) where
 
+import BenchSpec (benchTests)
 import CacheSpec (cacheTests)
 import ComponentSpec (componentTests)
 import CoreSpec (freeVarTests)
 import DiagnoseSpec (diagnoseTests)
+import ExamplesSpec (exampleTests)
 import GoldenSpec (goldenTests)
 import MachineSpec (machineTests)
 import ParserSpec (declarationTests, parserTests, spanTests)
 import PrintSpec (printTests)
-import ExamplesSpec (exampleTests)
 import Test.Tasty
 import UnifySpec (unifyTests)
-import WasmTestsSpec (wasmTestTests)
 import UnitSpec (unitTests)
+import WasmTestsSpec (wasmTestTests)
 
 main :: IO ()
 main = do
@@ -55,6 +56,8 @@ tests cases wellFormed components printing units examples onWasm =
       units,
       examples,
       onWasm,
+      -- Each bench runs for about a second, five times at its largest size.
+      localOption (mkTimeout 60000000) benchTests,
       freeVarTests,
       cacheTests,
       diagnoseTests,

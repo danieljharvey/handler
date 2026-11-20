@@ -1,0 +1,14 @@
+-- A bench is a function of its size, written the way a property is.
+-- `compiler --bench` times it on Wasm. A build checks it, and `--test` and
+-- the program leave it alone.
+let rec count acc n = if n == 0 then acc else count (acc + 1) (n - 1);
+
+test "count to three" =
+  perform equal { title: "three", got: count 0 3, want: 3 };
+
+bench "count" n = perform equal { title: "counts", got: count 0 n, want: n };
+
+bench "count, said" size: Int -> Unit =
+  perform check { title: "counts", ok: count 0 size == size };
+
+count 0 5
