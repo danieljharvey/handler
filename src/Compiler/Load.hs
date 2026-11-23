@@ -613,6 +613,7 @@ signatureNames (Expr at body) = here <> foldMap signatureNames body
       TArray inner -> tyNames' inner
       TRecord fields -> concatMap (tyNames' . snd) fields
       TVariant cases -> concatMap (tyNames' . snd) cases
+      TConstrained inner constraints -> map fst constraints <> tyNames' inner
       _ -> []
 
 -- | Where the first of a file's bindings that calls a function is, outside
@@ -743,7 +744,8 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
       [ i
           { inClass = look (rTypes globals) (inClass i),
             inType = renameTy globals mempty (inType i),
-            inMethods = [(look methodNames m, look bindingNames held) | (m, held) <- inMethods i]
+            inMethods = [(look methodNames m, look bindingNames held) | (m, held) <- inMethods i],
+            inDictionary = look bindingNames (inDictionary i)
           }
       | i <- pInstances resolved,
         all (\(_, Identifier held) -> isOwn held) (inMethods i)
@@ -906,6 +908,8 @@ renameTy r params = go
       TVariant cases -> TVariant [(look (rCases r) c, go t) | (c, t) <- cases]
       TFun from to -> TFun (go from) (go to)
       TArray inner -> TArray (go inner)
+      -- A constraint names a class, which an import renames as a type.
+      TConstrained inner constraints -> TConstrained (go inner) [(look (rTypes r) c, v) | (c, v) <- constraints]
       other -> other
 
 renameTypeDecl :: Renames -> TypeDecl -> TypeDecl

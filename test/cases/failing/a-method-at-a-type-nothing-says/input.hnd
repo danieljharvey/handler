@@ -1,0 +1,13 @@
+-- A use of a method has to have its type settled by something: the type of
+-- the binding it is in, or a type it meets. Here zero could make any type
+-- describe takes, and the binding's own type says nothing about which.
+class Default a { zero: Unit -> a }
+
+class Describe a { describe: a -> String }
+
+instance Default Bool { zero u = false }
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+let fresh u = describe (zero u);
+fresh ()

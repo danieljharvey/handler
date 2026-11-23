@@ -26,6 +26,7 @@ module Compiler.Types
     MethodSig (..),
     InstanceDecl (..),
     instanceBinding,
+    instanceDictionary,
     instanceHead,
     Program (..),
     ImportDecl (..),
@@ -415,6 +416,7 @@ substituteTy assign = go
       TNamed name args -> TNamed name (map go args)
       TArray held -> TArray (go held)
       TFun from to -> TFun (go from) (go to)
+      TConstrained ty constraints -> TConstrained (go ty) constraints
       other -> other
 
 -- | Declarations, then one expression to run.
@@ -480,7 +482,10 @@ data InstanceDecl = InstanceDecl
     -- with a variable for each parameter.
     inType :: Ty,
     -- | Each method, and the binding that holds it.
-    inMethods :: [(Identifier, Identifier)]
+    inMethods :: [(Identifier, Identifier)],
+    -- | The binding that holds every method at once, as a record by the
+    -- methods' names: what a binding with a constraint is given for it.
+    inDictionary :: Identifier
   }
   deriving (Eq, Ord, Show)
 
@@ -488,6 +493,10 @@ data InstanceDecl = InstanceDecl
 -- is not in any name a source can write, so it never meets one.
 instanceBinding :: Identifier -> Ty -> Identifier
 instanceBinding (Identifier method) ty = Identifier (method <> "@" <> instanceHead ty)
+
+-- | The binding that holds an instance's dictionary: @dict\@Show\@Coord@.
+instanceDictionary :: TyName -> Ty -> Identifier
+instanceDictionary (TyName cls) ty = Identifier ("dict@" <> cls <> "@" <> instanceHead ty)
 
 -- | What tells instances of one class apart: the name of the type each is
 -- for, without its arguments.
@@ -671,6 +680,10 @@ data Ty
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
+  | -- | @a -> String where Describe a@: a signature and the constraints it
+    -- writes, each a class and the variable it is for. Only a binding's
+    -- signature is one, and only at its top.
+    TConstrained Ty [(TyName, TyVar)]
   deriving (Eq, Ord, Show)
 
 -- | The built-in binary operators.

@@ -3,8 +3,9 @@
 -- a twin, and `compiler --bench` on this file should give the two the same
 -- time at the same size. The tests check each pair gives the same answer.
 --
--- A dictionary is a record of a class's methods, the way a constraint will
--- be passed once a scheme can hold one. These pass one by hand.
+-- A dictionary is a record of a class's methods, which is how a binding
+-- with a constraint is given its instance. Some benches here pass one by
+-- hand, and some leave it to the constraint.
 type Box = { w: Int, h: Int }
 
 class Size a { size_of: a -> Int }
@@ -45,6 +46,13 @@ let rec through_dictionary d n acc: SizeDict<Box> -> Int -> Int -> Int =
 let rec generic d make n acc: SizeDict<a> -> (Int -> a) -> Int -> Int -> Int =
   if n == 0 then acc else generic d make (n - 1) (acc + d.size_of (make n));
 
+-- The same, with a constraint, Size a, in place of the dictionary.
+let rec generic_by_constraint make n acc =
+  if n == 0 then
+    acc
+  else
+    generic_by_constraint make (n - 1) (acc + size_of (make n));
+
 -- A function too large to copy into every call, and not recursive, given
 -- the dictionary from a loop. The sum stays below a million, so it fits in
 -- 32 bits at every size.
@@ -61,6 +69,17 @@ let score_by_hand b: Box -> Int =
 let score_by_dictionary d b: SizeDict<Box> -> Box -> Int =
   (
     let s = d.size_of b;
+    let t = if s > 100 then s - 100 else s + 100;
+    let u = if t % 2 == 0 then t / 2 else t * 3 + 1;
+    let v = if u > 1000 then u - 1000 else u + 7;
+    let w = if v % 3 == 0 then v / 3 else v * 2;
+    if w > 50 then w - 50 else w + 50
+  );
+
+-- The same, with a constraint, Size a, in place of the dictionary.
+let score_by_constraint b =
+  (
+    let s = size_of b;
     let t = if s > 100 then s - 100 else s + 100;
     let u = if t % 2 == 0 then t / 2 else t * 3 + 1;
     let v = if u > 1000 then u - 1000 else u + 7;
@@ -94,6 +113,19 @@ let rec large_by_dictionary n acc: Int -> Int -> Int =
         % 1000000
     );
 
+let rec large_by_constraint n acc: Int -> Int -> Int =
+  if n == 0 then
+    acc
+  else
+    large_by_constraint (n - 1) (
+      (
+        acc
+          + score_by_constraint (Box { w: n, h: 2 })
+          + score_by_constraint (Box { w: 2, h: n })
+      )
+        % 1000000
+    );
+
 test "each way gives the same answer" =
   (
     let want = through_let 1000 0;
@@ -114,8 +146,18 @@ test "each way gives the same answer" =
       want: want
     };
     perform equal {
+      title: "generic, by a constraint",
+      got: generic_by_constraint (\i -> Box { w: i, h: 2 }) 1000 0,
+      want: want
+    };
+    perform equal {
       title: "large",
       got: large_by_dictionary 1000 0,
+      want: large_by_hand 1000 0
+    };
+    perform equal {
+      title: "large, by a constraint",
+      got: large_by_constraint 1000 0,
       want: large_by_hand 1000 0
     }
   );
@@ -138,9 +180,18 @@ bench "a generic function given a dictionary" n =
     got: generic box_dict (\i -> Box { w: i, h: 2 }) n 0,
     want: n * (n + 1)
   };
+bench "a generic function with a constraint" n =
+  perform equal {
+    title: "sum",
+    got: generic_by_constraint (\i -> Box { w: i, h: 2 }) n 0,
+    want: n * (n + 1)
+  };
 bench "a large function by hand" n =
   perform check { title: "runs", ok: large_by_hand n 0 >= 0 };
 bench "a large function given a dictionary" n =
   perform check { title: "runs", ok: large_by_dictionary n 0 >= 0 };
+
+bench "a large function with a constraint" n =
+  perform check { title: "runs", ok: large_by_constraint n 0 >= 0 };
 
 through_instance 10 0

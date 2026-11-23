@@ -18,6 +18,11 @@ function sepEnd1(sep, rule) {
   return seq(rule, repeat(seq(sep, rule)), optional(sep));
 }
 
+/** One or more, separated by `sep`, with no trailing one. */
+function sepBy1(sep, rule) {
+  return seq(rule, repeat(seq(sep, rule)));
+}
+
 /** Any number, separated by `sep`, with a trailing one allowed. */
 function sepEnd(sep, rule) {
   return optional(sepEnd1(sep, rule));
@@ -141,6 +146,15 @@ module.exports = grammar({
       field('value', $._expression),
     ),
 
+    // @where Describe a, Size b@ after a binding's signature: the
+    // constraints it needs, each a class and a variable.
+    where_clause: $ => seq('where', sepBy1(',', $.constraint)),
+
+    constraint: $ => seq(
+      field('class', alias($.constructor, $.type_name)),
+      field('variable', alias($.name, $.type_variable)),
+    ),
+
     operation_signature: $ => seq(
       field('name', alias($.name, $.operation_name)),
       ':',
@@ -223,7 +237,7 @@ module.exports = grammar({
       'property',
       field('title', $.string),
       repeat1(field('parameter', $.name)),
-      optional(seq(':', field('signature', $._type))),
+      optional(seq(':', field('signature', $._type), optional($.where_clause))),
       '=',
       field('body', $._expression),
     ),
@@ -234,7 +248,7 @@ module.exports = grammar({
       'bench',
       field('title', $.string),
       field('parameter', $.name),
-      optional(seq(':', field('signature', $._type))),
+      optional(seq(':', field('signature', $._type), optional($.where_clause))),
       '=',
       field('body', $._expression),
     ),
@@ -245,7 +259,7 @@ module.exports = grammar({
       'let',
       field('name', $.name),
       repeat(field('parameter', $.name)),
-      optional(seq(':', field('signature', $._type))),
+      optional(seq(':', field('signature', $._type), optional($.where_clause))),
       '=',
       field('value', $._expression),
     ),
@@ -261,7 +275,7 @@ module.exports = grammar({
     _rec_clause: $ => seq(
       field('name', $.name),
       repeat1(field('parameter', $.name)),
-      optional(seq(':', field('signature', $._type))),
+      optional(seq(':', field('signature', $._type), optional($.where_clause))),
       '=',
       field('value', $._expression),
     ),

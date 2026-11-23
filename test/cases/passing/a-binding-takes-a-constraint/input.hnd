@@ -1,0 +1,32 @@
+-- A binding that uses a method at a type it leaves open takes that type's
+-- instance as a constraint: say is Describe a => a -> String. Each use of
+-- it chooses the instance, the way a use of the method does. A binding
+-- with two may take two, and one that uses another passes its own on.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Describe a { describe: a -> String }
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+instance Describe Int { describe n = if n == 0 then "none" else "some" }
+
+let say x = describe x;
+
+let pair x y = say x ++ " and " ++ describe y;
+
+let shout x = say x ++ "!";
+
+let rec all xs =
+  match xs with { Nil -> "", Cons c -> describe c.head ++ " " ++ all c.tail };
+
+let local u = (let twice x = say x ++ say x; twice true ++ twice 0);
+
+say true
+  ++ ", "
+  ++ pair 0 false
+  ++ ", "
+  ++ shout 3
+  ++ ", "
+  ++ all (Cons { head: true, tail: Cons { head: false, tail: Nil } })
+  ++ ", "
+  ++ local ()

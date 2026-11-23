@@ -1,0 +1,8 @@
+-- A signature says everything its binding needs, so one that leaves out a
+-- constraint the body needs is refused, and the error says what to write.
+class Describe a { describe: a -> String }
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+let say x: a -> String = describe x;
+say true

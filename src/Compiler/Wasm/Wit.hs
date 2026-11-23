@@ -137,6 +137,7 @@ witType types = \case
   TArray held -> "list<" <> witType types held <> ">"
   TVar (TyVar name) -> T.unpack name
   TFun {} -> "unit"
+  TConstrained inner _ -> witType types inner
 
 -- | WIT names a record; we do not.
 --

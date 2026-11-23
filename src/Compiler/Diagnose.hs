@@ -31,7 +31,7 @@ where
 
 import Compiler.Load (Files, LoadError (..), importMessage, importSpan, linkAnyCached, renderLoadError, tidy)
 import Compiler.Test (prepareEachTest, testErrorMessage, testErrorSpan)
-import Compiler.Typecheck (TypeCache, TypedUnit (..), renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnit)
+import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnit)
 import Compiler.Typecheck.Types (Scheme (..), Type (..), TypeError (..), Typed (..))
 import Compiler.Print (effectSignature, printType, typeDecl)
 import Compiler.Types (EffectDecl (..), Expr (..), Identifier (..), Label (..), Program (..), Span (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..))
@@ -110,7 +110,7 @@ typeAt analysis offset
       (u : _) -> case wordIn u of
         Just (Parameter n) | ((_, scheme) : _) <- typedUnitNames u, Just ty <- argument n (schemeType scheme) -> Just (render ty)
         Just Signature | Just w <- word, Just named' <- M.lookup w (analysisTypes analysis) -> Just named'
-        _ -> Just (foldr1 (\a b -> a <> "\n" <> b) [T.unpack name <> ": " <> render (schemeType scheme) | (Identifier name, scheme) <- typedUnitNames u])
+        _ -> Just (foldr1 (\a b -> a <> "\n" <> b) [T.unpack name <> ": " <> renderSchemeWith named scheme | (Identifier name, scheme) <- typedUnitNames u])
       [] -> Nothing
     -- Which word of the head the cursor is on: @let@, @rec@, the name, the
     -- parameters, then a signature or the @=@.
