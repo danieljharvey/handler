@@ -1,0 +1,4 @@
+-- An instance is of a class some declaration names.
+instance Describe Bool { describe b = "yes" }
+
+1

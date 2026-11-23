@@ -1,12 +1,15 @@
 -- Egg.Types.Clockwise: which way the board turns.
+import "../lib/text.hnd" (Show);
 type Clockwise = < Clockwise, AntiClockwise >
 
 -- Clockwise's Show.
-let show_clockwise c: Clockwise -> String =
-  match c with { Clockwise -> "Clockwise", AntiClockwise -> "AntiClockwise" };
+instance Show Clockwise {
+  show c =
+    match c with { Clockwise -> "Clockwise", AntiClockwise -> "AntiClockwise" }
+}
 test "show" =
   perform equal {
     title: "anticlockwise",
-    got: show_clockwise AntiClockwise,
+    got: show AntiClockwise,
     want: "AntiClockwise"
   };

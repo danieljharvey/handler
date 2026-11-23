@@ -23,6 +23,7 @@ import "./board.hnd" (Board, layer, cell_at, set_cell, day_layer, night_layer);
 import "./levels/levels.hnd" (levels, LevelData);
 import "./physics.hnd" (Input, Touch, nothing);
 import "./tiles.hnd" (Cell, Tile, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground);
+import "../egg/lib/text.hnd" (Show);
 
 type Mode = < Menu, Play, Edit >
 
@@ -135,13 +136,6 @@ let opening u: Unit -> Option<App> =
     None -> None
   };
 
--- A whole number as text.
-let rec show_number n: Int -> String =
-  if n < 10 then
-    take (drop "0123456789" n) 1
-  else
-    show_number (n / 10) ++ take (drop "0123456789" (n % 10)) 1;
-
 -- The line under the win banner, which says what comes next. The level's
 -- number and not its name: the names belong to the menu. A board from the
 -- editor has nothing to go on to, so the line points at the ways out.
@@ -150,7 +144,7 @@ let win_hint level: Option<Int> -> String =
     Some n ->
       match level_after n with {
         Some next ->
-          "Level " ++ show_number (next + 1) ++ " next  ·  Enter to skip ahead",
+          "Level " ++ show (next + 1) ++ " next  ·  Enter to skip ahead",
         None -> "That's the lot — every level finished  ·  Esc for menu"
       },
     None -> "Esc for menu · E to edit"
@@ -370,7 +364,7 @@ let encode b: Board -> { tiles: String, turns: String } =
     (
       \acc -> \c -> {
         tiles: acc.tiles ++ encode_tile c.tile,
-        turns: acc.turns ++ show_number c.turn
+        turns: acc.turns ++ show c.turn
       }
     )
     { tiles: "", turns: "" }

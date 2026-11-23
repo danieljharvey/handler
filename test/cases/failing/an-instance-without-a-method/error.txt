@@ -1,0 +1,6 @@
+[error]: the instance of Pair has no second
+     ╭──▶ input@4:1-4:34
+     │
+   4 │ instance Pair Int { first n = n }
+     • ┬────────────────────────────────
+─────╯

@@ -2135,6 +2135,48 @@ own binding. `\x -> show x` is refused with the error that
   what the alias stands for.
 - `Scheme` does not change, and nothing after the typechecker sees a class.
 
+**How it is written.** A class lists its methods the way an effect lists
+its operations. An instance writes each method the way a binding is
+written, its parameters before the `=`.
+
+```
+class Show a { show: a -> String }
+
+instance Show Int { show n = show_int n }
+instance Show Coord {
+  show c = "(" ++ show c.x ++ ", " ++ show c.y ++ ")"
+}
+```
+
+**An instance is bindings, and a list beside them.** Its methods are one
+`let rec` group in the block where the instance is written, each under a
+name no source can write: `show@Coord`. So an instance sees the bindings
+above it, and the methods of one instance may call each other and
+themselves. Everything after the typechecker sees bindings and nothing
+else. `pInstances` says which class, which type and which binding is
+which method, the way `pTests` keeps the tests beside the block. The
+printer reads it to write the instance back, and the typechecker reads it
+to find one.
+
+That makes two rules. Every method takes a parameter, because a `let rec`
+binds functions only, so a method like `empty: a` waits. And an instance
+is written above where it is used, the way a binding is.
+
+**A use of a method.** A name no binding holds that a class declares is a
+method. It gets the method's type with a fresh variable for the class's
+parameter, and a constraint is kept beside it, with the instances in scope
+where it is written. Where the typed tree is made, the type is looked up:
+a built-in type or a declared one has its instance, and the use becomes
+that instance's binding. A variable is `show needs a known type`.
+
+**The units.** What a unit uses is worked out before the typecheck, so
+which instance a use needs is not known then. A use of a method uses every
+instance of its class in scope. That is more than it needs, and it is the
+only answer that keeps the cache right.
+
+**Its name is a type's name.** A class and a type cannot share a name, so
+an import of `Show` means one thing.
+
 ### After that
 
 1. Constraints in a scheme. `\x -> show x` is `Show a => a -> String`.
@@ -2179,25 +2221,127 @@ ambiguity error. Literals are not overloaded, so no defaulting is needed.
 The simplifier can inline a dictionary it knows. Measure an egg tick
 before step 1 above, and after it.
 
+### What a class costs
+
+**A class is worth having only if it costs what the function a program
+would write by hand costs.** `test/cases/passing/a-class-costs-what-a-function-does`
+holds the proof: each bench there has a twin written by hand, and
+`compiler --bench` on that file gives each pair the same time at the same
+size. Its test checks that each pair gives the same answer. A dictionary
+there is passed by hand, as a record of the methods, which is what a
+constraint will be.
+
+Measured before the work below, at 16.7 million steps, with the time for
+each step:
+
+| The loop calls `size_of` through | Before | After |
+| --- | --- | --- |
+| a `let` | 2.6 ns | 2.6 ns |
+| a `let rec` | 6.5 ns | 2.6 ns |
+| an instance | 6.5 ns | 2.6 ns |
+| a dictionary, passed down the recursion | 117 ns | 2.6 ns |
+| a dictionary, to a generic function | 202 ns | 2.7 ns |
+| a dictionary, to a large function that is not recursive | about 390 ns | as by hand |
+
+Three changes to `Compiler.Core.Simplify` did it:
+
+- **A `let rec` group none of whose bodies calls any of it is plain
+  `let`s.** Only a function a `let` binds was ever copied into its calls,
+  and an instance's methods are always a group. So every method call was
+  a real call, and the record it was given was built on every step.
+- **A recursive function given a known record of functions is copied for
+  it,** the way one given a known function already was. In the copy a
+  field read off the record is the function in that field, so each call
+  through it is a known call, and small enough to copy in turn. A
+  dictionary goes first among a function's parameters for this reason:
+  the copy takes the parameter after it as its first, and the next round
+  copies the function again for that one if it is known.
+- **A function given a known record of functions is copied into the call
+  up to the size a recursive one is copied, 200 nodes,** where any other
+  is copied only up to 24 or when it is called once. This one costs code:
+  a copy at every call, not one copy for each function and dictionary
+  shared by every call. The simplifier has no place to put a definition
+  every call can see. If code size grows too much once constraints
+  exist, that shared copy is the next thing to build.
+
+**The examples are the same code either way.** The same compiler, given
+the examples as they were before classes and as they are with them,
+writes byte for byte the same Wasm for snake and for both builds of the
+egg, and 0.8% less for the platformer. So `Show` costs exactly what the
+`show_*` functions it replaced did.
+
+**The two new rules cost the egg a little on their own.** Against the
+build from before classes, the egg is 6.5% more code in the terminal and
+7.9% in the browser, from its own `let rec` groups that call nothing in
+them and its `Table`, a record with a function in it. Over five runs of
+6000 frames the egg took 830 ms against 814 ms, about 2% and near the
+noise, and the platformer was unchanged. None of the 22 programs under
+`bench/programs` changed at all: each writes the same Wasm text.
+
 **Every tool sees it.** The printer, tree-sitter, the hover in the
 language server, the errors, and the Rust compiler all need a constraint
 in a type.
 
 ### The order to build it
 
-1. Nominal types. See above.
+1. Nominal types. See above. Done.
 2. `class` and `instance` in the parser, the printer and the tree-sitter
-   grammar. An instance is a unit, with its hash.
-3. Overloading at a known type. Replace the examples' `show_*` functions,
-   and count what the move found.
-4. Constraints in a scheme, and dictionaries. Measured.
-5. Contexts, then `Eq`, then superclasses.
+   grammar. An instance is a unit, with its hash. Done: the group its
+   methods are is the unit.
+3. Overloading at a known type, in one file. Done. The resolve pass
+   checks each class and instance and gives each method's binding the
+   class's type for it, and the typechecker chooses an instance where the
+   typed tree is made, in `resolveMethods`. An instance's method may not
+   perform. See `a-class-and-its-instances`, `an-instance-calls-itself`,
+   and the ten failing cases that start `a-method`, `an-instance`,
+   `a-class` and `two-instances`.
+4. Classes and instances across imports. Done, with a simpler rule than
+   the one planned: every instance in a file this one imports, and in the
+   files below it, is in scope, whatever the import names. An instance's
+   methods are bindings, and a file already links every binding below it,
+   so the instances were there already. Two files that give one class an
+   instance for one type cannot both be imported:
+   `two-files-give-one-instance`.
+
+   A class is a unit, `UnitClass`, and defines its name and its methods'
+   names, so a use of a method is a use of its class, and a method cannot
+   have the name of a binding the file imports. A class and its methods
+   are named by its unit's hash, an instance's bindings by their group's,
+   and an import of a class brings its methods the way an effect brings
+   its operations. The typechecker and the units find a method's
+   instances from `pInstances`, by the name of the type each is for, not
+   from the names of the bindings, which a hash renames.
+
+   A file is linked with every file it imports now, not only the ones a
+   name it imports came from. Before, two imports of one name from two
+   files kept the second file and dropped the first.
+5. Replace the examples' `show_*` functions, and count what the move
+   found. Done. `lib/text.hnd` in the egg declares `Show`, with `Int` and
+   `Bool`, and eleven of the egg's types give an instance where they are
+   declared, 13 `show_*` functions in all. The platformer's `show_number`
+   is the egg's `Show Int`, and snake has its own class in its own
+   `text.hnd`, 14 instances in all. The worlds and the frames of all four
+   games are the same as before.
+
+   What the move found:
+
+   - A test reached only the bindings its names named, so a test that
+     used a method had no instance. A method a test uses reaches every
+     instance of it now, the way a unit's uses do.
+   - The egg's terminal and browser builds each bound a `show` of their
+     own, the function that draws a frame, which an import of the class
+     would clash with. It is `display` now.
+   - `show_level_url` and the platformer's `show_layer` are not shows: the
+     first builds a path and the second a game. They kept their names.
+6. Constraints in a scheme, and dictionaries. Measured.
+7. Contexts, then `Eq`, then superclasses.
 
 ### Open questions
 
-- `class` and `instance`, or other words? `effect` and `handle` already
-  have a pair.
+- `class` and `instance`, or other words? Answered: `class` and
+  `instance`, with methods written the way a binding is.
 - Does a class name share the namespace of a type, or of an effect?
+  Answered: a type's.
 - `deriving`? The walk `==` does already knows how to reach every field.
 
 ## Work done once, by hash

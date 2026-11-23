@@ -1,0 +1,6 @@
+[error]: Inches only stands for another type, so an instance of Describe for it would be one for that type
+     ╭──▶ input@6:1-6:51
+     │
+   6 │ instance Describe Inches { describe n = "inches" }
+     • ┬─────────────────────────────────────────────────
+─────╯

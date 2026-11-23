@@ -1,0 +1,3 @@
+import "./class.hnd" (Describe);
+
+instance Describe Bool { describe b = "one" }

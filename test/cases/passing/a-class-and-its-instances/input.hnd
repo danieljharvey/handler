@@ -1,0 +1,21 @@
+-- A class names a method, and an instance gives it for one type. A use of
+-- the method is the instance for the type it is used at, so show 12, show
+-- Dot and show of a Coord are three functions. An instance may use the
+-- method for another type, and its own: show of a Shape shows its Coord.
+type Coord = { x: Int, y: Int }
+type Shape = < Dot, Box: Coord >
+
+class Show a { show: a -> String }
+
+let rec digits n = if n < 10 then digit n else digits (n / 10) ++ digit (n % 10)
+and digit d = take (drop "0123456789" d) 1;
+
+instance Show Int { show n = if n < 0 then "-" ++ digits (0 - n) else digits n }
+
+instance Show Coord { show c = "(" ++ show c.x ++ ", " ++ show c.y ++ ")" }
+
+instance Show Shape {
+  show s = match s with { Dot -> "dot", Box c -> "box at " ++ show c }
+}
+
+show (Box (Coord { x: 3, y: -4 })) ++ " and " ++ show 12 ++ " and " ++ show Dot

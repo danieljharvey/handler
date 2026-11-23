@@ -1,0 +1,8 @@
+-- One class has one instance for a type, or a use could mean either.
+class Describe a { describe: a -> String }
+
+instance Describe Bool { describe b = "one" }
+
+instance Describe Bool { describe b = "two" }
+
+describe true

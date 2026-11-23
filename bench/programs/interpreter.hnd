@@ -1,8 +1,8 @@
 -- A small language, evaluated many times: a tree of variants, an
 -- environment searched by name, and a match on every node.
 
-type expr = < Num : int, Var : string, Add : { left : expr, right : expr }, Mul : { left : expr, right : expr }, Let : { name : string, bound : expr, body : expr } >
-type env = < Empty : unit, Bind : { name : string, value : int, rest : env } >
+type Expr = < Num : Int, Var : String, Add : { left : Expr, right : Expr }, Mul : { left : Expr, right : Expr }, Let : { name : String, bound : Expr, body : Expr } >
+type Env = < Empty : Unit, Bind : { name : String, value : Int, rest : Env } >
 
 let rec lookup env name = match env with { Empty -> 0, Bind b -> if b.name == name then b.value else lookup b.rest name };
 let rec eval env e =

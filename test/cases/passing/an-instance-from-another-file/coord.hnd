@@ -1,0 +1,5 @@
+import "./show.hnd" (Show);
+
+type Coord = { x: Int, y: Int }
+
+instance Show Coord { show c = "(" ++ show c.x ++ ", " ++ show c.y ++ ")" }

@@ -1,0 +1,5 @@
+-- A method's type has to mention the class's parameter, or no use of it
+-- could say which instance it means.
+class Default a { zero: Unit -> Int }
+
+1

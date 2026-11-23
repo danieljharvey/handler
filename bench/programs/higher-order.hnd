@@ -1,7 +1,7 @@
 -- Higher-order code: map and fold over a hundred values, each value through
 -- a function the loop does not know.
 
-type list<a> = < Nil : unit, Cons : { head : a, tail : list<a> } >
+type List<a> = < Nil : Unit, Cons : { head : a, tail : List<a> } >
 
 let rec map f xs = match xs with { Nil -> Nil, Cons c -> Cons { head: f c.head, tail: map f c.tail } };
 let rec fold f acc xs = match xs with { Nil -> acc, Cons c -> fold f (f acc c.head) c.tail };

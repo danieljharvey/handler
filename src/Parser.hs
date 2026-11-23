@@ -17,6 +17,11 @@ where
 import Compiler.Report (Colour (Plain), report, reportAt)
 import Compiler.Types
   ( Arm (..),
+    ClassDecl (..),
+    InstanceDecl (..),
+    MethodSig (..),
+    instanceBinding,
+    substituteTy,
     Clause (..),
     Effect (..),
     EffectDecl (..),
@@ -52,9 +57,11 @@ import Compiler.Types
     testEffect,
     wildcardCase,
   )
+import Control.Monad (unless)
 import Control.Monad.State (State, evalState, get, modify, put)
 import Data.Either (lefts, rights)
 import Data.Foldable (traverse_)
+import Data.List (intercalate, nub)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
@@ -148,6 +155,25 @@ data ResolveError
   | -- | A type with the name of a built-in one, or a case with a name the
     -- built-in @option@ has.
     BuiltInName Span Text
+  | -- | Two classes, or two methods of classes, with one name.
+    DuplicateMethod Span Identifier
+  | -- | A method whose type does not say where the class's parameter goes,
+    -- so no use of it could say which instance it means.
+    MethodMissesParameter Span TyName Identifier
+  | -- | @instance Show Coord@ where no class @Show@ is declared.
+    UnknownClass Span TyName
+  | -- | An instance for a type that is not a built-in one or a declared
+    -- record or variant, with a variable for each parameter.
+    InstanceType Span TyName Ty
+  | -- | An instance for a name that only stands for another type. It would
+    -- be an instance for what the name stands for.
+    InstanceForAlias Span TyName TyName
+  | -- | Two instances of one class for one type.
+    DuplicateInstance Span TyName Ty
+  | -- | An instance without a method its class has.
+    InstanceMissingMethod Span TyName Identifier
+  | -- | An instance with a method its class does not have, or with one twice.
+    InstanceExtraMethod Span TyName Identifier
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -177,6 +203,14 @@ resolveSpan = \case
   ImportsNeedFiles s -> s
   ReservedName s _ -> s
   BuiltInName s _ -> s
+  DuplicateMethod s _ -> s
+  MethodMissesParameter s _ _ -> s
+  UnknownClass s _ -> s
+  InstanceType s _ _ -> s
+  InstanceForAlias s _ _ -> s
+  DuplicateInstance s _ _ -> s
+  InstanceMissingMethod s _ _ -> s
+  InstanceExtraMethod s _ _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -220,11 +254,55 @@ resolveMessage = \case
       <> howMany wanted "type argument"
       <> ", not "
       <> show given
+  DuplicateMethod _ (Identifier m) -> "the method " <> named m <> " is declared twice"
+  MethodMissesParameter _ (TyName c) (Identifier m) ->
+    "the type of "
+      <> named m
+      <> " does not mention the parameter of "
+      <> named c
+      <> ", so no use of it could say which instance it means"
+  UnknownClass _ (TyName c) -> "no class named " <> named c <> " is declared"
+  InstanceType _ (TyName c) ty ->
+    "an instance of "
+      <> named c
+      <> " is for a built-in type, or a declared record or variant with a variable for each parameter, not "
+      <> spellTy ty
+  InstanceForAlias _ (TyName c) (TyName t) ->
+    named t <> " only stands for another type, so an instance of " <> named c <> " for it would be one for that type"
+  DuplicateInstance _ (TyName c) ty -> "there are two instances of " <> named c <> " for " <> spellTy ty
+  InstanceMissingMethod _ (TyName c) (Identifier m) -> "the instance of " <> named c <> " has no " <> named m
+  InstanceExtraMethod _ (TyName c) (Identifier m) -> named c <> " has no method " <> named m <> " for this instance to give, or the instance gives it twice"
   where
     -- What a person wrote, without what linking added.
     named = T.unpack . baseName
     howMany 1 thing = "1 " <> thing
     howMany n thing = show n <> " " <> thing <> "s"
+
+-- | The variables a written type mentions.
+surfaceTyVars :: Ty -> S.Set TyVar
+surfaceTyVars = \case
+  TVar v -> S.singleton v
+  TNamed _ args -> foldMap surfaceTyVars args
+  TArray held -> surfaceTyVars held
+  TFun from to -> surfaceTyVars from <> surfaceTyVars to
+  TRecord fields -> foldMap (surfaceTyVars . snd) fields
+  TVariant cases -> foldMap (surfaceTyVars . snd) cases
+  _ -> mempty
+
+-- | A type the way a source writes it, for a message.
+spellTy :: Ty -> String
+spellTy = \case
+  TInt -> "Int"
+  TBool -> "Bool"
+  TString -> "String"
+  TUnit -> "Unit"
+  TVar (TyVar v) -> T.unpack v
+  TNamed (TyName n) [] -> T.unpack (baseName n)
+  TNamed (TyName n) args -> T.unpack (baseName n) <> "<" <> intercalate ", " (map spellTy args) <> ">"
+  TArray held -> "Array<" <> spellTy held <> ">"
+  TFun from to -> "(" <> spellTy from <> " -> " <> spellTy to <> ")"
+  TRecord fields -> "{ " <> intercalate ", " [T.unpack l <> ": " <> spellTy t | (Label l, t) <- fields] <> " }"
+  TVariant cases -> "< " <> intercalate ", " [T.unpack l <> ": " <> spellTy t | (Label l, t) <- cases] <> " >"
 
 -- | Render an error against the input it came from. See "Compiler.Report".
 renderParseError :: Text -> ParseError -> String
@@ -334,6 +412,8 @@ keywords =
     "rec",
     "and",
     "type",
+    "class",
+    "instance",
     "match",
     "if",
     "then",
@@ -508,7 +588,7 @@ fieldSeparator = () <$ symbol ":"
 programParser :: Parser (Program Span)
 programParser = do
   imports <- many importParser
-  declared <- many (Left <$> typeDeclParser <|> Right <$> effectDeclParser)
+  declared <- many (Left <$> typeDeclParser <|> Right . Left <$> effectDeclParser <|> Right . Right <$> classDeclParser)
   let types = lefts declared
   imported <- get
   put (imported <> nullaryCases types)
@@ -517,7 +597,9 @@ programParser = do
     Program
       { pImports = imports,
         pTypes = types <> [t | TopType t <- items],
-        pDecls = rights declared <> [e | TopEffect e <- items],
+        pDecls = lefts (rights declared) <> [e | TopEffect e <- items],
+        pClasses = rights (rights declared) <> [c | TopClass c <- items],
+        pInstances = [i | TopInstance i <- items],
         pBody = body,
         pTests = [t | TopTest t <- items],
         pEntry = not (endsEmpty body)
@@ -632,6 +714,54 @@ effectDeclParser = do
   edOps <- braces (opSigParser `sepEndBy1` symbol ",")
   end <- getOffset
   pure EffectDecl {edSpan = Span start end, edName, edParams, edOps, edFile = Nothing}
+
+-- | @class Show a { show: a -> String }@. Its methods are listed the way an
+-- effect's operations are, and its name is a type's.
+classDeclParser :: Parser ClassDecl
+classDeclParser = do
+  start <- getOffset
+  keyword "class"
+  at <- getOffset
+  cdName <- TyName <$> typeName at
+  cdParam <- typeParamParser
+  cdMethods <- braces (methodSigParser `sepEndBy1` symbol ",")
+  end <- getOffset
+  pure ClassDecl {cdSpan = Span start end, cdName, cdParam, cdMethods, cdFile = Nothing}
+  where
+    methodSigParser = do
+      from <- getOffset
+      msName <- identifier
+      _ <- symbol ":"
+      msType <- typeParser
+      to <- getOffset
+      pure MethodSig {msSpan = Span from to, msName, msType}
+
+-- | @instance Show Coord { show c = .. }@, as the list that says what it is
+-- and the @let rec@ group its methods are. Each method is written the way a
+-- binding is, with at least one parameter, because a group binds functions.
+-- Its signature comes from the class, in 'resolve'.
+instanceParser :: Parser (InstanceDecl, Expr Span -> ExprF (Expr Span))
+instanceParser = do
+  start <- getOffset
+  keyword "instance"
+  at <- getOffset
+  inClass <- TyName <$> typeName at
+  inType <- atomTypeParser
+  methods <- braces (method inType `sepEndBy1` symbol ",")
+  end <- getOffset
+  pure
+    ( InstanceDecl {inSpan = Span start end, inClass, inType, inMethods = [(m, rbName b) | (m, b) <- methods]},
+      LetRec (map snd methods)
+    )
+  where
+    method ty = do
+      held <- identifier
+      rbParam <- identifier
+      more <- many identifier
+      _ <- symbol "="
+      body <- exprParser
+      let nested param inner = Expr (exprAnn inner) (Lambda param inner)
+      pure (held, RecBinding {rbName = instanceBinding held ty, rbSignature = Nothing, rbParam, rbBody = foldr nested body more})
 
 opSigParser :: Parser OpSig
 opSigParser = do
@@ -1198,6 +1328,8 @@ data TopItem
   = TopTest (TestDecl Span)
   | TopType TypeDecl
   | TopEffect EffectDecl
+  | TopClass ClassDecl
+  | TopInstance InstanceDecl
 
 libraryEnd :: Parser (Expr Span)
 libraryEnd = do
@@ -1208,7 +1340,7 @@ libraryEnd = do
 blockParserWith :: Bool -> Parser (Expr Span, [TopItem])
 blockParserWith top = do
   start <- getOffset
-  choice ((if top then [test, declared] else [testNotHere, declaredNotHere]) <> [binding start, plain start])
+  choice ((if top then [test, declared, instance' start] else [testNotHere, declaredNotHere]) <> [binding start, plain start])
   where
     rest
       | top = ((,[]) <$> libraryEnd) <|> blockParserWith top
@@ -1223,17 +1355,24 @@ blockParserWith top = do
     -- A type or an effect may come between bindings, the way it may above
     -- them. A type's cases are known from here on.
     declared = do
-      item <- TopType <$> typeDeclParser <|> TopEffect <$> effectDeclParser
+      item <- TopType <$> typeDeclParser <|> TopEffect <$> effectDeclParser <|> TopClass <$> classDeclParser
       case item of
         TopType t -> modify (<> nullaryCases [t])
         _ -> pure ()
       (body, items) <- rest
       pure (body, item : items)
 
+    -- An instance is its methods' group, where it is written, and nothing
+    -- separates it from what comes next, the way nothing does a type.
+    instance' start = do
+      (decl, build) <- instanceParser
+      (body, items) <- rest
+      pure (wrap start build body, TopInstance decl : items)
+
     declaredNotHere = do
       at <- getOffset
-      keyword "type" <|> keyword "effect"
-      failAt at "a type or an effect is declared in the block a file is, not inside an expression"
+      keyword "type" <|> keyword "effect" <|> keyword "class" <|> keyword "instance"
+      failAt at "a type, an effect, a class or an instance is declared in the block a file is, not inside an expression"
 
     -- A test anywhere else would see values that only exist while the
     -- program runs.
@@ -1662,12 +1801,14 @@ resolve program = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
-  body' <- builtins mempty <$> go table cases effects operations body
+  classes <- resolveClasses table
+  signatures <- resolveInstances table classes
+  body' <- builtins mempty <$> go table cases effects operations (withSignatures signatures body)
   tests <-
     traverse
       (\t -> (\b -> t {testBody = builtins (boundAbove (testSpan t)) b}) <$> go table cases effects operations (testBody t))
       (pTests program)
-  pure program {pTypes = named, pDecls = referred, pBody = body', pTests = tests}
+  pure program {pTypes = named, pDecls = referred, pClasses = classes, pBody = body', pTests = tests}
   where
     -- A test sees the bindings of the block above it, so a name one of
     -- those binds hides a built-in function there.
@@ -1696,6 +1837,95 @@ resolve program = do
             ]
         }
     bound decl = S.fromList (edParams decl)
+
+    -- A class's name is a type's, and its methods are names every file
+    -- that imports it can use, so neither may be taken twice. A method's
+    -- type has to say where the parameter goes, or a use could not say
+    -- which instance it means.
+    resolveClasses table = do
+      let classes = pClasses program
+          isType n = M.member n table || n `elem` map TyName ["Array", "Int", "Bool", "String", "Unit"]
+      traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) [c | c <- classes, isType (cdName c)]
+      traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) (firstDuplicate cdName classes)
+      let methods = [m | c <- classes, m <- cdMethods c]
+      traverse_ (\m -> Left (DuplicateMethod (msSpan m) (msName m))) (firstDuplicate msName methods)
+      traverse_
+        (\m -> Left (BuiltInName (msSpan m) ((\(Identifier n) -> n) (msName m))))
+        [m | m <- methods, M.member (msName m) builtinFunctions]
+      traverse
+        ( \c -> do
+            methods' <- traverse (method table c) (cdMethods c)
+            pure c {cdMethods = methods'}
+        )
+        classes
+    method table c m = do
+      let ty = refer table (S.singleton (cdParam c)) (msType m)
+      checkArities table (msSpan m) ty
+      unless (cdParam c `S.member` surfaceTyVars ty) $
+        Left (MethodMissesParameter (msSpan m) (cdName c) (msName m))
+      pure m {msType = ty}
+
+    -- Each instance's class, the type it is for, and its methods are
+    -- checked, and each method's binding gets the class's type for it with
+    -- the instance's type in place of the parameter. That is the
+    -- signature its group is checked against.
+    resolveInstances table classes = do
+      let byName = M.fromList [(cdName c, c) | c <- classes]
+      checked <- traverse (instanceOf table byName) (pInstances program)
+      case firstDuplicate fst [((inClass i, instanceBinding (Identifier "") (inType i)), i) | (i, _) <- checked] of
+        Just (_, i) -> Left (DuplicateInstance (inSpan i) (inClass i) (inType i))
+        Nothing -> pure ()
+      pure (M.fromList (concatMap snd checked))
+    instanceOf table byName i = do
+      c <- maybe (Left (UnknownClass (inSpan i) (inClass i))) Right (M.lookup (inClass i) byName)
+      let ty = refer table mempty (inType i)
+          vars = [v | TVar v <- argsOf ty]
+          argsOf = \case
+            TNamed _ args -> args
+            TArray held -> [held]
+            _ -> []
+      case ty of
+        TInt -> pure ()
+        TBool -> pure ()
+        TString -> pure ()
+        TUnit -> pure ()
+        TArray (TVar _) -> pure ()
+        TNamed n args
+          | length vars == length args,
+            length (nub vars) == length vars,
+            Just (_, shape) <- M.lookup n table ->
+              case shape of
+                TRecord _ -> pure ()
+                TVariant _ -> pure ()
+                TNamed other _ -> Left (InstanceForAlias (inSpan i) (inClass i) other)
+                _ -> Left (InstanceForAlias (inSpan i) (inClass i) n)
+        _ -> Left (InstanceType (inSpan i) (inClass i) ty)
+      checkArities table (inSpan i) ty
+      let given = map fst (inMethods i)
+          wanted = map msName (cdMethods c)
+      traverse_ (Left . InstanceMissingMethod (inSpan i) (inClass i)) [m | m <- wanted, m `notElem` given]
+      traverse_ (Left . InstanceExtraMethod (inSpan i) (inClass i)) [m | m <- given, m `notElem` wanted]
+      traverse_ (Left . InstanceExtraMethod (inSpan i) (inClass i) . fst) (firstDuplicate fst (inMethods i))
+      pure
+        ( i {inType = ty},
+          [ (held, substituteTy (M.singleton (cdParam c) ty) (msType m))
+          | (methodName, held) <- inMethods i,
+            m <- cdMethods c,
+            msName m == methodName
+          ]
+        )
+
+    -- The signatures go on the groups the instances are, which are in the
+    -- file's own block.
+    withSignatures signatures = spine
+      where
+        spine (Expr ann expr) = Expr ann $ case expr of
+          Let held said value rest -> Let held said value (spine rest)
+          LetRec group rest ->
+            LetRec
+              [b {rbSignature = maybe (rbSignature b) Just (M.lookup (rbName b) signatures)} | b <- group]
+              (spine rest)
+          other -> other
 
     -- Every name a signature mentions that is declared is a reference to that
     -- declaration, unless a parameter of the effect hides it. A name nothing

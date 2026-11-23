@@ -1,15 +1,19 @@
 -- Numbers as text. The language has no conversion, so it is written here, a
 -- digit at a time.
+class Show a { show: a -> String }
+
 let digit n = take (drop "0123456789" n) 1;
 
 let rec show_positive n =
   if n < 10 then digit n else show_positive (n / 10) ++ digit (n % 10);
 
-let show_int n = if n < 0 then "-" ++ show_positive (0 - n) else show_positive n;
-test "show_int" =
+instance Show Int {
+  show n = if n < 0 then "-" ++ show_positive (0 - n) else show_positive n
+}
+test "Show Int" =
   (
-    perform equal { title: "zero", got: show_int 0, want: "0" };
-    perform equal { title: "one digit", got: show_int 7, want: "7" };
-    perform equal { title: "three digits", got: show_int 305, want: "305" };
-    perform equal { title: "below zero", got: show_int (-42), want: "-42" }
+    perform equal { title: "zero", got: show 0, want: "0" };
+    perform equal { title: "one digit", got: show 7, want: "7" };
+    perform equal { title: "three digits", got: show 305, want: "305" };
+    perform equal { title: "below zero", got: show (-42), want: "-42" }
   );

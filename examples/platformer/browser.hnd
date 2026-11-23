@@ -16,11 +16,12 @@ import "../egg/lib/grid.hnd" (Indexed, to_indexed);
 import "./levels/levels.hnd" (levels, LevelData);
 import "./game.hnd" (Game, Target, from_level, step, live_eggs, live_blades, egg_targets, all_eggs, goal_angle);
 import "./touch.hnd" (Stick, ring_of, stick_of);
-import "./app.hnd" (App, Layout, layout, opening, step_app, title_strength, win_hint, show_number, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, palette_tile, palette_pad, Play, Edit, Save, Pick, Stay);
+import "./app.hnd" (App, Layout, layout, opening, step_app, title_strength, win_hint, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, palette_tile, palette_pad, Play, Edit, Save, Pick, Stay);
 import "./enemies.hnd" (Blade, blade_size);
 import "./bits.hnd" (Bit);
 import "./physics.hnd" (Egg, Input, nothing, unit, egg_size);
 import "./tiles.hnd" (Cell, image, tint, egg_tint, sprite_image, palette, title_of, Sky, Enemy, SawVertical);
+import "../egg/lib/text.hnd" (Show);
 
 -- A tile to draw, by its cell, and how far it is turned.
 type Square = { x: Int, y: Int, img: String, turn: Int, tint: String }
@@ -278,7 +279,7 @@ let draw view a: { w: Int, h: Int } -> App -> Scene =
       angle: g.view,
       playing: playing,
       level: a.level + 1,
-      title: "Level " ++ show_number (a.level + 1),
+      title: "Level " ++ show (a.level + 1),
       title_strength: title_strength a,
       score: g.score,
       night: playing && g.night,

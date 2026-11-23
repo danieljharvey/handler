@@ -22,6 +22,11 @@ module Compiler.Types
     EffectDecl (..),
     OpSig (..),
     TypeDecl (..),
+    ClassDecl (..),
+    MethodSig (..),
+    InstanceDecl (..),
+    instanceBinding,
+    instanceHead,
     Program (..),
     ImportDecl (..),
     ImportItem (..),
@@ -417,6 +422,13 @@ data Program a = Program
   { pImports :: [ImportDecl],
     pTypes :: [TypeDecl],
     pDecls :: [EffectDecl],
+    -- | The classes, in the order they were written. A class is a
+    -- declaration, the way a type is, so it is not in the block.
+    pClasses :: [ClassDecl],
+    -- | Which class, which type, and which binding is which method, for each
+    -- instance. The methods themselves are bindings in the block, where the
+    -- instance is written. See 'InstanceDecl'.
+    pInstances :: [InstanceDecl],
     pBody :: Expr a,
     -- | The tests the file's block holds, in order. They are not in the
     -- tree: a test runs nothing when the program runs, so nothing that
@@ -429,6 +441,66 @@ data Program a = Program
     pEntry :: Bool
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
+
+-- | @class Show a { show: a -> String }@.
+--
+-- A class lists its methods the way an effect lists its operations. Its
+-- name is a type's name, and shares their namespace.
+data ClassDecl = ClassDecl
+  { cdSpan :: Span,
+    cdName :: TyName,
+    -- | The one parameter. A method's type says where it goes.
+    cdParam :: TyVar,
+    cdMethods :: [MethodSig],
+    -- | The file that declares it, when that is not the file a build starts
+    -- from, the way 'tdFile' is.
+    cdFile :: Maybe FilePath
+  }
+  deriving (Eq, Ord, Show)
+
+-- | @show: a -> String@, one method of a class.
+data MethodSig = MethodSig
+  { msSpan :: Span,
+    msName :: Identifier,
+    msType :: Ty
+  }
+  deriving (Eq, Ord, Show)
+
+-- | @instance Show Coord { show c = .. }@, as a list beside the block.
+--
+-- The methods are one @let rec@ group in the block, where the instance is
+-- written, each bound to a name no source can write: 'instanceBinding'. So
+-- an instance sees the bindings above it, and its methods may call each
+-- other and themselves. This says which binding is which method, so the
+-- typechecker can find one and the printer can write the instance back.
+data InstanceDecl = InstanceDecl
+  { inSpan :: Span,
+    inClass :: TyName,
+    -- | The type it is for, as written: a built-in type, or a declared one
+    -- with a variable for each parameter.
+    inType :: Ty,
+    -- | Each method, and the binding that holds it.
+    inMethods :: [(Identifier, Identifier)]
+  }
+  deriving (Eq, Ord, Show)
+
+-- | The binding that holds a method of an instance: @show\@Coord@. An @\@@
+-- is not in any name a source can write, so it never meets one.
+instanceBinding :: Identifier -> Ty -> Identifier
+instanceBinding (Identifier method) ty = Identifier (method <> "@" <> instanceHead ty)
+
+-- | What tells instances of one class apart: the name of the type each is
+-- for, without its arguments.
+instanceHead :: Ty -> Text
+instanceHead = \case
+  TNamed (TyName n) _ -> n
+  TVar (TyVar n) -> n
+  TInt -> "Int"
+  TBool -> "Bool"
+  TString -> "String"
+  TUnit -> "Unit"
+  TArray _ -> "Array"
+  _ -> "?"
 
 -- | @test "count adds one" = (let n = count 1; perform check { .. });@
 --

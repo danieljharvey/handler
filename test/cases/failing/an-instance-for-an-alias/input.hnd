@@ -1,0 +1,8 @@
+-- Inches only stands for Int, so an instance for it would be one for Int.
+type Inches = Int
+
+class Describe a { describe: a -> String }
+
+instance Describe Inches { describe n = "inches" }
+
+1

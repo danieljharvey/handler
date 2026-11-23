@@ -203,6 +203,11 @@ moveProgram by program =
         [ d {edSpan = move (edSpan d), edOps = [o {opSpan = move (opSpan o)} | o <- edOps d]}
         | d <- pDecls program
         ],
+      pClasses =
+        [ c {cdSpan = move (cdSpan c), cdMethods = [m {msSpan = move (msSpan m)} | m <- cdMethods c]}
+        | c <- pClasses program
+        ],
+      pInstances = [i {inSpan = move (inSpan i)} | i <- pInstances program],
       pTests = [t {testSpan = move (testSpan t), testBody = move <$> testBody t} | t <- pTests program]
     }
   where
@@ -246,6 +251,13 @@ data Module = Module
     -- | Its declarations and those of everything it imports, renamed.
     modTypes :: [TypeDecl],
     modEffects :: [EffectDecl],
+    -- | Its classes and those of everything it imports, renamed.
+    modClasses :: [ClassDecl],
+    -- | Its instances and those of everything it imports, renamed. An
+    -- instance's methods are bindings in 'modValues', so every instance
+    -- below a file is in scope in it, whether or not it imports the class
+    -- or the type by name.
+    modInstances :: [InstanceDecl],
     -- | Its bindings and those of everything it imports, renamed, each
     -- after everything it names.
     modValues :: [Value]
@@ -340,11 +352,16 @@ visitAs role files path stack done = do
         Lit LUnit | emptySpan (exprAnn (unitEntry units)) -> pure ()
         _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
   checkScope importFailed program units scope
-  let used = map (doneModules done' M.!) (nub [from | (_, (_, from)) <- M.toList scope])
+  -- Every file it imports, whatever it names from each. Two imports may
+  -- bring one name from two files, and both files are still linked, so an
+  -- instance in either is in scope.
+  let used = map (doneModules done' M.!) (nub [importPath path (idPath d) | d <- imports])
   checkCases importFailed program scope (concatMap modTypes used) (doneModules done')
   checkTypeNames importFailed program scope (concatMap modTypes used) (doneModules done')
   let depTypes = dedupe tdName (concatMap modTypes used)
       depEffects = dedupe edName (concatMap modEffects used)
+      depClasses = dedupe cdName (concatMap modClasses used)
+      depInstances = dedupe inMethods (concatMap modInstances used)
       depValues = dedupeValues (concatMap modValues used)
       -- A library's own code moves to its base before it is resolved and
       -- checked, so its spans are the same here as in every file that
@@ -359,6 +376,8 @@ visitAs role files path stack done = do
           { pImports = [],
             pTypes = depTypes <> pTypes renamed,
             pDecls = depEffects <> pDecls renamed,
+            pClasses = depClasses <> pClasses renamed,
+            pInstances = depInstances <> pInstances renamed,
             pBody = foldr wrapValue (pBody renamed) depValues
           }
   resolved <- either (Left . (if isEntry then parseFailed else LibraryParse path atBase) . Resolve) Right (resolve flat)
@@ -369,7 +388,7 @@ visitAs role files path stack done = do
       -- an imported effect by where its file is from there.
       let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
           reexports = M.fromListWith (<>) [(alias, [export]) | ((_, alias), (export, _)) <- M.toList scope]
-          made = ownModule fromEntry resolved (length depValues) depTypes depEffects depValues
+          made = ownModule fromEntry resolved (length depValues) depTypes depEffects depClasses depInstances depValues
       -- A library is checked as a file that imports it sees it: renamed,
       -- each binding wrapped round the next. So every unit of it is the
       -- unit an importer checks, and the cache has it for them.
@@ -378,6 +397,8 @@ visitAs role files path stack done = do
           resolved
             { pTypes = modTypes made,
               pDecls = modEffects made,
+              pClasses = modClasses made,
+              pInstances = modInstances made,
               pBody = foldr wrapValue (Expr (Span 0 0) (Lit LUnit)) (modValues made),
               pTests = []
             }
@@ -451,6 +472,7 @@ importScope files path label source imports stack done =
         ( [(importedAs it, export) | export <- exports]
             <> concatMap (operationsOf imported) exports
             <> concatMap (constructorOf imported (importedAs it)) exports
+            <> concatMap (methodsOf imported) exports
         )
     -- A record type brings its constructor, under the name the type is
     -- imported as, because the constructor is the type's own name. So
@@ -460,6 +482,17 @@ importScope files path label source imports stack done =
         [ (alias, ExCase (Label t) False)
         | TypeDecl {tdName = TyName t', tdType = TRecord _} <- modTypes imported,
           t' == t
+        ]
+      _ -> []
+    -- A class brings its methods, each under the name its file gave it,
+    -- the way an effect brings its operations: a method is no use without
+    -- its class, and an instance has to give every one of them.
+    methodsOf imported = \case
+      ExType name ->
+        [ (baseName m, ExValue (Identifier m))
+        | decl <- modClasses imported,
+          cdName decl == name,
+          MethodSig {msName = Identifier m} <- cdMethods decl
         ]
       _ -> []
     -- An effect brings its operations, each under the name its file gave
@@ -630,13 +663,15 @@ dedupeValues = dedupe valueNames
 -- Its own things are everything without a @#@: what it imported was renamed
 -- already. Each gets its name and the start of its unit's hash. A case and
 -- an operation take the hash of the declaration that has them.
-ownModule :: FilePath -> Program Span -> Int -> [TypeDecl] -> [EffectDecl] -> [Value] -> Module
-ownModule file resolved depCount depTypes depEffects depValues =
+ownModule :: FilePath -> Program Span -> Int -> [TypeDecl] -> [EffectDecl] -> [ClassDecl] -> [InstanceDecl] -> [Value] -> Module
+ownModule file resolved depCount depTypes depEffects depClasses depInstances depValues =
   Module
     { modExports = M.fromListWith (<>) [(n, [export]) | (n, export) <- exports],
       modReexports = mempty,
       modTypes = depTypes <> ownTypes,
       modEffects = depEffects <> ownEffects,
+      modClasses = depClasses <> ownClasses,
+      modInstances = depInstances <> ownInstances,
       modValues = depValues <> ownValues
     }
   where
@@ -679,7 +714,46 @@ ownModule file resolved depCount depTypes depEffects depValues =
           isOwn e,
           OpSig {opName = Operation o} <- ops
         ]
-    globals = Renames typeNames caseNames effectNames operationNames
+    -- A class is named by its unit's hash, and so are its methods, the way
+    -- an effect's operations are.
+    classNames =
+      M.fromList
+        [ (TyName n, TyName (n <> suffix (unitOf (RefType (TyName n)))))
+        | ClassDecl {cdName = TyName n} <- pClasses resolved,
+          isOwn n
+        ]
+    methodNames =
+      M.fromList
+        [ (Identifier m, Identifier (m <> suffix (unitOf (RefType (TyName c)))))
+        | ClassDecl {cdName = TyName c, cdMethods = methods} <- pClasses resolved,
+          isOwn c,
+          MethodSig {msName = Identifier m} <- methods
+        ]
+    globals = Renames (typeNames <> classNames) caseNames effectNames operationNames
+
+    ownClasses =
+      [ (renameClassDecl globals methodNames c) {cdFile = Just file}
+      | c <- pClasses resolved,
+        isOwn (unTyName (cdName c))
+      ]
+    -- An instance's methods are bindings, renamed as its own bindings are.
+    -- An instance of a class it imported names that class's methods, which
+    -- were renamed when they were imported.
+    ownInstances =
+      [ i
+          { inClass = look (rTypes globals) (inClass i),
+            inType = renameTy globals mempty (inType i),
+            inMethods = [(look methodNames m, look bindingNames held) | (m, held) <- inMethods i]
+          }
+      | i <- pInstances resolved,
+        all (\(_, Identifier held) -> isOwn held) (inMethods i)
+      ]
+    bindingNames =
+      M.fromList
+        [ (old, new)
+        | (old', new') <- zip ownBlock ownValues,
+          (old, new) <- zip (valueNames old') (valueNames new')
+        ]
 
     ownTypes =
       [ (renameTypeDecl globals d) {tdFile = Just file}
@@ -698,7 +772,7 @@ ownModule file resolved depCount depTypes depEffects depValues =
     -- the units after the declarations line up with the bindings.
     ownBlock = drop depCount (headBindings (pBody resolved))
     valueUnits = [unitId | (unitId, unit) <- numbered, isValueUnit (unitBody unit)]
-    ownValues = renameValues globals (zip ownBlock (map suffix (drop depCount valueUnits)))
+    ownValues = renameValues globals methodNames (zip ownBlock (map suffix (drop depCount valueUnits)))
 
     -- A name bound twice is exported as the last binding of it, the one the
     -- end of the file sees.
@@ -719,6 +793,7 @@ ownModule file resolved depCount depTypes depEffects depValues =
            ]
         <> [(e, ExEffect new) | (Effect e, new) <- M.toList effectNames]
         <> [(o, ExOperation new) | (Operation o, new) <- M.toList operationNames]
+        <> [(n, ExType new) | (TyName n, new) <- M.toList classNames]
         <> valueExports
 
     unTyName (TyName n) = n
@@ -742,8 +817,8 @@ headBindings (Expr _ body) = case body of
 --
 -- A use is renamed only where the name is free, so a binder inside a body
 -- that has the same name keeps what it binds.
-renameValues :: Renames -> [(Value, Text)] -> [Value]
-renameValues globals = go mempty
+renameValues :: Renames -> M.Map Identifier Identifier -> [(Value, Text)] -> [Value]
+renameValues globals methods = go methods
   where
     go _ [] = []
     go env ((value, suffix) : more) = case value of
@@ -776,6 +851,17 @@ renameImported scope program =
   program
     { pTypes = map (renameTypeDecl globals) (pTypes program),
       pDecls = map (renameEffectDecl globals) (pDecls program),
+      pClasses = map (renameClassDecl globals mempty) (pClasses program),
+      -- An instance of an imported class names its methods, and the type
+      -- it is for may be imported too.
+      pInstances =
+        [ i
+            { inClass = look (rTypes globals) (inClass i),
+              inType = renameTy globals mempty (inType i),
+              inMethods = [(look values m, held) | (m, held) <- inMethods i]
+            }
+        | i <- pInstances program
+        ],
       pBody = renameFree values (renameExpr globals (pBody program)),
       pTests = [t {testBody = renameFree values (renameExpr globals (testBody t))} | t <- pTests program]
     }
@@ -827,6 +913,17 @@ renameTypeDecl r decl =
   decl
     { tdName = look (rTypes r) (tdName decl),
       tdType = renameTy r (S.fromList (tdParams decl)) (tdType decl)
+    }
+
+-- | A class, its methods and the types they mention.
+renameClassDecl :: Renames -> M.Map Identifier Identifier -> ClassDecl -> ClassDecl
+renameClassDecl r methods decl =
+  decl
+    { cdName = look (rTypes r) (cdName decl),
+      cdMethods =
+        [ m {msName = look methods (msName m), msType = renameTy r (S.singleton (cdParam decl)) (msType m)}
+        | m <- cdMethods decl
+        ]
     }
 
 renameEffectDecl :: Renames -> EffectDecl -> EffectDecl

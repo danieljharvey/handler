@@ -1,0 +1,6 @@
+-- A class's name is a type's name, so the two cannot share one.
+type Show = { text: String }
+
+class Show a { show: a -> String }
+
+1

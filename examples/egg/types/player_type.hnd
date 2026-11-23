@@ -1,5 +1,6 @@
 -- Egg.Types.PlayerType: the kinds of egg and blade, and what each one is.
 import "./resource_url.hnd" (ResourceUrl, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
+import "../lib/text.hnd" (Show);
 
 type PlayerKind =
   < Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade >
@@ -18,17 +19,19 @@ type PlayerType =
   }
 
 -- PlayerKind's Show.
-let show_player_kind k: PlayerKind -> String =
-  match k with {
-    Egg -> "Egg",
-    RedEgg -> "Red Egg",
-    BlueEgg -> "Blue Egg",
-    YellowEgg -> "Yellow Egg",
-    RainbowEgg -> "Rainbow Egg",
-    SilverEgg -> "Silver Egg",
-    Blade -> "Blade",
-    FindBlade -> "Find Blade"
-  };
+instance Show PlayerKind {
+  show k =
+    match k with {
+      Egg -> "Egg",
+      RedEgg -> "Red Egg",
+      BlueEgg -> "Blue Egg",
+      YellowEgg -> "Yellow Egg",
+      RainbowEgg -> "Rainbow Egg",
+      SilverEgg -> "Silver Egg",
+      Blade -> "Blade",
+      FindBlade -> "Find Blade"
+    }
+}
 
 -- What an egg is worth when two merge. Only the plain coloured eggs are.
 let player_value k: PlayerKind -> Int =
@@ -65,9 +68,5 @@ test "values" =
       want: Some YellowEgg
     };
     perform equal { title: "no kind", got: value_to_player 5, want: None };
-    perform equal {
-      title: "show",
-      got: show_player_kind FindBlade,
-      want: "Find Blade"
-    }
+    perform equal { title: "show", got: show FindBlade, want: "Find Blade" }
   );

@@ -1,0 +1,11 @@
+-- A use of a method has the class's type, which says nothing about effects,
+-- so an instance's method may not perform.
+effect log { note: String -> Unit }
+
+class Describe a { describe: a -> String }
+
+instance Describe Bool {
+  describe b = (perform note "described"; if b then "yes" else "no")
+}
+
+describe true

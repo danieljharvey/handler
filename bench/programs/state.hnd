@@ -1,6 +1,6 @@
 -- State through a handler that answers a function. Two performs for each step.
 
-effect state { get : unit -> int, put : int -> unit }
+effect state { get : Unit -> Int, put : Int -> Unit }
 
 let rec loop n = if n == 0 then perform get () else (let s = perform get (); let u = perform put (s + 1); loop (n - 1));
 (handle loop {{N}} with state {

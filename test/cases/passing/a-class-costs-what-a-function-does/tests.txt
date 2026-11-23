@@ -1,0 +1,5 @@
+pass: each way gives the same answer / a let rec
+pass: each way gives the same answer / an instance
+pass: each way gives the same answer / a dictionary
+pass: each way gives the same answer / generic
+pass: each way gives the same answer / large

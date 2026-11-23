@@ -1,0 +1,6 @@
+-- No instance of Describe is for Int, so describe cannot be used at one.
+class Describe a { describe: a -> String }
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+describe 3

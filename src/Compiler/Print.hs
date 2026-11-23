@@ -24,6 +24,7 @@ module Compiler.Print (printProgram, printExpr, printType, typeDecl, effectSigna
 
 import Compiler.Types
   ( Arm (..),
+    ClassDecl (..),
     Clause (..),
     Effect (..),
     EffectDecl (..),
@@ -32,6 +33,8 @@ import Compiler.Types
     Handler (..),
     Identifier (..),
     ImportDecl (..),
+    InstanceDecl (..),
+    MethodSig (..),
     ImportItem (..),
     Label (..),
     Lit (..),
@@ -73,7 +76,10 @@ width = 80
 -- looking for them.
 data Env = Env
   { envBefore :: M.Map Int [String],
-    envNames :: M.Map Text String
+    envNames :: M.Map Text String,
+    -- | The instances, by the binding of each method, and that method's
+    -- name. An instance is a group in the block, written back as one.
+    envInstances :: M.Map Identifier (InstanceDecl, Identifier)
   }
 
 -------------------------------------------------------------------------------
@@ -112,7 +118,11 @@ printProgram source program =
     (outerBefore, orphans) = attach source outerSaid (stops program)
     before = M.unions (outerBefore : map fst inner)
     trailing = map snd orphans
-    env = Env before (M.unions (nameTable body : map (nameTable . testBody) (pTests program)))
+    env =
+      Env
+        before
+        (M.unions (nameTable body : map (nameTable . testBody) (pTests program)))
+        (M.fromList [(held, (i, method)) | i <- pInstances program, (method, held) <- inMethods i])
     -- The parser takes a type and an effect in any order, and keeps each in
     -- its own list. Sorting by offset gives the order the source had. One
     -- written after the block started goes back among its statements, the
@@ -122,6 +132,7 @@ printProgram source program =
       [(spanStart (idSpan d), importDecl d) | d <- pImports program]
         <> [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
         <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program, d /= testEffect]
+        <> [(spanStart (cdSpan d), classDecl d) | d <- pClasses program]
     blockStart = spanStart (exprAnn body)
     declaration (at, text) = lead env at <> text <> "\n"
 
@@ -166,7 +177,7 @@ importDecl decl =
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String
-printExpr e = block (Env mempty (nameTable e)) False 0 e
+printExpr e = block (Env mempty (nameTable e) mempty) False 0 e
 
 -- | What a name is called in the output. A name the parser invented and
 -- nothing reads prints as @_@, which no arm and no binding has to say.
@@ -234,6 +245,22 @@ effectSignature decl = group 0 shape
             <> printType 2 1 (opParam sig)
             <> " -> "
             <> printType 2 0 (opResult sig)
+
+-- | @class Show a { show: a -> String }@, laid out the way an effect is.
+classDecl :: ClassDecl -> String
+classDecl decl = group 0 shape
+  where
+    TyName spelled = cdName decl
+    TyVar param = cdParam decl
+    name = T.unpack spelled <> " " <> T.unpack param
+    shape flat
+      | flat = "class " <> name <> " { " <> intercalate ", " signatures <> " }"
+      | otherwise = "class " <> name <> " {\n  " <> intercalate ",\n  " signatures <> "\n}"
+    signatures =
+      [ T.unpack method <> ": " <> printType 2 0 (msType sig)
+      | sig <- cdMethods decl,
+        let Identifier method = msName sig
+      ]
 
 -------------------------------------------------------------------------------
 -- types
@@ -311,9 +338,18 @@ block env flat home e = saidHere home (saidBefore env (offsetOf e)) <> laidOut
       Let (Identifier "_") Nothing bound rest
         | not (occurs "_" rest) -> statement (expr env flat home home 0 bound) rest
       Let held said bound rest -> statement (binding env flat home held said bound) rest
+      LetRec bindings@(first : _) rest
+        | Just (decl, _) <- M.lookup (rbName first) (envInstances env) ->
+            declaration (instanceDecl env home decl bindings) rest
       LetRec bindings rest ->
         statement (recursiveBinding env flat home bindings) rest
       _ -> expr env flat home home 0 e
+
+    -- An instance ends with its brace, the way a type does, so nothing
+    -- separates it from what comes after.
+    declaration line rest
+      | libraryEnd rest = line
+      | otherwise = line <> "\n" <> pad home <> block env flat home rest
 
     statement line rest
       | libraryEnd rest = line <> ";"
@@ -341,6 +377,29 @@ binding env flat home held said bound =
   header env "let" (unwords (spell env held : map (spell env) params)) said flat home core
   where
     (params, core) = lambdas bound
+
+-- | @instance Show Coord { show c = .. }@, from the group its methods are.
+-- Each method is laid out the way a binding is, its name where the @let@
+-- would be.
+instanceDecl :: Env -> Int -> InstanceDecl -> [RecBinding (Expr Span)] -> String
+instanceDecl env home decl bindings = group home shape
+  where
+    TyName spelled = inClass decl
+    opening = "instance " <> T.unpack spelled <> " " <> printType home 1 (inType decl)
+    shape flat
+      | flat = opening <> " { " <> intercalate ", " (map (method True home) bindings) <> " }"
+      | otherwise =
+          opening
+            <> " {\n"
+            <> pad (home + 2)
+            <> intercalate (",\n" <> pad (home + 2)) (map (method False (home + 2)) bindings)
+            <> "\n"
+            <> pad home
+            <> "}"
+    method flat col b =
+      let (params, core) = lambdas (rbBody b)
+          Identifier name = maybe (rbName b) snd (M.lookup (rbName b) (envInstances env))
+       in header env (T.unpack name) (unwords (spell env (rbParam b) : map (spell env) params)) Nothing flat col core
 
 -- | @let rec f x y = e@, or a group joined by @and@. A recursive binding
 -- always has one parameter.
@@ -1254,6 +1313,7 @@ stops program =
     -- place of its own.
     <> filter (<= blockStart) (map (spanStart . tdSpan) (pTypes program))
     <> filter (<= blockStart) (map (spanStart . edSpan) (pDecls program))
+    <> filter (<= blockStart) (map (spanStart . cdSpan) (pClasses program))
     <> blockStops (pBody program)
   where
     blockStart = spanStart (exprAnn (pBody program))

@@ -1,0 +1,6 @@
+-- A method is a name in the file, so it cannot be one the file imports.
+import "./text.hnd" (describe);
+
+class Describe a { describe: a -> String }
+
+1
