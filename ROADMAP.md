@@ -1932,6 +1932,201 @@ The path finder's found squares were a grid built from a list on every
 round, which made its file slower, 0.46 s to 0.60 s. They are a sorted
 array searched by halving now, and the file takes 0.36 s.
 
+## Nominal types
+
+Type classes need this first. An instance is found by the type it is for,
+so a type has to keep its name. Today it does not.
+
+**A name falls off a type today.** A name is a reference, and a name meets a
+shape by looking under the name (`Compiler.Typecheck.Unify`). So the name is
+kept only where a signature wrote it:
+
+| Written | Its type today |
+| --- | --- |
+| `Found 1` | `< Found: Int, Missing >`, the shape |
+| `match o with { Found n -> .., Missing -> .. }` | the subject is the shape |
+| `{ x: 1, y: 2 }` | `{ x: Int, y: Int }`, the shape |
+| `let c: Coord = { x: 1, y: 2 }` | `Coord`, from the signature |
+
+Which of the two a variable ends up holding depends on which one it met
+first. An instance looked up by name would then be found or not found by the
+order of inference.
+
+**The rule.** A declared record or a declared variant is a nominal type. A
+value of it is built by naming it, and its type is the name. A name meets a
+closed shape and fails. A name meets an open shape by looking under the
+name, so `\r -> r.x` still takes a `Coord`, and an open variant still joins
+a declared one where its tail allows.
+
+Everything else stays as it is:
+
+- An alias of a scalar or of another name, `type Inches = Int` or
+  `type Board = Grid<Cell>`, keeps today's rule. Two names still differ,
+  and `1` still fits an `Inches`. See `type-two-names-do-not-match` and
+  `plain-value-fits-a-named-type`.
+- A record nothing names, `{ title: "t", got: 1, want: 1 }`, is a shape, as
+  now. So is a variant of cases nothing declares.
+- `==`, the machines, Core and the Wasm emitter do not change. A name
+  unfolds to the same shape it did before.
+
+**A variant already says its name.** Case names are unique, so `Found`
+names `Outcome`. `caseEnv` keeps the parameters and the cases of a declared
+case, and it needs the name of the type too. Then `Variant` gives
+`TypeNamed "Outcome" args`, and `variantOfArms` gives the same for a match.
+No source changes.
+
+**A record does not say its name.** A field set does not name a record, the
+way a case names a variant: two declarations may share one. So a named
+record is written with its name:
+
+```
+let c = Coord { x: 1, y: 2 };
+{ ...c, x: 3 }
+```
+
+A spread keeps the type of its base, so most updates need no change. A
+spread that changes the type of a field of a nominal record is refused,
+because the answer is no longer that type.
+
+**What it costs to move.** The examples and the cases have 193 type
+declarations: 99 variants and 81 records. They have about 886 record
+literals and 220 spreads. Many of the literals are the arguments of an
+operation, and those stay shapes. The typechecker knows each place where a
+closed literal meets a nominal record, so its error says the fix:
+`write Coord { .. }`.
+
+### The order to build it
+
+1. `caseEnv` carries the type's name. `Variant` and `variantOfArms` give
+   the name. Unification still unfolds, so every case passes as before.
+   Check that the hover text, the errors and the WIT names still read
+   well, because names now show in more places.
+2. `Coord { .. }` in the parser, the printer, the tree-sitter grammar and
+   the typechecker. A spread keeps its base's name.
+3. The error for a closed literal that meets a nominal record, with the fix
+   in its text. Move the examples and the cases. Record each case whose
+   meaning changes.
+4. A name meets a closed shape and fails. `plain-value-fits-a-named-type`
+   splits: the scalar half still passes, and the record half moves to
+   `failing`.
+5. Measure the suite and an egg tick before and after. Step 1 makes types
+   smaller, because a name is one node and a shape is many.
+
+### Open questions
+
+- A type may share a name with a case: `type Clockwise = < Clockwise,
+  AntiClockwise >`. `Coord { .. }` reads as the case `Coord` with a record
+  payload when a case `Coord` exists. Refuse a record type that has the
+  name of a case, or let the case win?
+- `type Pair<a> = { left: a, right: a }` names a shape for WIT today. Is
+  that a nominal record now, or does WIT naming need an alias form that
+  stays a shape?
+- A nominal type with one field, as a newtype for `Inches`, is
+  `Inches { value: 1 }`. Is that good enough, or does a scalar want its own
+  form later?
+
+## Type classes
+
+```
+class Show a { show: a -> String }
+
+instance Show Int { show = show_int }
+instance Show Coord {
+  show = \c -> "(" ++ show c.x ++ ", " ++ show c.y ++ ")"
+}
+```
+
+The examples have about 20 functions named `show_*`, and each one exists
+because `show` cannot be overloaded. `sort_by` takes its order as a
+function, and `==` is a special case in the typechecker with a second
+special case for `equal`.
+
+**Effects and classes are close, but an effect does not do this job.** A
+handler is found by where it is in the program, and an instance is found by
+a type. `effect show<a>` cannot hold two instances at once: a perform finds
+the first `show` label in the row, and fails if its argument is not that
+type.
+
+### The first slice: overloading at a known type
+
+This is the rule `==` has today. Where a method is used, its type must be
+known by the end of the binding group, and the use becomes the instance's
+own binding. `\x -> show x` is refused with the error that
+`type-equality-needs-a-known-type` gives.
+
+- A class has one parameter of kind `Type`. No superclass, no default
+  method.
+- An instance is for a nominal type, or for `Int`, `Bool`, `String`,
+  `Unit` or `Array`. It has no context, so `Show List<a>` waits.
+- An instance for an alias is refused, because it would be an instance for
+  what the alias stands for.
+- `Scheme` does not change, and nothing after the typechecker sees a class.
+
+### After that
+
+1. Constraints in a scheme. `\x -> show x` is `Show a => a -> String`.
+   Before Core, a constraint becomes a dictionary, a closed record of
+   functions. Records already exist, so Core, the machine and Wasm do not
+   change.
+2. An instance with a context, so `List<a>`, `Option<a>` and `Array<a>`
+   get one.
+3. `==` as the class `Eq`, with what `comparable` walks as the built-in
+   instance. The special case for `equal` goes.
+4. Superclasses, so `Ord` needs `Eq`. Then `sort` needs no function.
+
+Higher kinds, so `Functor` or `Monad`, are not on this list. A
+`TypeNamed` has a name in front and cannot have a variable there.
+
+### What makes it hard
+
+**An open record or an open variant has no instance.** It has no name and
+no fixed shape. A function over `< A: Int | r >` that uses `show` would
+need a constraint on every case in `r`. That is a constraint on a row and
+not on a type. The first slice refuses it, as `comparable` does, and no
+later step plans it.
+
+**A method's arrow has a row.** Decide if a method is pure or polymorphic
+in its row. If it is polymorphic, an instance that performs leaks its
+effect into every caller of `show`. Pure is the first answer, and it is
+the easy one to relax.
+
+**An instance comes with an import, unnamed.** `import "./coord.hnd"
+(Coord)` does not name an instance. An instance has to live in the file
+of its class or of its type, with no orphans. Then importing either brings
+it. A unit that uses an instance has the instance's hash in its interface
+and in its deep hash, or the typecheck cache and the test cache answer
+from a stale instance.
+
+**A constraint on a binding that is not a value.** It is not generalised,
+so its constraint stays until later code settles the type. That is where
+`typecheckCached` already stops a walk. A constraint nothing settles is an
+ambiguity error. Literals are not overloaded, so no defaulting is needed.
+
+**A dictionary costs a field read and a call.** `$field` scans labels.
+The simplifier can inline a dictionary it knows. Measure an egg tick
+before step 1 above, and after it.
+
+**Every tool sees it.** The printer, tree-sitter, the hover in the
+language server, the errors, and the Rust compiler all need a constraint
+in a type.
+
+### The order to build it
+
+1. Nominal types. See above.
+2. `class` and `instance` in the parser, the printer and the tree-sitter
+   grammar. An instance is a unit, with its hash.
+3. Overloading at a known type. Replace the examples' `show_*` functions,
+   and count what the move found.
+4. Constraints in a scheme, and dictionaries. Measured.
+5. Contexts, then `Eq`, then superclasses.
+
+### Open questions
+
+- `class` and `instance`, or other words? `effect` and `handle` already
+  have a pair.
+- Does a class name share the namespace of a type, or of an effect?
+- `deriving`? The walk `==` does already knows how to reach every field.
+
 ## Work done once, by hash
 
 Not started. The compiler should never do the same work twice: not a
