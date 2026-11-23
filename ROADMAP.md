@@ -1943,8 +1943,8 @@ kept only where a signature wrote it:
 
 | Written | Its type today |
 | --- | --- |
-| `Found 1` | `< Found: Int, Missing >`, the shape |
-| `match o with { Found n -> .., Missing -> .. }` | the subject is the shape |
+| `Found 1` | `< Found: Int, Missing >`, the shape. `Outcome` since step 1 |
+| `match o with { Found n -> .., Missing -> .. }` | the subject is the shape. `Outcome` since step 1 |
 | `{ x: 1, y: 2 }` | `{ x: Int, y: Int }`, the shape |
 | `let c: Coord = { x: 1, y: 2 }` | `Coord`, from the signature |
 
@@ -2000,7 +2000,12 @@ closed literal meets a nominal record, so its error says the fix:
 1. `caseEnv` carries the type's name. `Variant` and `variantOfArms` give
    the name. Unification still unfolds, so every case passes as before.
    Check that the hover text, the errors and the WIT names still read
-   well, because names now show in more places.
+   well, because names now show in more places. Done. `CaseInfo` keeps
+   the name, `Some 1` is an `Option<Int>`, and a match on `Some` takes
+   one. One recorded error changed, and reads better: in
+   `variant-typo-meets-a-declared-type`, the `Nil` inside `Con` is
+   `List<a>` now, not the whole shape. The suite took 51.6 s, against
+   51.8 s before.
 2. `Coord { .. }` in the parser, the printer, the tree-sitter grammar and
    the typechecker. A spread keeps its base's name.
 3. The error for a closed literal that meets a nominal record, with the fix

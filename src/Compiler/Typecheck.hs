@@ -88,13 +88,24 @@ type OpEnv = M.Map Operation OpInfo
 -- | One case of a variant: what it carries, and the whole variant it belongs
 -- to. Case names are unique across all variants, for the same reason
 -- operation names are.
--- | A case name, and what it takes to build the variant it belongs to: the
--- declaration's type parameters, this case's payload, and every case.
+-- | A case name, and what it takes to build the variant it belongs to.
+type CaseEnv = M.Map Label CaseInfo
+
+-- | The declaration a case belongs to.
 --
 -- The parameters are here because one assignment has to serve the payload
 -- and every case together. Reading them separately would give the @a@ of
 -- @Some : a@ a different variable from the @a@ of another case.
-type CaseEnv = M.Map Label ([TyVar], Ty, [(Label, Ty)])
+--
+-- The name is the type a case builds and a match takes. A case names its
+-- variant, so the name is known where the case is written, and a type
+-- keeps its name from the start.
+data CaseInfo = CaseInfo
+  { caseOwner :: TyName,
+    caseParams :: [TyVar],
+    casePayload :: Ty,
+    caseSiblings :: [(Label, Ty)]
+  }
 
 -- | Everything the declarations say. Passed around as one thing, because
 -- every rule that needs one of these may need the other.
@@ -109,8 +120,8 @@ data Decls = Decls
 caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
   M.fromList
-    [ (name, (params, payload, cases))
-    | TypeDecl _ _ params (TVariant cases) _ <- types,
+    [ (name, CaseInfo owner params payload cases)
+    | TypeDecl _ owner params (TVariant cases) _ <- types,
       (name, payload) <- cases
     ]
 
@@ -915,26 +926,25 @@ infer ops env (Expr ann body) = case body of
   -- row variable yet, which is why @\r -> r.x@ does not typecheck.
   -- Which variant a case belongs to is looked up, not inferred, because a
   -- closed variant cannot be worked out from one case.
-  -- A declared case names its variant, so this builds the whole closed
-  -- variant. A case nothing declares is the only one known, and the rest is
-  -- an open tail: two such sites then join into one variant, and a @match@
-  -- closes what they came to.
+  -- A declared case names its variant, so this is a value of the declared
+  -- type, by its name. A case nothing declares is the only one known, and the
+  -- rest is an open tail: two such sites then join into one variant, and a
+  -- @match@ closes what they came to.
   Variant name payload -> case M.lookup name (declCases ops) of
     Nothing -> do
       (payload', row) <- infer ops env payload
       tailVar <- freshTypeVar
       let ty = TypeVariant [(name, typeOf payload')] (Just tailVar)
       pure (node ann ty [] (Variant name payload'), row)
-    Just (params, carries, cases) -> do
+    Just info -> do
       (payload', row) <- infer ops env payload
-      -- One fresh variable for each parameter, shared by this case's payload
-      -- and by every other case. That is what makes @Some 1@ say the @None@
-      -- of the same @option<int>@ carries a unit and not something else.
-      assign <- freshFor params
-      expected <- fromSurface assign carries
+      -- One fresh variable for each parameter. The payload is read with
+      -- them, and the name carries them, so @Some 1@ is an @Option<Int>@
+      -- and its @None@ carries a unit and not something else.
+      (assign, args) <- freshArgs (caseParams info)
+      expected <- fromSurface assign (casePayload info)
       unify (exprAnn payload) expected (typeOf payload')
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
-      let ty = TypeVariant (sortFields whole) Nothing
+      let ty = TypeNamed (caseOwner info) args
       pure (node ann ty [] (Variant name payload'), row)
   -- Every arm answers the same type and runs in the same row. The resolve
   -- pass already checked that the arms are exactly the variant's cases.
@@ -943,14 +953,11 @@ infer ops env (Expr ann body) = case body of
   -- closed variant cannot be worked out from the subject alone.
   Match subject arms -> do
     (subject', row) <- infer ops env subject
-    expected <- variantOfArms ops (exprAnn subject) arms
+    (expected, cases) <- variantOfArms ops (exprAnn subject) arms
     unify (exprAnn subject) expected (typeOf subject')
-    case expected of
-      TypeVariant cases _ -> do
-        answer <- freshType
-        typed <- traverse (inferArm ops env cases row answer) arms
-        pure (node ann answer (map snd typed) (Match subject' (map fst typed)), row)
-      other -> throwType (NotAVariant (exprAnn subject) other)
+    answer <- freshType
+    typed <- traverse (inferArm ops env cases row answer) arms
+    pure (node ann answer (map snd typed) (Match subject' (map fst typed)), row)
   -- A field read is what opens a record. Reading @r.x@ off something whose
   -- shape is not known says only that it is a record with an @x@, so
   -- @\r -> r.x@ has the type @{ x : a | b } -> a@.
@@ -1122,8 +1129,9 @@ comparable ann = go mempty
               maybe (throwType (UnknownType ann name)) (go (S.insert name seen)) found
         _ -> pure False
 
--- | The whole variant an arm's case belongs to.
-variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer Type
+-- | The type a match takes, from the case its first arm names, and what each
+-- case of it carries.
+variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer (Type, [(Label, Type)])
 variantOfArms ops ann arms = case arms of
   [] -> throwType (NotAVariant ann TypeUnit)
   (first : _) -> case M.lookup (armCase first) (declCases ops) of
@@ -1131,18 +1139,16 @@ variantOfArms ops ann arms = case arms of
     -- closed, because a match has to cover every case it can be given.
     Nothing -> do
       built <- traverse (\arm -> (,) (armCase arm) <$> freshType) arms
-      pure (TypeVariant (sortFields built) Nothing)
-    Just (params, _, cases) -> do
-      assign <- freshFor params
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
-      pure (TypeVariant (sortFields whole) Nothing)
+      pure (TypeVariant (sortFields built) Nothing, built)
+    -- A declared case names its type, so the subject is that type.
+    Just info -> do
+      (assign, args) <- freshArgs (caseParams info)
+      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) (caseSiblings info)
+      pure (TypeNamed (caseOwner info) args, whole)
 
--- | One fresh type variable for each parameter of a declaration.
-freshFor :: [TyVar] -> Infer (M.Map TyVar Type)
-freshFor params = fst <$> freshArgs params
-
--- | The same, and the variables in order beside it. A row wants the order,
--- and 'fromSurface' wants the map.
+-- | One fresh type variable for each parameter of a declaration, as a map
+-- and in order. 'fromSurface' wants the map, and a name or a row label
+-- wants the order.
 freshArgs :: [TyVar] -> Infer (M.Map TyVar Type, [Type])
 freshArgs params = do
   pairs <- traverse (\param -> (,) param <$> freshType) params
