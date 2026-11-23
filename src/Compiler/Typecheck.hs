@@ -124,6 +124,11 @@ data Decls = Decls
     -- | Each class's parameter and its methods, which say what its
     -- dictionary holds.
     declClasses :: M.Map TyName (TyVar, [(Identifier, Ty)]),
+    -- | What each instance needs, by its class and the type it is for: the
+    -- type's variables, and the class each of those needs.
+    declContexts :: M.Map (TyName, Text) ([TyVar], [(TyName, TyVar)]),
+    -- | Every instance's bindings: its methods and its dictionary.
+    declInstanceBindings :: [Identifier],
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
@@ -711,6 +716,13 @@ checkUnits (TypeCache cache) program lastStep =
             | scheme <- schemesOf checked
             ]
 
+-- | A written type's arguments: what an instance's variables stand for.
+argsOf :: Ty -> [Ty]
+argsOf = \case
+  TNamed _ args -> args
+  TArray held -> [held]
+  _ -> []
+
 -- | Everything a program's declarations say.
 declsOf :: Program a -> Decls
 declsOf program =
@@ -738,6 +750,13 @@ declsOf program =
       declClasses =
         M.fromList
           [(cdName c, (cdParam c, [(msName m, msType m) | m <- cdMethods c])) | c <- pClasses program],
+      declContexts =
+        M.fromList
+          [ ((inClass i, instanceHead (inType i)), ([v | TVar v <- argsOf (inType i)], inContext i))
+          | i <- pInstances program
+          ],
+      declInstanceBindings =
+        [held | i <- pInstances program, held <- inDictionary i : map snd (inMethods i)],
       declEffects = effectEnv (pDecls program)
     }
 
@@ -977,9 +996,10 @@ infer ops env (Expr ann body) = case body of
           -- the parameter and for any other variable it writes. Which
           -- instance it means is settled once the type is known.
           let instances = M.findWithDefault mempty identifier (declInstances ops)
+              inScope = S.fromList [held | held <- declInstanceBindings ops, M.member held env]
           assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
           ty <- fromSurface assign written
-          addPending $ \n ->
+          _ <- addPending $ \n ->
             Pending
               { pendingId = n,
                 pendingSpan = ann,
@@ -987,12 +1007,13 @@ infer ops env (Expr ann body) = case body of
                 pendingClass = cls,
                 pendingType = M.findWithDefault TypeUnit param assign,
                 pendingInstances = instances,
-                pendingInScope = S.fromList [held | held <- M.elems instances, M.member held env]
+                pendingInScope = inScope
               }
           (,) (node ann ty [] (Var identifier)) <$> freshRow
       | otherwise -> throwType (UnboundVariable ann identifier)
     Just scheme -> do
       (ty, constraints) <- instantiateWith scheme
+      let inScope = S.fromList [held | held <- declInstanceBindings ops, M.member held env]
       -- A binding with constraints takes a dictionary for each, which an
       -- instance gives or a binding around this one passes on.
       for_ (zip [0 ..] constraints) $ \(i, (cls, at)) -> do
@@ -1005,7 +1026,7 @@ infer ops env (Expr ann body) = case body of
               pendingClass = cls,
               pendingType = at,
               pendingInstances = dictionaries,
-              pendingInScope = S.fromList [held | held <- M.elems dictionaries, M.member held env]
+              pendingInScope = inScope
             }
       (,) (node ann ty [] (Var identifier)) <$> freshRow
   -- The body's row moves onto the arrow. Making the closure performs nothing,
@@ -1398,7 +1419,7 @@ inferBinding ops env key said bound = do
     if isValue bound
       then do
         scheme <- generalise env (typeOf bound')
-        constraints <- claimFor [key] [scheme] [opened]
+        constraints <- claimFor ops [key] [scheme] [opened]
         pure scheme {schemeConstraints = constraints}
       else pure (mono (typeOf bound'))
   pure (bound', boundRow, scheme)
@@ -1412,9 +1433,11 @@ inferBinding ops env key said bound = do
 -- order, and the signature has to write every one its body needs. Each
 -- signature comes with what 'openSignature' made of each variable it
 -- wrote.
-claimFor :: [(Identifier, Span)] -> [Scheme] -> [Maybe (M.Map TyVar Type, Ty)] -> Infer [(TyName, TypeVarId)]
-claimFor keys schemes said = do
-  claimed <- claimPending (S.fromList (concatMap schemeTypeVars schemes))
+claimFor :: Decls -> [(Identifier, Span)] -> [Scheme] -> [Maybe (M.Map TyVar Type, Ty)] -> Infer [(TyName, TypeVarId)]
+claimFor ops keys schemes said = do
+  let vars = S.fromList (concatMap schemeTypeVars schemes)
+  reduceFor ops vars
+  claimed <- claimPending vars
   writtenAll <- for (zip keys said) $ \(key, signature) -> case signature of
     Nothing -> pure Nothing
     Just (assign, written) -> do
@@ -1494,7 +1517,7 @@ inferGroup ops env group = do
   -- every binding is generalised only once every body has been read.
   let typed = map fst typedSaid
   general <- traverse (\(_, _, _, self) -> generalise env self) arrows
-  constraints <- claimFor [(rbName b, exprAnn (rbBody b)) | b <- group] general (map snd typedSaid)
+  constraints <- claimFor ops [(rbName b, exprAnn (rbBody b)) | b <- group] general (map snd typedSaid)
   let schemes = [scheme {schemeConstraints = constraints} | scheme <- general]
   for_ (zip group arrows) $ \(b, (_, _, _, self)) ->
     when (isInstanceBinding (rbName b)) (pureMethod (exprAnn (rbBody b)) (rbName b) self)
@@ -1527,70 +1550,142 @@ pureMethod ann held ty = do
           _ -> go from >> go to
       _ -> pure ()
 
--- | What serves each use that needs an instance, by where the use is: an
--- instance's binding, or a dictionary a binding around it takes. And what
--- every binding with a constraint takes.
+-- | What serves each use that needs an instance. The uses written in the
+-- tree, by where each is; what serves each use, by its number; what each
+-- use needs, a class at a type; and what every binding with a constraint
+-- takes.
 data Plan = Plan
-  { planUses :: M.Map Span [(Use, TyName, Type, Served)],
+  { planUses :: M.Map Span [(Use, Int)],
+    planServed :: M.Map Int Served,
+    planNeeds :: M.Map Int (TyName, Type),
     planTakes :: Takes
   }
 
 data Served
-  = -- | An instance's binding: its method, or its dictionary.
-    ByInstance Identifier
+  = -- | An instance's binding, its method or its dictionary, given what
+    -- its context needs: each the use that serves it.
+    ByInstance Identifier [Int]
   | -- | The dictionary a binding around the use takes, by its parameter.
     ByParameter Identifier
 
+-- | The instance for a use's type, if it has one in scope: its binding,
+-- and what its context needs at this type. A type that only renames
+-- another is looked under.
+instanceFor :: Decls -> Pending -> Infer (Maybe (Identifier, [(TyName, Type)]))
+instanceFor ops p = do
+  found <- headOf (pendingType p)
+  case found of
+    Nothing -> pure Nothing
+    Just (written, args) -> case M.lookup (instanceHead written) (pendingInstances p) of
+      Just held | held `S.member` pendingInScope p -> do
+        let (params, context) = M.findWithDefault ([], []) (pendingClass p, instanceHead written) (declContexts ops)
+            at = M.fromList (zip params args)
+        pure (Just (held, [(cls, M.findWithDefault TypeUnit v at) | (cls, v) <- context]))
+      _ -> do
+        ty <- zonkType (pendingType p)
+        throwType (NoInstance (pendingSpan p) (pendingClass p) (usedName (pendingUse p)) ty)
+  where
+    headOf ty = do
+      ty' <- zonkType ty
+      case ty' of
+        TypeInt -> pure (Just (TInt, []))
+        TypeBool -> pure (Just (TBool, []))
+        TypeString -> pure (Just (TString, []))
+        TypeUnit -> pure (Just (TUnit, []))
+        TypeArray held -> pure (Just (TArray TUnit, [held]))
+        TypeNamed name args -> do
+          declared <- declaredType name
+          case declared of
+            Just (_, TRecord _) -> pure (Just (TNamed name [], args))
+            Just (_, TVariant _) -> pure (Just (TNamed name [], args))
+            _ -> unfold name args >>= maybe (pure Nothing) headOf
+        _ -> pure Nothing
+
+-- | The name a message gives a use.
+usedName :: Use -> Identifier
+usedName = \case
+  UseMethod m -> m
+  UseArgument name _ -> name
+  UseContext name -> name
+
+-- | Serve a use by the instance for its type, and keep a use for each
+-- thing that instance's context needs, which comes back to be served in
+-- turn. 'Nothing' when nothing says the type yet.
+reduceUse :: Decls -> Pending -> Infer (Maybe [Pending])
+reduceUse ops p = do
+  found <- instanceFor ops p
+  case found of
+    Nothing -> pure Nothing
+    Just (held, needs) -> do
+      subs <- for needs $ \(cls, ty) ->
+        registerPending $ \n ->
+          Pending
+            { pendingId = n,
+              pendingSpan = pendingSpan p,
+              pendingUse = UseContext (usedName (pendingUse p)),
+              pendingClass = cls,
+              pendingType = ty,
+              pendingInstances = M.findWithDefault mempty cls (declDictionaries ops),
+              pendingInScope = pendingInScope p
+            }
+      recordReduced (pendingId p) held (map pendingId subs)
+      pure (Just subs)
+
+-- | Before a binding claims the uses on its own variables, a use whose type
+-- has one of them inside it is served by the instance for its type, so
+-- @show@ at @List<a>@ needs @Show a@, which the binding can claim. That is
+-- what lets a binding with a constraint use an instance with a context.
+reduceFor :: Decls -> S.Set TypeVarId -> Infer ()
+reduceFor ops vars = do
+  kept <- takePending
+  rest <- concat <$> traverse step kept
+  putPending rest
+  where
+    step p = do
+      ty <- zonkType (pendingType p)
+      case ty of
+        TypeVar _ -> pure [p]
+        _
+          | S.null (typeFree ty `S.intersection` vars) -> pure [p]
+          | otherwise -> do
+              subs <- reduceUse ops p
+              maybe (pure [p]) (fmap concat . traverse step) subs
+
 -- | Settle every use kept so far. A use a binding claimed is served by that
 -- binding's dictionary. Any other has to have its type known by now, and an
--- instance in scope for it. A type that only renames another is looked
--- under.
+-- instance in scope for it, and so does everything that instance needs.
 planDictionaries :: Decls -> Infer Plan
-planDictionaries _ = do
+planDictionaries ops = do
   pending <- takePending
+  traverse_ settle pending
   claimed <- takeClaimed
-  takes <- takeTakes
-  chosen <- traverse choose pending
-  let byParam = [(p, ByParameter d) | (p, d) <- claimed]
-      every = chosen <> byParam
+  reduced <- takeReduced
+  taken <- takeTakes
+  let served =
+        M.fromList ([(pendingId p, ByParameter d) | (p, d) <- claimed] <> [(n, ByInstance held subs) | (n, (held, subs)) <- M.toList reduced])
+  every <- traverse (\n -> (,) n <$> pendingById n) (M.keys served)
+  let known = [(n, p) | (n, Just p) <- every]
   pure
     Plan
       { planUses =
           M.fromListWith
             (<>)
-            [(pendingSpan p, [(pendingUse p, pendingClass p, pendingType p, served)]) | (p, served) <- every],
-        planTakes = takes
+            [(pendingSpan p, [(pendingUse p, n)]) | (n, p) <- known, isWritten (pendingUse p)],
+        planServed = served,
+        planNeeds = M.fromList [(n, (pendingClass p, pendingType p)) | (n, p) <- known],
+        planTakes = taken
       }
   where
-    choose p = do
-      found <- headOf (pendingType p)
-      case found of
+    settle p = do
+      subs <- reduceUse ops p
+      case subs of
+        Just more -> traverse_ settle more
         Nothing -> do
           ty <- zonkType (pendingType p)
           throwType (MethodNeedsKnownType (pendingSpan p) (usedName (pendingUse p)) ty)
-        Just written -> case M.lookup (instanceHead written) (pendingInstances p) of
-          Just held | held `S.member` pendingInScope p -> pure (p, ByInstance held)
-          _ -> do
-            ty <- zonkType (pendingType p)
-            throwType (NoInstance (pendingSpan p) (pendingClass p) (usedName (pendingUse p)) ty)
-    usedName = \case
-      UseMethod m -> m
-      UseArgument name _ -> name
-    headOf ty = do
-      ty' <- zonkType ty
-      case ty' of
-        TypeInt -> pure (Just TInt)
-        TypeBool -> pure (Just TBool)
-        TypeString -> pure (Just TString)
-        TypeUnit -> pure (Just TUnit)
-        TypeArray _ -> pure (Just (TArray TUnit))
-        TypeNamed name args -> do
-          declared <- declaredType name
-          case declared of
-            Just (_, TRecord _) -> pure (Just (TNamed name []))
-            Just (_, TVariant _) -> pure (Just (TNamed name []))
-            _ -> unfold name args >>= maybe (pure Nothing) headOf
-        _ -> pure Nothing
+    isWritten = \case
+      UseContext _ -> False
+      _ -> True
 
 -- | Put the dictionaries in, once a tree is typed: the tree everything after
 -- the typechecker sees has records, lambdas and calls, and no class.
@@ -1696,41 +1791,63 @@ takeOne ops at (param, cls, v) inner = do
 -- dictionaries.
 useOf :: Decls -> Plan -> Members -> Typed -> Identifier -> Infer (Expr Typed)
 useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (planUses plan) of
-  [(UseMethod method, cls, at, served)] -> case served of
-    ByInstance held -> pure (Expr ann (Var held))
-    ByParameter d -> do
+  [(UseMethod method, n)] -> case M.lookup n (planServed plan) of
+    Just (ByInstance held subs) -> do
+      given <- traverse (dictionaryFor ops plan) subs
+      pure (outermost ann (foldl apply (Expr ann {typedSpan = unwritten, typedType = foldr (takes . typeOf) (typedType ann) given} (Var held)) given))
+    Just (ByParameter d) -> do
+      (cls, at) <- needOf plan n
       dict <- dictionaryType ops cls at
       pure (Expr ann (Field (Expr (Typed unwritten dict []) (Var d)) (methodLabel method)))
+    Nothing -> pure (Expr ann (Var name))
   uses -> do
-    given <-
-      traverse
-        (\(_, cls, at, served) -> (,) served <$> dictionaryType ops cls at)
-        [u | u@(UseArgument _ _, _, _, _) <- sortOn argumentIndex uses]
+    given <- traverse (dictionaryFor ops plan . snd) (sortOn argumentIndex [u | u@(UseArgument _ _, _) <- uses])
     own <- case M.lookup name members of
-      Just params -> traverse (\(d, cls, v) -> (,) (ByParameter d) <$> dictionaryType ops cls (TypeVar v)) params
+      Just params -> traverse (\(d, cls, v) -> (\t -> Expr (Typed unwritten t []) (Var d)) <$> dictionaryType ops cls (TypeVar v)) params
       Nothing -> pure []
     let dictionaries = own <> given
-        start = Expr ann {typedType = foldr takes (typedType ann) (map snd dictionaries)} (Var name)
     pure $ case dictionaries of
       [] -> Expr ann (Var name)
-      _ -> outermost (foldl apply (unwrittenNode start) dictionaries)
+      _ ->
+        outermost ann $
+          foldl apply (Expr ann {typedSpan = unwritten, typedType = foldr (takes . typeOf) (typedType ann) dictionaries} (Var name)) dictionaries
   where
-    -- Every node the dictionaries add is one nothing wrote, so the hover
-    -- passes it by, except the last call, which is what was written.
-    unwrittenNode (Expr t body) = Expr t {typedSpan = unwritten} body
-    outermost (Expr t body) = Expr t {typedSpan = typedSpan ann} body
-    argumentIndex (use, _, _, _) = case use of
+    argumentIndex (use, _) = case use of
       UseArgument _ i -> i
-      UseMethod _ -> -1
-    takes d acc = TypeFun d RowEmpty acc
-    apply fn (served, d) =
-      let result = case typedType (exprAnn fn) of
-            TypeFun _ _ to -> to
-            other -> other
-          held = case served of
-            ByInstance h -> h
-            ByParameter h -> h
-       in Expr (Typed unwritten result []) (App fn (Expr (Typed unwritten d []) (Var held)))
+      _ -> -1
+
+-- | A function given a dictionary, a node nothing wrote.
+apply :: Expr Typed -> Expr Typed -> Expr Typed
+apply fn dict =
+  let result = case typedType (exprAnn fn) of
+        TypeFun _ _ to -> to
+        other -> other
+   in Expr (Typed unwritten result []) (App fn dict)
+
+takes :: Type -> Type -> Type
+takes d acc = TypeFun d RowEmpty acc
+
+-- | The last call of a chain the dictionaries add is what was written, so
+-- it has the written span and the hover finds it.
+outermost :: Typed -> Expr Typed -> Expr Typed
+outermost ann (Expr t body) = Expr t {typedSpan = typedSpan ann} body
+
+-- | What a use needs: a class at a type.
+needOf :: Plan -> Int -> Infer (TyName, Type)
+needOf plan n = maybe (throwType (UnknownType unwritten (TyName "a dictionary"))) pure (M.lookup n (planNeeds plan))
+
+-- | The dictionary that serves a use: a parameter, or an instance's
+-- dictionary given what its context needs.
+dictionaryFor :: Decls -> Plan -> Int -> Infer (Expr Typed)
+dictionaryFor ops plan n = do
+  (cls, at) <- needOf plan n
+  dict <- dictionaryType ops cls at
+  case M.lookup n (planServed plan) of
+    Just (ByParameter d) -> pure (Expr (Typed unwritten dict []) (Var d))
+    Just (ByInstance held subs) -> do
+      given <- traverse (dictionaryFor ops plan) subs
+      pure (foldl apply (Expr (Typed unwritten (foldr (takes . typeOf) dict given) []) (Var held)) given)
+    Nothing -> throwType (UnknownType unwritten cls)
 
 -- | Where a node is that nothing wrote: one the dictionaries add.
 unwritten :: Span
@@ -2104,7 +2221,10 @@ typeErrorMessage = \case
           <> T.unpack (baseName c)
           <> " "
           <> T.unpack v
-          <> ", and an instance cannot say what it needs yet"
+          <> ", so the instance has to say so: where "
+          <> T.unpack (baseName c)
+          <> " "
+          <> T.unpack v
   SignatureMissesConstraint _ (Identifier name) (TyName c) (TyVar v) ->
     T.unpack (baseName name)
       <> " needs "

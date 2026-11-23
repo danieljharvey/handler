@@ -744,6 +744,7 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
       [ i
           { inClass = look (rTypes globals) (inClass i),
             inType = renameTy globals mempty (inType i),
+            inContext = [(look (rTypes globals) c, v) | (c, v) <- inContext i],
             inMethods = [(look methodNames m, look bindingNames held) | (m, held) <- inMethods i],
             inDictionary = look bindingNames (inDictionary i)
           }
@@ -860,6 +861,7 @@ renameImported scope program =
         [ i
             { inClass = look (rTypes globals) (inClass i),
               inType = renameTy globals mempty (inType i),
+              inContext = [(look (rTypes globals) c, v) | (c, v) <- inContext i],
               inMethods = [(look values m, held) | (m, held) <- inMethods i]
             }
         | i <- pInstances program

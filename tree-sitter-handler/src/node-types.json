@@ -2019,6 +2019,10 @@
         {
           "type": "method",
           "named": true
+        },
+        {
+          "type": "where_clause",
+          "named": true
         }
       ]
     }

@@ -1,0 +1,12 @@
+-- A use at List<Bool> needs the list's instance, and what that needs: an
+-- instance for Bool, which nothing gives.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Show a { show: a -> String }
+
+instance Show List<a> where Show a {
+  show xs =
+    match xs with { Nil -> "[]", Cons c -> show c.head ++ ":" ++ show c.tail }
+}
+
+show (Cons { head: true, tail: Nil })

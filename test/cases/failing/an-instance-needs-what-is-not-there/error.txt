@@ -1,0 +1,6 @@
+[error]: there is no instance of Show for Bool above here, so show cannot be used at it
+     ╭──▶ input@12:1-12:5
+     │
+  12 │ show (Cons { head: true, tail: Nil })
+     • ┬───
+─────╯

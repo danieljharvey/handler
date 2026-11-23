@@ -2396,6 +2396,26 @@ in a type.
    on the instance's own parameter waits for step 7, a context.
 7. Contexts, then `Eq`, then superclasses.
 
+   **Contexts. Done.** An instance says what it needs after `where`, the
+   way a signature does: `instance Show List<a> where Show a { .. }`. The
+   resolve pass gives each method's binding, and the dictionary, a
+   signature with the context as its constraints, so the methods take its
+   dictionaries the way any binding with a constraint does, and every use
+   gives the dictionary them in the order the context writes.
+
+   What serves a use is a tree now: an instance's binding given what its
+   context needs, each served in turn, or a dictionary a binding takes.
+   `show` at `List<Int>` is the list's method given the `Int`
+   dictionary. Before a binding claims the uses on its own variables, a
+   use with one of them inside its type is served by the instance for
+   it, so `show` at `List<a>` leaves `Show a`, which the binding claims.
+
+   An instance whose method needs what its context does not say is
+   refused with what to write, and a use whose instance needs one that
+   is not there says which. A list by an instance with a context takes
+   what a function for a list of boxes written by hand does: 130 ms
+   against 133 ms at a million.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

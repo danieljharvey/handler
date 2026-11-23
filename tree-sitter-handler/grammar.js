@@ -134,6 +134,7 @@ module.exports = grammar({
       'instance',
       field('class', alias($.constructor, $.type_name)),
       field('type', $._atom_type),
+      optional($.where_clause),
       '{',
       sepEnd1(',', $.method),
       '}',

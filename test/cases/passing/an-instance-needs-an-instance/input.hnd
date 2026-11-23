@@ -1,0 +1,35 @@
+-- An instance may need instances of its own, after where: a list shows
+-- when what it holds does. A use at List<Int> is the list's instance
+-- given the Int one, and a binding generic in what its list holds needs
+-- only that.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Show a { show: a -> String }
+
+instance Show Int {
+  show n = if n == 0 then "0" else if n < 0 then "-" else "+"
+}
+
+instance Show Bool { show b = if b then "yes" else "no" }
+
+instance Show List<a> where Show a {
+  show xs =
+    match xs with { Nil -> "[]", Cons c -> show c.head ++ ":" ++ show c.tail }
+}
+
+instance Show Array<a> where Show a {
+  show xs =
+    match get xs 0 with { Some x -> "[" ++ show x ++ " ..]", None -> "[]" }
+}
+
+let both xs: List<a> -> String where Show a = show xs ++ " " ++ show xs;
+
+let nested = Cons { head: Cons { head: true, tail: Nil }, tail: Nil };
+
+show (Cons { head: 1, tail: Cons { head: -2, tail: Nil } })
+  ++ " "
+  ++ both (Cons { head: false, tail: Nil })
+  ++ " "
+  ++ show nested
+  ++ " "
+  ++ show [0, 1]

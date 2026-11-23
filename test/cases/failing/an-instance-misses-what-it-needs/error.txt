@@ -1,0 +1,6 @@
+[error]: this instance's show needs Show a, so the instance has to say so: where Show a
+     ╭──▶ input@9:5-9:79
+     │
+   9 │     match xs with { Nil -> "[]", Cons c -> show c.head ++ ":" ++ show c.tail }
+     •     ┬─────────────────────────────────────────────────────────────────────────
+─────╯

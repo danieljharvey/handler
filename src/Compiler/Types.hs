@@ -481,6 +481,9 @@ data InstanceDecl = InstanceDecl
     -- | The type it is for, as written: a built-in type, or a declared one
     -- with a variable for each parameter.
     inType :: Ty,
+    -- | What it needs, after @where@: @instance Show List<a> where Show a@.
+    -- Each is a class and one of the type's variables.
+    inContext :: [(TyName, TyVar)],
     -- | Each method, and the binding that holds it.
     inMethods :: [(Identifier, Identifier)],
     -- | The binding that holds every method at once, as a record by the

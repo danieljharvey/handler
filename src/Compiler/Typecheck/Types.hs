@@ -35,7 +35,12 @@ module Compiler.Typecheck.Types
     Takes,
     addPending,
     takePending,
+    putPending,
+    registerPending,
     claimPending,
+    recordReduced,
+    takeReduced,
+    pendingById,
     takeClaimed,
     recordTakes,
     takeTakes,
@@ -377,6 +382,11 @@ data InferState = InferState
     -- | The uses a binding's own dictionary serves, each with the name of
     -- that dictionary's parameter.
     isClaimed :: [(Pending, Identifier)],
+    -- | The uses an instance serves, each with that instance's binding and
+    -- the uses its context needs, which serve the dictionaries it is given.
+    isReduced :: M.Map Int (Identifier, [Int]),
+    -- | Every use kept in this run, by its number, whatever became of it.
+    isEvery :: M.Map Int Pending,
     -- | The dictionaries each binding with a constraint takes.
     isTakes :: Takes
   }
@@ -415,13 +425,46 @@ data Use
   | -- | The dictionary a binding with constraints, by its name, takes in
     -- this place.
     UseArgument Identifier Int
+  | -- | A dictionary an instance's context needs, to serve a use of the
+    -- name written.
+    UseContext Identifier
   deriving (Eq, Show)
 
 -- | Keep a use, with a number of its own.
-addPending :: (Int -> Pending) -> Infer ()
+addPending :: (Int -> Pending) -> Infer Int
 addPending make = do
   n <- nextVar
-  Infer (modify' (\state -> state {isPending = make n : isPending state}))
+  let p = make n
+  Infer (modify' (\state -> state {isPending = p : isPending state, isEvery = M.insert n p (isEvery state)}))
+  pure n
+
+-- | Number a use and remember it, without keeping it: the caller says what
+-- becomes of it.
+registerPending :: (Int -> Pending) -> Infer Pending
+registerPending make = do
+  n <- nextVar
+  let p = make n
+  Infer (modify' (\state -> state {isEvery = M.insert n p (isEvery state)}))
+  pure p
+
+-- | Put back the uses still kept, in the order they were met.
+putPending :: [Pending] -> Infer ()
+putPending kept = Infer (modify' (\state -> state {isPending = reverse kept}))
+
+-- | Say an instance serves a use, and which uses serve its context.
+recordReduced :: Int -> Identifier -> [Int] -> Infer ()
+recordReduced n held subs = Infer (modify' (\state -> state {isReduced = M.insert n (held, subs) (isReduced state)}))
+
+-- | What an instance serves so far, and none after.
+takeReduced :: Infer (M.Map Int (Identifier, [Int]))
+takeReduced = Infer $ do
+  reduced <- gets isReduced
+  modify' (\state -> state {isReduced = mempty})
+  pure reduced
+
+-- | A use kept in this run, by its number.
+pendingById :: Int -> Infer (Maybe Pending)
+pendingById n = Infer (gets (M.lookup n . isEvery))
 
 -- | Every kept use whose type is one of these variables, which a binding is
 -- about to quantify. Each class and variable gets one dictionary, and the
@@ -492,7 +535,7 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table [] [] mempty)
+  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty)
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))

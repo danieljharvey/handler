@@ -1,0 +1,6 @@
+[error]: Show b is about b, and the type has no b
+     ╭──▶ input@6:1-6:53
+     │
+   6 │ instance Show Box<a> where Show b { show b = "box" }
+     • ┬───────────────────────────────────────────────────
+─────╯

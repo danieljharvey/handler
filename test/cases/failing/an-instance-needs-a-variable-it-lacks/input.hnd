@@ -1,0 +1,8 @@
+-- What an instance needs is about the type's own variables.
+type Box<a> = { held: a }
+
+class Show a { show: a -> String }
+
+instance Show Box<a> where Show b { show b = "box" }
+
+1
