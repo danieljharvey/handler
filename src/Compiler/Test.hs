@@ -239,9 +239,11 @@ prepare cache program test = do
     -- A method names no binding: which instance it means is only known once
     -- it is typechecked. So a name that is a method reaches every instance
     -- of it, the way a unit's uses do.
-    withInstances names = names <> concatMap (\name -> M.findWithDefault [] name methodBindings) names
-    methodBindings =
-      M.fromListWith (<>) [(method, [held]) | i <- pInstances program, (method, held) <- inMethods i]
+    --
+    -- A binding with a constraint needs an instance's dictionary that no
+    -- name names either, so every instance is reached.
+    withInstances names = names <> instanceBindings
+    instanceBindings = [held | i <- pInstances program, held <- inDictionary i : map snd (inMethods i)]
     -- Every binding the names reach, and every one those reach. A name
     -- that reaches nothing is left for the typechecker, which says it is
     -- not in scope.

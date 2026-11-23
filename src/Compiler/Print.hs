@@ -79,7 +79,10 @@ data Env = Env
     envNames :: M.Map Text String,
     -- | The instances, by the binding of each method, and that method's
     -- name. An instance is a group in the block, written back as one.
-    envInstances :: M.Map Identifier (InstanceDecl, Identifier)
+    envInstances :: M.Map Identifier (InstanceDecl, Identifier),
+    -- | The instances' dictionaries, which the parser made and nothing
+    -- wrote.
+    envDictionaries :: S.Set Identifier
   }
 
 -------------------------------------------------------------------------------
@@ -123,6 +126,7 @@ printProgram source program =
         before
         (M.unions (nameTable body : map (nameTable . testBody) (pTests program)))
         (M.fromList [(held, (i, method)) | i <- pInstances program, (method, held) <- inMethods i])
+        (S.fromList (map inDictionary (pInstances program)))
     -- The parser takes a type and an effect in any order, and keeps each in
     -- its own list. Sorting by offset gives the order the source had. One
     -- written after the block started goes back among its statements, the
@@ -177,7 +181,7 @@ importDecl decl =
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String
-printExpr e = block (Env mempty (nameTable e) mempty) False 0 e
+printExpr e = block (Env mempty (nameTable e) mempty mempty) False 0 e
 
 -- | What a name is called in the output. A name the parser invented and
 -- nothing reads prints as @_@, which no arm and no binding has to say.
@@ -331,8 +335,21 @@ caseText at pair = fieldText at pair
 -- broke happened to start. That is what keeps a nested record or a long
 -- operator run from walking off the right of the page.
 block :: Env -> Bool -> Int -> Expr Span -> String
-block env flat home e = saidHere home (saidBefore env (offsetOf e)) <> laidOut
+block env flat home e = case exprBody e of
+  -- An instance's dictionary starts where the statement after it does, and
+  -- has nothing of its own in front of it. The statement says what it has.
+  Let held _ _ rest | held `S.member` envDictionaries env -> block env flat home rest
+  _ -> saidHere home (saidBefore env (offsetOf e)) <> blockAfterSaid env flat home e
+
+-- | A block, once what is said in front of it is written.
+blockAfterSaid :: Env -> Bool -> Int -> Expr Span -> String
+blockAfterSaid env flat home e = laidOut
   where
+    -- Where a library's block stops, past an instance's dictionary, which
+    -- nothing wrote.
+    ends rest = case exprBody rest of
+      Let held _ _ next | held `S.member` envDictionaries env -> ends next
+      _ -> libraryEnd rest
     laidOut = case exprBody e of
       _ | Just (subject, arms) <- asValueMatch env e -> valueMatch env flat home subject arms
       Let (Identifier "_") Nothing bound rest
@@ -348,11 +365,11 @@ block env flat home e = saidHere home (saidBefore env (offsetOf e)) <> laidOut
     -- An instance ends with its brace, the way a type does, so nothing
     -- separates it from what comes after.
     declaration line rest
-      | libraryEnd rest = line
+      | ends rest = line
       | otherwise = line <> "\n" <> pad home <> block env flat home rest
 
     statement line rest
-      | libraryEnd rest = line <> ";"
+      | ends rest = line <> ";"
       | flat = line <> "; " <> block env flat home rest
       | otherwise = line <> ";\n" <> pad home <> block env flat home rest
 
@@ -1321,6 +1338,9 @@ stops program =
 blockStops :: Expr Span -> [Int]
 blockStops e
   | libraryEnd e = []
+  -- An instance's dictionary was not written, so nothing written is in
+  -- front of it. Only the parser makes a name with an @\@@.
+  | Let (Identifier held) _ _ next <- exprBody e, "dict@" `T.isPrefixOf` held = blockStops next
   | otherwise = spanStart (exprAnn e) : rest
   where
     rest = case exprBody e of

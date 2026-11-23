@@ -1,0 +1,6 @@
+[error]: describe has to know which type it is used at here, to choose an instance, and nothing here says which: not the type of the binding it is in, and not a type it meets
+     ╭──▶ input@12:15-12:23
+     │
+  12 │ let fresh u = describe (zero u);
+     •               ┬───────
+─────╯

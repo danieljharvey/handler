@@ -21,6 +21,7 @@ import Compiler.Types
     InstanceDecl (..),
     MethodSig (..),
     instanceBinding,
+    instanceDictionary,
     substituteTy,
     Clause (..),
     Effect (..),
@@ -749,9 +750,13 @@ instanceParser = do
   inType <- atomTypeParser
   methods <- braces (method inType `sepEndBy1` symbol ",")
   end <- getOffset
+  -- The dictionary is a record of the methods, bound after them.
+  let dictionary = instanceDictionary inClass inType
+      whole = Span start end
+      record = Expr whole (Record [(Label m, Expr whole (Var (rbName b))) | (Identifier m, b) <- methods])
   pure
-    ( InstanceDecl {inSpan = Span start end, inClass, inType, inMethods = [(m, rbName b) | (m, b) <- methods]},
-      LetRec (map snd methods)
+    ( InstanceDecl {inSpan = whole, inClass, inType, inMethods = [(m, rbName b) | (m, b) <- methods], inDictionary = dictionary},
+      \rest -> LetRec (map snd methods) (Expr (Span end (spanEnd (exprAnn rest))) (Let dictionary Nothing record rest))
     )
   where
     method ty = do

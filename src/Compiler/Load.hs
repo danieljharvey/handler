@@ -743,7 +743,8 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
       [ i
           { inClass = look (rTypes globals) (inClass i),
             inType = renameTy globals mempty (inType i),
-            inMethods = [(look methodNames m, look bindingNames held) | (m, held) <- inMethods i]
+            inMethods = [(look methodNames m, look bindingNames held) | (m, held) <- inMethods i],
+            inDictionary = look bindingNames (inDictionary i)
           }
       | i <- pInstances resolved,
         all (\(_, Identifier held) -> isOwn held) (inMethods i)

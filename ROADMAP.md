@@ -2333,7 +2333,44 @@ in a type.
      would clash with. It is `display` now.
    - `show_level_url` and the platformer's `show_layer` are not shows: the
      first builds a path and the second a game. They kept their names.
-6. Constraints in a scheme, and dictionaries. Measured.
+6. Constraints in a scheme, and dictionaries. Measured. Under way:
+
+   **Inferred, in one file. Done.** A binding that uses a method at a
+   type it quantifies takes that type's instance as a constraint:
+   `let say x = describe x` is `Describe a => a -> String`. When a
+   binding is generalised, the uses inside it whose type is one of its
+   variables are claimed by it, one dictionary for each class and
+   variable, and become constraints of its scheme. A use of a binding
+   with constraints keeps a pending use for each, the way a use of a
+   method does, and is served by an instance or by a binding around it.
+   A recursive group's bindings all take the group's dictionaries.
+
+   The dictionaries go in once the tree is typed, in `elaborate`, so
+   nothing after the typechecker sees a class. A binding takes a lambda
+   for each dictionary in front of its own parameters, a use of a method
+   is its instance's binding or a field of a dictionary taken, a use of a
+   binding with constraints is given its dictionaries, and a call inside
+   a recursive group gives the group's own. Each instance has a
+   dictionary, a record of its methods bound after them, that the
+   parser makes and the printer leaves out.
+
+   Every value unit now uses every instance above it, its methods and
+   its dictionary: which a use needs is only known once it is typechecked,
+   and nothing written says which bindings have a constraint. A unit's
+   hash changes with it, which changes the comments in the Wasm and
+   nothing else: the examples are the same code.
+
+   A use whose type nothing settles is still refused:
+   `a-method-at-a-type-nothing-says`.
+
+   **Measured.** `a-class-costs-what-a-function-does` has a generic
+   function and a large one with a constraint beside the twins written
+   by hand, and each takes the same time as its twin: 178 ms against 178
+   ms, and 271 ms against 266 ms with the machine busy.
+
+   **Next.** A constraint in a signature,
+   `let say x: Describe a => a -> String`. Then the units, the cache,
+   imports and tests across files. Then the hover says a constraint.
 7. Contexts, then `Eq`, then superclasses.
 
 ### Open questions

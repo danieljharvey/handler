@@ -31,8 +31,14 @@ module Compiler.Typecheck.Types
     Infer,
     InferState (..),
     Pending (..),
+    Use (..),
+    Takes,
     addPending,
     takePending,
+    claimPending,
+    takeClaimed,
+    recordTakes,
+    takeTakes,
     runInfer,
     runInferFrom,
     throwType,
@@ -57,6 +63,7 @@ import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
+import Data.Text qualified as T
 
 -------------------------------------------------------------------------------
 -- types and rows
@@ -139,7 +146,11 @@ data Row
 data Scheme = Scheme
   { schemeTypeVars :: [TypeVarId],
     schemeRowVars :: [RowVarId],
-    schemeType :: Type
+    schemeType :: Type,
+    -- | @Show a =>@: a class and the variable it is for, one for each
+    -- dictionary the binding takes, in the order it takes them. Each
+    -- variable is one of 'schemeTypeVars'.
+    schemeConstraints :: [(TyName, TypeVarId)]
   }
   deriving (Eq, Ord, Show)
 
@@ -340,6 +351,9 @@ data TypeError
     -- class's type, which says nothing about effects, so the effect would
     -- go nowhere.
     MethodPerforms Span Identifier Row
+  | -- | A recursive group with a constraint at a type one of its bindings'
+    -- own type does not mention.
+    AmbiguousConstraint Span TyName
   deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------
@@ -353,31 +367,107 @@ data InferState = InferState
     -- | What each declared name stands for. Read only: unification needs it
     -- to see under a name.
     isTypes :: TypeTable,
-    -- | The uses of a method whose instance is not chosen yet. See
-    -- 'Pending'.
-    isPending :: [Pending]
+    -- | The uses of a method, or of a binding with a constraint, whose
+    -- instance is not chosen yet. See 'Pending'.
+    isPending :: [Pending],
+    -- | The uses a binding's own dictionary serves, each with the name of
+    -- that dictionary's parameter.
+    isClaimed :: [(Pending, Identifier)],
+    -- | The dictionaries each binding with a constraint takes.
+    isTakes :: Takes
   }
 
--- | A use of a method, kept until its type is as known as it will be.
+-- | The dictionaries each binding with a constraint takes, by its name and
+-- the span of what it binds: each parameter's name, and the class and the
+-- variable it is for.
+type Takes = M.Map (Identifier, Span) [(Identifier, TyName, TypeVarId)]
+
+-- | A use that needs an instance, kept until its type is as known as it
+-- will be.
 --
--- Where the typed tree is made, the type is looked up, and the use becomes
--- the binding of the instance for it: one of the bindings that were in
--- scope where the method was written.
+-- A binding that generalises the type claims the use: its own dictionary
+-- serves it. Otherwise, where the typed tree is made, the type is looked
+-- up, and the instance for it serves it: one that was in scope where the
+-- use was written.
 data Pending = Pending
-  { pendingSpan :: Span,
-    pendingMethod :: Identifier,
+  { pendingId :: Int,
+    pendingSpan :: Span,
+    pendingUse :: Use,
     pendingClass :: TyName,
     -- | What the class's parameter is at this use.
     pendingType :: Type,
-    -- | Every binding of this method in an instance, by the type the
-    -- instance is for. See 'instanceHead'.
+    -- | What each instance gives this use, by the type the instance is
+    -- for: its binding of the method, or its dictionary. See
+    -- 'instanceHead'.
     pendingInstances :: M.Map Text Identifier,
-    -- | Which of those bindings are in scope at the use.
+    -- | Which of those are in scope at the use.
     pendingInScope :: S.Set Identifier
   }
 
-addPending :: Pending -> Infer ()
-addPending p = Infer (modify' (\state -> state {isPending = p : isPending state}))
+-- | What a use needs an instance for.
+data Use
+  = -- | A method, used by name.
+    UseMethod Identifier
+  | -- | The dictionary a binding with constraints, by its name, takes in
+    -- this place.
+    UseArgument Identifier Int
+  deriving (Eq, Show)
+
+-- | Keep a use, with a number of its own.
+addPending :: (Int -> Pending) -> Infer ()
+addPending make = do
+  n <- nextVar
+  Infer (modify' (\state -> state {isPending = make n : isPending state}))
+
+-- | Every kept use whose type is one of these variables, which a binding is
+-- about to quantify. Each class and variable gets one dictionary, and the
+-- uses it serves are claimed by it. What comes back is each dictionary, in
+-- the order the uses first met it.
+claimPending :: S.Set TypeVarId -> Infer [(Identifier, TyName, TypeVarId)]
+claimPending vars = do
+  kept <- Infer (gets isPending)
+  zonked <- traverse (\p -> (,) p <$> zonkType (pendingType p)) (reverse kept)
+  let mine = [(p, (pendingClass p, v)) | (p, TypeVar v) <- zonked, v `S.member` vars]
+      keys = nubOrd (map snd mine)
+  named <- traverse (\key -> (,) key . Identifier . T.pack . ("$dict" <>) . show <$> nextVar) keys
+  let byKey = M.fromList named
+      claimed = [(p, byKey M.! key) | (p, key) <- mine]
+      taken = S.fromList (map (pendingId . fst) claimed)
+  Infer $
+    modify'
+      ( \state ->
+          state
+            { isPending = filter (\p -> not (pendingId p `S.member` taken)) (isPending state),
+              isClaimed = claimed <> isClaimed state
+            }
+      )
+  pure [(name, cls, v) | ((cls, v), name) <- named]
+  where
+    nubOrd = go S.empty
+      where
+        go _ [] = []
+        go seen (x : xs)
+          | x `S.member` seen = go seen xs
+          | otherwise = x : go (S.insert x seen) xs
+
+-- | The uses claimed so far, and none after.
+takeClaimed :: Infer [(Pending, Identifier)]
+takeClaimed = Infer $ do
+  claimed <- gets isClaimed
+  modify' (\state -> state {isClaimed = []})
+  pure claimed
+
+-- | Say which dictionaries a binding takes.
+recordTakes :: (Identifier, Span) -> [(Identifier, TyName, TypeVarId)] -> Infer ()
+recordTakes key params =
+  Infer (modify' (\state -> state {isTakes = M.insert key params (isTakes state)}))
+
+-- | What every binding takes, so far, and none after.
+takeTakes :: Infer Takes
+takeTakes = Infer $ do
+  taken <- gets isTakes
+  modify' (\state -> state {isTakes = mempty})
+  pure taken
 
 -- | The uses kept so far, in the order they were met, and none after.
 takePending :: Infer [Pending]
@@ -398,7 +488,7 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table [])
+  evalState (runExceptT action) (InferState start mempty table [] [] mempty)
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))

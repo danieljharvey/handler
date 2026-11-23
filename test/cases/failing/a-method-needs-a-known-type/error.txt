@@ -1,6 +1,0 @@
-[error]: describe has to know which type it is used at here, to choose an instance. A signature on the function it is in says which
-     ╭──▶ input@7:13-7:21
-     │
-   7 │ let say x = describe x;
-     •             ┬───────
-─────╯

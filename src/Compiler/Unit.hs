@@ -116,7 +116,7 @@ splitUnits program = Units (reverse built) entry entryUses
     caseTypes =
       Lookups
         (declaredCases (pTypes program))
-        (M.fromListWith (<>) [(method, [held]) | i <- pInstances program, (method, held) <- inMethods i])
+        [held | i <- pInstances program, held <- inDictionary i : map snd (inMethods i)]
     typeGroups = map flattenSCC (stronglyConnComp (map typeNode (pTypes program)))
     typeNode decl =
       (decl, tdName decl, S.toList (tyNames (tdType decl)))
@@ -158,8 +158,8 @@ declaredCases decls =
 data Lookups = Lookups
   { -- | Which declared type each constructor belongs to.
     lookupCases :: M.Map Label TyName,
-    -- | The binding of each method in every instance, by the method.
-    lookupInstances :: M.Map Identifier [Identifier]
+    -- | Every instance's bindings: its methods and its dictionary.
+    lookupInstances :: [Identifier]
   }
 
 usesOf :: Lookups -> M.Map Ref UnitId -> UnitBody a -> M.Map Ref UnitId
@@ -215,15 +215,16 @@ usesOfParts ::
 usesOfParts caseTypes scope free (effects, cases, types) =
   resolve scope $
     S.map RefValue free
-      <> S.fromList [ref | name <- S.toList free, ref <- instancesOf name]
+      <> S.fromList (map RefValue (lookupInstances caseTypes))
       <> S.map RefEffect effects
       <> S.map RefType (types <> S.fromList (M.elems (M.restrictKeys (lookupCases caseTypes) cases)))
   where
-    -- A use of a method names no binding: which instance it means is only
-    -- known once it is typechecked. So it uses every instance of it in
-    -- scope. That is more than it needs, and it keeps a key right whichever
-    -- is chosen.
-    instancesOf method = map RefValue (M.findWithDefault [] method (lookupInstances caseTypes))
+    -- Which instance a use of a method or of a binding with a constraint
+    -- needs is only known once it is typechecked, and nothing written says
+    -- which bindings have a constraint. So everything uses every instance
+    -- in scope. That is more than it needs, and it keeps every key right
+    -- whichever is chosen: an instance that changes changes the key of
+    -- everything after it.
 
 -- | Keep the names some unit binds, with the unit that binds them.
 resolve :: M.Map Ref UnitId -> S.Set Ref -> M.Map Ref UnitId

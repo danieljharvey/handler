@@ -56,8 +56,8 @@ import Compiler.Unit
   )
 import Control.Monad (foldM_, unless, when)
 import Data.ByteString.Builder qualified as B
-import Data.Foldable (for_, traverse_)
-import Data.List (intercalate, nub, nubBy)
+import Data.Foldable (foldrM, for_, traverse_)
+import Data.List (intercalate, nub, nubBy, sortOn)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -118,6 +118,11 @@ data Decls = Decls
     declMethods :: M.Map Identifier (TyName, TyVar, Ty),
     -- | Each method's binding in every instance, by the type it is for.
     declInstances :: M.Map Identifier (M.Map Text Identifier),
+    -- | Each class's dictionary in every instance, by the type it is for.
+    declDictionaries :: M.Map TyName (M.Map Text Identifier),
+    -- | Each class's parameter and its methods, which say what its
+    -- dictionary holds.
+    declClasses :: M.Map TyName (TyVar, [(Identifier, Ty)]),
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
@@ -198,14 +203,16 @@ surfaceVars = \case
 -------------------------------------------------------------------------------
 
 mono :: Type -> Scheme
-mono = Scheme [] []
+mono ty = Scheme [] [] ty []
 
--- | Give the scheme's quantified variables fresh solvable ones.
-instantiate :: Scheme -> Infer Type
-instantiate (Scheme typeVars rowVars ty) = do
+-- | Give the scheme's quantified variables fresh solvable ones, and each
+-- constraint at the types the use gives it.
+instantiateWith :: Scheme -> Infer (Type, [(TyName, Type)])
+instantiateWith (Scheme typeVars rowVars ty constraints) = do
   types <- traverse (\var -> (,) var <$> freshType) typeVars
   rows <- traverse (\var -> (,) var <$> freshRow) rowVars
-  pure (applyType (Subst (M.fromList types) (M.fromList rows)) ty)
+  let subst = Subst (M.fromList types) (M.fromList rows)
+  pure (applyType subst ty, [(cls, applyType subst (TypeVar v)) | (cls, v) <- constraints])
 
 -- | Quantify over what the environment does not already hold.
 generalise :: TypeEnv -> Type -> Infer Scheme
@@ -219,7 +226,8 @@ generalise env ty = do
     Scheme
       { schemeTypeVars = S.toList (typeFree ty' `S.difference` boundTypeVars),
         schemeRowVars = S.toList (rowFreeOfType ty' `S.difference` boundRowVars),
-        schemeType = ty'
+        schemeType = ty',
+        schemeConstraints = []
       }
   where
     schemeTypeFree scheme =
@@ -415,7 +423,7 @@ typecheckCached cache program =
       labels <- nubBy sameLabel . rowLabels <$> zonkRow row
       imports <- traverse (boundaryCheck polymorphic) labels
       subst <- currentSubst
-      body' <- (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods body)
+      body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate ops body)
       pure (body', (applyType subst (typeOf body), imports))
   where
     polymorphic = polymorphicEffects (pDecls program)
@@ -443,7 +451,7 @@ typecheckOpenCached cache program =
     closeRow row
     labels <- rowLabels <$> zonkRow row
     subst <- currentSubst
-    body' <- (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods body)
+    body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate ops body)
     pure (body', nub (map fst labels))
 
 -- | Every type error of a program, one for each unit that has one, and the
@@ -482,7 +490,7 @@ typecheckEveryUnit (TypeCache cache) program =
         ]
     values = [(unitId, unit) | (unitId, unit, _) <- numbered, not (isDecl (unitBody unit))]
     -- A type that agrees with anything, and an interface no real unit has.
-    hole = Scheme [TypeVarId 0] [] (TypeVar (TypeVarId 0))
+    hole = Scheme [TypeVarId 0] [] (TypeVar (TypeVarId 0)) []
     holeInterface = hashText "a unit that did not check"
 
     walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces used errors typed =
@@ -532,7 +540,7 @@ typecheckEveryUnit (TypeCache cache) program =
       (tree, row) <- infer ops env expr
       closeRow row
       subst <- currentSubst
-      fmap (zonkTyped subst) <$> resolveMethods tree
+      fmap (zonkTyped subst) <$> elaborate ops tree
 
     interfaceOf checked =
       hashText . unlines $
@@ -698,6 +706,13 @@ declsOf program =
           | i <- pInstances program,
             (method, held) <- inMethods i
           ],
+      declDictionaries =
+        M.fromListWith
+          (<>)
+          [(inClass i, M.singleton (instanceHead (inType i)) (inDictionary i)) | i <- pInstances program],
+      declClasses =
+        M.fromList
+          [(cdName c, (cdParam c, [(msName m, msType m) | m <- cdMethods c])) | c <- pClasses program],
       declEffects = effectEnv (pDecls program)
     }
 
@@ -711,22 +726,25 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
   closeRow row
   labels <- rowLabels <$> zonkRow row
   subst <- currentSubst
-  body' <- (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods body)
+  body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate (declsOf program) body)
   pure (body', nub (map fst labels))
 
 -- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
 -- it cannot stand alone.
 checkUnit :: Decls -> TypeEnv -> ExprF (Expr Span) -> Infer (Maybe Checked)
 checkUnit ops env = \case
-  Let _ said bound _ -> do
-    (bound', row, scheme) <- inferBinding ops env said bound
+  Let name said bound _ -> do
+    (bound', row, scheme) <- inferBinding ops env (name, exprAnn bound) said bound
     -- A unit may call a function, and the function may perform. Then the
     -- binding runs something where it is, so it is not checked alone.
     performed <- rowLabels <$> zonkRow row
     subst <- currentSubst
     let scheme' = applyScheme subst scheme
     if closedScheme scheme' && null performed
-      then (\built -> Just (CheckedLet built scheme')) <$> (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods bound')
+      then do
+        plan <- planDictionaries ops
+        built <- elaborateBinding ops plan mempty (name, exprAnn bound) bound'
+        Just . (`CheckedLet` scheme') <$> expandSpreads (fmap (zonkTyped subst) built)
       else pure Nothing
   LetRec group _ -> do
     (typed, binders, schemes) <- inferGroup ops env group
@@ -734,9 +752,10 @@ checkUnit ops env = \case
     let schemes' = map (applyScheme subst) schemes
     if all closedScheme schemes'
       then do
-        chosen <- chooseInstances
-        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped subst) (renameMethods chosen (rbBody b)))) typed
-        pure (Just (CheckedGroup built (map (applyType subst) binders) schemes'))
+        plan <- planDictionaries ops
+        (elaborated, binders') <- elaborateGroup ops plan mempty typed binders
+        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped subst) (rbBody b))) elaborated
+        pure (Just (CheckedGroup built (map (applyType subst) binders') schemes'))
       else pure Nothing
   _ -> pure Nothing
 
@@ -817,8 +836,8 @@ schemesOf = \case
 -- This is a rename, done once. 'applyType' would apply the substitution to
 -- what it had just put in, so @2 -> 0@ and then @0 -> 1@ would send 2 to 1.
 canonicalScheme :: Scheme -> Scheme
-canonicalScheme (Scheme _ _ ty) =
-  Scheme (M.elems typeVars) (M.elems rowVars) (renameType ty)
+canonicalScheme (Scheme _ _ ty constraints) =
+  Scheme (M.elems typeVars) (M.elems rowVars) (renameType ty) [(cls, var v) | (cls, v) <- constraints]
   where
     typeVars = M.fromList (zip (nub (typeVarsInOrder ty)) (map TypeVarId [0 ..]))
     rowVars = M.fromList (zip (nub (rowVarsOfTypeInOrder ty)) (map RowVarId [0 ..]))
@@ -932,10 +951,11 @@ infer ops env (Expr ann body) = case body of
           let instances = M.findWithDefault mempty identifier (declInstances ops)
           assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
           ty <- fromSurface assign written
-          addPending
+          addPending $ \n ->
             Pending
-              { pendingSpan = ann,
-                pendingMethod = identifier,
+              { pendingId = n,
+                pendingSpan = ann,
+                pendingUse = UseMethod identifier,
                 pendingClass = cls,
                 pendingType = M.findWithDefault TypeUnit param assign,
                 pendingInstances = instances,
@@ -944,7 +964,21 @@ infer ops env (Expr ann body) = case body of
           (,) (node ann ty [] (Var identifier)) <$> freshRow
       | otherwise -> throwType (UnboundVariable ann identifier)
     Just scheme -> do
-      ty <- instantiate scheme
+      (ty, constraints) <- instantiateWith scheme
+      -- A binding with constraints takes a dictionary for each, which an
+      -- instance gives or a binding around this one passes on.
+      for_ (zip [0 ..] constraints) $ \(i, (cls, at)) -> do
+        let dictionaries = M.findWithDefault mempty cls (declDictionaries ops)
+        addPending $ \n ->
+          Pending
+            { pendingId = n,
+              pendingSpan = ann,
+              pendingUse = UseArgument identifier i,
+              pendingClass = cls,
+              pendingType = at,
+              pendingInstances = dictionaries,
+              pendingInScope = S.fromList [held | held <- M.elems dictionaries, M.member held env]
+            }
       (,) (node ann ty [] (Var identifier)) <$> freshRow
   -- The body's row moves onto the arrow. Making the closure performs nothing,
   -- so the lambda itself gets a fresh open row.
@@ -1128,7 +1162,7 @@ infer ops env (Expr ann body) = case body of
   -- A signature goes in before the body is read, so what it says about the
   -- parameters is known inside it.
   Let identifier said bound letBody -> do
-    (bound', boundRow, scheme) <- inferBinding ops env said bound
+    (bound', boundRow, scheme) <- inferBinding ops env (identifier, exprAnn bound) said bound
     (letBody', row) <- infer ops (M.insert identifier scheme env) letBody
     unifyRow ann boundRow row
     pure
@@ -1322,8 +1356,8 @@ closeSignature env ann assign declared inferred = do
 -- | What a @let@ binds: the bound expression typed, the row binding it
 -- runs in, and the scheme the name gets.
 inferBinding ::
-  Decls -> TypeEnv -> Maybe Ty -> Expr Span -> Infer (Expr Typed, Row, Scheme)
-inferBinding ops env said bound = do
+  Decls -> TypeEnv -> (Identifier, Span) -> Maybe Ty -> Expr Span -> Infer (Expr Typed, Row, Scheme)
+inferBinding ops env key said bound = do
   (bound', boundRow) <- case said of
     Nothing -> infer ops env bound
     Just written -> do
@@ -1334,9 +1368,30 @@ inferBinding ops env said bound = do
   -- Generalise values only. That is the syntactic value restriction.
   scheme <-
     if isValue bound
-      then generalise env (typeOf bound')
+      then do
+        scheme <- generalise env (typeOf bound')
+        constraints <- claimFor [key] [scheme]
+        pure scheme {schemeConstraints = constraints}
       else pure (mono (typeOf bound'))
   pure (bound', boundRow, scheme)
+
+-- | The uses inside a binding, or a group, whose type is one of the
+-- variables it quantifies. Each class and variable becomes a dictionary
+-- the binding takes, and a constraint of its scheme. Every binding of a
+-- group takes the same ones, because they call each other with them.
+claimFor :: [(Identifier, Span)] -> [Scheme] -> Infer [(TyName, TypeVarId)]
+claimFor keys schemes = do
+  params <- claimPending (S.fromList (concatMap schemeTypeVars schemes))
+  unless (null params) $ do
+    let at = case keys of
+          ((_, span') : _) -> span'
+          [] -> Span 0 0
+    for_ schemes $ \scheme ->
+      for_ params $ \(_, cls, v) ->
+        unless (v `elem` schemeTypeVars scheme) $
+          throwType (AmbiguousConstraint at cls)
+    for_ keys (`recordTakes` params)
+  pure [(cls, v) | (_, cls, v) <- params]
 
 -- | What a @let rec@ group binds: the bindings typed, the types of the
 -- names they bind, each function and then its parameter, and the scheme
@@ -1373,7 +1428,9 @@ inferGroup ops env group = do
     pure b {rbBody = body'}
   -- Recursion is monomorphic inside the group and general outside it, so
   -- every binding is generalised only once every body has been read.
-  schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+  general <- traverse (\(_, _, _, self) -> generalise env self) arrows
+  constraints <- claimFor [(rbName b, exprAnn (rbBody b)) | b <- group] general
+  let schemes = [scheme {schemeConstraints = constraints} | scheme <- general]
   for_ (zip group arrows) $ \(b, (_, _, _, self)) ->
     when (isInstanceBinding (rbName b)) (pureMethod (exprAnn (rbBody b)) (rbName b) self)
   pure (typed, concat [[self, paramType] | (paramType, _, _, self) <- arrows], schemes)
@@ -1405,32 +1462,55 @@ pureMethod ann held ty = do
           _ -> go from >> go to
       _ -> pure ()
 
--- | Choose the instance for every use of a method in this tree, and put its
--- binding where the method was written.
---
--- A use whose type is still a variable says nothing about which instance it
--- means. A type that only renames another is looked under.
-resolveMethods :: Expr Typed -> Infer (Expr Typed)
-resolveMethods tree = (`renameMethods` tree) <$> chooseInstances
+-- | What serves each use that needs an instance, by where the use is: an
+-- instance's binding, or a dictionary a binding around it takes. And what
+-- every binding with a constraint takes.
+data Plan = Plan
+  { planUses :: M.Map Span [(Use, TyName, Type, Served)],
+    planTakes :: Takes
+  }
 
--- | The binding each use of a method kept so far becomes, by where the use
--- is. A group of bindings has one of these for all its trees.
-chooseInstances :: Infer (M.Map Span Identifier)
-chooseInstances = do
+data Served
+  = -- | An instance's binding: its method, or its dictionary.
+    ByInstance Identifier
+  | -- | The dictionary a binding around the use takes, by its parameter.
+    ByParameter Identifier
+
+-- | Settle every use kept so far. A use a binding claimed is served by that
+-- binding's dictionary. Any other has to have its type known by now, and an
+-- instance in scope for it. A type that only renames another is looked
+-- under.
+planDictionaries :: Decls -> Infer Plan
+planDictionaries _ = do
   pending <- takePending
-  M.fromList <$> traverse choose pending
+  claimed <- takeClaimed
+  takes <- takeTakes
+  chosen <- traverse choose pending
+  let byParam = [(p, ByParameter d) | (p, d) <- claimed]
+      every = chosen <> byParam
+  pure
+    Plan
+      { planUses =
+          M.fromListWith
+            (<>)
+            [(pendingSpan p, [(pendingUse p, pendingClass p, pendingType p, served)]) | (p, served) <- every],
+        planTakes = takes
+      }
   where
     choose p = do
       found <- headOf (pendingType p)
       case found of
         Nothing -> do
           ty <- zonkType (pendingType p)
-          throwType (MethodNeedsKnownType (pendingSpan p) (pendingMethod p) ty)
+          throwType (MethodNeedsKnownType (pendingSpan p) (usedName (pendingUse p)) ty)
         Just written -> case M.lookup (instanceHead written) (pendingInstances p) of
-          Just held | held `S.member` pendingInScope p -> pure (pendingSpan p, held)
+          Just held | held `S.member` pendingInScope p -> pure (p, ByInstance held)
           _ -> do
             ty <- zonkType (pendingType p)
-            throwType (NoInstance (pendingSpan p) (pendingClass p) (pendingMethod p) ty)
+            throwType (NoInstance (pendingSpan p) (pendingClass p) (usedName (pendingUse p)) ty)
+    usedName = \case
+      UseMethod m -> m
+      UseArgument name _ -> name
     headOf ty = do
       ty' <- zonkType ty
       case ty' of
@@ -1447,13 +1527,152 @@ chooseInstances = do
             _ -> unfold name args >>= maybe (pure Nothing) headOf
         _ -> pure Nothing
 
--- | Each use of a method, as the binding chosen for it.
-renameMethods :: M.Map Span Identifier -> Expr Typed -> Expr Typed
-renameMethods byPlace (Expr ann body) = case body of
-  Var held
-    | Just chosen <- M.lookup (typedSpan ann) byPlace -> Expr ann (Var chosen)
-    | otherwise -> Expr ann (Var held)
-  other -> Expr ann (fmap (renameMethods byPlace) other)
+-- | Put the dictionaries in, once a tree is typed: the tree everything after
+-- the typechecker sees has records, lambdas and calls, and no class.
+--
+-- A binding with a constraint takes a lambda for each dictionary, in front
+-- of its own parameters, so a recursive one passes them on unchanged and
+-- the simplifier can make a copy of it for a dictionary it knows. A use of
+-- a method becomes its instance's binding, or a field of a dictionary
+-- taken. A use of a binding with a constraint is given a dictionary for
+-- each. Inside a recursive group, a call of the group gives it the
+-- group's own.
+elaborate :: Decls -> Expr Typed -> Infer (Expr Typed)
+elaborate ops tree = do
+  plan <- planDictionaries ops
+  elaborateWith ops plan mempty tree
+
+-- | The names a recursive group's bodies call it by, each with the
+-- dictionaries it takes.
+type Members = M.Map Identifier [(Identifier, TyName, TypeVarId)]
+
+elaborateWith :: Decls -> Plan -> Members -> Expr Typed -> Infer (Expr Typed)
+elaborateWith ops plan members (Expr ann body) = case body of
+  Var name -> useOf ops plan members ann name
+  Lambda param inner -> Expr ann . Lambda param <$> go (M.delete param members) inner
+  Let name said bound rest -> do
+    bound' <- elaborateBinding ops plan members (name, typedSpan (exprAnn bound)) bound
+    rest' <- go (M.delete name members) rest
+    pure (Expr ann {typedBinders = [typeOf bound']} (Let name said bound' rest'))
+  LetRec group rest -> do
+    let inner = foldr (M.delete . rbName) members group
+    (group', binders) <- elaborateGroup ops plan inner group (typedBinders ann)
+    rest' <- go inner rest
+    pure (Expr ann {typedBinders = binders} (LetRec group' rest'))
+  Match subject arms -> do
+    subject' <- go members subject
+    arms' <- traverse (\arm -> (\b -> arm {armBody = b}) <$> go (M.delete (armBind arm) members) (armBody arm)) arms
+    pure (Expr ann (Match subject' arms'))
+  Handle handled handler -> do
+    handled' <- go members handled
+    let around = maybe members (\(held, _) -> M.delete held members) (hState handler)
+    state' <- traverse (traverse (go members)) (hState handler)
+    return' <- traverse (\(x, e) -> (,) x <$> go (M.delete x around) e) (hReturn handler)
+    clauses <-
+      traverse
+        (\c -> (\b -> c {cBody = b}) <$> go (M.delete (cParam c) (M.delete (cContinuation c) around)) (cBody c))
+        (hClauses handler)
+    pure (Expr ann (Handle handled' handler {hState = state', hReturn = return', hClauses = clauses}))
+  other -> Expr ann <$> traverse (go members) other
+  where
+    go = elaborateWith ops plan
+
+-- | One binding's bound expression, with a lambda for each dictionary it
+-- takes in front.
+elaborateBinding :: Decls -> Plan -> Members -> (Identifier, Span) -> Expr Typed -> Infer (Expr Typed)
+elaborateBinding ops plan members key bound = do
+  bound' <- elaborateWith ops plan members bound
+  case M.lookup key (planTakes plan) of
+    Nothing -> pure bound'
+    Just params -> foldrM (takeOne ops (typedSpan (exprAnn bound))) bound' params
+
+-- | A group's bindings, each taking the group's dictionaries before its
+-- own parameter, and the types the group binds: each function, then its
+-- first parameter.
+elaborateGroup ::
+  Decls ->
+  Plan ->
+  Members ->
+  [RecBinding (Expr Typed)] ->
+  [Type] ->
+  Infer ([RecBinding (Expr Typed)], [Type])
+elaborateGroup ops plan members group binders = case group of
+  (first : _)
+    | Just params@((d1, cls1, v1) : rest) <- M.lookup (rbName first, typedSpan (exprAnn (rbBody first))) (planTakes plan) -> do
+        let inside = foldr (\b -> M.insert (rbName b) params) members group
+            pairs = pairsOf binders
+        built <- for (zip group pairs) $ \(b, (self, paramType)) -> do
+          body <- elaborateWith ops plan inside (rbBody b)
+          let at = typedSpan (exprAnn body)
+          -- The function as it was, given its own parameter, behind the
+          -- dictionaries after the first.
+          own <- Expr (Typed at self [paramType]) . Lambda (rbParam b) <$> pure body
+          wrapped <- foldrM (takeOne ops at) own rest
+          firstType <- dictionaryType ops cls1 (TypeVar v1)
+          ty <- foldrM (\(_, cls, v) acc -> (\d -> TypeFun d RowEmpty acc) <$> dictionaryType ops cls (TypeVar v)) self params
+          pure (b {rbParam = d1, rbBody = wrapped}, [ty, firstType])
+        pure (map fst built, concatMap snd built)
+  _ -> do
+    let inside = foldr (M.delete . rbName) members group
+    built <- traverse (\b -> (\body -> b {rbBody = body}) <$> elaborateWith ops plan inside (rbBody b)) group
+    pure (built, binders)
+  where
+    pairsOf (a : b : more) = (a, b) : pairsOf more
+    pairsOf _ = []
+
+-- | A lambda for one dictionary, around what a binding binds.
+takeOne :: Decls -> Span -> (Identifier, TyName, TypeVarId) -> Expr Typed -> Infer (Expr Typed)
+takeOne ops at (param, cls, v) inner = do
+  d <- dictionaryType ops cls (TypeVar v)
+  pure (Expr (Typed at (TypeFun d RowEmpty (typeOf inner)) [d]) (Lambda param inner))
+
+-- | A use of a name: a method becomes what serves it, and a binding with
+-- constraints, or a member of the group around it, is given its
+-- dictionaries.
+useOf :: Decls -> Plan -> Members -> Typed -> Identifier -> Infer (Expr Typed)
+useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (planUses plan) of
+  [(UseMethod method, cls, at, served)] -> case served of
+    ByInstance held -> pure (Expr ann (Var held))
+    ByParameter d -> do
+      dict <- dictionaryType ops cls at
+      pure (Expr ann (Field (Expr (Typed (typedSpan ann) dict []) (Var d)) (methodLabel method)))
+  uses -> do
+    given <-
+      traverse
+        (\(_, cls, at, served) -> (,) served <$> dictionaryType ops cls at)
+        [u | u@(UseArgument _ _, _, _, _) <- sortOn argumentIndex uses]
+    own <- case M.lookup name members of
+      Just params -> traverse (\(d, cls, v) -> (,) (ByParameter d) <$> dictionaryType ops cls (TypeVar v)) params
+      Nothing -> pure []
+    pure (foldl apply (Expr ann {typedType = foldr takes (typedType ann) (map snd (own <> given))} (Var name)) (own <> given))
+  where
+    argumentIndex (use, _, _, _) = case use of
+      UseArgument _ i -> i
+      UseMethod _ -> -1
+    takes d acc = TypeFun d RowEmpty acc
+    apply fn (served, d) =
+      let result = case typedType (exprAnn fn) of
+            TypeFun _ _ to -> to
+            other -> other
+          held = case served of
+            ByInstance h -> h
+            ByParameter h -> h
+       in Expr (Typed (typedSpan ann) result []) (App fn (Expr (Typed (typedSpan ann) d []) (Var held)))
+
+-- | A class's dictionary at a type: a closed record, a field for each
+-- method, named by the method, holding the method at that type.
+dictionaryType :: Decls -> TyName -> Type -> Infer Type
+dictionaryType ops cls at = case M.lookup cls (declClasses ops) of
+  Nothing -> throwType (UnknownType (Span 0 0) cls)
+  Just (param, methods) -> do
+    fields <- for methods $ \(method, written) -> do
+      others <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
+      ty <- fromSurface (M.insert param at others) written
+      pure (methodLabel method, ty)
+    pure (TypeRecord (sortFields fields) Nothing)
+
+methodLabel :: Identifier -> Label
+methodLabel (Identifier m) = Label m
 
 -- | Read a bound expression with what its binding said already in place.
 --
@@ -1702,6 +1921,7 @@ typeErrorSpan = \case
   MethodNeedsKnownType s _ _ -> s
   NoInstance s _ _ _ -> s
   MethodPerforms s _ _ -> s
+  AmbiguousConstraint s _ -> s
 
 typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
@@ -1784,8 +2004,8 @@ typeErrorMessage = \case
       <> " is any type, so it cannot leave the clause that handles it"
   MethodNeedsKnownType _ (Identifier m) _ ->
     T.unpack (baseName m)
-      <> " has to know which type it is used at here, to choose an instance."
-      <> " A signature on the function it is in says which"
+      <> " has to know which type it is used at here, to choose an instance,"
+      <> " and nothing here says which: not the type of the binding it is in, and not a type it meets"
   NoInstance _ (TyName c) (Identifier m) ty ->
     "there is no instance of "
       <> T.unpack (baseName c)
@@ -1794,6 +2014,10 @@ typeErrorMessage = \case
       <> " above here, so "
       <> T.unpack (baseName m)
       <> " cannot be used at it"
+  AmbiguousConstraint _ (TyName c) ->
+    "a binding of this group needs an instance of "
+      <> T.unpack (baseName c)
+      <> " at a type its own type does not mention, so no use of it could say which"
   MethodPerforms _ (Identifier held) row ->
     T.unpack (baseName (T.takeWhile (/= '@') held))
       <> " performs "
