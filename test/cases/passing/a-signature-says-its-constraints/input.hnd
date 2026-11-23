@@ -1,0 +1,28 @@
+-- A signature says what its binding needs after where. The dictionaries
+-- are taken in the order it writes them, and one it writes and does not
+-- need is taken all the same.
+class Describe a { describe: a -> String }
+
+class Size a { size_of: a -> Int }
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+instance Size Bool { size_of b = if b then 1 else 0 }
+
+let say x: a -> String where Describe a = describe x;
+
+let both x y: a -> b -> String where Size b, Describe a =
+  say x ++ (if size_of y > 0 then " big" else " small");
+
+let quiet x: a -> String where Describe a, Size a = say x;
+
+let rec count xs i: Array<a> -> Int -> Int where Size a =
+  match get xs i with { Some x -> size_of x + count xs (i + 1), None -> 0 };
+
+say true
+  ++ " "
+  ++ both false true
+  ++ " "
+  ++ quiet true
+  ++ " "
+  ++ say (count [true, false, true] 0 == 2)

@@ -1,0 +1,5 @@
+-- A constraint is about a variable of the signature's type.
+class Describe a { describe: a -> String }
+
+let say x: a -> String where Describe b = "";
+say 1

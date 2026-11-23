@@ -23,6 +23,7 @@ module Compiler.Typecheck
     TypedUnit (..),
     renderTypeAlone,
     renderSchemeAlone,
+    renderSchemeWith,
     CacheStats (..),
     toSurface,
     renderTypeError,
@@ -187,6 +188,7 @@ polymorphicEffects decls =
 
 surfaceVars :: Ty -> S.Set TyVar
 surfaceVars = \case
+  TConstrained ty constraints -> surfaceVars ty <> S.fromList (map snd constraints)
   TInt -> mempty
   TBool -> mempty
   TString -> mempty
@@ -570,7 +572,17 @@ data TypedUnit = TypedUnit
 -- says, and every function would wear it. A row with an effect in it keeps
 -- the effect, and loses only its tail.
 renderTypeAlone :: Type -> String
-renderTypeAlone ty = renderType (nameVars (typeVarsInOrder plain) (rowVarsOfTypeInOrder plain)) plain
+renderTypeAlone ty = renderType (namesAlone ty) (quietType ty)
+
+-- | The names 'renderTypeAlone' gives a type's variables.
+namesAlone :: Type -> Names
+namesAlone ty = nameVars (typeVarsInOrder plain) (rowVarsOfTypeInOrder plain)
+  where
+    plain = quietType ty
+
+-- | A type with only the effects on its arrows, and no row tails.
+quietType :: Type -> Type
+quietType ty = plain
   where
     plain = quiet ty
     quiet = \case
@@ -584,8 +596,21 @@ renderTypeAlone ty = renderType (nameVars (typeVarsInOrder plain) (rowVarsOfType
       RowExtend label args rest -> RowExtend label (map quiet args) (quietRow rest)
       _ -> RowEmpty
 
+-- | A scheme on its own, with what it needs after @where@, the way a
+-- signature writes it.
 renderSchemeAlone :: Scheme -> String
-renderSchemeAlone = renderTypeAlone . schemeType
+renderSchemeAlone = renderSchemeWith id
+
+-- | The same, with the type changed first, the way the hover names a
+-- variant it knows.
+renderSchemeWith :: (Type -> Type) -> Scheme -> String
+renderSchemeWith change scheme = case schemeConstraints scheme of
+  [] -> renderTypeAlone (change (schemeType scheme))
+  constraints ->
+    let Names typeNames _ = namesAlone (change (schemeType scheme))
+     in renderTypeAlone (change (schemeType scheme))
+          <> " where "
+          <> intercalate ", " [T.unpack (baseName c) <> " " <> M.findWithDefault "?" v typeNames | (TyName c, v) <- constraints]
 
 first3 :: (a -> a') -> (a, b, c) -> (a', b, c)
 first3 f (a, b, c) = (f a, b, c)
@@ -893,7 +918,10 @@ typeKey start unit interfaces =
       RefValue name -> RefValue (shiftMadeUp by name)
       other -> other
 
+-- | 'Span' 0 0 is a node nothing wrote, which the dictionaries add, and it
+-- stays where it is.
 shiftSpan :: Int -> Span -> Span
+shiftSpan _ (Span 0 0) = Span 0 0
 shiftSpan by (Span from to) = Span (from + by) (to + by)
 
 -- | Move a checked unit by this many bytes: every span, and every name the
@@ -1358,19 +1386,19 @@ closeSignature env ann assign declared inferred = do
 inferBinding ::
   Decls -> TypeEnv -> (Identifier, Span) -> Maybe Ty -> Expr Span -> Infer (Expr Typed, Row, Scheme)
 inferBinding ops env key said bound = do
-  (bound', boundRow) <- case said of
-    Nothing -> infer ops env bound
+  (bound', boundRow, opened) <- case said of
+    Nothing -> (\(b, r) -> (b, r, Nothing)) <$> infer ops env bound
     Just written -> do
       (assign, declared) <- openSignature written
       (bound', boundRow) <- inferAgainst ops env declared bound
       closeSignature env (exprAnn bound) assign declared (typeOf bound')
-      pure (bound', boundRow)
+      pure (bound', boundRow, Just (assign, written))
   -- Generalise values only. That is the syntactic value restriction.
   scheme <-
     if isValue bound
       then do
         scheme <- generalise env (typeOf bound')
-        constraints <- claimFor [key] [scheme]
+        constraints <- claimFor [key] [scheme] [opened]
         pure scheme {schemeConstraints = constraints}
       else pure (mono (typeOf bound'))
   pure (bound', boundRow, scheme)
@@ -1379,9 +1407,37 @@ inferBinding ops env key said bound = do
 -- variables it quantifies. Each class and variable becomes a dictionary
 -- the binding takes, and a constraint of its scheme. Every binding of a
 -- group takes the same ones, because they call each other with them.
-claimFor :: [(Identifier, Span)] -> [Scheme] -> Infer [(TyName, TypeVarId)]
-claimFor keys schemes = do
-  params <- claimPending (S.fromList (concatMap schemeTypeVars schemes))
+--
+-- A binding with a signature takes what the signature writes, in that
+-- order, and the signature has to write every one its body needs. Each
+-- signature comes with what 'openSignature' made of each variable it
+-- wrote.
+claimFor :: [(Identifier, Span)] -> [Scheme] -> [Maybe (M.Map TyVar Type, Ty)] -> Infer [(TyName, TypeVarId)]
+claimFor keys schemes said = do
+  claimed <- claimPending (S.fromList (concatMap schemeTypeVars schemes))
+  writtenAll <- for (zip keys said) $ \(key, signature) -> case signature of
+    Nothing -> pure Nothing
+    Just (assign, written) -> do
+      pairs <- for (constraintsOf written) $ \(cls, w) -> do
+        ty <- zonkType (M.findWithDefault TypeUnit w assign)
+        pure (cls, w, ty)
+      for_ claimed $ \(_, cls, v) ->
+        unless (any (\(c, _, ty) -> c == cls && ty == TypeVar v) pairs) $ do
+          let spelled = [w | (w, ty) <- M.toList assign, ty == TypeVar v]
+          solved <- traverse zonkType assign
+          let named = case [w | (w, ty) <- M.toList solved, ty == TypeVar v] <> spelled of
+                (w : _) -> w
+                [] -> TyVar "a"
+          throwType (SignatureMissesConstraint (snd key) (fst key) cls named)
+      pure (Just [(cls, v) | (cls, _, TypeVar v) <- pairs])
+  params <- case [w | Just w <- writtenAll] of
+    -- The first signature says the order, and every dictionary it writes
+    -- is taken, used or not.
+    (order : _) ->
+      for order $ \(cls, v) -> case [name | (name, c, v') <- claimed, c == cls, v' == v] of
+        (name : _) -> pure (name, cls, v)
+        [] -> (\n -> (Identifier (T.pack ("$dict" <> show n)), cls, v)) <$> freshTypeVar'
+    [] -> pure claimed
   unless (null params) $ do
     let at = case keys of
           ((_, span') : _) -> span'
@@ -1392,6 +1448,14 @@ claimFor keys schemes = do
           throwType (AmbiguousConstraint at cls)
     for_ keys (`recordTakes` params)
   pure [(cls, v) | (_, cls, v) <- params]
+  where
+    freshTypeVar' = (\(TypeVarId n) -> n) <$> freshTypeVar
+
+-- | The constraints a signature writes.
+constraintsOf :: Ty -> [(TyName, TyVar)]
+constraintsOf = \case
+  TConstrained _ constraints -> constraints
+  _ -> []
 
 -- | What a @let rec@ group binds: the bindings typed, the types of the
 -- names they bind, each function and then its parameter, and the scheme
@@ -1411,7 +1475,7 @@ inferGroup ops env group = do
           (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
           env
           (zip group arrows)
-  typed <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
+  typedSaid <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
     let at = exprAnn (rbBody b)
     -- A signature goes in before the body is read, so the parameter and the
     -- result are known inside it. The arrow is ours, so unifying is all it
@@ -1425,11 +1489,12 @@ inferGroup ops env group = do
     unify at resultType (typeOf body')
     unifyRow at lambdaRow bodyRow
     for_ said $ \(assign, declared) -> closeSignature env at assign declared self
-    pure b {rbBody = body'}
+    pure (b {rbBody = body'}, (\(assign, _) written -> (assign, written)) <$> said <*> rbSignature b)
   -- Recursion is monomorphic inside the group and general outside it, so
   -- every binding is generalised only once every body has been read.
+  let typed = map fst typedSaid
   general <- traverse (\(_, _, _, self) -> generalise env self) arrows
-  constraints <- claimFor [(rbName b, exprAnn (rbBody b)) | b <- group] general
+  constraints <- claimFor [(rbName b, exprAnn (rbBody b)) | b <- group] general (map snd typedSaid)
   let schemes = [scheme {schemeConstraints = constraints} | scheme <- general]
   for_ (zip group arrows) $ \(b, (_, _, _, self)) ->
     when (isInstanceBinding (rbName b)) (pureMethod (exprAnn (rbBody b)) (rbName b) self)
@@ -1635,7 +1700,7 @@ useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (pla
     ByInstance held -> pure (Expr ann (Var held))
     ByParameter d -> do
       dict <- dictionaryType ops cls at
-      pure (Expr ann (Field (Expr (Typed (typedSpan ann) dict []) (Var d)) (methodLabel method)))
+      pure (Expr ann (Field (Expr (Typed unwritten dict []) (Var d)) (methodLabel method)))
   uses -> do
     given <-
       traverse
@@ -1644,8 +1709,16 @@ useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (pla
     own <- case M.lookup name members of
       Just params -> traverse (\(d, cls, v) -> (,) (ByParameter d) <$> dictionaryType ops cls (TypeVar v)) params
       Nothing -> pure []
-    pure (foldl apply (Expr ann {typedType = foldr takes (typedType ann) (map snd (own <> given))} (Var name)) (own <> given))
+    let dictionaries = own <> given
+        start = Expr ann {typedType = foldr takes (typedType ann) (map snd dictionaries)} (Var name)
+    pure $ case dictionaries of
+      [] -> Expr ann (Var name)
+      _ -> outermost (foldl apply (unwrittenNode start) dictionaries)
   where
+    -- Every node the dictionaries add is one nothing wrote, so the hover
+    -- passes it by, except the last call, which is what was written.
+    unwrittenNode (Expr t body) = Expr t {typedSpan = unwritten} body
+    outermost (Expr t body) = Expr t {typedSpan = typedSpan ann} body
     argumentIndex (use, _, _, _) = case use of
       UseArgument _ i -> i
       UseMethod _ -> -1
@@ -1657,7 +1730,11 @@ useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (pla
           held = case served of
             ByInstance h -> h
             ByParameter h -> h
-       in Expr (Typed (typedSpan ann) result []) (App fn (Expr (Typed (typedSpan ann) d []) (Var held)))
+       in Expr (Typed unwritten result []) (App fn (Expr (Typed unwritten d []) (Var held)))
+
+-- | Where a node is that nothing wrote: one the dictionaries add.
+unwritten :: Span
+unwritten = Span 0 0
 
 -- | A class's dictionary at a type: a closed record, a field for each
 -- method, named by the method, holding the method at that type.
@@ -1926,6 +2003,7 @@ typeErrorSpan = \case
   NoInstance s _ _ _ -> s
   MethodPerforms s _ _ -> s
   AmbiguousConstraint s _ -> s
+  SignatureMissesConstraint s _ _ _ -> s
 
 typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
@@ -2018,6 +2096,25 @@ typeErrorMessage = \case
       <> " above here, so "
       <> T.unpack (baseName m)
       <> " cannot be used at it"
+  SignatureMissesConstraint _ (Identifier name) (TyName c) (TyVar v)
+    | T.elem '@' name ->
+        "this instance's "
+          <> T.unpack (baseName (T.takeWhile (/= '@') name))
+          <> " needs "
+          <> T.unpack (baseName c)
+          <> " "
+          <> T.unpack v
+          <> ", and an instance cannot say what it needs yet"
+  SignatureMissesConstraint _ (Identifier name) (TyName c) (TyVar v) ->
+    T.unpack (baseName name)
+      <> " needs "
+      <> T.unpack (baseName c)
+      <> " "
+      <> T.unpack v
+      <> ", so its signature has to say so: where "
+      <> T.unpack (baseName c)
+      <> " "
+      <> T.unpack v
   AmbiguousConstraint _ (TyName c) ->
     "a binding of this group needs an instance of "
       <> T.unpack (baseName c)

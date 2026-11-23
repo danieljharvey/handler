@@ -257,6 +257,8 @@ tyNames = \case
   TString -> mempty
   TUnit -> mempty
   TVar _ -> mempty
+  -- A constraint names a class, which is a unit the way a type is.
+  TConstrained inner constraints -> tyNames inner <> S.fromList (map fst constraints)
 
 -- | The names an expression uses and does not bind.
 freeVars :: Expr a -> S.Set Identifier
@@ -580,6 +582,8 @@ encTy = \case
   TVar v -> B.char7 'a' <> encTyVar v
   TFun from to -> B.char7 'f' <> encTy from <> encTy to
   TArray inner -> B.char7 'l' <> encTy inner
+  TConstrained inner constraints ->
+    B.char7 'w' <> encTy inner <> encList (\(TyName c, v) -> encText c <> encTyVar v) constraints
 
 encList :: (x -> B.Builder) -> [x] -> B.Builder
 encList one xs = B.intDec (length xs) <> B.char7 ':' <> foldMap one xs

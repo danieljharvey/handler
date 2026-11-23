@@ -2368,9 +2368,32 @@ in a type.
    by hand, and each takes the same time as its twin: 178 ms against 178
    ms, and 271 ms against 266 ms with the machine busy.
 
-   **Next.** A constraint in a signature,
-   `let say x: Describe a => a -> String`. Then the units, the cache,
-   imports and tests across files. Then the hover says a constraint.
+   **In a signature. Done.** A signature writes what its binding needs
+   after `where`: `let say x: a -> String where Describe a`. A binding
+   with a signature takes the dictionaries it writes, in that order, used
+   or not, and one its body needs that it does not write is refused:
+   `say needs Describe a, so its signature has to say so: where Describe
+   a`. A binding without one still has its constraints found. A
+   constraint on a variable the type has no use for is refused where it
+   is written. It is `TConstrained` at the top of a signature's `Ty`, so
+   a binding carries it the way it carries any signature, and the
+   printer, the hash, the renaming and the grammar write and read it.
+
+   The hover says a binding's constraints the way a signature writes
+   them, `say: a -> String where Describe a`. What the dictionaries add
+   to a tree has `Span 0 0`, so a use under the cursor is the type it was
+   written at and not the dictionaries it is given.
+
+   **Across files. Done for what the cases cover.** A binding with a
+   constraint in a library is given an instance the library never saw:
+   `a-constraint-from-another-file`. A dictionary's fields are named by
+   the methods as they were written, since an import renames a method by
+   its class's hash.
+
+   **What is left.** A recursive group whose bindings need constraints on
+   different variables is refused as ambiguous, because a group shares
+   one set of dictionaries. An instance whose method needs a constraint
+   on the instance's own parameter waits for step 7, a context.
 7. Contexts, then `Eq`, then superclasses.
 
 ### Open questions

@@ -175,6 +175,8 @@ data ResolveError
     InstanceMissingMethod Span TyName Identifier
   | -- | An instance with a method its class does not have, or with one twice.
     InstanceExtraMethod Span TyName Identifier
+  | -- | A signature's constraint on a variable its type does not have.
+    ConstraintNotInType Span TyName TyVar
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -212,6 +214,7 @@ resolveSpan = \case
   DuplicateInstance s _ _ -> s
   InstanceMissingMethod s _ _ -> s
   InstanceExtraMethod s _ _ -> s
+  ConstraintNotInType s _ _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -273,6 +276,8 @@ resolveMessage = \case
   DuplicateInstance _ (TyName c) ty -> "there are two instances of " <> named c <> " for " <> spellTy ty
   InstanceMissingMethod _ (TyName c) (Identifier m) -> "the instance of " <> named c <> " has no " <> named m
   InstanceExtraMethod _ (TyName c) (Identifier m) -> named c <> " has no method " <> named m <> " for this instance to give, or the instance gives it twice"
+  ConstraintNotInType _ (TyName c) (TyVar v) ->
+    "the signature says " <> named c <> " " <> T.unpack v <> ", and its type has no " <> T.unpack v <> " for it to be about"
   where
     -- What a person wrote, without what linking added.
     named = T.unpack . baseName
@@ -288,6 +293,7 @@ surfaceTyVars = \case
   TFun from to -> surfaceTyVars from <> surfaceTyVars to
   TRecord fields -> foldMap (surfaceTyVars . snd) fields
   TVariant cases -> foldMap (surfaceTyVars . snd) cases
+  TConstrained ty constraints -> surfaceTyVars ty <> S.fromList (map snd constraints)
   _ -> mempty
 
 -- | A type the way a source writes it, for a message.
@@ -304,6 +310,8 @@ spellTy = \case
   TFun from to -> "(" <> spellTy from <> " -> " <> spellTy to <> ")"
   TRecord fields -> "{ " <> intercalate ", " [T.unpack l <> ": " <> spellTy t | (Label l, t) <- fields] <> " }"
   TVariant cases -> "< " <> intercalate ", " [T.unpack l <> ": " <> spellTy t | (Label l, t) <- cases] <> " >"
+  TConstrained ty constraints ->
+    spellTy ty <> " where " <> intercalate ", " [T.unpack (baseName c) <> " " <> T.unpack v | (TyName c, TyVar v) <- constraints]
 
 -- | Render an error against the input it came from. See "Compiler.Report".
 renderParseError :: Text -> ParseError -> String
@@ -415,6 +423,7 @@ keywords =
     "type",
     "class",
     "instance",
+    "where",
     "match",
     "if",
     "then",
@@ -505,6 +514,20 @@ spanned parser = do
 -- A type's name starts with a capital letter, the built-in ones too, and a
 -- type variable starts in lower case. So the spelling says which a name is,
 -- and nothing has to ask what is declared.
+-- | A binding's signature: a type, and the constraints it needs after
+-- @where@, each a class and a variable: @a -> String where Describe a@.
+signatureParser :: Parser Ty
+signatureParser = do
+  ty <- typeParser
+  constraints <- option [] (keyword "where" *> (constraintParser `sepBy1` symbol ","))
+  pure (if null constraints then ty else TConstrained ty constraints)
+  where
+    constraintParser = do
+      at <- getOffset
+      cls <- TyName <$> typeName at
+      var <- typeParamParser
+      pure (cls, var)
+
 typeParser :: Parser Ty
 typeParser = do
   from <- atomTypeParser
@@ -1436,7 +1459,7 @@ testParser = do
     -- which no program can name.
     function start title word parameters kindOf = do
       params <- parameters
-      signature <- optional (symbol ":" *> typeParser)
+      signature <- optional (symbol ":" *> signatureParser)
       _ <- symbol "="
       body <- exprParser
       end <- getOffset
@@ -1464,7 +1487,7 @@ letBindingParser = do
     Nothing -> do
       var <- identifier
       params <- many identifier
-      signature <- optional (symbol ":" *> typeParser)
+      signature <- optional (symbol ":" *> signatureParser)
       _ <- symbol "="
       bound <- exprParser
       pure (Let var signature (foldr nested bound params))
@@ -1483,7 +1506,7 @@ letBindingParser = do
       rbName <- identifier
       rbParam <- identifier
       more <- many identifier
-      rbSignature <- optional (symbol ":" *> typeParser)
+      rbSignature <- optional (symbol ":" *> signatureParser)
       _ <- symbol "="
       body <- exprParser
       pure RecBinding {rbName, rbSignature, rbParam, rbBody = foldr nested body more}
@@ -1945,6 +1968,7 @@ resolve program = do
       TArray inner -> TArray (refer table held inner)
       TRecord fields -> TRecord [(f, refer table held t) | (f, t) <- fields]
       TVariant cases -> TVariant [(c, refer table held t) | (c, t) <- cases]
+      TConstrained inner constraints -> TConstrained (refer table held inner) constraints
       other -> other
 
     -- A constructor says which variant it belongs to on its own, the way an
@@ -2001,6 +2025,15 @@ resolve program = do
         signature ann ty = do
           let referred = refer table mempty ty
           checkArities table ann referred
+          -- Each constraint names a class, and a variable the type has.
+          case referred of
+            TConstrained inner constraints -> do
+              let classes = S.fromList (map cdName (pClasses program))
+              traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
+              traverse_
+                (\(c, v) -> Left (ConstraintNotInType ann c v))
+                [one | one@(_, v) <- constraints, not (S.member v (surfaceTyVars inner))]
+            _ -> pure ()
           pure referred
 
         -- A case nothing declares is not an error now: the typechecker gives
@@ -2171,6 +2204,7 @@ checkArities table at = go
       TArray inner -> go inner
       TRecord fields -> mapM_ (go . snd) fields
       TVariant cases -> mapM_ (go . snd) cases
+      TConstrained inner _ -> go inner
       _ -> Right ()
 
 -- | The types a terminating program can produce a value of.

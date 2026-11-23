@@ -68,6 +68,17 @@ diagnoseTests =
         assertEqual "a type in a signature" (Just "type Colour = < Red, Green >") (at "c: Colo")
         assertEqual "a type inside another declaration" (Just "type Colour = < Red, Green >") (at "left: Colo")
         assertEqual "the declared name itself" (Just "type Pair = { left: Colour, right: Colour }") (at "type Pa"),
+      testCase "a binding with a constraint, and a use of it" $ do
+        let source =
+              "class Describe a { describe: a -> String }\n\n"
+                <> "instance Describe Bool { describe b = \"yes\" }\n\n"
+                <> "let say x = describe x;\n\n"
+                <> "let twice b = say b ++ say b;\n\n"
+                <> "say true\n"
+            at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
+        assertEqual "the binding's name says what it needs" (Just "say: a -> String where Describe a") (at "let sa")
+        assertEqual "a use, with no dictionary in sight" (Just "Bool -> String") (at "\nsa")
+        assertEqual "a method, with none either" (Just "a -> String") (at "= describ"),
       testCase "a type next to an error, and none for what did not check" $ do
         let at = typeIn ("let broken = 1 + true;\n" <> "let fine = 2;\n" <> "0\n")
         assertEqual "the binding that checked" (Just "fine: Int") (at "let broken = 1 + true;\nlet fi")

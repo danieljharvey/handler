@@ -220,6 +220,7 @@ crosses table = go mempty
       -- after another in memory. A record in one is in memory, so it is not
       -- flattened and its width does not count.
       TArray held -> go seen held || inMemory seen held
+      TConstrained inner _ -> go seen inner
       TVar _ -> False
       TFun {} -> False
     -- A record too wide to flatten can still be written into memory.

@@ -30,6 +30,7 @@
   "type"
   "class"
   "instance"
+  "where"
   "effect"
   "let"
   "rec"

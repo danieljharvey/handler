@@ -92,6 +92,7 @@ unfold table name args = case M.lookup name table of
   Just (params, body) -> fromTy (M.fromList (zip params args)) body
   where
     fromTy env = \case
+      TConstrained inner _ -> fromTy env inner
       TInt -> Right SInt
       TBool -> Right SBool
       TString -> Right SString

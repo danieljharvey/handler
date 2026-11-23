@@ -416,6 +416,7 @@ substituteTy assign = go
       TNamed name args -> TNamed name (map go args)
       TArray held -> TArray (go held)
       TFun from to -> TFun (go from) (go to)
+      TConstrained ty constraints -> TConstrained (go ty) constraints
       other -> other
 
 -- | Declarations, then one expression to run.
@@ -679,6 +680,10 @@ data Ty
   | TUnit
   | TVar TyVar
   | TFun Ty Ty
+  | -- | @a -> String where Describe a@: a signature and the constraints it
+    -- writes, each a class and the variable it is for. Only a binding's
+    -- signature is one, and only at its top.
+    TConstrained Ty [(TyName, TyVar)]
   deriving (Eq, Ord, Show)
 
 -- | The built-in binary operators.

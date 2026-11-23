@@ -289,6 +289,10 @@ printType col level ty = case ty of
   TVariant cases -> group col (listShape caseText col "<" ">" cases)
   TFun from to ->
     wrapType (level > 0) (printType col 1 from <> " -> " <> printType col 0 to)
+  TConstrained inner constraints ->
+    printType col level inner
+      <> " where "
+      <> intercalate ", " [T.unpack c <> " " <> T.unpack v | (TyName c, TyVar v) <- constraints]
 
 -- | @{ x : int, y : int }@ on one line, or one field to a line with the
 -- comma in front, which is where the eye looks for it.

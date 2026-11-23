@@ -49,6 +49,7 @@ repOf table = \case
 
 surfaceRep :: TypeTable -> M.Map TyVar Type -> Ty -> Rep
 surfaceRep table assign = \case
+  TConstrained inner _ -> surfaceRep table assign inner
   TVar var -> maybe RAny (repOf table) (M.lookup var assign)
   TInt -> RInt
   TBool -> RBool

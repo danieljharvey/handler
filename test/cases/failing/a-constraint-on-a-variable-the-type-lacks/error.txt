@@ -1,0 +1,6 @@
+[error]: the signature says Describe b, and its type has no b for it to be about
+     ╭──▶ input@4:1-4:42
+     │
+   4 │ let say x: a -> String where Describe b = "";
+     • ┬────────────────────────────────────────
+─────╯

@@ -1,0 +1,6 @@
+[error]: say needs Describe a, so its signature has to say so: where Describe a
+     ╭──▶ input@7:26-7:36
+     │
+   7 │ let say x: a -> String = describe x;
+     •                          ┬─────────
+─────╯

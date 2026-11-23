@@ -354,6 +354,10 @@ data TypeError
   | -- | A recursive group with a constraint at a type one of its bindings'
     -- own type does not mention.
     AmbiguousConstraint Span TyName
+  | -- | A binding whose signature does not write a constraint its body
+    -- needs: its name, the class, and the variable as the signature wrote
+    -- it.
+    SignatureMissesConstraint Span Identifier TyName TyVar
   deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------
@@ -551,6 +555,8 @@ extendSubst new =
 -- stop for a type that mentions itself.
 fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
 fromSurface assign = \case
+  -- What the constraints say is the typechecker's to check, not the type's.
+  TConstrained ty _ -> fromSurface assign ty
   TInt -> pure TypeInt
   TBool -> pure TypeBool
   TString -> pure TypeString
