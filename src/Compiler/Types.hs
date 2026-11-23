@@ -41,6 +41,7 @@ module Compiler.Types
     TyName (..),
     TypeTable,
     typeTable,
+    constructors,
     expand,
     substituteTy,
     Import,
@@ -330,6 +331,23 @@ newtype TyName = TyName Text
 
 -- | What every declared name stands for: its parameters and its body.
 type TypeTable = M.Map TyName ([TyVar], Ty)
+
+-- | The constructors a declaration gives, each with what it carries.
+--
+-- A variant gives its cases. A record gives one constructor with the
+-- record's own name, which carries the record: @Coord { x: 1, y: 2 }@. So a
+-- record type and a case share one namespace, as a data constructor does in
+-- Haskell, and a record type with the name of a case is declared twice.
+--
+-- A type that is neither, an alias of a scalar or of another name, gives
+-- none.
+constructors :: TypeDecl -> [(Label, Ty)]
+constructors decl = case tdType decl of
+  TVariant cases -> cases
+  TRecord _ -> [(Label (unName (tdName decl)), tdType decl)]
+  _ -> []
+  where
+    unName (TyName n) = n
 
 typeTable :: [TypeDecl] -> TypeTable
 typeTable types = M.fromList [(tdName t, (tdParams t, tdType t)) | t <- types]

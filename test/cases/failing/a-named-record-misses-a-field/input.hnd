@@ -1,0 +1,4 @@
+-- A record type's name builds one with every field it declares.
+type Coord = { x: Int, y: Int }
+
+Coord { x: 1 }

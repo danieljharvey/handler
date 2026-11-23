@@ -1,0 +1,6 @@
+[error]: cannot match {x: Int, y: Int} with {x: Int}
+     ╭──▶ input@4:1-4:15
+     │
+   4 │ Coord { x: 1 }
+     • ┬─────────────
+─────╯

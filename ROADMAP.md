@@ -2007,7 +2007,21 @@ closed literal meets a nominal record, so its error says the fix:
    `List<a>` now, not the whole shape. The suite took 51.6 s, against
    51.8 s before.
 2. `Coord { .. }` in the parser, the printer, the tree-sitter grammar and
-   the typechecker. A spread keeps its base's name.
+   the typechecker. A spread keeps its base's name. Done. The parser, the
+   printer and the grammar needed nothing: they already read `Coord { .. }`
+   as a constructor with a record after it, the way they read
+   `Cons { .. }`. `constructors` in `Compiler.Types` says what a
+   declaration builds: a variant's cases, or a record's own name. The
+   resolve pass, the imports and the units read it, so a record's
+   constructor is renamed by its type's hash, and an import of the type
+   brings it, under the name it is imported as. The typechecker turns
+   `Coord { .. }` into a `Record` node whose type is `Coord`, so nothing
+   after it sees the constructor. `Coord r` is refused: a record type is
+   built with its fields written. A spread of a base already known to be
+   a named record is that type, and a field written keeps its type. The
+   world of `record-spread` says `point` now for `moved`, whose signature
+   says `Point -> Point`. A missing field says `cannot match {x: Int, y:
+   Int} with {x: Int}`, which step 3 should make say the field.
 3. The error for a closed literal that meets a nominal record, with the fix
    in its text. Move the examples and the cases. Record each case whose
    meaning changes.
@@ -2022,7 +2036,14 @@ closed literal meets a nominal record, so its error says the fix:
 - A type may share a name with a case: `type Clockwise = < Clockwise,
   AntiClockwise >`. `Coord { .. }` reads as the case `Coord` with a record
   payload when a case `Coord` exists. Refuse a record type that has the
-  name of a case, or let the case win?
+  name of a case, or let the case win? Answered: refused, as Haskell
+  refuses two data constructors with one name. A variant may still have
+  its own name as a case, because a variant has no constructor of its own.
+  Two imports that bring one name are `NamedTwice` already. Aliases or
+  namespaces for this come later, if at all. See
+  `test/cases/failing/a-record-type-has-the-name-of-a-case`.
+  `variant-carries-a-record` was the one program it found, and its record
+  is a `Place` now.
 - `type Pair<a> = { left: a, right: a }` names a shape for WIT today. Is
   that a nominal record now, or does WIT naming need an alias form that
   stays a shape?

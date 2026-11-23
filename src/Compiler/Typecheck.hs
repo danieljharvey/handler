@@ -112,10 +112,30 @@ data CaseInfo = CaseInfo
 data Decls = Decls
   { declOps :: OpEnv,
     declCases :: CaseEnv,
+    declRecords :: RecordEnv,
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
   }
+
+-- | A record type's constructor, which is its own name, and what it takes to
+-- build one.
+type RecordEnv = M.Map Label RecordInfo
+
+data RecordInfo = RecordInfo
+  { recordOwner :: TyName,
+    recordParams :: [TyVar],
+    recordFields :: [(Label, Ty)]
+  }
+
+recordEnv :: [TypeDecl] -> RecordEnv
+recordEnv types =
+  M.fromList
+    [ (name, RecordInfo (tdName decl) (tdParams decl) fields)
+    | decl <- types,
+      TRecord fields <- [tdType decl],
+      (name, _) <- constructors decl
+    ]
 
 caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
@@ -657,6 +677,7 @@ declsOf program =
   Decls
     { declOps = operationEnv (pDecls program),
       declCases = caseEnv (pTypes program),
+      declRecords = recordEnv (pTypes program),
       declEffects = effectEnv (pDecls program)
     }
 
@@ -905,6 +926,10 @@ infer ops env (Expr ann body) = case body of
   -- The base has every field written, at whatever type, and keeps the rest.
   -- A field written may change the type of the one it replaces, so the
   -- result says the new types and the base's tail.
+  --
+  -- A base already known to be a named record is the exception. The answer
+  -- is that type again, so each field written keeps the type it replaces.
+  -- A base whose type is not known yet gives a shape, as before.
   Spread base fields -> do
     row <- freshRow
     (base', baseRow) <- infer ops env base
@@ -917,11 +942,21 @@ infer ops env (Expr ann body) = case body of
         | (missing : _) <- [name | (name, _) <- fields, name `notElem` map fst present] ->
             throwType (NoSuchField ann missing known)
       _ -> pure ()
-    replaced <- traverse (\(name, _) -> (,) name <$> freshType) fields
-    tailVar <- freshTypeVar
-    unify (exprAnn base) (TypeRecord (sortFields replaced) (Just tailVar)) (typeOf base')
-    let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) (Just tailVar)
-    pure (node ann ty [] (Spread base' typed), row)
+    baseType <- zonkType (typeOf base')
+    case (baseType, known) of
+      (TypeNamed {}, TypeRecord present Nothing) -> do
+        sequence_
+          [ unify (typedSpan (exprAnn field)) held (typeOf field)
+          | (name, field) <- typed,
+            Just held <- [lookup name present]
+          ]
+        pure (node ann baseType [] (Spread base' typed), row)
+      _ -> do
+        replaced <- traverse (\(name, _) -> (,) name <$> freshType) fields
+        tailVar <- freshTypeVar
+        unify (exprAnn base) (TypeRecord (sortFields replaced) (Just tailVar)) (typeOf base')
+        let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) (Just tailVar)
+        pure (node ann ty [] (Spread base' typed), row)
   -- A closed record, so the record's type has to be known here. There is no
   -- row variable yet, which is why @\r -> r.x@ does not typecheck.
   -- Which variant a case belongs to is looked up, not inferred, because a
@@ -930,6 +965,21 @@ infer ops env (Expr ann body) = case body of
   -- type, by its name. A case nothing declares is the only one known, and the
   -- rest is an open tail: two such sites then join into one variant, and a
   -- @match@ closes what they came to.
+  -- A record type's name builds one, with every field written. Its type is
+  -- the name, so it keeps the name from the start, the way a case does.
+  -- Nothing after this sees the constructor: the tree it gives is the record.
+  Variant name payload
+    | Just info <- M.lookup name (declRecords ops) -> case exprBody payload of
+        Record fields -> do
+          row <- freshRow
+          typed <- traverse (inferField ops env row) fields
+          (assign, args) <- freshArgs (recordParams info)
+          declared <- traverse (\(f, ty) -> (,) f <$> fromSurface assign ty) (recordFields info)
+          let written = TypeRecord (sortFields [(f, typeOf e) | (f, e) <- typed]) Nothing
+          unify ann (TypeRecord (sortFields declared) Nothing) written
+          let ty = TypeNamed (recordOwner info) args
+          pure (node ann ty [] (Record typed), row)
+        _ -> throwType (RecordNotWritten (exprAnn payload) (recordOwner info))
   Variant name payload -> case M.lookup name (declCases ops) of
     Nothing -> do
       (payload', row) <- infer ops env payload
@@ -1516,6 +1566,7 @@ typeErrorSpan = \case
   UnboundVariable s _ -> s
   NoSuchField s _ _ -> s
   NotARecord s _ _ -> s
+  RecordNotWritten s _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
   SpreadNotKnown s _ -> s
@@ -1554,6 +1605,9 @@ typeErrorMessage = \case
   NotARecord _ (Label name) other ->
     "cannot read the field " <> T.unpack name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
+  RecordNotWritten _ (TyName t) ->
+    let name = T.unpack (baseName t)
+     in "a " <> name <> " is built with its fields written: " <> name <> " { .. }"
   EqualNotComparable _ (TypeVar _) ->
     "equal has to know what it compares, and the type is not known here."
       <> " A signature on the function it is in, or a named function with one, says what it is"

@@ -1,0 +1,6 @@
+[error]: a Coord is built with its fields written: Coord { .. }
+     ╭──▶ input@6:7-6:8
+     │
+   6 │ Coord r
+     •       ┬
+─────╯

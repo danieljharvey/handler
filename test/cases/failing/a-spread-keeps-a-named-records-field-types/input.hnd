@@ -1,0 +1,6 @@
+-- A spread of a named record is that type again, so a field written keeps
+-- the type of the one it replaces. A spread of a shape may change it.
+type Coord = { x: Int, y: Int }
+
+let c = Coord { x: 1, y: 2 };
+{ ...c, x: "one" }

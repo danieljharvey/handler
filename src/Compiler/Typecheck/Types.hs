@@ -282,6 +282,10 @@ data TypeError
     NotARecord Span Label Type
   | -- | The thing being matched is not a variant.
     NotAVariant Span Type
+  | -- | A record type's constructor with something other than the record
+    -- written after it. @Coord { x: 1, y: 2 }@ names every field, and
+    -- @Coord r@ would have to say which record @r@ is.
+    RecordNotWritten Span TyName
   | -- | @==@ compares two scalars, and it has to know which where it is
     -- written. A record, a variant, a function and a type still unknown are
     -- all rejected here.
