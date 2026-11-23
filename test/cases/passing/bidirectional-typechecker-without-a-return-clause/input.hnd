@@ -41,7 +41,7 @@ let unify want got: Ty -> Ty -> Ty =
       }
   };
 
-let store_var var ty = perform bind_var { var: var, ty: ty };
+let store_var var ty = perform bind_var (Binding { var: var, ty: ty });
 
 let rec find_var needle st: String -> List<Binding> -> Option<Ty> =
   match st with {

@@ -4,12 +4,12 @@
 -- written while an alias of a named type was a different type.
 -- RenderItem is generic_render_item<tile>, RenderArray a list of those, and
 -- JSONBoard a list<list<json_tile>>.
-import "../lib/grid.hnd" (Grid, repeat);
+import "../lib/grid.hnd" (Grid, Indexed, repeat);
 import "./tile.hnd" (Tile, empty_tile);
 
 type BoardSize = { width: Int, height: Int }
 
-type GenericRenderItem<a> = { x: Int, y: Int, value: a }
+type GenericRenderItem<a> = Indexed<a>
 
 let empty_board size: Int -> Grid<Tile> = repeat size size empty_tile;
 test "an empty board" =

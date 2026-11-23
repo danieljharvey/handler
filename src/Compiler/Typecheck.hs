@@ -975,9 +975,16 @@ infer ops env (Expr ann body) = case body of
           typed <- traverse (inferField ops env row) fields
           (assign, args) <- freshArgs (recordParams info)
           declared <- traverse (\(f, ty) -> (,) f <$> fromSurface assign ty) (recordFields info)
+          let ty = TypeNamed (recordOwner info) args
+          -- Say which field, rather than two records that do not match.
+          case [f | (f, _) <- declared, f `notElem` map fst fields] of
+            (missing : _) -> throwType (MissingField ann ty missing)
+            [] -> pure ()
+          case [(f, e) | (f, e) <- fields, f `notElem` map fst declared] of
+            ((extra, e) : _) -> throwType (NoSuchField (exprAnn e) extra ty)
+            [] -> pure ()
           let written = TypeRecord (sortFields [(f, typeOf e) | (f, e) <- typed]) Nothing
           unify ann (TypeRecord (sortFields declared) Nothing) written
-          let ty = TypeNamed (recordOwner info) args
           pure (node ann ty [] (Record typed), row)
         _ -> throwType (RecordNotWritten (exprAnn payload) (recordOwner info))
   Variant name payload -> case M.lookup name (declCases ops) of
@@ -1567,6 +1574,8 @@ typeErrorSpan = \case
   NoSuchField s _ _ -> s
   NotARecord s _ _ -> s
   RecordNotWritten s _ -> s
+  ShapeIsNotNamed s _ _ -> s
+  MissingField s _ _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
   SpreadNotKnown s _ -> s
@@ -1605,6 +1614,13 @@ typeErrorMessage = \case
   NotARecord _ (Label name) other ->
     "cannot read the field " <> T.unpack name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
+  ShapeIsNotNamed _ named@(TypeNamed (TyName t) _) shape@(TypeRecord {}) ->
+    let name = T.unpack (baseName t)
+     in renderOne shape <> " is not a " <> renderOne named <> ". A " <> name <> " is built by its name: " <> name <> " { .. }"
+  ShapeIsNotNamed _ named shape ->
+    renderOne shape <> " is not a " <> renderOne named <> ". A declared variant is built by its cases"
+  MissingField _ named (Label field) ->
+    "a " <> renderOne named <> " has a field " <> T.unpack field <> ", and it is not written here"
   RecordNotWritten _ (TyName t) ->
     let name = T.unpack (baseName t)
      in "a " <> name <> " is built with its fields written: " <> name <> " { .. }"

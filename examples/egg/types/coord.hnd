@@ -24,7 +24,7 @@ let show_coord c: Coord -> String =
 
 -- Coord's Semigroup, PureScript's <>.
 let add_coord a b: Coord -> Coord -> Coord =
-  {
+  Coord {
     x: a.x + b.x,
     y: a.y + b.y,
     offset_x: a.offset_x + b.offset_x,
@@ -32,7 +32,7 @@ let add_coord a b: Coord -> Coord -> Coord =
   };
 
 let invert c: Coord -> Coord =
-  {
+  Coord {
     x: -1 * c.x,
     y: -1 * c.y,
     offset_x: -1 * c.offset_x,
@@ -40,10 +40,10 @@ let invert c: Coord -> Coord =
   };
 
 let create_coord x y: Int -> Int -> Coord =
-  { x: x, y: y, offset_x: 0, offset_y: 0 };
+  Coord { x: x, y: y, offset_x: 0, offset_y: 0 };
 
 let create_full_coord x y offset_x offset_y: Int -> Int -> Int -> Int -> Coord =
-  { x: x, y: y, offset_x: offset_x, offset_y: offset_y };
+  Coord { x: x, y: y, offset_x: offset_x, offset_y: offset_y };
 
 let create_move_coord speed c: Int -> Coord -> Coord =
   create_full_coord 0 0 (speed * c.x) (speed * c.y);
@@ -74,7 +74,7 @@ let show_small_coord c: SmallCoord -> String =
 
 -- SmallCoord's Semigroup.
 let add_small_coord a b: SmallCoord -> SmallCoord -> SmallCoord =
-  { x: a.x + b.x, y: a.y + b.y };
+  SmallCoord { x: a.x + b.x, y: a.y + b.y };
 
 -- SmallCoord's derived Ord: by x, then by y.
 let small_coord_before a b: SmallCoord -> SmallCoord -> Bool =
@@ -82,10 +82,10 @@ let small_coord_before a b: SmallCoord -> SmallCoord -> Bool =
 
 let same_small_coord a b: SmallCoord -> SmallCoord -> Bool = a == b;
 
-let from_coord c: Coord -> SmallCoord = { x: c.x, y: c.y };
+let from_coord c: Coord -> SmallCoord = SmallCoord { x: c.x, y: c.y };
 
 let to_coord c: SmallCoord -> Coord =
-  { x: c.x, y: c.y, offset_x: 0, offset_y: 0 };
+  Coord { x: c.x, y: c.y, offset_x: 0, offset_y: 0 };
 test "coord" =
   (
     perform equal {
@@ -129,20 +129,30 @@ test "small coord" =
   (
     perform equal {
       title: "show",
-      got: show_small_coord { x: 1, y: -2 },
+      got: show_small_coord (SmallCoord { x: 1, y: -2 }),
       want: "(1, -2)"
     };
     perform check {
       title: "ordered by x first",
-      ok: small_coord_before { x: 0, y: 9 } { x: 1, y: 0 }
+      ok: small_coord_before (SmallCoord { x: 0, y: 9 }) (
+        SmallCoord {
+          x: 1,
+          y: 0
+        }
+      )
     };
     perform check {
       title: "then by y",
-      ok: small_coord_before { x: 1, y: 0 } { x: 1, y: 1 }
+      ok: small_coord_before (SmallCoord { x: 1, y: 0 }) (
+        SmallCoord {
+          x: 1,
+          y: 1
+        }
+      )
     };
     perform equal {
       title: "there and back",
-      got: from_coord (to_coord { x: 3, y: 4 }),
-      want: { x: 3, y: 4 }
+      got: from_coord (to_coord (SmallCoord { x: 3, y: 4 })),
+      want: SmallCoord { x: 3, y: 4 }
     }
   );

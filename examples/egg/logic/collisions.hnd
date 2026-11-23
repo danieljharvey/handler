@@ -44,7 +44,7 @@ let unique_pairs items =
         \a -> concat_map
           (
             \b -> if a.index < b.index then
-              Cons { head: { first: a.value, second: b.value }, tail: Nil }
+              Cons { head: Pair { first: a.value, second: b.value }, tail: Nil }
             else
               Nil
           )
@@ -110,15 +110,15 @@ test "Collisions / uniquePairs" =
     perform equal {
       title: "One unique pair with two items",
       got: unique_pairs (two default_player other_player),
-      want: one { first: default_player, second: other_player }
+      want: one (Pair { first: default_player, second: other_player })
     };
     perform equal {
       title: "Three unique pairs with three items",
       got: unique_pairs (three default_player other_player another_player),
       want: three
-        { first: default_player, second: other_player }
-        { first: default_player, second: another_player }
-        { first: other_player, second: another_player }
+        (Pair { first: default_player, second: other_player })
+        (Pair { first: default_player, second: another_player })
+        (Pair { first: other_player, second: another_player })
     }
   );
 test "Collisions / checkCollision" =
@@ -190,7 +190,7 @@ test "Collisions / removeCollided" =
     perform equal {
       title: "Removes subjects of collision",
       got: remove_collided
-        (one { first: first_player, second: second_player })
+        (one (Pair { first: first_player, second: second_player }))
         (two first_player second_player),
       want: Nil
     }
@@ -199,17 +199,19 @@ test "Collisions / combinePlayers" =
   (
     perform equal {
       title: "Creates a new player",
-      got: combine_players {
-        first: create_test_player 1 (create_coord 100 100) Egg,
-        second: create_test_player 2 (create_coord 6 6) Egg
-      },
+      got: combine_players (
+        Pair {
+          first: create_test_player 1 (create_coord 100 100) Egg,
+          second: create_test_player 2 (create_coord 6 6) Egg
+        }
+      ),
       want: one (create_test_player 1 (create_coord 100 100) RedEgg)
     };
     let first_player = create_test_player 1 (create_coord 100 100) YellowEgg;
     let second_player = create_test_player 2 (create_coord 6 6) YellowEgg;
     perform equal {
       title: "Returns players as no new one found",
-      got: combine_players { first: first_player, second: second_player },
+      got: combine_players (Pair { first: first_player, second: second_player }),
       want: two first_player second_player
     }
   );

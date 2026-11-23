@@ -116,20 +116,22 @@ let edit a: App -> App = { ...a, mode: Edit, campaign: false, fingers: Nil };
 let opening u: Unit -> Option<App> =
   match get levels 0 with {
     Some level ->
-      Some {
-        mode: Play,
-        level: 0,
-        campaign: true,
-        picked: 0,
-        game: from_level level,
-        age: 0,
-        won_for: 0,
-        day: day_layer level,
-        night: night_layer level,
-        tool: 1,
-        edit_night: false,
-        fingers: Nil
-      },
+      Some (
+        App {
+          mode: Play,
+          level: 0,
+          campaign: true,
+          picked: 0,
+          game: from_level level,
+          age: 0,
+          won_for: 0,
+          day: day_layer level,
+          night: night_layer level,
+          tool: 1,
+          edit_night: false,
+          fingers: Nil
+        }
+      ),
     None -> None
   };
 
@@ -195,7 +197,7 @@ let layout w h: Int -> Int -> Layout =
   (
     let available = h - 56 - 34;
     let row_h = if 42 * row_count > available then available / row_count else 42;
-    {
+    Layout {
       top: 56 + (if h > 512 then (h - 512) / 2 else 0),
       row_h: row_h,
       box_h: if 34 < row_h - 6 then 34 else row_h - 6,
@@ -304,9 +306,9 @@ let paint gx gy fresh a: Int -> Int -> Bool -> App -> App =
       let current = cell_at (painted a) gx gy;
       let next =
         if current.tile != t || t == Sky then
-          { tile: t, turn: 0 }
+          Cell { tile: t, turn: 0 }
         else if fresh then
-          { tile: t, turn: (current.turn + 1) % 4 }
+          Cell { tile: t, turn: (current.turn + 1) % 4 }
         else
           current;
       if next == current then
@@ -390,7 +392,7 @@ let level_of a: App -> LevelData =
     let d = encode a.day;
     let n = encode a.night;
     let has_night = not (all_sky a.night);
-    {
+    LevelData {
       name: "untitled",
       width: a.day.width,
       height: a.day.height,
@@ -526,7 +528,7 @@ let opened u: Unit -> App =
     Some a -> a,
     None ->
       let blank = repeat 30 16 sky;
-      {
+      App {
         mode: Menu,
         level: 0,
         campaign: false,
@@ -825,7 +827,7 @@ test "a press paints, the same again turns it, and a drag paints on" =
     perform equal {
       title: "a crate",
       got: cell_at once.day 5 3,
-      want: { tile: Crate, turn: 0 }
+      want: Cell { tile: Crate, turn: 0 }
     };
     let twice = step_app (press_cell 5 3) once;
     perform equal {
@@ -962,7 +964,16 @@ test "S keeps the board as a level, and L asks for one" =
 -- The touch controls, as notes/touch-controls.md says they were checked by
 -- hand in the original.
 let finger id x y fresh down lifted: Int -> Int -> Int -> Bool -> Bool -> Bool -> Touch =
-  { id: id, ox: x, oy: y, x: x, y: y, fresh: fresh, down: down, lifted: lifted };
+  Touch {
+    id: id,
+    ox: x,
+    oy: y,
+    x: x,
+    y: y,
+    fresh: fresh,
+    down: down,
+    lifted: lifted
+  };
 
 let fingers ts: Array<Touch> -> Input = { ...nothing, touches: ts };
 

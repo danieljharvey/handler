@@ -975,7 +975,10 @@ importMessage = \case
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
   LibraryPerforms _ e -> "a file that is imported performs nothing, and a binding here calls something that performs " <> T.unpack e
   NoEntry _ -> "the program has no expression at the end to run"
-  CaseNotImported _ c t path -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
+  -- A record type's constructor is the type's own name.
+  CaseNotImported _ c t path
+    | c == t -> T.unpack c <> " is not imported. It builds the record type " <> T.unpack t <> ", from " <> path <> ", so import the type from there"
+    | otherwise -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
   TypeNotImported _ n path -> "the type " <> T.unpack n <> " is not imported. It is from " <> path <> ", so import it from there"
 
 -- | A report names its file @input@. Another file is named by its path.

@@ -1,11 +1,10 @@
--- Two names are the same type only when they are the same name. A name and a
--- shape are compared by looking under the name, so a plain literal still fits
--- where a named type is wanted.
+-- Two names are the same type only when they are the same name. A name for a
+-- scalar is compared by looking under it, so a plain value still fits where
+-- one is wanted. A declared record does not: see
+-- failing/a-plain-record-is-not-a-named-one.
 type Inches = Int
-type Point = { x: Int, y: Int }
 
-effect host { discard: Point -> Unit, read_int: Unit -> Inches }
+effect host { read_int: Unit -> Inches }
 
 let here = perform read_int ();
-let a = perform discard { x: 1, y: 2 };
 here + 1

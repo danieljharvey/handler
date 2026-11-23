@@ -9,19 +9,24 @@ import "./array.hnd" (from_list, indexed_map as indexed_map_array, zip_with as z
 
 type Grid<a> = { width: Int, height: Int, cells: Array<a> }
 
+-- A cell and where it is.
+type Indexed<a> = { x: Int, y: Int, value: a }
+
 let repeat width height value: Int -> Int -> a -> Grid<a> =
-  { width: width, height: height, cells: repeat (width * height) value };
+  Grid { width: width, height: height, cells: repeat (width * height) value };
 
 -- None when the rows are not all one length, the way Matrix.fromArray says.
 let from_rows rows: List<List<a>> -> Option<Grid<a>> =
   (
     let width = match first rows with { Some row -> list_size row, None -> 0 };
     if all_of rows (\row -> list_size row == width) then
-      Some {
-        width: width,
-        height: list_size rows,
-        cells: from_list (concat rows)
-      }
+      Some (
+        Grid {
+          width: width,
+          height: list_size rows,
+          cells: from_list (concat rows)
+        }
+      )
     else
       None
   );
@@ -36,7 +41,7 @@ let get g x y: Grid<a> -> Int -> Int -> Option<a> =
   if on_grid g x y then get g.cells (y * g.width + x) else None;
 
 let indexed_map f g: (Int -> Int -> a -> b) -> Grid<a> -> Grid<b> =
-  {
+  Grid {
     width: g.width,
     height: g.height,
     cells: indexed_map_array
@@ -57,7 +62,7 @@ let rec indexed_from g i done =
     Some value ->
       indexed_from g (i - 1) (
         Cons {
-          head: { x: i % g.width, y: i / g.width, value: value },
+          head: Indexed { x: i % g.width, y: i / g.width, value: value },
           tail: done
         }
       ),
@@ -65,7 +70,7 @@ let rec indexed_from g i done =
   };
 
 -- Every cell with where it is, row by row.
-let to_indexed g: Grid<a> -> List<{ x: Int, y: Int, value: a }> =
+let to_indexed g: Grid<a> -> List<Indexed<a>> =
   indexed_from g (size g.cells - 1) Nil;
 
 -- The cells of row y from x down to 0, put in front of done.
@@ -90,7 +95,11 @@ let rec rows_from g y done =
 let to_rows g: Grid<a> -> List<List<a>> = rows_from g (g.height - 1) Nil;
 
 let zip_cells f a b: (a -> b -> c) -> Grid<a> -> Grid<b> -> Grid<c> =
-  { width: a.width, height: a.height, cells: zip_with_array f a.cells b.cells };
+  Grid {
+    width: a.width,
+    height: a.height,
+    cells: zip_with_array f a.cells b.cells
+  };
 
 test "a grid" =
   (
@@ -123,12 +132,12 @@ test "set and indexed" =
       title: "to_indexed",
       got: to_indexed g,
       want: Cons {
-        head: { x: 0, y: 0, value: 0 },
+        head: Indexed { x: 0, y: 0, value: 0 },
         tail: Cons {
-          head: { x: 1, y: 0, value: 7 },
+          head: Indexed { x: 1, y: 0, value: 7 },
           tail: Cons {
-            head: { x: 0, y: 1, value: 0 },
-            tail: Cons { head: { x: 1, y: 1, value: 0 }, tail: Nil }
+            head: Indexed { x: 0, y: 1, value: 0 },
+            tail: Cons { head: Indexed { x: 1, y: 1, value: 0 }, tail: Nil }
           }
         }
       }

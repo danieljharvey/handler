@@ -1,7 +1,7 @@
 -- Egg.Data.PlayerTypes: what each kind of egg and blade is.
 import "../lib/list.hnd" (List, Cons, Nil, map);
 import "../lib/option.hnd" (with_default);
-import "../lib/map.hnd" (Table, values, lookup);
+import "../lib/map.hnd" (Table, Entry, values, lookup);
 import "../types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, PlayerType, default_player_type);
 import "../types/resource_url.hnd" (ResourceUrl, SpriteResource);
 
@@ -9,10 +9,10 @@ let same_kind a b: PlayerKind -> PlayerKind -> Bool = a == b;
 
 -- A table written out.
 let player_types: Table<PlayerKind, PlayerType> =
-  {
+  Table {
     same: same_kind,
     entries: [
-      {
+      Entry {
         key: Egg,
         value: {
           ...default_player_type,
@@ -23,7 +23,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           kind: Egg
         }
       },
-      {
+      Entry {
         key: RedEgg,
         value: {
           ...default_player_type,
@@ -34,7 +34,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           kind: RedEgg
         }
       },
-      {
+      Entry {
         key: BlueEgg,
         value: {
           ...default_player_type,
@@ -45,7 +45,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           kind: BlueEgg
         }
       },
-      {
+      Entry {
         key: YellowEgg,
         value: {
           ...default_player_type,
@@ -56,7 +56,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           kind: YellowEgg
         }
       },
-      {
+      Entry {
         key: RainbowEgg,
         value: {
           ...default_player_type,
@@ -67,7 +67,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           kind: RainbowEgg
         }
       },
-      {
+      Entry {
         key: SilverEgg,
         value: {
           ...default_player_type,
@@ -80,7 +80,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           kind: SilverEgg
         }
       },
-      {
+      Entry {
         key: Blade,
         value: {
           ...default_player_type,
@@ -91,7 +91,7 @@ let player_types: Table<PlayerKind, PlayerType> =
           flying: true
         }
       },
-      {
+      Entry {
         key: FindBlade,
         value: {
           ...default_player_type,

@@ -33,7 +33,7 @@ type Bit =
 -- gets.
 type Spray = { bits: List<Bit>, seed: Int, next: Int }
 
-let calm = { bits: Nil, seed: 20240917, next: 0 };
+let calm = Spray { bits: Nil, seed: 20240917, next: 0 };
 
 -- The shell, white and buff, and the yolk.
 let shell = ["#f5f0e6", "#e0d6c4", "#ffcd46"];
@@ -75,7 +75,7 @@ let burst cx cy count speed colours s0: Int -> Int -> Int -> Int -> Array<String
           let fling = speed * (350 + b % 900) / 1000;
           let life = 33 + c % 22;
           let bit =
-            {
+            Bit {
               x: cx,
               y: cy,
               vx: cosine angle * fling / 10000,
@@ -89,11 +89,13 @@ let burst cx cy count speed colours s0: Int -> Int -> Int -> Int -> Array<String
               },
               id: s.next
             };
-          go (i + 1) {
-            bits: Cons { head: bit, tail: s.bits },
-            seed: d,
-            next: s.next + 1
-          }
+          go (i + 1) (
+            Spray {
+              bits: Cons { head: bit, tail: s.bits },
+              seed: d,
+              next: s.next + 1
+            }
+          )
         );
     go 0 s0
   );

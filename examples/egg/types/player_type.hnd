@@ -44,7 +44,7 @@ let value_to_player n: Int -> Option<PlayerKind> =
   };
 
 let default_player_type =
-  {
+  PlayerType {
     frames: 18,
     img: SpriteResource "egg-sprite",
     multiplier: 1,

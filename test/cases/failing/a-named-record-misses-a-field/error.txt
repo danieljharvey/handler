@@ -1,4 +1,4 @@
-[error]: cannot match {x: Int, y: Int} with {x: Int}
+[error]: a Coord has a field y, and it is not written here
      ╭──▶ input@4:1-4:15
      │
    4 │ Coord { x: 1 }

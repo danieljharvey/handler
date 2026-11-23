@@ -19,7 +19,7 @@ let rec overflow max num: Int -> Int -> Int =
     modulo num max;
 
 let wrap_coord size c: BoardSize -> SmallCoord -> SmallCoord =
-  { x: overflow size.width c.x, y: overflow size.height c.y };
+  SmallCoord { x: overflow size.width c.x, y: overflow size.height c.y };
 
 -- The four squares round c that are open and not in a path already. found
 -- says whether a square is in one.
@@ -32,13 +32,13 @@ let find_adjacent_by path_map found c: Grid<Bool> -> (SmallCoord -> Bool) -> Sma
         Nil;
     concat (
       Cons {
-        head: item (add_small_coord c { x: -1, y: 0 }),
+        head: item (add_small_coord c (SmallCoord { x: -1, y: 0 })),
         tail: Cons {
-          head: item (add_small_coord c { x: 1, y: 0 }),
+          head: item (add_small_coord c (SmallCoord { x: 1, y: 0 })),
           tail: Cons {
-            head: item (add_small_coord c { x: 0, y: -1 }),
+            head: item (add_small_coord c (SmallCoord { x: 0, y: -1 })),
             tail: Cons {
-              head: item (add_small_coord c { x: 0, y: 1 }),
+              head: item (add_small_coord c (SmallCoord { x: 0, y: 1 })),
               tail: Nil
             }
           }
@@ -178,12 +178,17 @@ test "PathFinder / overflow" =
 test "PathFinder / wrapValue" =
   perform equal {
     title: "Wraps height and width under",
-    got: wrap_coord { width: 2, height: 2 } { x: -1, y: 4 },
-    want: { x: 1, y: 0 }
+    got: wrap_coord (BoardSize { width: 2, height: 2 }) (
+      SmallCoord {
+        x: -1,
+        y: 4
+      }
+    ),
+    want: SmallCoord { x: 1, y: 0 }
   };
 test "PathFinder / iteratePathList" =
   (
-    let initial = singleton { x: 1, y: 1 };
+    let initial = singleton (SmallCoord { x: 1, y: 1 });
     perform equal {
       title: "Does one round",
       got: list_length (iterate_path_list (create_empty 3) initial),
@@ -215,11 +220,13 @@ test "PathFinder / iteratePathList" =
 test "PathFinder / seekUntil: Does not finds because limit" =
   perform equal {
     title: "Does not finds because limit",
-    got: seek_until (create_empty 20) { x: 0, y: 0 } 2 (
-      singleton {
-        x: 10,
-        y: 10
-      }
+    got: seek_until (create_empty 20) (SmallCoord { x: 0, y: 0 }) 2 (
+      singleton (
+        SmallCoord {
+          x: 10,
+          y: 10
+        }
+      )
     ),
     want: None
   };
@@ -227,11 +234,9 @@ test "PathFinder / seekUntil: Does find because small board" =
   perform check {
     title: "Does find because small board",
     ok: is_found (
-      seek_until (create_empty 10) { x: 0, y: 0 } 10 (
-        singleton {
-          x: 5,
-          y: 5
-        }
+      seek_until (create_empty 10) (SmallCoord { x: 0, y: 0 }) 10 (
+        singleton
+          (SmallCoord { x: 5, y: 5 })
       )
     )
   };
@@ -239,11 +244,9 @@ test "PathFinder / seekUntil: Finds in big board" =
   perform check {
     title: "Finds in big board",
     ok: is_found (
-      seek_until (create_empty 20) { x: 0, y: 0 } 20 (
-        singleton {
-          x: 10,
-          y: 10
-        }
+      seek_until (create_empty 20) (SmallCoord { x: 0, y: 0 }) 20 (
+        singleton
+          (SmallCoord { x: 10, y: 10 })
       )
     )
   };
@@ -251,11 +254,9 @@ test "PathFinder / seekUntil: Finds across border" =
   perform check {
     title: "Finds across border",
     ok: is_found (
-      seek_until (create_empty 3) { x: 2, y: 2 } 5 (
-        singleton {
-          x: 0,
-          y: 0
-        }
+      seek_until (create_empty 3) (SmallCoord { x: 2, y: 2 }) 5 (
+        singleton
+          (SmallCoord { x: 0, y: 0 })
       )
     )
   };
@@ -263,11 +264,9 @@ test "PathFinder / seekUntil: Finds across border other way" =
   perform check {
     title: "Finds across border other way",
     ok: is_found (
-      seek_until (create_empty 3) { x: 0, y: 0 } 5 (
-        singleton {
-          x: 2,
-          y: 2
-        }
+      seek_until (create_empty 3) (SmallCoord { x: 0, y: 0 }) 5 (
+        singleton
+          (SmallCoord { x: 2, y: 2 })
       )
     )
   };

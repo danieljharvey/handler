@@ -41,7 +41,7 @@ imports.
 | Component | Every case builds a component, and its world is the entry point's effect row. A declared variant crosses as a WIT variant. |
 | Strings | A GC array of bytes. `++`, `length`, `take`, `drop`, `to_int` and literals. They cross a component boundary. |
 | Records | A written one is closed. Reading a field opens one, so `\r -> r.x` typechecks. |
-| Type aliases | `type point = { x: int }`. A name for a shape, and the WIT name. |
+| Type names | `type Point = { x: Int }` is nominal, built by `Point { x: 1 }`. A name for a scalar or another name is an alias. See "Nominal types". |
 | Generics | `type list<a> = ..` and `effect error<e> { .. }`. A row label carries its arguments. |
 | Variants | A declared one is closed and nominal. A case nothing declares gets an open row. A case that carries nothing writes its name alone. |
 | Patterns | An arm binds a record by its fields, and a literal or a case in one is a test. |
@@ -1954,9 +1954,10 @@ order of inference.
 
 **The rule.** A declared record or a declared variant is a nominal type. A
 value of it is built by naming it, and its type is the name. A name meets a
-closed shape and fails. A name meets an open shape by looking under the
-name, so `\r -> r.x` still takes a `Coord`, and an open variant still joins
-a declared one where its tail allows.
+closed shape and fails. A name meets an open shape, and the shape becomes
+the name, so `\r -> r.x` still takes a `Coord`, and an open variant still
+joins a declared one where its tail allows. See step 4 for why it becomes
+the name rather than the name's fields.
 
 Everything else stays as it is:
 
@@ -2028,8 +2029,54 @@ closed literal meets a nominal record, so its error says the fix:
 4. A name meets a closed shape and fails. `plain-value-fits-a-named-type`
    splits: the scalar half still passes, and the record half moves to
    `failing`.
+
+   Steps 3 and 4 are done, as one, because the error that says the fix
+   only exists once the rule does. A closed shape that meets a declared
+   record or variant is `ShapeIsNotNamed`: `{x: Int, y: Int} is not a
+   Point. A Point is built by its name: Point { .. }`. A missing field
+   says which field. `a-plain-record-is-not-a-named-one` is the record
+   half of `plain-value-fits-a-named-type`.
+
+   **An open shape becomes the name.** The first rule was that a name met
+   an open shape by looking under itself, and that was wrong. Unifying
+   `{ entries: a | t }` with `Table` solved `t` to the rest of the fields,
+   so the open record became a closed shape, and the next time it met
+   `Table` it was refused. Nothing in the source could fix that. Now the
+   labels in front are unified with the name's fields, and the tail is
+   solved to the name itself. `applyType` reads a record or a variant
+   whose tail is a name as that name. `applyOnce` in the simplifier does
+   the same.
+
+   **What moving the code found.** A throwaway script read each error and
+   wrote the name in front of the literal it found there, and the rest
+   was by hand. 57 files changed, and no recorded output, test result or
+   world of an example changed.
+
+   - A value with no signature is a shape wherever it is used, so its
+     definition had to be named: `sky`, `empty_tile`, the level and
+     player tables, `nothing` in the platformer.
+   - A case that carries a declared record writes both names:
+     `Found (Place { .. })`.
+   - The egg had two types called `Level`, one for a level as its file
+     writes it and one for a level in play. The loader imports the first
+     as `LevelText` now. Before, a shape stood for either.
+   - `to_indexed` in `lib/grid.hnd` gave a shape the egg had named
+     `GenericRenderItem`. The library declares `Indexed<a>` now, and the
+     egg's name is an alias of it.
+   - A property's made-up argument is written with its constructor when
+     the harness builds the module for Wasm, from the plan's shape:
+     `writtenAs` in `Compiler.Property`. `renderArgument` still writes a
+     record without its name, so a failing case is shown as
+     `{ key: 1, value: 2 }` and not `Entry { .. }`. It needs the shape too.
+   - A spread whose base is not known yet is still a shape. A base whose
+     type is settled later, as in `let rec go i s = .. { ...s, .. }`
+     with no signature, could not have its name back. None of the
+     examples needed it, but the order of inference decides it.
 5. Measure the suite and an egg tick before and after. Step 1 makes types
-   smaller, because a name is one node and a shape is many.
+   smaller, because a name is one node and a shape is many. The suite
+   took 51.8 s before step 1 and 47.9 s after step 4, with 49 more cases,
+   but the machine was not idle for the second number, so it shows only
+   that nothing got much slower. The egg tick is not measured yet.
 
 ### Open questions
 

@@ -6,8 +6,8 @@ effect writer { print_string: String -> Unit }
 
 handle
   (
-    let a = perform record_it { level: 1, message: "started" };
-    perform record_it { level: 2, message: "finished" }
+    let a = perform record_it (Entry { level: 1, message: "started" });
+    perform record_it (Entry { level: 2, message: "finished" })
   )
 with log {
   return x -> x,

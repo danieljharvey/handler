@@ -56,7 +56,7 @@ import Compiler
 import Compiler.Cache (Cache, lookupCache, storeCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Property (Seed, Shape, arbitrary, caseSize, countOf, listed, renderArgument, runGen, seedOf, shapeOf, shrinks)
+import Compiler.Property (Seed, Shape, arbitrary, caseSize, countOf, listed, renderArgument, runGen, seedOf, shapeOf, shrinks, writtenAs)
 import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeAlone, renderTypeError, typeErrorMessage, typeErrorSpan, typecheckCached, typecheckOpenCached)
 import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
@@ -70,7 +70,6 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.ByteString.Lazy.Char8 qualified as L8
-import Data.Foldable (toList)
 import Data.List (intercalate, nubBy)
 import Data.Map qualified as M
 import Data.Set qualified as S
@@ -687,14 +686,14 @@ runTestsCachedWith cases cache compiler whole prepared = do
         (Nothing, Just titles) -> pure (Left (kept p titles))
         (Nothing, Nothing) -> pure (Right Once)
         (Just pl, kept') -> case sequenceOf cases pl of
-          Listed all' -> pure (maybe (Right (Cases (zip [0 ..] all'))) (Left . kept p) kept')
+          Listed all' -> pure (maybe (Right (Cases pl (zip [0 ..] all'))) (Left . kept p) kept')
           Made made -> do
             keptCases <- maybe S.empty S.fromList . (>>= readMaybe . L8.unpack) <$> lookupCache cache (propertyKey "passed" compiler p)
             known <- (>>= readMaybe . L8.unpack) <$> lookupCache cache (propertyKey "failed" compiler p)
             let first = case known of
                   Just n | n >= (0 :: Int) -> [(n, made !! n)]
                   _ -> []
-            pure (Right (Cases (first <> fresh keptCases (zip [0 ..] made))))
+            pure (Right (Cases pl (first <> fresh keptCases (zip [0 ..] made))))
     kept (Prepared title _ _ _) titles = TestRun title [Check named (Span 0 0) Pass | named <- titles] Finished [] Nothing
     -- The first new cases of a sequence: not kept, and not one already
     -- taken.
@@ -716,7 +715,7 @@ runTestsCachedWith cases cache compiler whole prepared = do
         go next ((decl, work) : more) =
           let count = case work of
                 Once -> 1
-                Cases cs -> length cs
+                Cases _ cs -> length cs
                 Sized -> 0
            in (decl, work, [next .. next + count - 1]) : go (next + count) more
 
@@ -731,7 +730,7 @@ runTestsCachedWith cases cache compiler whole prepared = do
                 let run = TestRun title [Check (T.unpack t) (Span 0 0) Pass | t <- checks] Finished [] Nothing
                 storeCache cache (resultKey compiler p) (L8.pack (show (map checkTitle (runChecks run))))
                 pure (run, Wasm)
-          (Cases cs, Just pl@(Plan _ _ _)) -> property p pl body cs (map (passedSlot events ending) mine)
+          (Cases _ cs, Just pl@(Plan _ _ _)) -> property p pl body cs (map (passedSlot events ending) mine)
           _ -> reference p
         _ -> reference p
       where
@@ -796,8 +795,9 @@ data Work
   = -- | A test's body, once.
     Once
   | -- | A property's function, once for each case, with its place in the
-    -- sequence.
-    Cases [(Int, [Value Span])]
+    -- sequence. The plan says what each argument is, so the module can
+    -- write it.
+    Cases Plan [(Int, [Value Span])]
   | -- | A bench's function, applied to each size the harness gives, until
     -- it gives one below zero.
     Sized
@@ -925,9 +925,9 @@ harnessProgram effect program slots = do
       Once -> case mine of
         (n : _) -> andThen (start n) (andThen (rewrite (testBody decl)) rest)
         [] -> rest
-      Cases cs ->
+      Cases (Plan params table _) cs ->
         let named = Identifier "property"
-            apply args = foldl (\f a -> node (App f (valueExpr a))) (node (Var named)) args
+            apply args = foldl (\f (shape, a) -> node (App f (writtenAs table shape a))) (node (Var named)) (zip (map snd params) args)
             one (n, (_, args)) more = andThen (start n) (andThen (apply args) more)
          in node (Let named Nothing (rewrite (testBody decl)) (foldr one rest (zip mine cs)))
       -- @let rec bench u = (let test = perform size 0; if test < 0 then ()
@@ -977,10 +977,3 @@ harnessProgram effect program slots = do
                 said = Expr a (Prim PConcat [verdict, field "title"])
              in Expr a (Let r Nothing (rewrite arg) (Expr a (Perform (edName harnessEffect) (Operation "report") said)))
       other -> Expr a (fmap rewrite other)
-    -- A made-up argument, written as the expression that builds it.
-    valueExpr = \case
-      VLit lit -> node (Lit lit)
-      VRecord fields -> node (Record [(label, valueExpr v) | (label, v) <- fields])
-      VVariant label payload -> node (Variant label (valueExpr payload))
-      VArray values -> node (Prim PArray (map valueExpr (toList values)))
-      _ -> node (Lit LUnit)

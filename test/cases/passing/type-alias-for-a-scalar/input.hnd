@@ -8,5 +8,5 @@ type Point = { x: Inches, y: Inches }
 effect host { read_int: Unit -> Feet, discard: Point -> Unit }
 
 let here = perform read_int ();
-let a = perform discard { x: 1, y: 2 };
+let a = perform discard (Point { x: 1, y: 2 });
 here

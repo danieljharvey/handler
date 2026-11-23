@@ -1,9 +1,7 @@
 package handler:program;
 
 interface host {
-  record point { x: s32, y: s32 }
   type inches = s32;
-  discard: func(v: point);
   read-int: func() -> inches;
 }
 

@@ -434,12 +434,14 @@ applyOnce subst = go
          in case tailVar >>= assigned of
               Just (TypeRecord more deeper) -> TypeRecord (sortFields (applied <> more)) deeper
               Just (TypeVar renamed) -> TypeRecord applied (Just renamed)
+              Just named@TypeNamed {} -> go named
               _ -> TypeRecord applied tailVar
       TypeVariant cases tailVar ->
         let applied = [(name, go ty) | (name, ty) <- cases]
          in case tailVar >>= assigned of
               Just (TypeVariant more deeper) -> TypeVariant (sortFields (applied <> more)) deeper
               Just (TypeVar renamed) -> TypeVariant applied (Just renamed)
+              Just named@TypeNamed {} -> go named
               _ -> TypeVariant applied tailVar
       TypeNamed name args -> TypeNamed name (map go args)
       TypeArray held -> TypeArray (go held)

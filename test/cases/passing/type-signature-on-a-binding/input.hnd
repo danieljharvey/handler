@@ -6,7 +6,7 @@
 -- signature does.
 type Point = { x: Int, y: Int }
 
-let shift p: Point -> Point = { x: p.x + 1, y: p.y };
+let shift p: Point -> Point = Point { x: p.x + 1, y: p.y };
 let id v: a -> a = v;
 let rec sum n: Int -> Int = if n == 0 then 0 else n + sum (n - 1);
-(id (shift { x: 1, y: 2 })).x + sum 3
+(id (shift (Point { x: 1, y: 2 }))).x + sum 3

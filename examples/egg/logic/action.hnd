@@ -29,7 +29,7 @@ let return_outcome new_outcome vals: Outcome -> TileReturn -> TileReturn =
   { ...vals, outcome: new_outcome };
 
 let collect_item add_score c vals: Score -> Coord -> TileReturn -> TileReturn =
-  {
+  TileReturn {
     outcome: vals.outcome,
     board: replace_tile vals.board c empty_tile,
     score: vals.score + add_score
@@ -54,8 +54,14 @@ let do_tile_action a c vals: TileAction -> Coord -> TileReturn -> TileReturn =
 let check_player_tile_action p board s o: Player -> Grid<Tile> -> Score -> Outcome -> TileReturn =
   match get_player_tile p board with {
     Some t ->
-      do_tile_action t.action p.coords { outcome: o, board: board, score: s },
-    None -> { outcome: o, board: board, score: s }
+      do_tile_action t.action p.coords (
+        TileReturn {
+          outcome: o,
+          board: board,
+          score: s
+        }
+      ),
+    None -> TileReturn { outcome: o, board: board, score: s }
   };
 
 let check_all_player_tile_actions gs: GameState -> GameState =

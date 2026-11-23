@@ -19,7 +19,7 @@ type Player =
   }
 
 let default_player: Player =
-  {
+  Player {
     coords: create_coord 0 0,
     current_frame: create_current_frame 1,
     direction: create_coord 1 0,

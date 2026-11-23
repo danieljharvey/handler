@@ -15,7 +15,7 @@ type LevelData =
   }
 
 let level1 =
-  {
+  LevelData {
     name: "letterbox",
     width: 30,
     height: 16,
@@ -56,7 +56,7 @@ let level1 =
   };
 
 let level2 =
-  {
+  LevelData {
     name: "crate-escape",
     width: 30,
     height: 16,
@@ -127,7 +127,7 @@ let level2 =
   };
 
 let level3 =
-  {
+  LevelData {
     name: "doorman",
     width: 30,
     height: 16,
@@ -168,7 +168,7 @@ let level3 =
   };
 
 let level4 =
-  {
+  LevelData {
     name: "larder",
     width: 30,
     height: 16,
@@ -209,7 +209,7 @@ let level4 =
   };
 
 let level5 =
-  {
+  LevelData {
     name: "washing-line",
     width: 30,
     height: 16,
@@ -250,7 +250,7 @@ let level5 =
   };
 
 let level6 =
-  {
+  LevelData {
     name: "zigzag",
     width: 30,
     height: 16,
@@ -291,7 +291,7 @@ let level6 =
   };
 
 let level7 =
-  {
+  LevelData {
     name: "ceiling",
     width: 30,
     height: 16,
@@ -332,7 +332,7 @@ let level7 =
   };
 
 let level8 =
-  {
+  LevelData {
     name: "featherweight",
     width: 30,
     height: 16,

@@ -19,9 +19,9 @@ show ({ x: 1, y: 2 } == { x: 1, y: 2 })
   ++ " "
   ++ show (here == here)
   ++ " "
-  ++ show (Ok { x: 1, y: 2 } == Ok { x: 1, y: 2 })
+  ++ show (Ok (Point { x: 1, y: 2 }) == Ok (Point { x: 1, y: 2 }))
   ++ " "
-  ++ show (Ok { x: 1, y: 2 } == Err "no")
+  ++ show (Ok (Point { x: 1, y: 2 }) == Err "no")
   ++ " "
   ++ show ({ tag: "same", size: 1 } == { tag: "same", size: 1 })
   ++ " "

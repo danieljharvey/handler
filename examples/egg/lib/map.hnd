@@ -13,7 +13,7 @@ type Entry<k, v> = { key: k, value: v }
 
 type Table<k, v> = { same: k -> k -> Bool, entries: Array<Entry<k, v>> }
 
-let empty same = { same: same, entries: [] };
+let empty same = Table { same: same, entries: [] };
 
 -- Where the first entry for k is, from i on, or -1.
 let rec place_from m k i =
@@ -33,7 +33,7 @@ let member m k = place m k >= 0;
 let insert m k v: Table<k, v> -> k -> v -> Table<k, v> =
   (
     let at = place m k;
-    let made = { key: k, value: v };
+    let made = Entry { key: k, value: v };
     if at >= 0 then
       { ...m, entries: set m.entries at made }
     else
@@ -82,8 +82,8 @@ test "from_list and union_with" =
     let a =
       from_list same_int (
         Cons {
-          head: { key: 1, value: 10 },
-          tail: Cons { head: { key: 2, value: 20 }, tail: Nil }
+          head: Entry { key: 1, value: 10 },
+          tail: Cons { head: Entry { key: 2, value: 20 }, tail: Nil }
         }
       );
     let b = singleton same_int 2 5;

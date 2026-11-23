@@ -5,4 +5,4 @@ type Person = { home: Point, name: String }
 
 effect host { discard: Person -> Unit }
 
-perform discard { name: "ada", home: { x: 1, y: 2 } }
+perform discard (Person { name: "ada", home: Point { x: 1, y: 2 } })
