@@ -1,0 +1,12 @@
+-- An instance whose method needs an instance it does not say it needs is
+-- refused, and the error says what to write after where.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Show a { show: a -> String }
+
+instance Show List<a> {
+  show xs =
+    match xs with { Nil -> "[]", Cons c -> show c.head ++ ":" ++ show c.tail }
+}
+
+1

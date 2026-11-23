@@ -406,7 +406,14 @@ instanceDecl :: Env -> Int -> InstanceDecl -> [RecBinding (Expr Span)] -> String
 instanceDecl env home decl bindings = group home shape
   where
     TyName spelled = inClass decl
-    opening = "instance " <> T.unpack spelled <> " " <> printType home 1 (inType decl)
+    opening =
+      "instance "
+        <> T.unpack spelled
+        <> " "
+        <> printType home 1 (inType decl)
+        <> case inContext decl of
+          [] -> ""
+          context -> " where " <> intercalate ", " [T.unpack c <> " " <> T.unpack v | (TyName c, TyVar v) <- context]
     shape flat
       | flat = opening <> " { " <> intercalate ", " (map (method True home) bindings) <> " }"
       | otherwise =

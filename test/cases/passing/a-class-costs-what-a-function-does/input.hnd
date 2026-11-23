@@ -8,9 +8,18 @@
 -- hand, and some leave it to the constraint.
 type Box = { w: Int, h: Int }
 
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
 class Size a { size_of: a -> Int }
 
 instance Size Box { size_of b = b.w * b.h }
+
+-- A list's size is the sizes of what it holds, so its instance needs one
+-- for what it holds.
+instance Size List<a> where Size a {
+  size_of xs =
+    match xs with { Nil -> 0, Cons c -> size_of c.head + size_of c.tail }
+}
 
 type SizeDict<a> = { size_of: a -> Int }
 
@@ -19,6 +28,16 @@ let box_dict = SizeDict { size_of: \b -> b.w * b.h };
 let area b: Box -> Int = b.w * b.h;
 
 let rec area_rec b: Box -> Int = b.w * b.h;
+
+-- The same, written by hand for a list of boxes.
+let rec list_area xs: List<Box> -> Int =
+  match xs with { Nil -> 0, Cons c -> area c.head + list_area c.tail };
+
+let rec boxes n acc: Int -> List<Box> -> List<Box> =
+  if n == 0 then
+    acc
+  else
+    boxes (n - 1) (Cons { head: Box { w: n, h: 2 }, tail: acc });
 
 -- The same loop through a let, a let rec, an instance and a dictionary.
 let rec through_let n acc: Int -> Int -> Int =
@@ -128,6 +147,11 @@ let rec large_by_constraint n acc: Int -> Int -> Int =
 
 test "each way gives the same answer" =
   (
+    perform equal {
+      title: "a list, by an instance that needs one",
+      got: size_of (boxes 100 Nil),
+      want: list_area (boxes 100 Nil)
+    };
     let want = through_let 1000 0;
     perform equal { title: "a let rec", got: through_rec 1000 0, want: want };
     perform equal {
@@ -193,5 +217,10 @@ bench "a large function given a dictionary" n =
 
 bench "a large function with a constraint" n =
   perform check { title: "runs", ok: large_by_constraint n 0 >= 0 };
+
+bench "a list by hand" n =
+  perform check { title: "runs", ok: list_area (boxes n Nil) >= 0 };
+bench "a list by an instance that needs one" n =
+  perform check { title: "runs", ok: size_of (boxes n Nil) >= 0 };
 
 through_instance 10 0

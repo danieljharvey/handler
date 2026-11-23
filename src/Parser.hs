@@ -62,7 +62,7 @@ import Control.Monad (unless)
 import Control.Monad.State (State, evalState, get, modify, put)
 import Data.Either (lefts, rights)
 import Data.Foldable (traverse_)
-import Data.List (intercalate, nub)
+import Data.List (intercalate, nub, sortOn)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
@@ -277,7 +277,7 @@ resolveMessage = \case
   InstanceMissingMethod _ (TyName c) (Identifier m) -> "the instance of " <> named c <> " has no " <> named m
   InstanceExtraMethod _ (TyName c) (Identifier m) -> named c <> " has no method " <> named m <> " for this instance to give, or the instance gives it twice"
   ConstraintNotInType _ (TyName c) (TyVar v) ->
-    "the signature says " <> named c <> " " <> T.unpack v <> ", and its type has no " <> T.unpack v <> " for it to be about"
+    named c <> " " <> T.unpack v <> " is about " <> T.unpack v <> ", and the type has no " <> T.unpack v
   where
     -- What a person wrote, without what linking added.
     named = T.unpack . baseName
@@ -771,6 +771,7 @@ instanceParser = do
   at <- getOffset
   inClass <- TyName <$> typeName at
   inType <- atomTypeParser
+  inContext <- option [] (keyword "where" *> (constraintParser `sepBy1` symbol ","))
   methods <- braces (method inType `sepEndBy1` symbol ",")
   end <- getOffset
   -- The dictionary is a record of the methods, bound after them.
@@ -778,10 +779,15 @@ instanceParser = do
       whole = Span start end
       record = Expr whole (Record [(Label m, Expr whole (Var (rbName b))) | (Identifier m, b) <- methods])
   pure
-    ( InstanceDecl {inSpan = whole, inClass, inType, inMethods = [(m, rbName b) | (m, b) <- methods], inDictionary = dictionary},
+    ( InstanceDecl {inSpan = whole, inClass, inType, inContext, inMethods = [(m, rbName b) | (m, b) <- methods], inDictionary = dictionary},
       \rest -> LetRec (map snd methods) (Expr (Span end (spanEnd (exprAnn rest))) (Let dictionary Nothing record rest))
     )
   where
+    constraintParser = do
+      at <- getOffset
+      cls <- TyName <$> typeName at
+      var <- typeParamParser
+      pure (cls, var)
     method ty = do
       held <- identifier
       rbParam <- identifier
@@ -1929,18 +1935,28 @@ resolve program = do
                 _ -> Left (InstanceForAlias (inSpan i) (inClass i) n)
         _ -> Left (InstanceType (inSpan i) (inClass i) ty)
       checkArities table (inSpan i) ty
+      -- The context is about the type's own variables, and names classes.
+      traverse_ (\(cls, _) -> Left (UnknownClass (inSpan i) cls)) [one | one@(cls, _) <- inContext i, not (M.member cls byName)]
+      traverse_ (\(cls, v) -> Left (ConstraintNotInType (inSpan i) cls v)) [one | one@(_, v) <- inContext i, v `notElem` vars]
       let given = map fst (inMethods i)
           wanted = map msName (cdMethods c)
       traverse_ (Left . InstanceMissingMethod (inSpan i) (inClass i)) [m | m <- wanted, m `notElem` given]
       traverse_ (Left . InstanceExtraMethod (inSpan i) (inClass i)) [m | m <- given, m `notElem` wanted]
       traverse_ (Left . InstanceExtraMethod (inSpan i) (inClass i) . fst) (firstDuplicate fst (inMethods i))
+      -- Each method has the class's type for it, and needs what the
+      -- instance does. So does the dictionary, a record of the methods,
+      -- so every use gives it what it needs in the order the context says.
+      let needs t = if null (inContext i) then t else TConstrained t (inContext i)
+          methodType m = substituteTy (M.singleton (cdParam c) ty) (msType m)
+          plain (Identifier n) = Label (baseName n)
       pure
         ( i {inType = ty},
-          [ (held, substituteTy (M.singleton (cdParam c) ty) (msType m))
-          | (methodName, held) <- inMethods i,
-            m <- cdMethods c,
-            msName m == methodName
-          ]
+          (inDictionary i, needs (TRecord (sortOn fst [(plain (msName m), methodType m) | m <- cdMethods c])))
+            : [ (held, needs (methodType m))
+              | (methodName, held) <- inMethods i,
+                m <- cdMethods c,
+                msName m == methodName
+              ]
         )
 
     -- The signatures go on the groups the instances are, which are in the
@@ -1948,7 +1964,7 @@ resolve program = do
     withSignatures signatures = spine
       where
         spine (Expr ann expr) = Expr ann $ case expr of
-          Let held said value rest -> Let held said value (spine rest)
+          Let held said value rest -> Let held (maybe said Just (M.lookup held signatures)) value (spine rest)
           LetRec group rest ->
             LetRec
               [b {rbSignature = maybe (rbSignature b) Just (M.lookup (rbName b) signatures)} | b <- group]
