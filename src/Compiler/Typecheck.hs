@@ -1671,8 +1671,12 @@ dictionaryType ops cls at = case M.lookup cls (declClasses ops) of
       pure (methodLabel method, ty)
     pure (TypeRecord (sortFields fields) Nothing)
 
+-- | A method's field in a dictionary: its name as written. An import
+-- renames a method by its class's hash, and the dictionary's record was
+-- written with the name the instance used, so the label is the name without
+-- the hash. One class's methods have different names.
 methodLabel :: Identifier -> Label
-methodLabel (Identifier m) = Label m
+methodLabel (Identifier m) = Label (baseName m)
 
 -- | Read a bound expression with what its binding said already in place.
 --

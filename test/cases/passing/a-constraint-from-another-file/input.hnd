@@ -1,0 +1,8 @@
+-- A binding with a constraint in a library is given its dictionary where
+-- another file uses it: Describe Bool from the library, and Describe Int
+-- from this file, which the library never saw.
+import "./describe.hnd" (Describe, twice);
+
+instance Describe Int { describe n = if n == 0 then "none" else "some" }
+
+twice true ++ " " ++ twice 0
