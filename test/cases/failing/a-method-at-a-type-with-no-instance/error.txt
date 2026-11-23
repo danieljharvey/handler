@@ -1,0 +1,6 @@
+[error]: there is no instance of Describe for Int above here, so describe cannot be used at it
+     ╭──▶ input@6:1-6:9
+     │
+   6 │ describe 3
+     • ┬───────
+─────╯

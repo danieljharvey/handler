@@ -1,0 +1,8 @@
+-- A use of a method has to know the type it is used at, so it can choose
+-- an instance. Here x could be anything, so describe could be any instance.
+class Describe a { describe: a -> String }
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+let say x = describe x;
+say true

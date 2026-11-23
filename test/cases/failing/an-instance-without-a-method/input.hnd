@@ -1,0 +1,6 @@
+-- An instance gives every method its class has.
+class Pair a { first: a -> Int, second: a -> Int }
+
+instance Pair Int { first n = n }
+
+1

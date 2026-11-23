@@ -1,0 +1,6 @@
+[error]: there are two instances of Describe for Bool
+     ╭──▶ input@6:1-6:46
+     │
+   6 │ instance Describe Bool { describe b = "two" }
+     • ┬────────────────────────────────────────────
+─────╯

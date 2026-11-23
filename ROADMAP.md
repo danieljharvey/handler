@@ -2135,6 +2135,48 @@ own binding. `\x -> show x` is refused with the error that
   what the alias stands for.
 - `Scheme` does not change, and nothing after the typechecker sees a class.
 
+**How it is written.** A class lists its methods the way an effect lists
+its operations. An instance writes each method the way a binding is
+written, its parameters before the `=`.
+
+```
+class Show a { show: a -> String }
+
+instance Show Int { show n = show_int n }
+instance Show Coord {
+  show c = "(" ++ show c.x ++ ", " ++ show c.y ++ ")"
+}
+```
+
+**An instance is bindings, and a list beside them.** Its methods are one
+`let rec` group in the block where the instance is written, each under a
+name no source can write: `show@Coord`. So an instance sees the bindings
+above it, and the methods of one instance may call each other and
+themselves. Everything after the typechecker sees bindings and nothing
+else. `pInstances` says which class, which type and which binding is
+which method, the way `pTests` keeps the tests beside the block. The
+printer reads it to write the instance back, and the typechecker reads it
+to find one.
+
+That makes two rules. Every method takes a parameter, because a `let rec`
+binds functions only, so a method like `empty: a` waits. And an instance
+is written above where it is used, the way a binding is.
+
+**A use of a method.** A name no binding holds that a class declares is a
+method. It gets the method's type with a fresh variable for the class's
+parameter, and a constraint is kept beside it, with the instances in scope
+where it is written. Where the typed tree is made, the type is looked up:
+a built-in type or a declared one has its instance, and the use becomes
+that instance's binding. A variable is `show needs a known type`.
+
+**The units.** What a unit uses is worked out before the typecheck, so
+which instance a use needs is not known then. A use of a method uses every
+instance of its class in scope. That is more than it needs, and it is the
+only answer that keeps the cache right.
+
+**Its name is a type's name.** A class and a type cannot share a name, so
+an import of `Show` means one thing.
+
 ### After that
 
 1. Constraints in a scheme. `\x -> show x` is `Show a => a -> String`.
@@ -2185,19 +2227,30 @@ in a type.
 
 ### The order to build it
 
-1. Nominal types. See above.
+1. Nominal types. See above. Done.
 2. `class` and `instance` in the parser, the printer and the tree-sitter
-   grammar. An instance is a unit, with its hash.
-3. Overloading at a known type. Replace the examples' `show_*` functions,
-   and count what the move found.
-4. Constraints in a scheme, and dictionaries. Measured.
-5. Contexts, then `Eq`, then superclasses.
+   grammar. An instance is a unit, with its hash. Done: the group its
+   methods are is the unit.
+3. Overloading at a known type, in one file. Done. The resolve pass
+   checks each class and instance and gives each method's binding the
+   class's type for it, and the typechecker chooses an instance where the
+   typed tree is made, in `resolveMethods`. An instance's method may not
+   perform. See `a-class-and-its-instances`, `an-instance-calls-itself`,
+   and the ten failing cases that start `a-method`, `an-instance`,
+   `a-class` and `two-instances`.
+4. Classes and instances across imports. An instance comes with the class
+   or the type it is for.
+5. Replace the examples' `show_*` functions, and count what the move
+   found.
+6. Constraints in a scheme, and dictionaries. Measured.
+7. Contexts, then `Eq`, then superclasses.
 
 ### Open questions
 
-- `class` and `instance`, or other words? `effect` and `handle` already
-  have a pair.
+- `class` and `instance`, or other words? Answered: `class` and
+  `instance`, with methods written the way a binding is.
 - Does a class name share the namespace of a type, or of an effect?
+  Answered: a type's.
 - `deriving`? The walk `==` does already knows how to reach every field.
 
 ## Work done once, by hash

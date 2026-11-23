@@ -28,6 +28,8 @@
   "import"
   "as"
   "type"
+  "class"
+  "instance"
   "effect"
   "let"
   "rec"
@@ -107,6 +109,9 @@
 (handler_state name: (name) @variable.parameter)
 
 (operation_signature name: (operation_name) @function)
+(method_signature name: (name) @function)
+(method name: (name) @function)
+(method parameter: (name) @variable.parameter)
 
 ; A pattern binds, it does not read.
 (case_pattern payload: (name) @variable.parameter)

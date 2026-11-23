@@ -1,4 +1,4 @@
-[error]: a type or an effect is declared in the block a file is, not inside an expression
+[error]: a type, an effect, a class or an instance is declared in the block a file is, not inside an expression
      ╭──▶ input@3:3-3:4
      │
    3 │   type Light = < Red, Green >

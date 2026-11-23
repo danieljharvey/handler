@@ -30,6 +30,9 @@ module Compiler.Typecheck.Types
     -- * the monad
     Infer,
     InferState (..),
+    Pending (..),
+    addPending,
+    takePending,
     runInfer,
     runInferFrom,
     throwType,
@@ -52,6 +55,7 @@ import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as S
 
 -------------------------------------------------------------------------------
 -- types and rows
@@ -326,6 +330,15 @@ data TypeError
     -- in what the handle answers, in what it performs, or in a type from
     -- outside. Out there it would be one type, and inside it is any type.
     RigidEscapes Span TyVar
+  | -- | A method used where its class's parameter is still not known, so
+    -- nothing says which instance it means.
+    MethodNeedsKnownType Span Identifier Type
+  | -- | A method used at a type no instance in scope is for.
+    NoInstance Span TyName Identifier Type
+  | -- | An instance's method that performs. A use of a method has the
+    -- class's type, which says nothing about effects, so the effect would
+    -- go nowhere.
+    MethodPerforms Span Identifier Row
   deriving (Eq, Ord, Show)
 
 -------------------------------------------------------------------------------
@@ -338,8 +351,36 @@ data InferState = InferState
     isSubst :: Subst,
     -- | What each declared name stands for. Read only: unification needs it
     -- to see under a name.
-    isTypes :: TypeTable
+    isTypes :: TypeTable,
+    -- | The uses of a method whose instance is not chosen yet. See
+    -- 'Pending'.
+    isPending :: [Pending]
   }
+
+-- | A use of a method, kept until its type is as known as it will be.
+--
+-- Where the typed tree is made, the type is looked up, and the use becomes
+-- the binding of the instance for it: one of the bindings that were in
+-- scope where the method was written.
+data Pending = Pending
+  { pendingSpan :: Span,
+    pendingMethod :: Identifier,
+    pendingClass :: TyName,
+    -- | What the class's parameter is at this use.
+    pendingType :: Type,
+    -- | Every binding of an instance of this method in scope at the use.
+    pendingInScope :: S.Set Identifier
+  }
+
+addPending :: Pending -> Infer ()
+addPending p = Infer (modify' (\state -> state {isPending = p : isPending state}))
+
+-- | The uses kept so far, in the order they were met, and none after.
+takePending :: Infer [Pending]
+takePending = Infer $ do
+  kept <- gets isPending
+  modify' (\state -> state {isPending = []})
+  pure (reverse kept)
 
 newtype Infer a = Infer (ExceptT TypeError (State InferState) a)
   deriving newtype (Functor, Applicative, Monad)
@@ -353,7 +394,7 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table)
+  evalState (runExceptT action) (InferState start mempty table [])
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))

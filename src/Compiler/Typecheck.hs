@@ -113,6 +113,9 @@ data Decls = Decls
   { declOps :: OpEnv,
     declCases :: CaseEnv,
     declRecords :: RecordEnv,
+    -- | Every method, by name: its class, the class's parameter, and its
+    -- type.
+    declMethods :: M.Map Identifier (TyName, TyVar, Ty),
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
@@ -410,7 +413,7 @@ typecheckCached cache program =
       labels <- nubBy sameLabel . rowLabels <$> zonkRow row
       imports <- traverse (boundaryCheck polymorphic) labels
       subst <- currentSubst
-      body' <- expandSpreads (fmap (zonkTyped subst) body)
+      body' <- (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods body)
       pure (body', (applyType subst (typeOf body), imports))
   where
     polymorphic = polymorphicEffects (pDecls program)
@@ -438,7 +441,7 @@ typecheckOpenCached cache program =
     closeRow row
     labels <- rowLabels <$> zonkRow row
     subst <- currentSubst
-    body' <- expandSpreads (fmap (zonkTyped subst) body)
+    body' <- (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods body)
     pure (body', nub (map fst labels))
 
 -- | Every type error of a program, one for each unit that has one, and the
@@ -526,7 +529,7 @@ typecheckEveryUnit (TypeCache cache) program =
       (tree, row) <- infer ops env expr
       closeRow row
       subst <- currentSubst
-      pure (fmap (zonkTyped subst) tree)
+      fmap (zonkTyped subst) <$> resolveMethods tree
 
     interfaceOf checked =
       hashText . unlines $
@@ -678,6 +681,12 @@ declsOf program =
     { declOps = operationEnv (pDecls program),
       declCases = caseEnv (pTypes program),
       declRecords = recordEnv (pTypes program),
+      declMethods =
+        M.fromList
+          [ (msName m, (cdName c, cdParam c, msType m))
+          | c <- pClasses program,
+            m <- cdMethods c
+          ],
       declEffects = effectEnv (pDecls program)
     }
 
@@ -691,7 +700,7 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
   closeRow row
   labels <- rowLabels <$> zonkRow row
   subst <- currentSubst
-  body' <- expandSpreads (fmap (zonkTyped subst) body)
+  body' <- (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods body)
   pure (body', nub (map fst labels))
 
 -- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
@@ -706,7 +715,7 @@ checkUnit ops env = \case
     subst <- currentSubst
     let scheme' = applyScheme subst scheme
     if closedScheme scheme' && null performed
-      then (\built -> Just (CheckedLet built scheme')) <$> expandSpreads (fmap (zonkTyped subst) bound')
+      then (\built -> Just (CheckedLet built scheme')) <$> (expandSpreads . fmap (zonkTyped subst) =<< resolveMethods bound')
       else pure Nothing
   LetRec group _ -> do
     (typed, binders, schemes) <- inferGroup ops env group
@@ -714,7 +723,8 @@ checkUnit ops env = \case
     let schemes' = map (applyScheme subst) schemes
     if all closedScheme schemes'
       then do
-        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped subst) (rbBody b))) typed
+        chosen <- chooseInstances
+        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped subst) (renameMethods chosen (rbBody b)))) typed
         pure (Just (CheckedGroup built (map (applyType subst) binders) schemes'))
       else pure Nothing
   _ -> pure Nothing
@@ -903,7 +913,23 @@ infer ops env (Expr ann body) = case body of
   Lit lit@(LString _) -> (,) (node ann TypeString [] (Lit lit)) <$> freshRow
   Lit LUnit -> (,) (node ann TypeUnit [] (Lit LUnit)) <$> freshRow
   Var identifier -> case M.lookup identifier env of
-    Nothing -> throwType (UnboundVariable ann identifier)
+    Nothing
+      | Just (cls, param, written) <- M.lookup identifier (declMethods ops) -> do
+          -- A method: the class's type for it, with a fresh variable for
+          -- the parameter and for any other variable it writes. Which
+          -- instance it means is settled once the type is known.
+          assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
+          ty <- fromSurface assign written
+          addPending
+            Pending
+              { pendingSpan = ann,
+                pendingMethod = identifier,
+                pendingClass = cls,
+                pendingType = M.findWithDefault TypeUnit param assign,
+                pendingInScope = instancesInScope identifier env
+              }
+          (,) (node ann ty [] (Var identifier)) <$> freshRow
+      | otherwise -> throwType (UnboundVariable ann identifier)
     Just scheme -> do
       ty <- instantiate scheme
       (,) (node ann ty [] (Var identifier)) <$> freshRow
@@ -1335,6 +1361,8 @@ inferGroup ops env group = do
   -- Recursion is monomorphic inside the group and general outside it, so
   -- every binding is generalised only once every body has been read.
   schemes <- traverse (\(_, _, _, self) -> generalise env self) arrows
+  for_ (zip group arrows) $ \(b, (_, _, _, self)) ->
+    when (isInstanceBinding (rbName b)) (pureMethod (exprAnn (rbBody b)) (rbName b) self)
   pure (typed, concat [[self, paramType] | (paramType, _, _, self) <- arrows], schemes)
   where
     recArrow = do
@@ -1342,6 +1370,91 @@ inferGroup ops env group = do
       resultType <- freshType
       lambdaRow <- freshRow
       pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
+
+-- | Whether a binding holds a method of an instance. Only those have an @\@@
+-- in their names.
+isInstanceBinding :: Identifier -> Bool
+isInstanceBinding (Identifier n) = T.elem '@' n
+
+-- | The bindings in scope that hold this method for some instance:
+-- @show\@Int@, @show\@Coord@. The environment is ordered by name, so they
+-- sit together just after the method's own name.
+instancesInScope :: Identifier -> TypeEnv -> S.Set Identifier
+instancesInScope (Identifier method) env =
+  S.fromList
+    . takeWhile (\(Identifier n) -> prefix `T.isPrefixOf` n)
+    . M.keys
+    . snd
+    $ M.split (Identifier prefix) env
+  where
+    prefix = method <> "@"
+
+-- | An instance's method performs nothing: every arrow of its type has a
+-- row that is only a variable. A use of a method has the class's type, so
+-- an effect here would go nowhere.
+pureMethod :: Span -> Identifier -> Type -> Infer ()
+pureMethod ann held ty = do
+  ty' <- zonkType ty
+  go ty'
+  where
+    go = \case
+      TypeFun from row to -> do
+        row' <- zonkRow row
+        case row' of
+          RowExtend {} -> throwType (MethodPerforms ann held row')
+          _ -> go from >> go to
+      _ -> pure ()
+
+-- | Choose the instance for every use of a method in this tree, and put its
+-- binding where the method was written.
+--
+-- A use whose type is still a variable says nothing about which instance it
+-- means. A type that only renames another is looked under.
+resolveMethods :: Expr Typed -> Infer (Expr Typed)
+resolveMethods tree = (`renameMethods` tree) <$> chooseInstances
+
+-- | The binding each use of a method kept so far becomes, by where the use
+-- is. A group of bindings has one of these for all its trees.
+chooseInstances :: Infer (M.Map Span Identifier)
+chooseInstances = do
+  pending <- takePending
+  M.fromList <$> traverse choose pending
+  where
+    choose p = do
+      found <- headOf (pendingType p)
+      case found of
+        Nothing -> do
+          ty <- zonkType (pendingType p)
+          throwType (MethodNeedsKnownType (pendingSpan p) (pendingMethod p) ty)
+        Just written -> do
+          let held = instanceBinding (pendingMethod p) written
+          unless (held `S.member` pendingInScope p) $ do
+            ty <- zonkType (pendingType p)
+            throwType (NoInstance (pendingSpan p) (pendingClass p) (pendingMethod p) ty)
+          pure (pendingSpan p, held)
+    headOf ty = do
+      ty' <- zonkType ty
+      case ty' of
+        TypeInt -> pure (Just TInt)
+        TypeBool -> pure (Just TBool)
+        TypeString -> pure (Just TString)
+        TypeUnit -> pure (Just TUnit)
+        TypeArray _ -> pure (Just (TArray TUnit))
+        TypeNamed name args -> do
+          declared <- declaredType name
+          case declared of
+            Just (_, TRecord _) -> pure (Just (TNamed name []))
+            Just (_, TVariant _) -> pure (Just (TNamed name []))
+            _ -> unfold name args >>= maybe (pure Nothing) headOf
+        _ -> pure Nothing
+
+-- | Each use of a method, as the binding chosen for it.
+renameMethods :: M.Map Span Identifier -> Expr Typed -> Expr Typed
+renameMethods byPlace (Expr ann body) = case body of
+  Var held
+    | Just chosen <- M.lookup (typedSpan ann) byPlace -> Expr ann (Var chosen)
+    | otherwise -> Expr ann (Var held)
+  other -> Expr ann (fmap (renameMethods byPlace) other)
 
 -- | Read a bound expression with what its binding said already in place.
 --
@@ -1587,6 +1700,9 @@ typeErrorSpan = \case
   SignatureTooGeneral s _ _ -> s
   SignatureVariableTied s _ -> s
   RigidEscapes s _ -> s
+  MethodNeedsKnownType s _ _ -> s
+  NoInstance s _ _ _ -> s
+  MethodPerforms s _ _ -> s
 
 typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
@@ -1667,6 +1783,23 @@ typeErrorMessage = \case
     "the operation says "
       <> T.unpack name
       <> " is any type, so it cannot leave the clause that handles it"
+  MethodNeedsKnownType _ (Identifier m) _ ->
+    T.unpack m
+      <> " has to know which type it is used at here, to choose an instance."
+      <> " A signature on the function it is in says which"
+  NoInstance _ (TyName c) (Identifier m) ty ->
+    "there is no instance of "
+      <> T.unpack (baseName c)
+      <> " for "
+      <> renderOne ty
+      <> " above here, so "
+      <> T.unpack m
+      <> " cannot be used at it"
+  MethodPerforms _ (Identifier held) row ->
+    T.unpack (T.takeWhile (/= '@') held)
+      <> " performs "
+      <> intercalate ", " [T.unpack (baseName e) | (Effect e, _) <- rowLabels row]
+      <> ", and a method may not perform"
   where
     rigidIn = \case
       TypeRigid (TyVar name) _ -> [name]

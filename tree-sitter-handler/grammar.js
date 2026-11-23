@@ -106,6 +106,41 @@ module.exports = grammar({
       '}',
     ),
 
+    // @class Show a { show: a -> String }@. Its methods are listed the way
+    // an effect's operations are, and its name is a type's.
+    class_declaration: $ => seq(
+      'class',
+      field('name', alias($.constructor, $.type_name)),
+      field('parameter', alias($.name, $.type_parameter)),
+      '{',
+      sepEnd1(',', $.method_signature),
+      '}',
+    ),
+
+    method_signature: $ => seq(
+      field('name', $.name),
+      ':',
+      field('type', $._type),
+    ),
+
+    // @instance Show Coord { show c = .. }@. Each method is written the way
+    // a binding is, with a parameter at least.
+    instance_declaration: $ => seq(
+      'instance',
+      field('class', alias($.constructor, $.type_name)),
+      field('type', $._atom_type),
+      '{',
+      sepEnd1(',', $.method),
+      '}',
+    ),
+
+    method: $ => seq(
+      field('name', $.name),
+      repeat1(field('parameter', $.name)),
+      '=',
+      field('value', $._expression),
+    ),
+
     operation_signature: $ => seq(
       field('name', alias($.name, $.operation_name)),
       ':',
@@ -160,10 +195,16 @@ module.exports = grammar({
 
     block: $ => seq(repeat($._item), $._expression),
 
-    // A type or an effect may come between statements, the way a test
-    // may. The compiler takes one only in the block a file is, and says so
+    // A type, an effect, a class or an instance may come between
+    // statements, the way a test may. The compiler takes one only in the block a file is, and says so
     // anywhere else, so the grammar takes it in any block.
-    _item: $ => choice(seq($._statement, ';'), $.type_declaration, $.effect_declaration),
+    _item: $ => choice(
+      seq($._statement, ';'),
+      $.type_declaration,
+      $.effect_declaration,
+      $.class_declaration,
+      $.instance_declaration,
+    ),
 
     _statement: $ => choice($.binding, $.recursive_binding, $.test_declaration, $.property_declaration, $.bench_declaration, $._expression),
 

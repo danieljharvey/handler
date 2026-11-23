@@ -1,0 +1,15 @@
+-- An instance's methods are one recursive group, so a method may call
+-- itself at its own type, and the methods of one instance may call each
+-- other.
+type List = < Nil, Cons: { head: Int, tail: List } >
+
+class Sized a { size_of: a -> Int, empty: a -> Bool }
+
+instance Sized List {
+  size_of xs = match xs with { Nil -> 0, Cons c -> 1 + size_of c.tail },
+  empty xs = size_of xs == 0
+}
+
+let three =
+  Cons { head: 1, tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } } };
+if empty Nil && not (empty three) then size_of three else 0

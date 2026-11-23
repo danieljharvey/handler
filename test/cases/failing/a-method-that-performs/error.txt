@@ -1,0 +1,6 @@
+[error]: describe performs log, and a method may not perform
+     ╭──▶ input@8:17-8:69
+     │
+   8 │   describe b = (perform note "described"; if b then "yes" else "no")
+     •                 ┬───────────────────────────────────────────────────
+─────╯

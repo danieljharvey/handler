@@ -191,8 +191,21 @@ usesOfParts ::
 usesOfParts caseTypes scope free (effects, cases, types) =
   resolve scope $
     S.map RefValue free
+      <> S.fromList [ref | name <- S.toList free, ref <- instancesOf name]
       <> S.map RefEffect effects
       <> S.map RefType (types <> S.fromList (M.elems (M.restrictKeys caseTypes cases)))
+  where
+    -- A use of a method names no binding: which instance it means is only
+    -- known once it is typechecked. So it uses every instance of it in
+    -- scope, each a binding whose name is the method's and an @\@@. That
+    -- is more than it needs, and it keeps a key right whichever is chosen.
+    instancesOf (Identifier method) =
+      [ ref
+      | ref@(RefValue (Identifier n)) <- M.keys (snd (M.split (RefValue (Identifier prefix)) scope)),
+        prefix `T.isPrefixOf` n
+      ]
+      where
+        prefix = method <> "@"
 
 -- | Keep the names some unit binds, with the unit that binds them.
 resolve :: M.Map Ref UnitId -> S.Set Ref -> M.Map Ref UnitId

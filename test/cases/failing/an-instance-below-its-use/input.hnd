@@ -1,0 +1,9 @@
+-- An instance is its methods' bindings, where it is written, so a use above
+-- it has none in scope.
+class Describe a { describe: a -> String }
+
+let early = describe true;
+
+instance Describe Bool { describe b = if b then "yes" else "no" }
+
+early

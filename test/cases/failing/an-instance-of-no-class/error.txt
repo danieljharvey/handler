@@ -1,0 +1,6 @@
+[error]: no class named Describe is declared
+     ╭──▶ input@2:1-2:46
+     │
+   2 │ instance Describe Bool { describe b = "yes" }
+     • ┬────────────────────────────────────────────
+─────╯
