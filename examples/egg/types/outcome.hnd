@@ -1,15 +1,18 @@
 -- Egg.Types.Outcome: whether the level goes on.
+import "../lib/text.hnd" (Show);
 type Outcome = < KeepPlaying, BackAtTheEggCup >
 
 -- Outcome's Show.
-let show_outcome o: Outcome -> String =
-  match o with {
-    KeepPlaying -> "KeepPlaying",
-    BackAtTheEggCup -> "BackAtTheEggCup"
-  };
+instance Show Outcome {
+  show o =
+    match o with {
+      KeepPlaying -> "KeepPlaying",
+      BackAtTheEggCup -> "BackAtTheEggCup"
+    }
+}
 test "show" =
   perform equal {
     title: "back",
-    got: show_outcome BackAtTheEggCup,
+    got: show BackAtTheEggCup,
     want: "BackAtTheEggCup"
   };

@@ -185,7 +185,7 @@ prepare cache program test = do
         case [one | one@(index, h) <- all', index < place, name `elem` headNames h] of
           [] -> Nothing
           found -> Just (last found)
-  reached <- reach reaches (length above) (S.toList (freeVars (testBody test))) mempty
+  reached <- reach reaches (length above) (withInstances (S.toList (freeVars (testBody test)))) mempty
   -- A property's body is its function, bound with its signature, so the
   -- typechecker checks it the way it checks a binding. See 'TestKind'.
   let body = foldr (\(_, h) inner -> headWrap h inner) (testBody test) (M.toAscList reached)
@@ -236,6 +236,12 @@ prepare cache program test = do
     lambdas e = case exprBody e of
       Lambda param inner -> let (more, core) = lambdas inner in (param : more, core)
       _ -> ([], e)
+    -- A method names no binding: which instance it means is only known once
+    -- it is typechecked. So a name that is a method reaches every instance
+    -- of it, the way a unit's uses do.
+    withInstances names = names <> concatMap (\name -> M.findWithDefault [] name methodBindings) names
+    methodBindings =
+      M.fromListWith (<>) [(method, [held]) | i <- pInstances program, (method, held) <- inMethods i]
     -- Every binding the names reach, and every one those reach. A name
     -- that reaches nothing is left for the typechecker, which says it is
     -- not in scope.
@@ -246,7 +252,7 @@ prepare cache program test = do
         | not (headIsUnit h) -> Left (TestUses (testSpan test) (testTitle test) name)
         | M.member index found -> reach reaches place more found
         | otherwise -> do
-            below <- reach reaches index (S.toList (headFree h)) (M.insert index h found)
+            below <- reach reaches index (withInstances (S.toList (headFree h))) (M.insert index h found)
             reach reaches place more below
 
 -- | What one @check@ or @equal@ said.

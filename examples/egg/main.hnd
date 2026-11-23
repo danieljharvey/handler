@@ -3,7 +3,7 @@
 -- right turn the board; q quits. What it answers is the score.
 import "./lib/list.hnd" (List, Cons, Nil, map, find, fold_left);
 import "./lib/grid.hnd" (Grid, get, set, to_indexed, indexed_map, to_rows);
-import "./lib/text.hnd" (show_int);
+import "./lib/text.hnd" (Show);
 import "./game.hnd" (start, play);
 import "./types/game_state.hnd" (GameState);
 import "./types/player.hnd" (Player);
@@ -89,12 +89,12 @@ let render gs: GameState -> String =
         )
         cells
         gs.players;
-    rows_text (to_rows drawn) ++ "score " ++ show_int gs.score
+    rows_text (to_rows drawn) ++ "score " ++ show gs.score
   );
 
 -- The terminal's three functions for the loop.
-let show n gs: Int -> GameState -> Unit =
-  perform draw ("level " ++ show_int n ++ "\n" ++ render gs);
+let display n gs: Int -> GameState -> Unit =
+  perform draw ("level " ++ show n ++ "\n" ++ render gs);
 let wait ms: Int -> Unit = perform sleep ms;
 let read u: Unit -> Int = perform key ();
 
@@ -115,7 +115,7 @@ test "the first level" =
             (
               handle
                 (
-                  handle play show wait read 1 gs with screen(drawn = 0) {
+                  handle play display wait read 1 gs with screen(drawn = 0) {
                     return score -> { score: score, frames: drawn },
                     draw frame k -> k () (drawn + 1)
                   }
@@ -131,4 +131,4 @@ test "the first level" =
     perform equal { title: "twenty-one frames", got: played.frames, want: 21 };
     perform check { title: "a score", ok: played.score >= 0 }
   );
-match start 1 with { Some gs -> play show wait read 1 gs, None -> 0 }
+match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }

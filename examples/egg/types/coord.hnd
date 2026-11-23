@@ -1,7 +1,7 @@
 -- Egg.Types.Coord and Egg.Types.SmallCoord. A coord is a tile and how far
 -- into the next one something has moved; a small coord is only the tile.
 -- PureScript's newtype and data wrappers are plain records here.
-import "../lib/text.hnd" (show_int);
+import "../lib/text.hnd" (Show);
 
 type Coord = { x: Int, y: Int, offset_x: Int, offset_y: Int }
 
@@ -11,16 +11,18 @@ type SmallCoord = { x: Int, y: Int }
 let subparts = 64;
 
 -- Coord's Show.
-let show_coord c: Coord -> String =
-  "("
-    ++ show_int c.x
-    ++ "."
-    ++ show_int c.offset_x
-    ++ ", "
-    ++ show_int c.y
-    ++ "."
-    ++ show_int c.offset_y
-    ++ ")";
+instance Show Coord {
+  show c =
+    "("
+      ++ show c.x
+      ++ "."
+      ++ show c.offset_x
+      ++ ", "
+      ++ show c.y
+      ++ "."
+      ++ show c.offset_y
+      ++ ")"
+}
 
 -- Coord's Semigroup, PureScript's <>.
 let add_coord a b: Coord -> Coord -> Coord =
@@ -69,8 +71,7 @@ let direction_coord current aim: Coord -> Coord -> Coord =
   create_coord (compare aim.x current.x) (compare aim.y current.y);
 
 -- SmallCoord's Show.
-let show_small_coord c: SmallCoord -> String =
-  "(" ++ show_int c.x ++ ", " ++ show_int c.y ++ ")";
+instance Show SmallCoord { show c = "(" ++ show c.x ++ ", " ++ show c.y ++ ")" }
 
 -- SmallCoord's Semigroup.
 let add_small_coord a b: SmallCoord -> SmallCoord -> SmallCoord =
@@ -90,7 +91,7 @@ test "coord" =
   (
     perform equal {
       title: "show",
-      got: show_coord (create_full_coord 1 2 3 (-4)),
+      got: show (create_full_coord 1 2 3 (-4)),
       want: "(1.3, 2.-4)"
     };
     perform equal {
@@ -129,7 +130,7 @@ test "small coord" =
   (
     perform equal {
       title: "show",
-      got: show_small_coord (SmallCoord { x: 1, y: -2 }),
+      got: show (SmallCoord { x: 1, y: -2 }),
       want: "(1, -2)"
     };
     perform check {

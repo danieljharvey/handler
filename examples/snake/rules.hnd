@@ -1,7 +1,7 @@
 -- The rules of snake. Every one is a function of the game, and none of them
 -- performs anything: the loop in main.hnd does that.
 import "./list.hnd" (List, Cons, Nil, any_of, drop_last);
-import "./text.hnd" (show_int);
+import "./text.hnd" (Show);
 
 type Point = { x: Int, y: Int }
 type Heading = < North, South, East, West >
@@ -132,7 +132,7 @@ let rec row g y x =
 let rec rows g y =
   if y == height then "" else row g y 0 ++ "\n" ++ rows g (y + 1);
 
-let render g = rows g 0 ++ "score " ++ show_int g.score;
+let render g = rows g 0 ++ "score " ++ show g.score;
 test "a step east" =
   perform equal {
     title: "x goes up",

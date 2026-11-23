@@ -1,12 +1,13 @@
 -- Egg.Types.CurrentFrame: which frame of its sprite a player shows, counting
 -- round from zero to one below the maximum.
-import "../lib/text.hnd" (show_int);
+import "../lib/text.hnd" (Show);
 
 type CurrentFrame = { maximum: Int, current: Int }
 
 -- CurrentFrame's Show, typo and all.
-let show_current_frame f: CurrentFrame -> String =
-  "Frame " ++ show_int f.current ++ ", maxiumum " ++ show_int f.maximum;
+instance Show CurrentFrame {
+  show f = "Frame " ++ show f.current ++ ", maxiumum " ++ show f.maximum
+}
 
 let create_current_frame maximum: Int -> CurrentFrame =
   CurrentFrame { maximum: maximum, current: 0 };
@@ -43,7 +44,7 @@ test "current frame" =
     };
     perform equal {
       title: "show",
-      got: show_current_frame (create_current_frame 18),
+      got: show (create_current_frame 18),
       want: "Frame 0, maxiumum 18"
     }
   );

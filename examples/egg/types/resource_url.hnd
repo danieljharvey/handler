@@ -1,6 +1,6 @@
 -- Egg.Types.ResourceUrl: the name of an image or a level. The game only
 -- compares these and turns them into paths, so they stay a variant.
-import "../lib/text.hnd" (show_int);
+import "../lib/text.hnd" (Show);
 import "./game_play_type.hnd" (show_level_url);
 
 type ResourceUrl =
@@ -11,23 +11,25 @@ type ResourceUrl =
   >
 
 -- ResourceUrl's Show.
-let show_resource_url r: ResourceUrl -> String =
-  match r with {
-    TileResource path -> "/img/tiles/" ++ path ++ ".png",
-    SpriteResource path -> "/img/sprites/" ++ path ++ ".png",
-    LevelResource num -> "/levels/" ++ show_int num ++ ".json",
-    RemoteLevelResource url -> show_level_url url
-  };
+instance Show ResourceUrl {
+  show r =
+    match r with {
+      TileResource path -> "/img/tiles/" ++ path ++ ".png",
+      SpriteResource path -> "/img/sprites/" ++ path ++ ".png",
+      LevelResource num -> "/levels/" ++ show num ++ ".json",
+      RemoteLevelResource url -> show_level_url url
+    }
+}
 test "show" =
   (
     perform equal {
       title: "tile",
-      got: show_resource_url (TileResource "sky"),
+      got: show (TileResource "sky"),
       want: "/img/tiles/sky.png"
     };
     perform equal {
       title: "level",
-      got: show_resource_url (LevelResource 3),
+      got: show (LevelResource 3),
       want: "/levels/3.json"
     }
   );

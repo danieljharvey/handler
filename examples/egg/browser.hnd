@@ -18,8 +18,9 @@ import "./types/coord.hnd" (add_coord, total_x, total_y);
 import "./types/game_state.hnd" (GameState);
 import "./types/player.hnd" (Player);
 import "./types/render_angle.hnd" (RenderAngle, increase);
-import "./types/resource_url.hnd" (show_resource_url);
+import "./types/resource_url.hnd" ();
 import "./types/tile.hnd" (Tile);
+import "./lib/text.hnd" (Show);
 
 -- A frame is one call: each tile at a place on the board, each player at a
 -- place in pixels with which of its picture's frames to show, and what the
@@ -68,21 +69,23 @@ let player_for_render angle size p: RenderAngle -> BoardSize -> Player -> Player
   else
     p;
 
-let show n gs: Int -> GameState -> Unit =
+let display n gs: Int -> GameState -> Unit =
   (
     let board = board_for_render gs.rotate_angle gs.board;
     let size = board_size_from_board gs.board;
     let squares =
-      map
-        (\item -> { x: item.x, y: item.y, img: show_resource_url item.value.img })
-        (filter (\item -> item.value.draw_me) (to_indexed board));
+      map (\item -> { x: item.x, y: item.y, img: show item.value.img }) (
+        filter
+          (\item -> item.value.draw_me)
+          (to_indexed board)
+      );
     let sprites =
       map
         (
           \p -> {
             x: total_x p.coords,
             y: total_y p.coords,
-            img: show_resource_url p.player_type.img,
+            img: show p.player_type.img,
             frame: p.current_frame.current
           }
         )
@@ -119,7 +122,7 @@ test "the first frame" =
             handle
               (
                 handle
-                  play show wait read 1 gs
+                  play display wait read 1 gs
                 with canvas(seen = { squares: 0, sprites: 0, frames: 0, width: 0 }) {
                   return score -> seen,
                   frame f k ->
@@ -143,4 +146,4 @@ test "the first frame" =
       perform equal { title: "one egg", got: drawn.sprites, want: 1 };
       perform check { title: "some tiles", ok: drawn.squares > 0 }
   };
-match start 1 with { Some gs -> play show wait read 1 gs, None -> 0 }
+match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }

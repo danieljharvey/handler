@@ -11,6 +11,7 @@ import "./types/input_event.hnd" (InputEvent, LeftArrow, RightArrow);
 import "./lib/list.hnd" (List, Cons, Nil, all_of);
 import "./lib/number.hnd" (modulo, min);
 import "./logic/board.hnd" (board_size_from_board);
+import "./lib/text.hnd" (Show);
 
 -- How long a tick is. The rules move a player by the time passed, so this is
 -- also the time each tick says has passed. A turn and an egg's roll move one

@@ -1,5 +1,5 @@
 -- Egg.Types.TileAction: what a tile does to a player that reaches it.
-import "../lib/text.hnd" (show_int);
+import "../lib/text.hnd" (Show);
 
 type SwitchColour = < Pink, Green >
 
@@ -13,26 +13,28 @@ type TileAction =
   >
 
 -- TileAction's Show.
-let show_tile_action a: TileAction -> String =
-  match a with {
-    NoOp -> "NoOp",
-    Collectable i -> "Collectable " ++ show_int i,
-    CompleteLevel -> "CompleteLevel",
-    Switch colour ->
-      match colour with { Pink -> "Pink Switch", Green -> "Green Switch" },
-    Teleport -> "Teleport",
-    SplitEggs -> "SplitEggs"
-  };
+instance Show TileAction {
+  show a =
+    match a with {
+      NoOp -> "NoOp",
+      Collectable i -> "Collectable " ++ show i,
+      CompleteLevel -> "CompleteLevel",
+      Switch colour ->
+        match colour with { Pink -> "Pink Switch", Green -> "Green Switch" },
+      Teleport -> "Teleport",
+      SplitEggs -> "SplitEggs"
+    }
+}
 test "show" =
   (
     perform equal {
       title: "collectable",
-      got: show_tile_action (Collectable 10),
+      got: show (Collectable 10),
       want: "Collectable 10"
     };
     perform equal {
       title: "switch",
-      got: show_tile_action (Switch Green),
+      got: show (Switch Green),
       want: "Green Switch"
     }
   );

@@ -2259,7 +2259,23 @@ in a type.
    name it imports came from. Before, two imports of one name from two
    files kept the second file and dropped the first.
 5. Replace the examples' `show_*` functions, and count what the move
-   found.
+   found. Done. `lib/text.hnd` in the egg declares `Show`, with `Int` and
+   `Bool`, and eleven of the egg's types give an instance where they are
+   declared, 13 `show_*` functions in all. The platformer's `show_number`
+   is the egg's `Show Int`, and snake has its own class in its own
+   `text.hnd`, 14 instances in all. The worlds and the frames of all four
+   games are the same as before.
+
+   What the move found:
+
+   - A test reached only the bindings its names named, so a test that
+     used a method had no instance. A method a test uses reaches every
+     instance of it now, the way a unit's uses do.
+   - The egg's terminal and browser builds each bound a `show` of their
+     own, the function that draws a frame, which an import of the class
+     would clash with. It is `display` now.
+   - `show_level_url` and the platformer's `show_layer` are not shows: the
+     first builds a path and the second a game. They kept their names.
 6. Constraints in a scheme, and dictionaries. Measured.
 7. Contexts, then `Eq`, then superclasses.
 
