@@ -1,0 +1,7 @@
+-- Every instance in a file this one imports, and in the files below it, is
+-- in scope here, whatever each import names. So two files that each give
+-- one class an instance for one type cannot both be imported.
+import "./one.hnd" (Describe);
+import "./two.hnd" (Describe);
+
+describe true

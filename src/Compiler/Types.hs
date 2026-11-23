@@ -26,6 +26,7 @@ module Compiler.Types
     MethodSig (..),
     InstanceDecl (..),
     instanceBinding,
+    instanceHead,
     Program (..),
     ImportDecl (..),
     ImportItem (..),
@@ -486,17 +487,20 @@ data InstanceDecl = InstanceDecl
 -- | The binding that holds a method of an instance: @show\@Coord@. An @\@@
 -- is not in any name a source can write, so it never meets one.
 instanceBinding :: Identifier -> Ty -> Identifier
-instanceBinding (Identifier method) ty = Identifier (method <> "@" <> headName ty)
-  where
-    headName = \case
-      TNamed (TyName n) _ -> n
-      TVar (TyVar n) -> n
-      TInt -> "Int"
-      TBool -> "Bool"
-      TString -> "String"
-      TUnit -> "Unit"
-      TArray _ -> "Array"
-      _ -> "?"
+instanceBinding (Identifier method) ty = Identifier (method <> "@" <> instanceHead ty)
+
+-- | What tells instances of one class apart: the name of the type each is
+-- for, without its arguments.
+instanceHead :: Ty -> Text
+instanceHead = \case
+  TNamed (TyName n) _ -> n
+  TVar (TyVar n) -> n
+  TInt -> "Int"
+  TBool -> "Bool"
+  TString -> "String"
+  TUnit -> "Unit"
+  TArray _ -> "Array"
+  _ -> "?"
 
 -- | @test "count adds one" = (let n = count 1; perform check { .. });@
 --

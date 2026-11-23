@@ -56,6 +56,7 @@ import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
+import Data.Text (Text)
 
 -------------------------------------------------------------------------------
 -- types and rows
@@ -368,7 +369,10 @@ data Pending = Pending
     pendingClass :: TyName,
     -- | What the class's parameter is at this use.
     pendingType :: Type,
-    -- | Every binding of an instance of this method in scope at the use.
+    -- | Every binding of this method in an instance, by the type the
+    -- instance is for. See 'instanceHead'.
+    pendingInstances :: M.Map Text Identifier,
+    -- | Which of those bindings are in scope at the use.
     pendingInScope :: S.Set Identifier
   }
 

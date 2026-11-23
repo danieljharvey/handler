@@ -1,0 +1,6 @@
+class Show a { show: a -> String }
+
+let rec digits n = if n < 10 then digit n else digits (n / 10) ++ digit (n % 10)
+and digit d = take (drop "0123456789" d) 1;
+
+instance Show Int { show n = if n < 0 then "-" ++ digits (0 - n) else digits n }

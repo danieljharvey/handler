@@ -116,6 +116,8 @@ data Decls = Decls
     -- | Every method, by name: its class, the class's parameter, and its
     -- type.
     declMethods :: M.Map Identifier (TyName, TyVar, Ty),
+    -- | Each method's binding in every instance, by the type it is for.
+    declInstances :: M.Map Identifier (M.Map Text Identifier),
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
@@ -468,6 +470,7 @@ typecheckEveryUnit (TypeCache cache) program =
     isDecl = \case
       UnitTypes _ -> True
       UnitEffect _ -> True
+      UnitClass _ -> True
       _ -> False
     declInterfaces = M.fromList [(unitId, hash) | (unitId, unit, hash) <- numbered, isDecl (unitBody unit)]
     declHashes =
@@ -599,6 +602,7 @@ checkUnits (TypeCache cache) program lastStep =
     isDecl = \case
       UnitTypes _ -> True
       UnitEffect _ -> True
+      UnitClass _ -> True
       _ -> False
     -- A type or an effect is its own interface.
     declInterfaces = M.fromList [(unitId, hash) | (unitId, unit, hash) <- numbered, isDecl (unitBody unit)]
@@ -686,6 +690,13 @@ declsOf program =
           [ (msName m, (cdName c, cdParam c, msType m))
           | c <- pClasses program,
             m <- cdMethods c
+          ],
+      declInstances =
+        M.fromListWith
+          (<>)
+          [ (method, M.singleton (instanceHead (inType i)) held)
+          | i <- pInstances program,
+            (method, held) <- inMethods i
           ],
       declEffects = effectEnv (pDecls program)
     }
@@ -918,6 +929,7 @@ infer ops env (Expr ann body) = case body of
           -- A method: the class's type for it, with a fresh variable for
           -- the parameter and for any other variable it writes. Which
           -- instance it means is settled once the type is known.
+          let instances = M.findWithDefault mempty identifier (declInstances ops)
           assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
           ty <- fromSurface assign written
           addPending
@@ -926,7 +938,8 @@ infer ops env (Expr ann body) = case body of
                 pendingMethod = identifier,
                 pendingClass = cls,
                 pendingType = M.findWithDefault TypeUnit param assign,
-                pendingInScope = instancesInScope identifier env
+                pendingInstances = instances,
+                pendingInScope = S.fromList [held | held <- M.elems instances, M.member held env]
               }
           (,) (node ann ty [] (Var identifier)) <$> freshRow
       | otherwise -> throwType (UnboundVariable ann identifier)
@@ -1376,19 +1389,6 @@ inferGroup ops env group = do
 isInstanceBinding :: Identifier -> Bool
 isInstanceBinding (Identifier n) = T.elem '@' n
 
--- | The bindings in scope that hold this method for some instance:
--- @show\@Int@, @show\@Coord@. The environment is ordered by name, so they
--- sit together just after the method's own name.
-instancesInScope :: Identifier -> TypeEnv -> S.Set Identifier
-instancesInScope (Identifier method) env =
-  S.fromList
-    . takeWhile (\(Identifier n) -> prefix `T.isPrefixOf` n)
-    . M.keys
-    . snd
-    $ M.split (Identifier prefix) env
-  where
-    prefix = method <> "@"
-
 -- | An instance's method performs nothing: every arrow of its type has a
 -- row that is only a variable. A use of a method has the class's type, so
 -- an effect here would go nowhere.
@@ -1426,12 +1426,11 @@ chooseInstances = do
         Nothing -> do
           ty <- zonkType (pendingType p)
           throwType (MethodNeedsKnownType (pendingSpan p) (pendingMethod p) ty)
-        Just written -> do
-          let held = instanceBinding (pendingMethod p) written
-          unless (held `S.member` pendingInScope p) $ do
+        Just written -> case M.lookup (instanceHead written) (pendingInstances p) of
+          Just held | held `S.member` pendingInScope p -> pure (pendingSpan p, held)
+          _ -> do
             ty <- zonkType (pendingType p)
             throwType (NoInstance (pendingSpan p) (pendingClass p) (pendingMethod p) ty)
-          pure (pendingSpan p, held)
     headOf ty = do
       ty' <- zonkType ty
       case ty' of
@@ -1784,7 +1783,7 @@ typeErrorMessage = \case
       <> T.unpack name
       <> " is any type, so it cannot leave the clause that handles it"
   MethodNeedsKnownType _ (Identifier m) _ ->
-    T.unpack m
+    T.unpack (baseName m)
       <> " has to know which type it is used at here, to choose an instance."
       <> " A signature on the function it is in says which"
   NoInstance _ (TyName c) (Identifier m) ty ->
@@ -1793,10 +1792,10 @@ typeErrorMessage = \case
       <> " for "
       <> renderOne ty
       <> " above here, so "
-      <> T.unpack m
+      <> T.unpack (baseName m)
       <> " cannot be used at it"
   MethodPerforms _ (Identifier held) row ->
-    T.unpack (T.takeWhile (/= '@') held)
+    T.unpack (baseName (T.takeWhile (/= '@') held))
       <> " performs "
       <> intercalate ", " [T.unpack (baseName e) | (Effect e, _) <- rowLabels row]
       <> ", and a method may not perform"

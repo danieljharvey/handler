@@ -2238,8 +2238,26 @@ in a type.
    perform. See `a-class-and-its-instances`, `an-instance-calls-itself`,
    and the ten failing cases that start `a-method`, `an-instance`,
    `a-class` and `two-instances`.
-4. Classes and instances across imports. An instance comes with the class
-   or the type it is for.
+4. Classes and instances across imports. Done, with a simpler rule than
+   the one planned: every instance in a file this one imports, and in the
+   files below it, is in scope, whatever the import names. An instance's
+   methods are bindings, and a file already links every binding below it,
+   so the instances were there already. Two files that give one class an
+   instance for one type cannot both be imported:
+   `two-files-give-one-instance`.
+
+   A class is a unit, `UnitClass`, and defines its name and its methods'
+   names, so a use of a method is a use of its class, and a method cannot
+   have the name of a binding the file imports. A class and its methods
+   are named by its unit's hash, an instance's bindings by their group's,
+   and an import of a class brings its methods the way an effect brings
+   its operations. The typechecker and the units find a method's
+   instances from `pInstances`, by the name of the type each is for, not
+   from the names of the bindings, which a hash renames.
+
+   A file is linked with every file it imports now, not only the ones a
+   name it imports came from. Before, two imports of one name from two
+   files kept the second file and dropped the first.
 5. Replace the examples' `show_*` functions, and count what the move
    found.
 6. Constraints in a scheme, and dictionaries. Measured.

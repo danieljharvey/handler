@@ -388,6 +388,7 @@ showUnits program =
     kind = \case
       UnitTypes _ -> "type"
       UnitEffect _ -> "effect"
+      UnitClass _ -> "class"
       UnitValue {} -> "let"
       UnitGroup _ -> "let rec"
     names uses

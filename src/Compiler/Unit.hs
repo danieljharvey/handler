@@ -64,6 +64,8 @@ data UnitBody a
     -- that mentions only itself is a group of one.
     UnitTypes [TypeDecl]
   | UnitEffect EffectDecl
+  | -- | A class, which defines its name and its methods' names.
+    UnitClass ClassDecl
   | UnitValue Identifier (Maybe Ty) (Expr a)
   | UnitGroup [RecBinding (Expr a)]
   deriving (Eq, Show, Functor)
@@ -88,6 +90,9 @@ unitDefines :: UnitBody a -> [Ref]
 unitDefines = \case
   UnitTypes decls -> map (RefType . tdName) decls
   UnitEffect decl -> [RefEffect (edName decl)]
+  -- A use of a method names the class, so its methods are what the class
+  -- defines, beside its name.
+  UnitClass decl -> RefType (cdName decl) : map (RefValue . msName) (cdMethods decl)
   UnitValue name _ _ -> [RefValue name]
   UnitGroup group -> map (RefValue . rbName) group
 
@@ -108,13 +113,17 @@ unitDefines = \case
 splitUnits :: Program a -> Units a
 splitUnits program = Units (reverse built) entry entryUses
   where
-    caseTypes = declaredCases (pTypes program)
+    caseTypes =
+      Lookups
+        (declaredCases (pTypes program))
+        (M.fromListWith (<>) [(method, [held]) | i <- pInstances program, (method, held) <- inMethods i])
     typeGroups = map flattenSCC (stronglyConnComp (map typeNode (pTypes program)))
     typeNode decl =
       (decl, tdName decl, S.toList (tyNames (tdType decl)))
     declUnits =
       [UnitTypes group | group <- typeGroups]
         <> [UnitEffect decl | decl <- pDecls program]
+        <> [UnitClass decl | decl <- pClasses program]
     -- Types and effects are in scope everywhere, so they are placed first
     -- and seen by all.
     (declsBuilt, declScope) = foldl' place ([], M.empty) declUnits
@@ -145,7 +154,15 @@ declaredCases decls =
       (label, _) <- constructors decl
     ]
 
-usesOf :: M.Map Label TyName -> M.Map Ref UnitId -> UnitBody a -> M.Map Ref UnitId
+-- | What a unit needs to know to say which units a name it uses means.
+data Lookups = Lookups
+  { -- | Which declared type each constructor belongs to.
+    lookupCases :: M.Map Label TyName,
+    -- | The binding of each method in every instance, by the method.
+    lookupInstances :: M.Map Identifier [Identifier]
+  }
+
+usesOf :: Lookups -> M.Map Ref UnitId -> UnitBody a -> M.Map Ref UnitId
 usesOf caseTypes scope = \case
   -- A group's own names are not in scope yet, so they resolve to nothing.
   UnitTypes decls -> resolve scope (S.map RefType (foldMap (tyNames . tdType) decls))
@@ -159,6 +176,13 @@ usesOf caseTypes scope = \case
                   `S.difference` params
               )
           )
+  UnitClass decl ->
+    resolve
+      scope
+      ( S.map
+          RefType
+          (foldMap (tyNames . msType) (cdMethods decl) `S.difference` S.singleton (paramName (cdParam decl)))
+      )
   UnitValue _ signature bound ->
     usesOfExpr caseTypes scope bound <> resolve scope (S.map RefType (foldMap tyNames signature))
   -- The group's own names reach the group, not an earlier unit of the same
@@ -178,12 +202,12 @@ usesOf caseTypes scope = \case
   where
     paramName (TyVar name) = TyName name
 
-usesOfExpr :: M.Map Label TyName -> M.Map Ref UnitId -> Expr a -> M.Map Ref UnitId
+usesOfExpr :: Lookups -> M.Map Ref UnitId -> Expr a -> M.Map Ref UnitId
 usesOfExpr caseTypes scope expr = usesOfParts caseTypes scope (freeVars expr) (mentions expr)
 
 -- | A case names the type that declares it.
 usesOfParts ::
-  M.Map Label TyName ->
+  Lookups ->
   M.Map Ref UnitId ->
   S.Set Identifier ->
   (S.Set Effect, S.Set Label, S.Set TyName) ->
@@ -193,19 +217,13 @@ usesOfParts caseTypes scope free (effects, cases, types) =
     S.map RefValue free
       <> S.fromList [ref | name <- S.toList free, ref <- instancesOf name]
       <> S.map RefEffect effects
-      <> S.map RefType (types <> S.fromList (M.elems (M.restrictKeys caseTypes cases)))
+      <> S.map RefType (types <> S.fromList (M.elems (M.restrictKeys (lookupCases caseTypes) cases)))
   where
     -- A use of a method names no binding: which instance it means is only
     -- known once it is typechecked. So it uses every instance of it in
-    -- scope, each a binding whose name is the method's and an @\@@. That
-    -- is more than it needs, and it keeps a key right whichever is chosen.
-    instancesOf (Identifier method) =
-      [ ref
-      | ref@(RefValue (Identifier n)) <- M.keys (snd (M.split (RefValue (Identifier prefix)) scope)),
-        prefix `T.isPrefixOf` n
-      ]
-      where
-        prefix = method <> "@"
+    -- scope. That is more than it needs, and it keeps a key right whichever
+    -- is chosen.
+    instancesOf method = map RefValue (M.findWithDefault [] method (lookupInstances caseTypes))
 
 -- | Keep the names some unit binds, with the unit that binds them.
 resolve :: M.Map Ref UnitId -> S.Set Ref -> M.Map Ref UnitId
@@ -373,6 +391,8 @@ stripBody body = case () <$ body of
   UnitTypes decls -> UnitTypes [decl {tdSpan = noSpan} | decl <- decls]
   UnitEffect decl ->
     UnitEffect decl {edSpan = noSpan, edOps = [op {opSpan = noSpan} | op <- edOps decl]}
+  UnitClass decl ->
+    UnitClass decl {cdSpan = noSpan, cdMethods = [m {msSpan = noSpan} | m <- cdMethods decl]}
   other -> other
   where
     noSpan = Span 0 0
@@ -490,6 +510,11 @@ encodeBody :: (a -> B.Builder) -> UnitBody a -> B.Builder
 encodeBody ann = \case
   UnitTypes decls -> B.char7 'T' <> encList typeDecl decls
   UnitEffect decl -> B.char7 'E' <> effectDecl decl
+  UnitClass decl ->
+    B.char7 'K'
+      <> tyName (cdName decl)
+      <> encTyVar (cdParam decl)
+      <> encList (\m -> encIdent (msName m) <> encTy (msType m)) (cdMethods decl)
   UnitValue name said bound -> B.char7 'V' <> encIdent name <> encOptional encTy said <> encodeExpr ann bound
   UnitGroup group -> B.char7 'G' <> encList (encBinding ann) group
   where

@@ -1,0 +1,25 @@
+-- A class and its methods come with an import of the class, and every
+-- instance in a file below this one is in scope here: Show Int comes from
+-- show.hnd, and Show Coord from coord.hnd, which imports nothing of it by
+-- name. An instance written here, for a type declared here, joins them.
+import "./show.hnd" (Show);
+import "./coord.hnd" (Coord);
+
+type Path = < End, Step: { at: Coord, rest: Path } >
+
+instance Show Path {
+  show p =
+    match p with {
+      End -> "end",
+      Step s -> show s.at ++ " then " ++ show s.rest
+    }
+}
+
+show (
+  Step {
+    at: Coord { x: 1, y: 2 },
+    rest: Step { at: Coord { x: -3, y: 4 }, rest: End }
+  }
+)
+  ++ ", "
+  ++ show 7
