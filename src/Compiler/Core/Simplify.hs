@@ -131,6 +131,12 @@ walk known seen counts start (Core ann body) = case body of
   CLetRec group rest
     -- A group only its own bodies call is never called.
     | all (\(name, _, _) -> nameUnique name < start && readCount name == M.findWithDefault 0 name inside) group -> walk known seen counts start rest
+    -- A group no body of which calls any of it is not recursive at all, so
+    -- each function is a plain @let@, which a call can copy. An instance's
+    -- methods are a group whether or not they call themselves, and this is
+    -- what makes one that does not as cheap as a binding.
+    | all (\(name, _, _) -> M.findWithDefault 0 name inside == 0) group ->
+        walk known seen counts start (foldr asLet rest group)
     | otherwise -> do
         group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start lambda) group
         -- A function alone in its group is known to the rest, so a call
@@ -142,10 +148,15 @@ walk known seen counts start (Core ann body) = case body of
   -- A recursive function given a known function, which every call of
   -- itself passes on unchanged: a copy of it with that function in place
   -- of the parameter, so each call of it in the copy is a known call.
+  --
+  -- A known record counts too. A record of functions is what a class's
+  -- methods are when they are passed, and in the copy a field read off it
+  -- is the function in that field, so its calls are known calls as well.
   CApp (AVar fn) (AVar given)
     | Just (Core _ (CLetRec [(self, param, Core lambdaAnn (CLam next inner))] _)) <- M.lookup fn known,
       self == fn,
-      Just (Core _ (CLam _ _)) <- M.lookup given known,
+      Just (Core _ givenBody) <- M.lookup given known,
+      specialises givenBody,
       passesOn self param inner,
       size inner <= large -> do
         let assign = instantiate (nameType fn) (nameType given) (annType ann)
@@ -159,7 +170,15 @@ walk known seen counts start (Core ann body) = case body of
   CApp (AVar fn) arg
     | Just (Core _ (CLam param lambda)) <- M.lookup fn known -> do
         once <- gets (not . S.member fn . spent)
-        if size lambda <= small || (readCount fn == 1 && once)
+        -- A function given a known record of functions is copied up to the
+        -- size a recursive one is, because in the copy each field it reads
+        -- is a known function. That is a class's methods passed to it, and
+        -- it makes the call cost what a call of the instance's own
+        -- function does.
+        let methods = case arg of
+              AVar given | Just (Core _ (CRecord fields)) <- M.lookup given known -> specialises (CRecord fields)
+              _ -> False
+        if size lambda <= small || (readCount fn == 1 && once) || (methods && size lambda <= large)
           then do
             modify (\supplied -> supplied {spent = S.insert fn (spent supplied)})
             let assign = instantiate (nameType fn) (atomType arg) (annType ann)
@@ -242,6 +261,8 @@ walk known seen counts start (Core ann body) = case body of
     inside = case body of
       CLetRec group _ -> M.unionsWith (+) [uses lambda | (_, _, lambda) <- group]
       _ -> mempty
+    asLet (name, param, lambda) after =
+      Core ann (CLet name (Core (Ann (annSpan (coreAnn lambda)) (nameType name)) (CLam param lambda)) after)
     readCount name
       | nameUnique name >= start = 2
       | otherwise = M.findWithDefault 0 name counts
@@ -348,6 +369,14 @@ worthKnowing (Core _ body) = case body of
   CLam _ _ -> True
   CRecord _ -> True
   CVariant _ _ -> True
+  _ -> False
+
+-- | What a recursive function is copied for: a known function, or a known
+-- record with a function in it.
+specialises :: CoreF e -> Bool
+specialises = \case
+  CLam _ _ -> True
+  CRecord fields -> not (null [() | (_, AVar _) <- fields])
   _ -> False
 
 -- | A recursive function no bigger than this is copied for a known function

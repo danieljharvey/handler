@@ -2221,6 +2221,63 @@ ambiguity error. Literals are not overloaded, so no defaulting is needed.
 The simplifier can inline a dictionary it knows. Measure an egg tick
 before step 1 above, and after it.
 
+### What a class costs
+
+**A class is worth having only if it costs what the function a program
+would write by hand costs.** `test/cases/passing/a-class-costs-what-a-function-does`
+holds the proof: each bench there has a twin written by hand, and
+`compiler --bench` on that file gives each pair the same time at the same
+size. Its test checks that each pair gives the same answer. A dictionary
+there is passed by hand, as a record of the methods, which is what a
+constraint will be.
+
+Measured before the work below, at 16.7 million steps, with the time for
+each step:
+
+| The loop calls `size_of` through | Before | After |
+| --- | --- | --- |
+| a `let` | 2.6 ns | 2.6 ns |
+| a `let rec` | 6.5 ns | 2.6 ns |
+| an instance | 6.5 ns | 2.6 ns |
+| a dictionary, passed down the recursion | 117 ns | 2.6 ns |
+| a dictionary, to a generic function | 202 ns | 2.7 ns |
+| a dictionary, to a large function that is not recursive | about 390 ns | as by hand |
+
+Three changes to `Compiler.Core.Simplify` did it:
+
+- **A `let rec` group none of whose bodies calls any of it is plain
+  `let`s.** Only a function a `let` binds was ever copied into its calls,
+  and an instance's methods are always a group. So every method call was
+  a real call, and the record it was given was built on every step.
+- **A recursive function given a known record of functions is copied for
+  it,** the way one given a known function already was. In the copy a
+  field read off the record is the function in that field, so each call
+  through it is a known call, and small enough to copy in turn. A
+  dictionary goes first among a function's parameters for this reason:
+  the copy takes the parameter after it as its first, and the next round
+  copies the function again for that one if it is known.
+- **A function given a known record of functions is copied into the call
+  up to the size a recursive one is copied, 200 nodes,** where any other
+  is copied only up to 24 or when it is called once. This one costs code:
+  a copy at every call, not one copy for each function and dictionary
+  shared by every call. The simplifier has no place to put a definition
+  every call can see. If code size grows too much once constraints
+  exist, that shared copy is the next thing to build.
+
+**The examples are the same code either way.** The same compiler, given
+the examples as they were before classes and as they are with them,
+writes byte for byte the same Wasm for snake and for both builds of the
+egg, and 0.8% less for the platformer. So `Show` costs exactly what the
+`show_*` functions it replaced did.
+
+**The two new rules cost the egg a little on their own.** Against the
+build from before classes, the egg is 6.5% more code in the terminal and
+7.9% in the browser, from its own `let rec` groups that call nothing in
+them and its `Table`, a record with a function in it. Over five runs of
+6000 frames the egg took 830 ms against 814 ms, about 2% and near the
+noise, and the platformer was unchanged. None of the 22 programs under
+`bench/programs` changed at all: each writes the same Wasm text.
+
 **Every tool sees it.** The printer, tree-sitter, the hover in the
 language server, the errors, and the Rust compiler all need a constraint
 in a type.

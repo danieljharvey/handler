@@ -1,0 +1,146 @@
+-- What a class costs, against the function a program would write by hand.
+-- A class is only worth having if it costs nothing, so each bench here has
+-- a twin, and `compiler --bench` on this file should give the two the same
+-- time at the same size. The tests check each pair gives the same answer.
+--
+-- A dictionary is a record of a class's methods, the way a constraint will
+-- be passed once a scheme can hold one. These pass one by hand.
+type Box = { w: Int, h: Int }
+
+class Size a { size_of: a -> Int }
+
+instance Size Box { size_of b = b.w * b.h }
+
+type SizeDict<a> = { size_of: a -> Int }
+
+let box_dict = SizeDict { size_of: \b -> b.w * b.h };
+
+let area b: Box -> Int = b.w * b.h;
+
+let rec area_rec b: Box -> Int = b.w * b.h;
+
+-- The same loop through a let, a let rec, an instance and a dictionary.
+let rec through_let n acc: Int -> Int -> Int =
+  if n == 0 then acc else through_let (n - 1) (acc + area (Box { w: n, h: 2 }));
+
+let rec through_rec n acc: Int -> Int -> Int =
+  if n == 0 then
+    acc
+  else
+    through_rec (n - 1) (acc + area_rec (Box { w: n, h: 2 }));
+
+let rec through_instance n acc: Int -> Int -> Int =
+  if n == 0 then
+    acc
+  else
+    through_instance (n - 1) (acc + size_of (Box { w: n, h: 2 }));
+
+let rec through_dictionary d n acc: SizeDict<Box> -> Int -> Int -> Int =
+  if n == 0 then
+    acc
+  else
+    through_dictionary d (n - 1) (acc + d.size_of (Box { w: n, h: 2 }));
+
+-- A generic function, given the dictionary and a way to make its values.
+let rec generic d make n acc: SizeDict<a> -> (Int -> a) -> Int -> Int -> Int =
+  if n == 0 then acc else generic d make (n - 1) (acc + d.size_of (make n));
+
+-- A function too large to copy into every call, and not recursive, given
+-- the dictionary from a loop. The sum stays below a million, so it fits in
+-- 32 bits at every size.
+let score_by_hand b: Box -> Int =
+  (
+    let s = area b;
+    let t = if s > 100 then s - 100 else s + 100;
+    let u = if t % 2 == 0 then t / 2 else t * 3 + 1;
+    let v = if u > 1000 then u - 1000 else u + 7;
+    let w = if v % 3 == 0 then v / 3 else v * 2;
+    if w > 50 then w - 50 else w + 50
+  );
+
+let score_by_dictionary d b: SizeDict<Box> -> Box -> Int =
+  (
+    let s = d.size_of b;
+    let t = if s > 100 then s - 100 else s + 100;
+    let u = if t % 2 == 0 then t / 2 else t * 3 + 1;
+    let v = if u > 1000 then u - 1000 else u + 7;
+    let w = if v % 3 == 0 then v / 3 else v * 2;
+    if w > 50 then w - 50 else w + 50
+  );
+
+let rec large_by_hand n acc: Int -> Int -> Int =
+  if n == 0 then
+    acc
+  else
+    large_by_hand (n - 1) (
+      (
+        acc
+          + score_by_hand (Box { w: n, h: 2 })
+          + score_by_hand (Box { w: 2, h: n })
+      )
+        % 1000000
+    );
+
+let rec large_by_dictionary n acc: Int -> Int -> Int =
+  if n == 0 then
+    acc
+  else
+    large_by_dictionary (n - 1) (
+      (
+        acc
+          + score_by_dictionary box_dict (Box { w: n, h: 2 })
+          + score_by_dictionary box_dict (Box { w: 2, h: n })
+      )
+        % 1000000
+    );
+
+test "each way gives the same answer" =
+  (
+    let want = through_let 1000 0;
+    perform equal { title: "a let rec", got: through_rec 1000 0, want: want };
+    perform equal {
+      title: "an instance",
+      got: through_instance 1000 0,
+      want: want
+    };
+    perform equal {
+      title: "a dictionary",
+      got: through_dictionary box_dict 1000 0,
+      want: want
+    };
+    perform equal {
+      title: "generic",
+      got: generic box_dict (\i -> Box { w: i, h: 2 }) 1000 0,
+      want: want
+    };
+    perform equal {
+      title: "large",
+      got: large_by_dictionary 1000 0,
+      want: large_by_hand 1000 0
+    }
+  );
+
+bench "a let" n =
+  perform equal { title: "sum", got: through_let n 0, want: n * (n + 1) };
+bench "a let rec" n =
+  perform equal { title: "sum", got: through_rec n 0, want: n * (n + 1) };
+bench "an instance" n =
+  perform equal { title: "sum", got: through_instance n 0, want: n * (n + 1) };
+bench "a dictionary" n =
+  perform equal {
+    title: "sum",
+    got: through_dictionary box_dict n 0,
+    want: n * (n + 1)
+  };
+bench "a generic function given a dictionary" n =
+  perform equal {
+    title: "sum",
+    got: generic box_dict (\i -> Box { w: i, h: 2 }) n 0,
+    want: n * (n + 1)
+  };
+bench "a large function by hand" n =
+  perform check { title: "runs", ok: large_by_hand n 0 >= 0 };
+bench "a large function given a dictionary" n =
+  perform check { title: "runs", ok: large_by_dictionary n 0 >= 0 };
+
+through_instance 10 0
