@@ -1,0 +1,6 @@
+[error]: the record type Found has the name of a case, so Found { .. } could build either
+     ╭──▶ input@4:1-4:36
+     │
+   4 │ type Found = { at: Int, size: Int }
+     • ┬──────────────────────────────────
+─────╯

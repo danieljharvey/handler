@@ -1,0 +1,6 @@
+[error]: Coord is not imported. It builds the record type Coord, from coord.hnd, so import the type from there
+     ╭──▶ input@5:9-5:29
+     │
+   5 │ let c = Coord { x: 1, y: 2 };
+     •         ┬───────────────────
+─────╯

@@ -1,0 +1,8 @@
+-- A declared record is nominal. A record written without its name is a
+-- shape, and a shape is not a Point even when it has the same fields, so
+-- the error says how to build one.
+type Point = { x: Int, y: Int }
+
+effect host { discard: Point -> Unit }
+
+perform discard { x: 1, y: 2 }

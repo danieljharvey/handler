@@ -31,7 +31,7 @@ let rec append_path_list a b: List<PathEntry> -> List<PathEntry> -> List<PathEnt
             Cons { head: r.head, tail: append_path_list a r.tail }
           else
             Cons {
-              head: {
+              head: PathEntry {
                 key: l.head.key,
                 value: shorter l.head.value r.head.value
               },
@@ -51,7 +51,8 @@ let fold_map_path_list f xs =
 let item_to_list arr: List<SmallCoord> -> List<PathEntry> =
   match arr with {
     Nil -> Nil,
-    Cons { head, tail } -> Cons { head: { key: head, value: arr }, tail: Nil }
+    Cons { head, tail } ->
+      Cons { head: PathEntry { key: head, value: arr }, tail: Nil }
   };
 
 let list_to_items p: List<PathEntry> -> List<List<SmallCoord>> =
@@ -70,11 +71,14 @@ let get_previously_found p: List<PathEntry> -> List<SmallCoord> =
 
 -- starting point for any path finding
 let singleton c: SmallCoord -> List<PathEntry> =
-  Cons { head: { key: c, value: Cons { head: c, tail: Nil } }, tail: Nil };
+  Cons {
+    head: PathEntry { key: c, value: Cons { head: c, tail: Nil } },
+    tail: Nil
+  };
 
-let a = { x: 0, y: 0 };
-let b = { x: 1, y: 0 };
-let c = { x: 0, y: 1 };
+let a = SmallCoord { x: 0, y: 0 };
+let b = SmallCoord { x: 1, y: 0 };
+let c = SmallCoord { x: 0, y: 1 };
 test "a path list" =
   (
     let joined = append_path_list (singleton b) (singleton a);

@@ -119,7 +119,7 @@ let read_fingers held g fingers: Input -> Game -> List<Finger> -> Gestures =
     let landed =
       map
         (
-          \t -> {
+          \t -> Finger {
             id: t.id,
             ox: t.ox,
             oy: t.oy,
@@ -134,7 +134,7 @@ let read_fingers held g fingers: Input -> Game -> List<Finger> -> Gestures =
     let all = map (moved held) (append fingers landed);
     let jump = any_of all (tapped held);
     let taken = take_first (filter (still_down held) all);
-    {
+    Gestures {
       fingers: map (\f -> { ...f, since: f.since + 1 }) taken.fingers,
       jump: jump,
       taking: taken.taking,
@@ -162,7 +162,8 @@ let ring_of fingers: List<Finger> -> Option<Ring> =
   match find on_egg fingers with {
     Some f ->
       match f.target with {
-        Some id -> Some { target: id, progress: f.since * 100 / hold_steps },
+        Some id ->
+          Some (Ring { target: id, progress: f.since * 100 / hold_steps }),
         None -> None
       },
     None -> None
@@ -170,6 +171,6 @@ let ring_of fingers: List<Finger> -> Option<Ring> =
 
 let stick_of fingers: List<Finger> -> Option<Stick> =
   match find (\f -> f.role == Walk) fingers with {
-    Some f -> Some { ox: f.ox, oy: f.oy, x: f.x, y: f.y },
+    Some f -> Some (Stick { ox: f.ox, oy: f.oy, x: f.x, y: f.y }),
     None -> None
   };

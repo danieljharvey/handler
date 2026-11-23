@@ -23,7 +23,7 @@ type GameState =
   }
 
 let create_game_state board: Grid<Tile> -> GameState =
-  {
+  GameState {
     players: Nil,
     board: board,
     score: 0,

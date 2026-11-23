@@ -7,5 +7,5 @@ type Variant = < Use: Record, Enum >
 
 effect list { discard: Variant -> Unit }
 
-perform discard (Use { func: 1, flags: true });
-Use { func: 2, flags: false }
+perform discard (Use (Record { func: 1, flags: true }));
+Use (Record { func: 2, flags: false })

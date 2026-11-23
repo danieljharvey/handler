@@ -31,7 +31,7 @@ let unify tyL tyR =
       }
   };
 
-let store_var var ty = perform bind_var { var: var, ty: ty };
+let store_var var ty = perform bind_var (Binding { var: var, ty: ty });
 
 -- The signature says what st holds, so == knows what it compares and the
 -- field pattern knows the record it reads.

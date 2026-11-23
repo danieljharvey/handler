@@ -51,8 +51,14 @@ unify ann left right = do
             _ -> throwType (TypeMismatch ann (TypeNamed a as) (TypeNamed b bs))
     -- A name against a shape: look under the name, with its arguments put
     -- in. The shape is finite, so each step of this uses one up.
-    go (TypeNamed a as) ty = withUnfolded ann a as (\a' -> unify ann a' ty)
-    go ty (TypeNamed a as) = withUnfolded ann a as (unify ann ty)
+    --
+    --
+    -- A declared record or variant is nominal, so a closed shape is not one
+    -- of it: @{ x: 1, y: 2 }@ is not a @Coord@, and @Coord { x: 1, y: 2 }@
+    -- is. An open shape becomes the name, so @\r -> r.x@ takes a @Coord@.
+    -- A name that only renames another looks under itself first.
+    go (TypeNamed a as) ty = withUnfolded ann a as (\a' -> meetsName ann a as a' ty (unify ann a' ty))
+    go ty (TypeNamed a as) = withUnfolded ann a as (\a' -> meetsName ann a as a' ty (unify ann ty a'))
     go TypeInt TypeInt = pure ()
     go TypeBool TypeBool = pure ()
     go TypeString TypeString = pure ()
@@ -69,6 +75,40 @@ unify ann left right = do
       toB' <- zonkType toB
       unify ann toA' toB'
     go a b = throwType (TypeMismatch ann a b)
+
+-- | A name meets a shape. The name stands for @under@, with its arguments
+-- in.
+--
+-- A declared record or variant meets a closed shape, which is not it.
+--
+-- It meets an open shape, which becomes it. Each label in front has to be
+-- one the name has, and holds what the name says. Then the tail is solved
+-- to the name itself, and 'applyType' reads a record whose tail is a name
+-- as that name. Solving the tail to the rest of the fields would make a
+-- closed shape instead, and the next time it met the name it would be
+-- refused.
+--
+-- Anything else, an alias of a scalar or an array, is what it stands for,
+-- and the last argument unifies the two in the order they were written, so
+-- a message says them that way round.
+meetsName :: Span -> TyName -> [Type] -> Type -> Type -> Infer () -> Infer ()
+meetsName ann name args under shape asWritten = case (under, shape) of
+  (TypeRecord {}, TypeRecord _ Nothing) -> refuse
+  (TypeVariant {}, TypeVariant _ Nothing) -> refuse
+  (TypeRecord fields Nothing, TypeRecord front (Just tailVar)) ->
+    onto fields front tailVar (\label -> NoSuchField ann label named)
+  (TypeVariant cases Nothing, TypeVariant front (Just tailVar)) ->
+    onto cases front tailVar (const (TypeMismatch ann named shape))
+  _ -> asWritten
+  where
+    named = TypeNamed name args
+    refuse = throwType (ShapeIsNotNamed ann named shape)
+    onto declared front tailVar missing = do
+      sequence_
+        [ maybe (throwType (missing label)) (\held -> unify ann held ty) (lookup label declared)
+        | (label, ty) <- front
+        ]
+      bindType ann tailVar named
 
 -- | What a name stands for, when that is only another name.
 renaming :: TyName -> [Type] -> Infer (Maybe Type)

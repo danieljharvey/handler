@@ -1,0 +1,7 @@
+-- A record type brings its constructor when it is imported, because the
+-- constructor is the type's own name. Under another name it builds by that
+-- name, and with type written in front it still brings it.
+import "./coord.hnd" (type Coord as Point);
+
+let p = Point { x: 3, y: 4 };
+p.x * p.y

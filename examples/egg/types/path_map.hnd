@@ -6,7 +6,7 @@ import "./board.hnd" (BoardSize);
 import "./coord.hnd" (SmallCoord);
 
 let get_map_size path_map: Grid<Bool> -> BoardSize =
-  { width: path_map.width, height: path_map.height };
+  BoardSize { width: path_map.width, height: path_map.height };
 
 let check_square path_map c: Grid<Bool> -> SmallCoord -> Bool =
   with_default false (get path_map c.x c.y);
@@ -15,11 +15,17 @@ let create_empty i: Int -> Grid<Bool> = repeat i i true;
 test "a path map" =
   (
     let m = create_empty 2;
-    perform check { title: "inside", ok: check_square m { x: 1, y: 1 } };
-    perform check { title: "outside", ok: not (check_square m { x: 2, y: 0 }) };
+    perform check {
+      title: "inside",
+      ok: check_square m (SmallCoord { x: 1, y: 1 })
+    };
+    perform check {
+      title: "outside",
+      ok: not (check_square m (SmallCoord { x: 2, y: 0 }))
+    };
     perform equal {
       title: "size",
       got: get_map_size m,
-      want: { width: 2, height: 2 }
+      want: BoardSize { width: 2, height: 2 }
     }
   );

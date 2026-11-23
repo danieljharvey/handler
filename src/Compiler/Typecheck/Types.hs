@@ -213,6 +213,10 @@ applyType subst = go
             -- a scheme does. Without this a generalised tail would be shared
             -- by every use instead of fresh at each one.
             Just (TypeVar renamed) -> TypeRecord applied (Just renamed)
+            -- A tail solved to a name says the whole record is that type:
+            -- an open record met a declared one, and the fields in front
+            -- are already its fields. See 'Compiler.Typecheck.Unify.unify'.
+            Just named@TypeNamed {} -> go named
             _ -> TypeRecord applied tailVar
     -- A solved tail brings its own cases, so they join these and the whole
     -- thing is applied again. That is what collapses a chain of tails.
@@ -225,6 +229,8 @@ applyType subst = go
             -- a scheme does. Without this a generalised tail would be shared
             -- by every use instead of fresh at each one.
             Just (TypeVar renamed) -> TypeVariant applied (Just renamed)
+            -- The same as a record's: the variant is that declared type.
+            Just named@TypeNamed {} -> go named
             -- Nothing else can be in a tail, so leave it as it is.
             _ -> TypeVariant applied tailVar
     go (TypeNamed name args) = TypeNamed name (map go args)
@@ -282,6 +288,16 @@ data TypeError
     NotARecord Span Label Type
   | -- | The thing being matched is not a variant.
     NotAVariant Span Type
+  | -- | A record type's constructor with something other than the record
+    -- written after it. @Coord { x: 1, y: 2 }@ names every field, and
+    -- @Coord r@ would have to say which record @r@ is.
+    RecordNotWritten Span TyName
+  | -- | A closed shape where a declared record or variant is wanted. The
+    -- first type is the name, and the second the shape. A declared type is
+    -- nominal, so @{ x: 1, y: 2 }@ is not a @Coord@.
+    ShapeIsNotNamed Span Type Type
+  | -- | A record type built by its name without a field it declares.
+    MissingField Span Type Label
   | -- | @==@ compares two scalars, and it has to know which where it is
     -- written. A record, a variant, a function and a type still unknown are
     -- all rejected here.

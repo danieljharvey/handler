@@ -117,6 +117,9 @@ data ResolveError
   | -- | Two variant types with a case of the same name. A constructor has to
     -- say which variant it belongs to on its own.
     DuplicateCase Span Label
+  | -- | A record type with the name of a case. Its name is its constructor,
+    -- so @Found { .. }@ could build either.
+    RecordNamesACase Span TyName
   | UnknownCase Span Label
   | MissingArm Span Label
   | ArmNotInVariant Span Label
@@ -159,6 +162,7 @@ resolveSpan = \case
   DuplicateClause s _ _ -> s
   DuplicateType s _ -> s
   DuplicateCase s _ -> s
+  RecordNamesACase s _ -> s
   UnknownCase s _ -> s
   MissingArm s _ -> s
   ArmNotInVariant s _ -> s
@@ -188,6 +192,8 @@ resolveMessage = \case
     "the handler for " <> named e <> " has two clauses for " <> named o
   DuplicateType _ (TyName t) -> "the type " <> named t <> " is declared twice"
   DuplicateCase _ (Label c) -> "the case " <> named c <> " is declared twice"
+  RecordNamesACase _ (TyName t) ->
+    "the record type " <> named t <> " has the name of a case, so " <> named t <> " { .. } could build either"
   UnknownCase _ (Label c) -> "no variant declares the case " <> named c
   MissingArm _ (Label c) -> "the match has no arm for " <> named c
   ArmNotInVariant _ (Label c) -> "the variant has no case " <> named c
@@ -1709,7 +1715,14 @@ resolve program = do
     -- A constructor says which variant it belongs to on its own, the way an
     -- operation says which effect it belongs to. So a case name is used by
     -- one variant and no other.
-    uniqueCases named =
+    --
+    -- A record type's name is its constructor, so it is in the same
+    -- namespace, and a case may not have it. Only the cases go in the map,
+    -- because only a variant has arms.
+    uniqueCases named = do
+      case [t | t <- named, TRecord _ <- [tdType t], Label (unTyName (tdName t)) `elem` map fst (allCases named)] of
+        (t : _) -> Left (RecordNamesACase (tdSpan t) (tdName t))
+        [] -> pure ()
       case firstDuplicate fst (allCases named) of
         Just (repeated, _) -> Left (DuplicateCase (spanOf named repeated) repeated)
         Nothing -> Right (M.fromList (allCases named))

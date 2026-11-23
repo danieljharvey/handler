@@ -135,15 +135,14 @@ splitUnits program = Units (reverse built) entry entryUses
           let (done', scope') = place (done, scope) unitBody'
            in values done' scope' rest
 
--- | Which declared type each case belongs to. A case nothing declares is not
--- here, and names no unit.
+-- | Which declared type each constructor belongs to: a case, or a record's
+-- own name. A case nothing declares is not here, and names no unit.
 declaredCases :: [TypeDecl] -> M.Map Label TyName
 declaredCases decls =
   M.fromList
     [ (label, tdName decl)
     | decl <- decls,
-      TVariant cases <- [tdType decl],
-      (label, _) <- cases
+      (label, _) <- constructors decl
     ]
 
 usesOf :: M.Map Label TyName -> M.Map Ref UnitId -> UnitBody a -> M.Map Ref UnitId

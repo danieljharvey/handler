@@ -1,7 +1,8 @@
 -- { ...p, x: 1 } is the record p with x in place of its own. A field written
 -- always wins, wherever the spread is written, and the printer writes the
--- spread first. A field may change the type of what it replaces. The base
--- runs first, then the fields as written.
+-- spread first. A field may change the type of what it replaces, when the
+-- base is a shape. A spread of a Point is a Point, so its fields keep their
+-- types. The base runs first, then the fields as written.
 type Point = { x: Int, y: Int, label: String }
 
 effect writer { print: Int -> Unit }
@@ -22,7 +23,7 @@ let ordered =
     x: (perform print 3; 8)
   };
 {
-  moved: moved origin,
+  moved: moved (Point { x: 0, y: 0, label: "o" }),
   relabelled: { ...origin, label: "start" },
   retyped: { ...origin, label: 5 }.label,
   copy: { ...origin },

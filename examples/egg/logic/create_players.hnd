@@ -16,7 +16,7 @@ let get_player_type_by_kind kind: PlayerKind -> Option<PlayerType> =
   lookup player_types kind;
 
 let create_player i c t: Int -> Coord -> PlayerType -> Player =
-  {
+  Player {
     player_type: t,
     coords: c,
     direction: create_coord 1 0,

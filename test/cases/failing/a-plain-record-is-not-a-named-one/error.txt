@@ -1,0 +1,6 @@
+[error]: {x: Int, y: Int} is not a Point. A Point is built by its name: Point { .. }
+     ╭──▶ input@8:17-8:31
+     │
+   8 │ perform discard { x: 1, y: 2 }
+     •                 ┬─────────────
+─────╯

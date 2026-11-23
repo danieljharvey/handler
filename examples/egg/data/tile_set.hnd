@@ -1,6 +1,6 @@
 -- Egg.Data.TileSet: every tile the levels are made of, by id.
 import "../lib/list.hnd" (List, Cons, Nil, map);
-import "../lib/map.hnd" (Table, values, lookup);
+import "../lib/map.hnd" (Table, Entry, values, lookup);
 import "../types/player_type.hnd" (PlayerKind, Egg, SilverEgg, Blade, FindBlade);
 import "../types/resource_url.hnd" (ResourceUrl, TileResource);
 import "../types/tile.hnd" (Tile, default_tile, empty_tile);
@@ -10,11 +10,11 @@ let same_id a b: Int -> Int -> Bool = a == b;
 
 -- A table written out.
 let tiles: Table<Int, Tile> =
-  {
+  Table {
     same: same_id,
     entries: [
-      { key: 1, value: empty_tile },
-      {
+      Entry { key: 1, value: empty_tile },
+      Entry {
         key: 2,
         value: {
           ...default_tile,
@@ -24,7 +24,7 @@ let tiles: Table<Int, Tile> =
           title: "Fabric"
         }
       },
-      {
+      Entry {
         key: 3,
         value: {
           ...default_tile,
@@ -36,7 +36,7 @@ let tiles: Table<Int, Tile> =
           title: "Cacti"
         }
       },
-      {
+      Entry {
         key: 4,
         value: {
           ...default_tile,
@@ -48,7 +48,7 @@ let tiles: Table<Int, Tile> =
           title: "Plant"
         }
       },
-      {
+      Entry {
         key: 5,
         value: {
           ...default_tile,
@@ -59,7 +59,7 @@ let tiles: Table<Int, Tile> =
           title: "Crate"
         }
       },
-      {
+      Entry {
         key: 8,
         value: {
           ...default_tile,
@@ -69,7 +69,7 @@ let tiles: Table<Int, Tile> =
           title: "Work surface 2"
         }
       },
-      {
+      Entry {
         key: 9,
         value: {
           ...default_tile,
@@ -79,7 +79,7 @@ let tiles: Table<Int, Tile> =
           title: "Work surface 3"
         }
       },
-      {
+      Entry {
         key: 10,
         value: {
           ...default_tile,
@@ -89,7 +89,7 @@ let tiles: Table<Int, Tile> =
           title: "Work surface 4"
         }
       },
-      {
+      Entry {
         key: 11,
         value: {
           ...default_tile,
@@ -99,7 +99,7 @@ let tiles: Table<Int, Tile> =
           title: "Tiles"
         }
       },
-      {
+      Entry {
         key: 12,
         value: {
           ...default_tile,
@@ -112,7 +112,7 @@ let tiles: Table<Int, Tile> =
           title: "Egg Cup"
         }
       },
-      {
+      Entry {
         key: 13,
         value: {
           ...default_tile,
@@ -125,7 +125,7 @@ let tiles: Table<Int, Tile> =
           title: "Toast"
         }
       },
-      {
+      Entry {
         key: 14,
         value: {
           ...default_tile,
@@ -137,7 +137,7 @@ let tiles: Table<Int, Tile> =
           title: "Door"
         }
       },
-      {
+      Entry {
         key: 15,
         value: {
           ...default_tile,
@@ -148,7 +148,7 @@ let tiles: Table<Int, Tile> =
           title: "Pink door open"
         }
       },
-      {
+      Entry {
         key: 16,
         value: {
           ...default_tile,
@@ -158,7 +158,7 @@ let tiles: Table<Int, Tile> =
           title: "Pink door closed"
         }
       },
-      {
+      Entry {
         key: 17,
         value: {
           ...default_tile,
@@ -170,7 +170,7 @@ let tiles: Table<Int, Tile> =
           title: "Pink door switch"
         }
       },
-      {
+      Entry {
         key: 18,
         value: {
           ...default_tile,
@@ -181,7 +181,7 @@ let tiles: Table<Int, Tile> =
           title: "Green door open"
         }
       },
-      {
+      Entry {
         key: 19,
         value: {
           ...default_tile,
@@ -191,7 +191,7 @@ let tiles: Table<Int, Tile> =
           title: "Green door closed"
         }
       },
-      {
+      Entry {
         key: 20,
         value: {
           ...default_tile,
@@ -203,7 +203,7 @@ let tiles: Table<Int, Tile> =
           title: "Green door switch"
         }
       },
-      {
+      Entry {
         key: 21,
         value: {
           ...default_tile,
@@ -215,7 +215,7 @@ let tiles: Table<Int, Tile> =
           title: "Silver Egg Cup"
         }
       },
-      {
+      Entry {
         key: 22,
         value: {
           ...default_tile,
@@ -227,7 +227,7 @@ let tiles: Table<Int, Tile> =
           title: "Blade egg cup"
         }
       },
-      {
+      Entry {
         key: 23,
         value: {
           ...default_tile,
@@ -239,7 +239,7 @@ let tiles: Table<Int, Tile> =
           title: "Find-blade egg cup"
         }
       },
-      {
+      Entry {
         key: 24,
         value: {
           ...default_tile,

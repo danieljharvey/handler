@@ -22,6 +22,7 @@ module Compiler.Property
     arbitrary,
     shrinks,
     renderArgument,
+    writtenAs,
     caseSize,
     countOf,
     listed,
@@ -326,6 +327,36 @@ shrinks table shape value = case (shape, value) of
 -------------------------------------------------------------------------------
 -- reports
 -------------------------------------------------------------------------------
+
+-- | A made-up argument, written as the expression that builds it.
+--
+-- The shape says what the value is, which the value cannot: a declared
+-- record is built by its name, so a value of one is written
+-- @Coord { x: 1, y: 2 }@ and not as the shape it stands for.
+writtenAs :: TypeTable -> Shape -> Value a -> Expr Span
+writtenAs table = go
+  where
+    node = Expr (Span 0 0)
+    go shape value = case (shape, value) of
+      (SNamed name args, _) -> case unfold table name args of
+        Right inner@(SRecord _)
+          | VRecord _ <- value -> node (Variant (constructorOf name) (go inner value))
+        Right inner -> go inner value
+        Left _ -> plain value
+      (SRecord fields, VRecord held) ->
+        node (Record [(label, maybe (plain v) (`go` v) (lookup label fields)) | (label, v) <- held])
+      (SVariant cases, VVariant label payload) ->
+        node (Variant label (maybe (plain payload) (`go` payload) (lookup label cases)))
+      (SArray held, VArray values) -> node (Prim PArray (map (go held) (toList values)))
+      _ -> plain value
+    -- What a value says by itself, when no shape says more.
+    plain = \case
+      VLit lit -> node (Lit lit)
+      VRecord fields -> node (Record [(label, plain v) | (label, v) <- fields])
+      VVariant label payload -> node (Variant label (plain payload))
+      VArray values -> node (Prim PArray (map plain (toList values)))
+      _ -> node (Lit LUnit)
+    constructorOf (TyName n) = Label n
 
 -- | An argument the way a program would write it.
 renderArgument :: Value a -> String

@@ -23,7 +23,7 @@ type JsonTile = { id: Int }
 let tile_size = 64;
 
 let default_tile =
-  {
+  Tile {
     action: NoOp,
     draw_me: true,
     background: false,

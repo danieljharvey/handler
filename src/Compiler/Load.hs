@@ -448,7 +448,20 @@ importScope files path label source imports stack done =
               _ -> pure (M.insert key (export, target) acc)
         )
         scope
-        ([(importedAs it, export) | export <- exports] <> concatMap (operationsOf imported) exports)
+        ( [(importedAs it, export) | export <- exports]
+            <> concatMap (operationsOf imported) exports
+            <> concatMap (constructorOf imported (importedAs it)) exports
+        )
+    -- A record type brings its constructor, under the name the type is
+    -- imported as, because the constructor is the type's own name. So
+    -- @import "./coord.hnd" (type Coord as Point)@ builds with @Point { .. }@.
+    constructorOf imported alias = \case
+      ExType (TyName t) ->
+        [ (alias, ExCase (Label t) False)
+        | TypeDecl {tdName = TyName t', tdType = TRecord _} <- modTypes imported,
+          t' == t
+        ]
+      _ -> []
     -- An effect brings its operations, each under the name its file gave
     -- it, because a handler for the effect has to name every one of them.
     operationsOf imported = \case
@@ -479,7 +492,7 @@ checkScope failed program units scope =
   where
     own =
       [(TypeSpace, n) | TypeDecl {tdName = TyName n} <- pTypes program]
-        <> [(CaseSpace, c) | TypeDecl {tdType = TVariant cases} <- pTypes program, (Label c, _) <- cases]
+        <> [(CaseSpace, c) | decl <- pTypes program, (Label c, _) <- constructors decl]
         <> [(EffectSpace, e) | EffectDecl {edName = Effect e} <- pDecls program]
         <> [(OperationSpace, o) | decl <- pDecls program, OpSig {opName = Operation o} <- edOps decl]
         <> [(ValueSpace, v) | unit <- unitList units, RefValue (Identifier v) <- unitDefines (unitBody unit)]
@@ -513,14 +526,14 @@ checkCases failed program scope reachable done =
   where
     known =
       S.fromList
-        ( [c | TypeDecl {tdType = TVariant cases} <- pTypes program, (Label c, _) <- cases]
+        ( [c | decl <- pTypes program, (Label c, _) <- constructors decl]
             <> [alias | ((CaseSpace, alias), _) <- M.toList scope]
         )
     reachableCases =
       M.fromList
         [ (baseName c, (Label c, baseName t))
-        | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- reachable,
-          (Label c, _) <- cases
+        | decl@TypeDecl {tdName = TyName t} <- reachable,
+          (Label c, _) <- constructors decl
         ]
     definesCase renamed m = or [l == Label renamed | ExCase l _ <- concat (M.elems (modExports m))]
 
@@ -649,9 +662,9 @@ ownModule file resolved depCount depTypes depEffects depValues =
     caseNames =
       M.fromList
         [ (Label c, Label (c <> suffix (unitOf (RefType (TyName t)))))
-        | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- pTypes resolved,
+        | decl@TypeDecl {tdName = TyName t} <- pTypes resolved,
           isOwnType t,
-          (Label c, _) <- cases
+          (Label c, _) <- constructors decl
         ]
     effectNames =
       M.fromList
@@ -699,9 +712,9 @@ ownModule file resolved depCount depTypes depEffects depValues =
     exports =
       [(n, ExType new) | (TyName n, new) <- M.toList typeNames]
         <> [ (c, ExCase new (payload == TUnit))
-           | TypeDecl {tdName = TyName t, tdType = TVariant cases} <- pTypes resolved,
+           | decl@TypeDecl {tdName = TyName t} <- pTypes resolved,
              isOwnType t,
-             (Label c, payload) <- cases,
+             (Label c, payload) <- constructors decl,
              Just new <- [M.lookup (Label c) caseNames]
            ]
         <> [(e, ExEffect new) | (Effect e, new) <- M.toList effectNames]
@@ -962,7 +975,10 @@ importMessage = \case
   LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
   LibraryPerforms _ e -> "a file that is imported performs nothing, and a binding here calls something that performs " <> T.unpack e
   NoEntry _ -> "the program has no expression at the end to run"
-  CaseNotImported _ c t path -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
+  -- A record type's constructor is the type's own name.
+  CaseNotImported _ c t path
+    | c == t -> T.unpack c <> " is not imported. It builds the record type " <> T.unpack t <> ", from " <> path <> ", so import the type from there"
+    | otherwise -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
   TypeNotImported _ n path -> "the type " <> T.unpack n <> " is not imported. It is from " <> path <> ", so import it from there"
 
 -- | A report names its file @input@. Another file is named by its path.

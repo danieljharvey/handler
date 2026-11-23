@@ -32,7 +32,7 @@ let rec rows text width =
 
 -- The board as a grid of tile ids, rows in the order the level has them.
 let decode l =
-  { width: l.width, height: l.height, cells: from_list (cells l.tiles) };
+  Grid { width: l.width, height: l.height, cells: from_list (cells l.tiles) };
 
 let levels =
   to_list [

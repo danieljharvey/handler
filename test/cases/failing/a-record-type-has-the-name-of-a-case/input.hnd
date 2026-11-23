@@ -1,0 +1,7 @@
+-- A record type's name is its constructor, so Found { .. } builds one. A
+-- case of another type may not have that name too, because Found { .. }
+-- could then build either. This is Haskell's rule for data constructors.
+type Found = { at: Int, size: Int }
+type Search = < Found: Found, Missing >
+
+match Found { at: 3, size: 7 } with { Found f -> f.at * f.size, Missing -> 0 }

@@ -6,7 +6,8 @@ interface writer {
 
 world program {
   record rec-label-x-y { label: string, x: s32, y: s32 }
-  record rec-copy-moved-ordered-relabelled-retyped { copy: rec-label-x-y, moved: rec-label-x-y, ordered: rec-label-x-y, relabelled: rec-label-x-y, retyped: s32 }
+  record point { x: s32, y: s32, label: string }
+  record rec-copy-moved-ordered-relabelled-retyped { copy: rec-label-x-y, moved: point, ordered: rec-label-x-y, relabelled: rec-label-x-y, retyped: s32 }
   import writer;
   export run: func() -> rec-copy-moved-ordered-relabelled-retyped;
 }

@@ -23,7 +23,7 @@ let layer width height tiles turns: Int -> Int -> String -> String -> Board =
     (
       \x -> \y -> \u -> (
         let i = y * width + x;
-        {
+        Cell {
           tile: decode_tile (char_at tiles i),
           turn: match to_int (char_at turns i) with { Some n -> n, None -> 0 }
         }
@@ -69,7 +69,7 @@ let spawns b: Board -> List<Spawn> =
         (by_column b);
     map
       (
-        \at -> {
+        \at -> Spawn {
           x: at.x,
           y: at.y,
           kind: match at.value.tile with { PlayerStart k -> k, _ -> Normal },

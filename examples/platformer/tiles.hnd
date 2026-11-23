@@ -40,7 +40,7 @@ type Tile =
 -- was painted at.
 type Cell = { tile: Tile, turn: Int }
 
-let sky = { tile: Sky, turn: 0 };
+let sky = Cell { tile: Sky, turn: 0 };
 
 -- A tile from its character in levels.hnd. convert.mjs has the same table.
 let decode_tile c: String -> Tile =

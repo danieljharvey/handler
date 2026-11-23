@@ -50,7 +50,7 @@ let blades_of night first b: Bool -> Int -> Board -> List<Blade> =
     (
       \i -> \at -> match at.value.tile with {
         Enemy k ->
-          {
+          Blade {
             x: at.x * cell_size + (cell_size - blade_size) / 2,
             y: at.y * cell_size + (cell_size - blade_size),
             vy: 0,
@@ -64,7 +64,7 @@ let blades_of night first b: Bool -> Int -> Board -> List<Blade> =
             night: night
           },
         _ ->
-          {
+          Blade {
             x: 0,
             y: 0,
             vy: 0,

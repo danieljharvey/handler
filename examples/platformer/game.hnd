@@ -111,7 +111,7 @@ let doors_of night b: Bool -> Board -> List<DoorCell> =
       \at -> match at.value.tile with {
         Door d ->
           Cons {
-            head: {
+            head: DoorCell {
               x: at.x,
               y: at.y,
               night: night,
@@ -155,7 +155,7 @@ let from_layers day night: Board -> Board -> Game =
     let days_blades = blades_of false 0 day;
     let days = without_starts day;
     let nights = without_starts night;
-    {
+    Game {
       board: if first.night then nights else days,
       other: if first.night then days else nights,
       night: first.night,
@@ -165,7 +165,7 @@ let from_layers day night: Board -> Board -> Game =
       waiting: rest,
       start: Cons { head: first, tail: rest },
       doors: append (doors_of false day) (doors_of true night),
-      switched: { pink: false, green: false },
+      switched: Switched { pink: false, green: false },
       score: 0,
       won: false,
       hurt: 0,
@@ -538,7 +538,7 @@ let plates_held g: Game -> Switched =
           else
             h
         )
-        { pink: false, green: false }
+        (Switched { pink: false, green: false })
         (live_blades g)
     )
     (live_eggs g);
@@ -659,7 +659,7 @@ let check_deaths g: Game -> Game =
 -- several eggs
 -------------------------------------------------------------------------------
 
-let spot_of e: Egg -> Spot = { x: e.x, y: e.y };
+let spot_of e: Egg -> Spot = Spot { x: e.x, y: e.y };
 
 -- Whether an egg may be taken: a night egg only once the night has been
 -- seen.
@@ -863,11 +863,11 @@ let egg_targets g w h: Game -> Int -> Int -> List<Target> =
           let at = to_view g w h (e.x + egg_size / 2) (e.y + egg_size / 2);
           let in_view = at.x >= inset && at.x <= x1 && at.y >= inset && at.y <= y1;
           if in_view && e.night == g.night then
-            { id: e.id, x: at.x, y: at.y, badge: false }
+            Target { id: e.id, x: at.x, y: at.y, badge: false }
           else
             (
               let pinned = pin_to_border at.x at.y inset inset x1 y1;
-              { id: e.id, x: pinned.x, y: pinned.y, badge: true }
+              Target { id: e.id, x: pinned.x, y: pinned.y, badge: true }
             )
         )
       )
@@ -983,17 +983,21 @@ let region b ex ey: Board -> Int -> Int -> Array<Bool> =
 -- reach is ground to it. One in a solid cell is not kept to anything.
 let confine b ex ey: Board -> Int -> Int -> Confinement =
   if solid_at b ex ey then
-    { base: b, grid: b, reach: (repeat b.width b.height true).cells }
+    Confinement {
+      base: b,
+      grid: b,
+      reach: (repeat b.width b.height true).cells
+    }
   else
     (
       let reach = region b ex ey;
-      {
+      Confinement {
         base: b,
         grid: indexed_map
           (
             \x -> \y -> \c -> match get reach (y * b.width + x) with {
               Some true -> c,
-              _ -> { tile: Ground, turn: 0 }
+              _ -> Cell { tile: Ground, turn: 0 }
             }
           )
           b,
@@ -1214,7 +1218,7 @@ let step held g0: Input -> Game -> Game =
 -- A board 30 by 16 with ground along row 13, and these tiles put on it.
 let place cells: List<{ x: Int, y: Int, tile: Tile }> -> Board =
   fold_left
-    (\b -> \c -> set_cell b c.x c.y { tile: c.tile, turn: 0 })
+    (\b -> \c -> set_cell b c.x c.y (Cell { tile: c.tile, turn: 0 }))
     (floor_row 13 (-1))
     cells;
 
@@ -2192,7 +2196,7 @@ test "a night egg is a badge once the night has been seen" =
 -- A board of sky with these cells on it, each with its turn.
 let turned cells: List<{ x: Int, y: Int, tile: Tile, turn: Int }> -> Board =
   fold_left
-    (\b -> \c -> set_cell b c.x c.y { tile: c.tile, turn: c.turn })
+    (\b -> \c -> set_cell b c.x c.y (Cell { tile: c.tile, turn: c.turn }))
     (repeat 30 16 sky)
     cells;
 
@@ -2597,7 +2601,7 @@ let first_blade g: Game -> Blade =
   match g.blades with {
     Cons b -> b.head,
     Nil ->
-      {
+      Blade {
         x: 0,
         y: 0,
         vy: 0,

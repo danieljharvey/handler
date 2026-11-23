@@ -1,0 +1,6 @@
+-- A record type builds a value from the fields written after its name. A
+-- record held in a name would have to say which record it is.
+type Coord = { x: Int, y: Int }
+
+let r = { x: 1, y: 2 };
+Coord r

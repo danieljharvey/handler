@@ -9,19 +9,19 @@ let show_current_frame f: CurrentFrame -> String =
   "Frame " ++ show_int f.current ++ ", maxiumum " ++ show_int f.maximum;
 
 let create_current_frame maximum: Int -> CurrentFrame =
-  { maximum: maximum, current: 0 };
+  CurrentFrame { maximum: maximum, current: 0 };
 
 let inc f: CurrentFrame -> CurrentFrame =
   if f.current + 1 >= f.maximum then
-    { maximum: f.maximum, current: 0 }
+    CurrentFrame { maximum: f.maximum, current: 0 }
   else
-    { maximum: f.maximum, current: f.current + 1 };
+    CurrentFrame { maximum: f.maximum, current: f.current + 1 };
 
 let dec f: CurrentFrame -> CurrentFrame =
   if f.current - 1 < 0 then
-    { maximum: f.maximum, current: f.maximum - 1 }
+    CurrentFrame { maximum: f.maximum, current: f.maximum - 1 }
   else
-    { maximum: f.maximum, current: f.current - 1 };
+    CurrentFrame { maximum: f.maximum, current: f.current - 1 };
 
 let get_current_frame f: CurrentFrame -> Int = f.current;
 test "current frame" =

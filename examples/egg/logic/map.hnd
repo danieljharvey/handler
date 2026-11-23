@@ -2,7 +2,7 @@
 -- a comment at the end of the original is not ported.
 import "../lib/list.hnd" (List, Cons, Nil, map, find, one, two, three);
 import "../lib/option.hnd" (with_default, map_option);
-import "../lib/grid.hnd" (Grid, indexed_map, to_indexed, get);
+import "../lib/grid.hnd" (Grid, Indexed, indexed_map, to_indexed, get);
 import "../lib/map.hnd" (Table, lookup);
 import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (BoardSize, GenericRenderItem);
@@ -33,7 +33,7 @@ let get_new_player_direction c turn: Coord -> Clockwise -> Coord =
 let update_render_item size turn item: BoardSize -> Clockwise -> GenericRenderItem<a> -> GenericRenderItem<a> =
   (
     let new_coord = translate_rotation size (create_coord item.x item.y) turn;
-    { x: new_coord.x, y: new_coord.y, value: item.value }
+    Indexed { x: new_coord.x, y: new_coord.y, value: item.value }
   );
 
 let find_array_item c items: Coord -> List<GenericRenderItem<a>> -> Option<a> =
@@ -98,7 +98,7 @@ let switch_tile old_id new_id t: Int -> Int -> Tile -> Tile =
 let switch_tiles old_id new_id board: Int -> Int -> Grid<Tile> -> Grid<Tile> =
   indexed_map (\x -> \y -> \t -> switch_tile old_id new_id t) board;
 
-let board_size = { width: 10, height: 10 };
+let board_size = BoardSize { width: 10, height: 10 };
 
 let try_rotate from turn to: Coord -> Clockwise -> Coord -> Bool =
   translate_rotation board_size from turn == to;

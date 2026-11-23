@@ -2,5 +2,5 @@
 -- not the function, so it can bind a point of its own.
 import "./point.hnd" (type Point);
 
-let point n: Int -> Point = { x: n, y: n };
+let point n: Int -> Point = Point { x: n, y: n };
 (point 3).x + (point 4).y

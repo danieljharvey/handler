@@ -88,29 +88,60 @@ type OpEnv = M.Map Operation OpInfo
 -- | One case of a variant: what it carries, and the whole variant it belongs
 -- to. Case names are unique across all variants, for the same reason
 -- operation names are.
--- | A case name, and what it takes to build the variant it belongs to: the
--- declaration's type parameters, this case's payload, and every case.
+-- | A case name, and what it takes to build the variant it belongs to.
+type CaseEnv = M.Map Label CaseInfo
+
+-- | The declaration a case belongs to.
 --
 -- The parameters are here because one assignment has to serve the payload
 -- and every case together. Reading them separately would give the @a@ of
 -- @Some : a@ a different variable from the @a@ of another case.
-type CaseEnv = M.Map Label ([TyVar], Ty, [(Label, Ty)])
+--
+-- The name is the type a case builds and a match takes. A case names its
+-- variant, so the name is known where the case is written, and a type
+-- keeps its name from the start.
+data CaseInfo = CaseInfo
+  { caseOwner :: TyName,
+    caseParams :: [TyVar],
+    casePayload :: Ty,
+    caseSiblings :: [(Label, Ty)]
+  }
 
 -- | Everything the declarations say. Passed around as one thing, because
 -- every rule that needs one of these may need the other.
 data Decls = Decls
   { declOps :: OpEnv,
     declCases :: CaseEnv,
+    declRecords :: RecordEnv,
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
   }
 
+-- | A record type's constructor, which is its own name, and what it takes to
+-- build one.
+type RecordEnv = M.Map Label RecordInfo
+
+data RecordInfo = RecordInfo
+  { recordOwner :: TyName,
+    recordParams :: [TyVar],
+    recordFields :: [(Label, Ty)]
+  }
+
+recordEnv :: [TypeDecl] -> RecordEnv
+recordEnv types =
+  M.fromList
+    [ (name, RecordInfo (tdName decl) (tdParams decl) fields)
+    | decl <- types,
+      TRecord fields <- [tdType decl],
+      (name, _) <- constructors decl
+    ]
+
 caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
   M.fromList
-    [ (name, (params, payload, cases))
-    | TypeDecl _ _ params (TVariant cases) _ <- types,
+    [ (name, CaseInfo owner params payload cases)
+    | TypeDecl _ owner params (TVariant cases) _ <- types,
       (name, payload) <- cases
     ]
 
@@ -646,6 +677,7 @@ declsOf program =
   Decls
     { declOps = operationEnv (pDecls program),
       declCases = caseEnv (pTypes program),
+      declRecords = recordEnv (pTypes program),
       declEffects = effectEnv (pDecls program)
     }
 
@@ -894,6 +926,10 @@ infer ops env (Expr ann body) = case body of
   -- The base has every field written, at whatever type, and keeps the rest.
   -- A field written may change the type of the one it replaces, so the
   -- result says the new types and the base's tail.
+  --
+  -- A base already known to be a named record is the exception. The answer
+  -- is that type again, so each field written keeps the type it replaces.
+  -- A base whose type is not known yet gives a shape, as before.
   Spread base fields -> do
     row <- freshRow
     (base', baseRow) <- infer ops env base
@@ -906,35 +942,66 @@ infer ops env (Expr ann body) = case body of
         | (missing : _) <- [name | (name, _) <- fields, name `notElem` map fst present] ->
             throwType (NoSuchField ann missing known)
       _ -> pure ()
-    replaced <- traverse (\(name, _) -> (,) name <$> freshType) fields
-    tailVar <- freshTypeVar
-    unify (exprAnn base) (TypeRecord (sortFields replaced) (Just tailVar)) (typeOf base')
-    let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) (Just tailVar)
-    pure (node ann ty [] (Spread base' typed), row)
+    baseType <- zonkType (typeOf base')
+    case (baseType, known) of
+      (TypeNamed {}, TypeRecord present Nothing) -> do
+        sequence_
+          [ unify (typedSpan (exprAnn field)) held (typeOf field)
+          | (name, field) <- typed,
+            Just held <- [lookup name present]
+          ]
+        pure (node ann baseType [] (Spread base' typed), row)
+      _ -> do
+        replaced <- traverse (\(name, _) -> (,) name <$> freshType) fields
+        tailVar <- freshTypeVar
+        unify (exprAnn base) (TypeRecord (sortFields replaced) (Just tailVar)) (typeOf base')
+        let ty = TypeRecord (sortFields [(name, typeOf field) | (name, field) <- typed]) (Just tailVar)
+        pure (node ann ty [] (Spread base' typed), row)
   -- A closed record, so the record's type has to be known here. There is no
   -- row variable yet, which is why @\r -> r.x@ does not typecheck.
   -- Which variant a case belongs to is looked up, not inferred, because a
   -- closed variant cannot be worked out from one case.
-  -- A declared case names its variant, so this builds the whole closed
-  -- variant. A case nothing declares is the only one known, and the rest is
-  -- an open tail: two such sites then join into one variant, and a @match@
-  -- closes what they came to.
+  -- A declared case names its variant, so this is a value of the declared
+  -- type, by its name. A case nothing declares is the only one known, and the
+  -- rest is an open tail: two such sites then join into one variant, and a
+  -- @match@ closes what they came to.
+  -- A record type's name builds one, with every field written. Its type is
+  -- the name, so it keeps the name from the start, the way a case does.
+  -- Nothing after this sees the constructor: the tree it gives is the record.
+  Variant name payload
+    | Just info <- M.lookup name (declRecords ops) -> case exprBody payload of
+        Record fields -> do
+          row <- freshRow
+          typed <- traverse (inferField ops env row) fields
+          (assign, args) <- freshArgs (recordParams info)
+          declared <- traverse (\(f, ty) -> (,) f <$> fromSurface assign ty) (recordFields info)
+          let ty = TypeNamed (recordOwner info) args
+          -- Say which field, rather than two records that do not match.
+          case [f | (f, _) <- declared, f `notElem` map fst fields] of
+            (missing : _) -> throwType (MissingField ann ty missing)
+            [] -> pure ()
+          case [(f, e) | (f, e) <- fields, f `notElem` map fst declared] of
+            ((extra, e) : _) -> throwType (NoSuchField (exprAnn e) extra ty)
+            [] -> pure ()
+          let written = TypeRecord (sortFields [(f, typeOf e) | (f, e) <- typed]) Nothing
+          unify ann (TypeRecord (sortFields declared) Nothing) written
+          pure (node ann ty [] (Record typed), row)
+        _ -> throwType (RecordNotWritten (exprAnn payload) (recordOwner info))
   Variant name payload -> case M.lookup name (declCases ops) of
     Nothing -> do
       (payload', row) <- infer ops env payload
       tailVar <- freshTypeVar
       let ty = TypeVariant [(name, typeOf payload')] (Just tailVar)
       pure (node ann ty [] (Variant name payload'), row)
-    Just (params, carries, cases) -> do
+    Just info -> do
       (payload', row) <- infer ops env payload
-      -- One fresh variable for each parameter, shared by this case's payload
-      -- and by every other case. That is what makes @Some 1@ say the @None@
-      -- of the same @option<int>@ carries a unit and not something else.
-      assign <- freshFor params
-      expected <- fromSurface assign carries
+      -- One fresh variable for each parameter. The payload is read with
+      -- them, and the name carries them, so @Some 1@ is an @Option<Int>@
+      -- and its @None@ carries a unit and not something else.
+      (assign, args) <- freshArgs (caseParams info)
+      expected <- fromSurface assign (casePayload info)
       unify (exprAnn payload) expected (typeOf payload')
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
-      let ty = TypeVariant (sortFields whole) Nothing
+      let ty = TypeNamed (caseOwner info) args
       pure (node ann ty [] (Variant name payload'), row)
   -- Every arm answers the same type and runs in the same row. The resolve
   -- pass already checked that the arms are exactly the variant's cases.
@@ -943,14 +1010,11 @@ infer ops env (Expr ann body) = case body of
   -- closed variant cannot be worked out from the subject alone.
   Match subject arms -> do
     (subject', row) <- infer ops env subject
-    expected <- variantOfArms ops (exprAnn subject) arms
+    (expected, cases) <- variantOfArms ops (exprAnn subject) arms
     unify (exprAnn subject) expected (typeOf subject')
-    case expected of
-      TypeVariant cases _ -> do
-        answer <- freshType
-        typed <- traverse (inferArm ops env cases row answer) arms
-        pure (node ann answer (map snd typed) (Match subject' (map fst typed)), row)
-      other -> throwType (NotAVariant (exprAnn subject) other)
+    answer <- freshType
+    typed <- traverse (inferArm ops env cases row answer) arms
+    pure (node ann answer (map snd typed) (Match subject' (map fst typed)), row)
   -- A field read is what opens a record. Reading @r.x@ off something whose
   -- shape is not known says only that it is a record with an @x@, so
   -- @\r -> r.x@ has the type @{ x : a | b } -> a@.
@@ -1122,8 +1186,9 @@ comparable ann = go mempty
               maybe (throwType (UnknownType ann name)) (go (S.insert name seen)) found
         _ -> pure False
 
--- | The whole variant an arm's case belongs to.
-variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer Type
+-- | The type a match takes, from the case its first arm names, and what each
+-- case of it carries.
+variantOfArms :: Decls -> Span -> [Arm (Expr Span)] -> Infer (Type, [(Label, Type)])
 variantOfArms ops ann arms = case arms of
   [] -> throwType (NotAVariant ann TypeUnit)
   (first : _) -> case M.lookup (armCase first) (declCases ops) of
@@ -1131,18 +1196,16 @@ variantOfArms ops ann arms = case arms of
     -- closed, because a match has to cover every case it can be given.
     Nothing -> do
       built <- traverse (\arm -> (,) (armCase arm) <$> freshType) arms
-      pure (TypeVariant (sortFields built) Nothing)
-    Just (params, _, cases) -> do
-      assign <- freshFor params
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) cases
-      pure (TypeVariant (sortFields whole) Nothing)
+      pure (TypeVariant (sortFields built) Nothing, built)
+    -- A declared case names its type, so the subject is that type.
+    Just info -> do
+      (assign, args) <- freshArgs (caseParams info)
+      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) (caseSiblings info)
+      pure (TypeNamed (caseOwner info) args, whole)
 
--- | One fresh type variable for each parameter of a declaration.
-freshFor :: [TyVar] -> Infer (M.Map TyVar Type)
-freshFor params = fst <$> freshArgs params
-
--- | The same, and the variables in order beside it. A row wants the order,
--- and 'fromSurface' wants the map.
+-- | One fresh type variable for each parameter of a declaration, as a map
+-- and in order. 'fromSurface' wants the map, and a name or a row label
+-- wants the order.
 freshArgs :: [TyVar] -> Infer (M.Map TyVar Type, [Type])
 freshArgs params = do
   pairs <- traverse (\param -> (,) param <$> freshType) params
@@ -1510,6 +1573,9 @@ typeErrorSpan = \case
   UnboundVariable s _ -> s
   NoSuchField s _ _ -> s
   NotARecord s _ _ -> s
+  RecordNotWritten s _ -> s
+  ShapeIsNotNamed s _ _ -> s
+  MissingField s _ _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
   SpreadNotKnown s _ -> s
@@ -1548,6 +1614,16 @@ typeErrorMessage = \case
   NotARecord _ (Label name) other ->
     "cannot read the field " <> T.unpack name <> " of " <> renderOne other
   NotAVariant _ other -> "cannot match on " <> renderOne other <> ", it is not a variant"
+  ShapeIsNotNamed _ named@(TypeNamed (TyName t) _) shape@(TypeRecord {}) ->
+    let name = T.unpack (baseName t)
+     in renderOne shape <> " is not a " <> renderOne named <> ". A " <> name <> " is built by its name: " <> name <> " { .. }"
+  ShapeIsNotNamed _ named shape ->
+    renderOne shape <> " is not a " <> renderOne named <> ". A declared variant is built by its cases"
+  MissingField _ named (Label field) ->
+    "a " <> renderOne named <> " has a field " <> T.unpack field <> ", and it is not written here"
+  RecordNotWritten _ (TyName t) ->
+    let name = T.unpack (baseName t)
+     in "a " <> name <> " is built with its fields written: " <> name <> " { .. }"
   EqualNotComparable _ (TypeVar _) ->
     "equal has to know what it compares, and the type is not known here."
       <> " A signature on the function it is in, or a named function with one, says what it is"

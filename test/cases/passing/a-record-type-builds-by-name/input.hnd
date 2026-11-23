@@ -1,0 +1,11 @@
+-- A record type's name builds one. Coord { x: 1, y: 2 } is a Coord by its
+-- name, and not the shape the name stands for. A spread of a Coord is a
+-- Coord again. A record type with a parameter takes its argument from what
+-- its fields hold, so Box { held: moved } is a Box<Coord>.
+type Coord = { x: Int, y: Int }
+type Box<a> = { held: a }
+
+let start = Coord { x: 1, y: 2 };
+let moved = { ...start, x: 5 };
+let boxed = Box { held: moved };
+boxed.held.x + boxed.held.y

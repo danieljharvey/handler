@@ -10,7 +10,7 @@ import "../types/board.hnd" (BoardSize);
 import "../types/level.hnd" (Level, JsonLevel);
 import "../types/tile.hnd" (Tile, JsonTile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
-import "../levels/levels.hnd" (level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19);
+import "../levels/levels.hnd" (Level as LevelText, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19);
 import "../levels/level.hnd" (rows);
 
 let get_tile_by_id tile_map i: Table<Int, Tile> -> Int -> Tile =
@@ -35,7 +35,13 @@ let convert tile_map json: Table<Int, Tile> -> JsonLevel -> Option<Level> =
       match check_width_and_height board json.board_size with {
         None -> None,
         Some size ->
-          Some { board: board, board_size: size, level_id: json.level_id }
+          Some (
+            Level {
+              board: board,
+              board_size: size,
+              level_id: json.level_id
+            }
+          )
       }
   };
 
@@ -54,32 +60,42 @@ let rec trim_end s: String -> String =
 let clean_string s: String -> String = trim_end (trim_start s);
 
 -- A level as ../levels has it, as the JSON level it was written from.
-let to_json_level l: { id: Int, width: Int, height: Int, tiles: String } -> JsonLevel =
-  {
-    board: map (\row -> map (\i -> { id: i }) row) (rows l.tiles l.width),
-    board_size: { width: l.width, height: l.height },
+let to_json_level l: LevelText -> JsonLevel =
+  JsonLevel {
+    board: map
+      (\row -> map (\i -> JsonTile { id: i }) row)
+      (rows l.tiles l.width),
+    board_size: BoardSize { width: l.width, height: l.height },
     level_id: l.id
   };
 
-let reads l: { id: Int, width: Int, height: Int, tiles: String } -> Bool =
+let reads l: LevelText -> Bool =
   match convert tiles (to_json_level l) with { Some -> true, None -> false };
 
 let small_board: List<List<JsonTile>> =
   Cons {
-    head: Cons { head: { id: 2 }, tail: Cons { head: { id: 12 }, tail: Nil } },
+    head: Cons {
+      head: JsonTile { id: 2 },
+      tail: Cons { head: JsonTile { id: 12 }, tail: Nil }
+    },
     tail: Cons {
-      head: Cons { head: { id: 1 }, tail: Cons { head: { id: 99 }, tail: Nil } },
+      head: Cons {
+        head: JsonTile { id: 1 },
+        tail: Cons { head: JsonTile { id: 99 }, tail: Nil }
+      },
       tail: Nil
     }
   };
 test "LoadLevel / convert" =
   (
     let converted =
-      convert tiles {
-        board: small_board,
-        board_size: { width: 2, height: 2 },
-        level_id: 7
-      };
+      convert tiles (
+        JsonLevel {
+          board: small_board,
+          board_size: BoardSize { width: 2, height: 2 },
+          level_id: 7
+        }
+      );
     perform equal {
       title: "a level of the size it says",
       got: map_option (\l -> l.level_id) converted,
@@ -101,11 +117,13 @@ test "LoadLevel / convert" =
     perform equal {
       title: "a size that does not match is no level",
       got: map_option (\l -> l.level_id) (
-        convert tiles {
-          board: small_board,
-          board_size: { width: 3, height: 2 },
-          level_id: 7
-        }
+        convert tiles (
+          JsonLevel {
+            board: small_board,
+            board_size: BoardSize { width: 3, height: 2 },
+            level_id: 7
+          }
+        )
       ),
       want: None
     };

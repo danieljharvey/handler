@@ -13,7 +13,7 @@ import "../egg/lib/number.hnd" (floor_div, modulo, min, max);
 import "../egg/lib/grid.hnd" (repeat, indexed_map);
 import "../egg/lib/list.hnd" (List, Cons, Nil, fold_left, range, map, append, concat);
 import "./board.hnd" (Board, solid_at, cell_at, set_cell);
-import "./tiles.hnd" (EggKind, sky, Ground, Crate, Normal, Heavy, Bouncy, Float, Sticky);
+import "./tiles.hnd" (EggKind, Cell, sky, Ground, Crate, Normal, Heavy, Bouncy, Float, Sticky);
 
 -- 256ths of a pixel in a pixel.
 let unit = 256;
@@ -47,8 +47,8 @@ type Fall = { gravity: Int, jump: Int, max_fall: Int }
 -- so slowly that it glides.
 let fall_of k: EggKind -> Fall =
   match k with {
-    Float -> { gravity: 63, jump: 1899, max_fall: 939 },
-    _ -> { gravity: gravity, jump: jump_speed, max_fall: max_fall }
+    Float -> Fall { gravity: 63, jump: 1899, max_fall: 939 },
+    _ -> Fall { gravity: gravity, jump: jump_speed, max_fall: max_fall }
   };
 
 -- A bouncy egg keeps 85 hundredths of its speed when it lands, and leaves
@@ -65,15 +65,15 @@ let foot_inset = 6 * unit;
 -- and one of them is 0. An egg falls along its own.
 type Direction = { x: Int, y: Int }
 
-let down = { x: 0, y: 1 };
+let down = Direction { x: 0, y: 1 };
 
 -- The way a quarter turn clockwise means, for a start tile or a teleporter:
 -- none is down, and each turn after turns down to left, up, then right.
 let gravity_of turn: Int -> Direction =
   match modulo turn 4 with {
-    1 -> { x: -1, y: 0 },
-    2 -> { x: 0, y: -1 },
-    3 -> { x: 1, y: 0 },
+    1 -> Direction { x: -1, y: 0 },
+    2 -> Direction { x: 0, y: -1 },
+    3 -> Direction { x: 1, y: 0 },
     other -> down
   };
 
@@ -126,7 +126,7 @@ type Input =
 
 -- Nothing held, in a view the size of the board, as game.rs's tests have.
 let nothing =
-  {
+  Input {
     left: false,
     right: false,
     jump: false,
@@ -174,7 +174,7 @@ type Egg =
 
 -- An egg standing in the middle of the bottom of a cell.
 let egg_at gx gy kind: Int -> Int -> EggKind -> Egg =
-  {
+  Egg {
     x: gx * cell_size + (cell_size - egg_size) / 2,
     y: gy * cell_size + (cell_size - egg_size),
     vx: 0,
@@ -425,7 +425,7 @@ let sticky_turn b s e: Board -> Int -> Egg -> { egg: Egg, turned: Bool, from_x: 
   (
     let g = e.grav;
     let forward = { x: g.y, y: 0 - g.x };
-    let mv = { x: forward.x * s, y: forward.y * s };
+    let mv = Direction { x: forward.x * s, y: forward.y * s };
     let half = egg_size / 2 + unit;
     let cx = e.x + egg_size / 2;
     let cy = e.y + egg_size / 2;
@@ -448,7 +448,10 @@ let sticky_turn b s e: Board -> Int -> Egg -> { egg: Egg, turned: Bool, from_x: 
             let qc = cell_of ahx - mv.x;
             let qr = cell_of ahy - mv.y;
             let g2 =
-              if s > 0 then { x: 0 - g.y, y: g.x } else { x: g.y, y: 0 - g.x };
+              if s > 0 then
+                Direction { x: 0 - g.y, y: g.x }
+              else
+                Direction { x: g.y, y: 0 - g.x };
             -- Flush against the corner cell along the new gravity, and level
             -- with its face along the old one.
             let x1 =
@@ -720,7 +723,7 @@ let floor_row row gap: Int -> Int -> Board =
   indexed_map
     (
       \x -> \y -> \c -> if y == row && x != gap then
-        { tile: Ground, turn: 0 }
+        Cell { tile: Ground, turn: 0 }
       else
         c
     )
@@ -887,7 +890,7 @@ test "a float egg glides further off a ledge" =
       indexed_map
         (
           \x -> \y -> \c -> if y == 6 && x < 6 then
-            { tile: Ground, turn: 0 }
+            Cell { tile: Ground, turn: 0 }
           else
             c
         )
@@ -962,7 +965,7 @@ test "a bigger drop gives a bigger bounce" =
 -- A board of sky with ground in these cells.
 let board_of cells: List<{ x: Int, y: Int }> -> Board =
   fold_left
-    (\b -> \c -> set_cell b c.x c.y { tile: Ground, turn: 0 })
+    (\b -> \c -> set_cell b c.x c.y (Cell { tile: Ground, turn: 0 }))
     (repeat 30 16 sky)
     cells;
 
