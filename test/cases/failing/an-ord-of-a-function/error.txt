@@ -1,6 +1,6 @@
 [error]: == cannot compare {run: Int -{e}-> Int}. It walks a record, a variant and an array, but a function has no answer and an open one does not say what it holds
-     ╭──▶ input@6:1-6:37
+     ╭──▶ input@4:1-4:40
      │
-   6 │ instance Ord Fn { less f g = false }
-     • ┬───────────────────────────────────
+   4 │ instance Ord Fn { compare f g = Equal }
+     • ┬──────────────────────────────────────
 ─────╯

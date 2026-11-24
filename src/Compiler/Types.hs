@@ -40,7 +40,11 @@ module Compiler.Types
     isBench,
     testEffect,
     optionType,
+    orderingType,
     eqClass,
+    ordClass,
+    builtinInstances,
+    withoutBuiltins,
     builtinNullary,
     importedAs,
     baseName,
@@ -617,6 +621,89 @@ eqClass =
       cdFile = Nothing
     }
 
+-- | @Ordering@: what @compare@ answers. Every program has it, the way it
+-- has 'optionType'.
+orderingType :: TypeDecl
+orderingType =
+  TypeDecl
+    { tdSpan = Span 0 0,
+      tdName = TyName "Ordering",
+      tdParams = [],
+      tdType = TVariant [(Label "Less", TUnit), (Label "Equal", TUnit), (Label "Greater", TUnit)],
+      tdFile = Nothing
+    }
+
+-- | @class Ord a where Eq a { compare: a -> a -> Ordering }@, which every
+-- program has. Unlike 'eqClass' a program writes instances of it for its
+-- own types: an order is a choice a type makes, and @==@ is not.
+ordClass :: ClassDecl
+ordClass =
+  ClassDecl
+    { cdSpan = Span 0 0,
+      cdName = TyName "Ord",
+      cdParam = TyVar "a",
+      cdSupers = [cdName eqClass],
+      cdMethods =
+        [ MethodSig
+            { msSpan = Span 0 0,
+              msName = Identifier "compare",
+              msType = TFun (TVar (TyVar "a")) (TFun (TVar (TyVar "a")) (TNamed (tdName orderingType) []))
+            }
+        ],
+      cdFile = Nothing
+    }
+
+-- | The instances every program has, @Ord Int@ and @Ord Bool@, each with the
+-- bindings that are it, to go at the top of a block. A string has none:
+-- ordering one is a decision, not an operator.
+builtinInstances :: [(InstanceDecl, Expr Span -> Expr Span)]
+builtinInstances =
+  [ ordInstance TInt $ \x y ->
+      If (node (Prim PLess [x, y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater"))),
+    -- false comes before true.
+    ordInstance TBool $ \x y ->
+      If (node (Prim PEq [x, y])) (ordering "Equal") (node (If y (ordering "Less") (ordering "Greater")))
+  ]
+  where
+    node = Expr (Span 0 0)
+    ordering label = node (Variant (Label label) (node (Lit LUnit)))
+    compare' = Identifier "compare"
+    ordInstance ty body =
+      let held = instanceBinding compare' ty
+          dictionary = instanceDictionary (cdName ordClass) ty
+          x = Identifier "$x"
+          y = Identifier "$y"
+          decl =
+            InstanceDecl
+              { inSpan = Span 0 0,
+                inClass = cdName ordClass,
+                inType = ty,
+                inContext = [],
+                inMethods = [(compare', held)],
+                inDictionary = dictionary
+              }
+          -- The two that hold the rest have its span, so the block's span is
+          -- still the one the program wrote.
+          around rest = Expr (exprAnn rest)
+          group rest =
+            around
+              rest
+              ( LetRec
+                  [RecBinding held Nothing x (node (Lambda y (node (body (node (Var x)) (node (Var y))))))]
+                  (around rest (Let dictionary Nothing (node (Record [(Label "compare", node (Var held))])) rest))
+              )
+       in (decl, group)
+
+-- | A block without the instances every program has at its top: what a
+-- program wrote.
+withoutBuiltins :: Expr a -> Expr a
+withoutBuiltins e = case exprBody e of
+  LetRec [b] rest | rbName b `elem` builtinNames -> withoutBuiltins rest
+  Let held _ _ rest | held `elem` builtinNames -> withoutBuiltins rest
+  _ -> e
+  where
+    builtinNames = [held | (i, _) <- builtinInstances, held <- inDictionary i : map snd (inMethods i)]
+
 optionType :: TypeDecl
 optionType =
   TypeDecl
@@ -630,7 +717,7 @@ optionType =
 -- | The built-in cases that take no argument. The parser has to know them
 -- before it reads a body, the way it knows a declared one.
 builtinNullary :: [Label]
-builtinNullary = [held | TVariant cases <- [tdType optionType], (held, TUnit) <- cases]
+builtinNullary = [held | decl <- [optionType, orderingType], TVariant cases <- [tdType decl], (held, TUnit) <- cases]
 
 -- | @import "./list.hnd" (list, Cons, Nil, length as size);@
 --

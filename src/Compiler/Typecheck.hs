@@ -929,7 +929,8 @@ typeKey start unit interfaces =
         (M.toList (unitUses unit))
   where
     by = negate start
-    span' (Span from to) = B.intDec (from + by) <> B.char7 ',' <> B.intDec (to + by) <> B.char7 ';'
+    span' at = case shiftSpan by at of
+      Span from to -> B.intDec from <> B.char7 ',' <> B.intDec to <> B.char7 ';'
     relative = \case
       UnitValue name said bound -> UnitValue (shiftMadeUp by name) said (renameExpr (shiftMadeUp by) bound)
       UnitGroup group -> UnitGroup [renameBinding (shiftMadeUp by) b | b <- group]

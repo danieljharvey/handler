@@ -1,0 +1,6 @@
+[error]: Ordering is built in, so a program may not declare it
+     ╭──▶ input@2:1-2:34
+     │
+   2 │ type Ordering = < Before, After >
+     • ┬────────────────────────────────
+─────╯

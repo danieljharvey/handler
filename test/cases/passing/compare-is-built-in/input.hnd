@@ -1,0 +1,32 @@
+-- Every program has Ord, and Ordering, what compare answers. Int and Bool
+-- have instances already, and a type of the program's own gives one. Every
+-- Ord is an Eq, so a function with Ord a may use == as well.
+type Coord = { x: Int, y: Int }
+
+-- By row, then along it.
+instance Ord Coord {
+  compare a b =
+    match compare a.y b.y with {
+      Equal -> compare a.x b.x,
+      Less -> Less,
+      Greater -> Greater
+    }
+}
+
+let before x y: a -> a -> Bool where Ord a = compare x y == Less;
+
+let largest x y: a -> a -> a where Ord a = if x == y || before y x then x else y;
+
+let shown o = match o with { Less -> "<", Equal -> "=", Greater -> ">" };
+
+shown (compare 1 2)
+  ++ shown (compare true false)
+  ++ shown (compare (Coord { x: 3, y: 1 }) (Coord { x: 1, y: 1 }))
+  ++ shown (
+    compare (largest (Coord { x: 0, y: 2 }) (Coord { x: 9, y: 1 })) (
+      Coord {
+        x: 0,
+        y: 2
+      }
+    )
+  )

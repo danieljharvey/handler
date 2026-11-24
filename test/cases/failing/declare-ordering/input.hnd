@@ -1,0 +1,4 @@
+-- Ordering is every program's, so a program may not declare it.
+type Ordering = < Before, After >
+
+1

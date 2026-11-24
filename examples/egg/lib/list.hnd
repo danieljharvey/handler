@@ -128,22 +128,22 @@ let rec split_at n xs =
 
 -- Two sorted lists as one. On a tie the left one goes first, which is what
 -- keeps sort_by stable.
-let rec merge before xs ys =
+let rec merge order xs ys =
   match xs with {
     Nil -> ys,
     Cons a ->
       match ys with {
         Nil -> xs,
         Cons b ->
-          if before b.head a.head then
-            Cons { head: b.head, tail: merge before xs b.tail }
+          if order b.head a.head == Less then
+            Cons { head: b.head, tail: merge order xs b.tail }
           else
-            Cons { head: a.head, tail: merge before a.tail ys }
+            Cons { head: a.head, tail: merge order a.tail ys }
       }
   };
 
 -- Each pair of neighbouring sorted lists merged into one.
-let rec merge_pairs before xss =
+let rec merge_pairs order xss =
   match xss with {
     Nil -> Nil,
     Cons a ->
@@ -151,27 +151,32 @@ let rec merge_pairs before xss =
         Nil -> xss,
         Cons b ->
           Cons {
-            head: merge before a.head b.head,
-            tail: merge_pairs before b.tail
+            head: merge order a.head b.head,
+            tail: merge_pairs order b.tail
           }
       }
   };
 
-let rec merge_all before xss =
+let rec merge_all order xss =
   match xss with {
     Nil -> Nil,
     Cons a ->
       match a.tail with {
         Nil -> a.head,
-        Cons -> merge_all before (merge_pairs before xss)
+        Cons -> merge_all order (merge_pairs order xss)
       }
   };
 
--- A stable sort: before a b says a goes first. It is a merge sort, bottom
--- up, so it takes n log n comparisons; putting each element in place one at
--- a time would take n squared, which a test's step budget notices.
-let sort_by before xs =
-  merge_all before (map (\x -> Cons { head: x, tail: Nil }) xs);
+-- A stable sort: order a b says how a and b compare, the way compare does,
+-- and two that are Equal keep the order they came in. Haskell's sortBy. It
+-- is a merge sort, bottom up, so it takes n log n comparisons; putting each
+-- element in place one at a time would take n squared, which a test's step
+-- budget notices.
+let sort_by order xs =
+  merge_all order (map (\x -> Cons { head: x, tail: Nil }) xs);
+
+-- The same, by what compare says.
+let sort xs: List<a> -> List<a> where Ord a = sort_by compare xs;
 
 -- Every element once, the first time it comes, by the test given. PureScript
 -- calls it nubEq.
@@ -289,14 +294,10 @@ test "ranges, zips and sorting" =
       got: present (three (Some 1) None (Some 3)),
       want: two 1 3
     };
-    perform equal {
-      title: "sort_by",
-      got: sort_by (\a -> \b -> a < b) (three 3 1 2),
-      want: three 1 2 3
-    };
+    perform equal { title: "sort", got: sort (three 3 1 2), want: three 1 2 3 };
     perform equal {
       title: "sort_by keeps order",
-      got: sort_by (\a -> \b -> a.k < b.k) (
+      got: sort_by (\a -> \b -> compare a.k b.k) (
         three
           { k: 1, v: "a" }
           { k: 0, v: "b" }
@@ -321,17 +322,12 @@ test "split_at and merge" =
     };
     perform equal {
       title: "merge",
-      got: merge (\a -> \b -> a < b) (two 1 4) (three 2 3 5),
+      got: merge compare (two 1 4) (three 2 3 5),
       want: Cons { head: 1, tail: Cons { head: 2, tail: three 3 4 5 } }
     };
     perform equal {
-      title: "sort_by, longer",
-      got: sort_by (\a -> \b -> a < b) (
-        Cons {
-          head: 5,
-          tail: Cons { head: 1, tail: three 4 2 3 }
-        }
-      ),
+      title: "sort, longer",
+      got: sort (Cons { head: 5, tail: Cons { head: 1, tail: three 4 2 3 } }),
       want: Cons { head: 1, tail: Cons { head: 2, tail: three 3 4 5 } }
     }
   );
@@ -365,7 +361,7 @@ property "append adds the sizes" xs ys: List<Int> -> List<Int> -> Unit =
 -- A sort keeps every element, and puts each one no later than the next.
 property "a sort is in order and keeps every element" xs: List<Int> -> Unit =
   (
-    let sorted = sort_by (\a -> \b -> a <= b) xs;
+    let sorted = sort xs;
     let rec ordered ys =
       match ys with {
         Cons c ->

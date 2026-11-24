@@ -177,7 +177,7 @@ prepare cache program test = do
       -- What the file imports is above every test. Its bindings come first
       -- in the block, and only linking makes a name with a @#@, and their
       -- spans are in another file, so where they start says nothing here.
-      imported h = all (\(Identifier n) -> T.elem '#' n) (headNames h)
+      imported h = all (\name@(Identifier n) -> T.elem '#' n || name `elem` everyProgramHas) (headNames h)
       above = [one | one@(_, h) <- all', imported h || headStart h < spanStart (testSpan test)]
       -- The binding a name reaches from a place: the last one above it that
       -- binds the name.
@@ -256,6 +256,11 @@ prepare cache program test = do
         | otherwise -> do
             below <- reach reaches index (withInstances (S.toList (headFree h))) (M.insert index h found)
             reach reaches place more below
+
+-- | The bindings of the instances every program has, which are at the top
+-- of every block, above every test.
+everyProgramHas :: [Identifier]
+everyProgramHas = [held | (i, _) <- builtinInstances, held <- inDictionary i : map snd (inMethods i)]
 
 -- | What one @check@ or @equal@ said.
 data Check = Check
@@ -910,7 +915,7 @@ harnessProgram effect program slots = do
       -- Where a test goes: after every binding above it, as 'prepare'
       -- counts them.
       after decl = length (takeWhile (\h -> imported h || headStart h < spanStart (testSpan decl)) prefix)
-      imported h = all (\(Identifier n) -> T.elem '#' n) (headNames h)
+      imported h = all (\name@(Identifier n) -> T.elem '#' n || name `elem` everyProgramHas) (headNames h)
       end = Expr (Span 0 0) (Lit (LInt 0))
       runnersAt i rest = foldr run rest [(decl, work, mine) | (decl, work, mine) <- slots, after decl == i]
       chain i hs = case hs of
