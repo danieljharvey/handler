@@ -38,6 +38,7 @@ module Compiler.Types
     isBench,
     testEffect,
     optionType,
+    eqClass,
     builtinNullary,
     importedAs,
     baseName,
@@ -583,6 +584,21 @@ testEffect =
 -- array answers @None@ for an index that is not there. It is an alias like
 -- any other, so a match on it and @==@ need nothing new. Nothing a program
 -- declares may take its name or its cases.
+-- | @Eq@: what @==@ compares. Every program has it, the way it has
+-- 'optionType', and it has no methods and no instances anyone writes:
+-- every type @==@ can walk is one, because the machines compare by looking
+-- at the values. So @Eq a@ says only which types a binding may be used at,
+-- and nothing is passed for it.
+eqClass :: ClassDecl
+eqClass =
+  ClassDecl
+    { cdSpan = Span 0 0,
+      cdName = TyName "Eq",
+      cdParam = TyVar "a",
+      cdMethods = [],
+      cdFile = Nothing
+    }
+
 optionType :: TypeDecl
 optionType =
   TypeDecl

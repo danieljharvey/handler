@@ -1,0 +1,6 @@
+[error]: Eq is built in: every type == can compare has it, and nothing declares it or an instance of it
+     ╭──▶ input@2:1-2:34
+     │
+   2 │ class Eq a { eq: a -> a -> Bool }
+     • ┬────────────────────────────────
+─────╯

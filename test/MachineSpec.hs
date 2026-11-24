@@ -239,10 +239,12 @@ typeFaults program =
               [ expectSome ("an operand of " <> show op) (surfaceRep want) (repAt block locals given)
               | (want, given) <- zip wanted operands
               ]
-          -- @==@ takes any one type the typechecker could name.
+          -- @==@ takes any one type the typechecker could name. Two of a
+          -- type the machine does not know are a generic function's Eq,
+          -- which $same compares by looking at them.
           Nothing -> case map (repAt block locals) operands of
             [Just left, Just right]
-              | left /= right || left == RAny ->
+              | left /= right ->
                   ["== compares " <> show left <> " with " <> show right]
             _ -> []
 

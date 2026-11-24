@@ -1,0 +1,6 @@
+[error]: same needs Eq a, so its signature has to say so: where Eq a
+     ╭──▶ input@2:32-2:38
+     │
+   2 │ let same x y: a -> a -> Bool = x == y;
+     •                                ┬─────
+─────╯

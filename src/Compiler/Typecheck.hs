@@ -1184,13 +1184,13 @@ infer ops env (Expr ann body) = case body of
       -- @==@ takes the type it is given, so the operands match each other.
       -- Which type that is has to be known here, the way a field read has to
       -- know its record.
+      --
+      -- A type with a variable still in it is Eq of those variables, which
+      -- a binding around it may claim, so a generic function can compare.
       Nothing -> case (operands, inferred) of
         ([_, right], [(left', _), (right', _)]) -> do
           unify (exprAnn right) (typeOf left') (typeOf right')
-          ok <- comparable ann (typeOf left')
-          unless ok $ do
-            shape <- shapeOf ann (typeOf left')
-            throwType (NotComparable ann shape)
+          compareAt ann UseCompare (typeOf left')
         _ -> pure ()
     row <- freshRow
     traverse_ (\(_, operandRow) -> unifyRow ann operandRow row) inferred
@@ -1246,11 +1246,7 @@ infer ops env (Expr ann body) = case body of
       -- where it is written, the way == does. Only the test harness
       -- compares, but it can only compare what == can.
       when (oiEffect info == edName testEffect && operation == Operation "equal") $
-        for_ own $ \compared -> do
-          ok <- comparable ann compared
-          unless ok $ do
-            shape <- shapeOf ann compared
-            throwType (EqualNotComparable ann shape)
+        for_ own (compareAt ann UseEqual)
       row <- freshRow
       unifyRow ann argRow row
       -- The row must carry the effect's label. An open tail grows to take it.
@@ -1287,26 +1283,59 @@ shapeOf ann ty = do
 -- A type that mentions itself is fine, and meeting a name twice stops the
 -- search rather than failing it. The value being walked is finite, so the
 -- walk ends even though the type does not.
-comparable :: Span -> Type -> Infer Bool
-comparable ann = go mempty
+-- | What @==@ needs of a type: 'Nothing' when it cannot compare one at all,
+-- or the variables still in it, each of which has to be a type it can.
+comparableNeeds :: Span -> Type -> Infer (Maybe [TypeVarId])
+comparableNeeds ann = go mempty
   where
     go seen ty = do
       ty' <- zonkType ty
       case ty' of
-        TypeInt -> pure True
-        TypeBool -> pure True
-        TypeString -> pure True
-        TypeUnit -> pure True
-        TypeRecord fields Nothing -> and <$> traverse (go seen . snd) fields
-        TypeVariant cases Nothing -> and <$> traverse (go seen . snd) cases
+        TypeInt -> pure (Just [])
+        TypeBool -> pure (Just [])
+        TypeString -> pure (Just [])
+        TypeUnit -> pure (Just [])
+        TypeVar v -> pure (Just [v])
+        TypeRecord fields Nothing -> fmap concat . sequence <$> traverse (go seen . snd) fields
+        TypeVariant cases Nothing -> fmap concat . sequence <$> traverse (go seen . snd) cases
         -- Two arrays are equal when they hold equal values in the same order.
         TypeArray held -> go seen held
         TypeNamed name args
-          | name `S.member` seen -> pure True
+          | name `S.member` seen -> pure (Just [])
           | otherwise -> do
               found <- unfold name args
               maybe (throwType (UnknownType ann name)) (go (S.insert name seen)) found
-        _ -> pure False
+        _ -> pure Nothing
+
+-- | @==@, or @equal@, at a type: refused here when it can never compare
+-- one, and kept as an @Eq@ while a variable is still in it.
+compareAt :: Span -> Use -> Type -> Infer ()
+compareAt ann use ty = do
+  needs <- comparableNeeds ann ty
+  case needs of
+    Nothing -> refuseCompare ann use ty
+    Just [] -> pure ()
+    Just _ -> do
+      _ <- addPending $ \n ->
+        Pending
+          { pendingId = n,
+            pendingSpan = ann,
+            pendingUse = use,
+            pendingClass = cdName eqClass,
+            pendingType = ty,
+            pendingInstances = mempty,
+            pendingInScope = mempty
+          }
+      pure ()
+
+-- | The error for a comparison that cannot be made, the way the operator
+-- or the operation says it.
+refuseCompare :: Span -> Use -> Type -> Infer a
+refuseCompare ann use ty = do
+  shape <- shapeOf ann ty
+  case use of
+    UseEqual -> throwType (EqualNotComparable ann shape)
+    _ -> throwType (NotComparable ann shape)
 
 -- | The type a match takes, from the case its first arm names, and what each
 -- case of it carries.
@@ -1469,7 +1498,8 @@ claimFor ops keys schemes said = do
       for_ params $ \(_, cls, v) ->
         unless (v `elem` schemeTypeVars scheme) $
           throwType (AmbiguousConstraint at cls)
-    for_ keys (`recordTakes` params)
+    -- Nothing is passed for Eq: the machines compare by looking.
+    for_ keys (`recordTakes` [one | one@(_, cls, _) <- params, cls /= cdName eqClass])
   pure [(cls, v) | (_, cls, v) <- params]
   where
     freshTypeVar' = (\(TypeVarId n) -> n) <$> freshTypeVar
@@ -1607,11 +1637,27 @@ usedName = \case
   UseMethod m -> m
   UseArgument name _ -> name
   UseContext name -> name
+  UseCompare -> Identifier "=="
+  UseEqual -> Identifier "equal"
 
 -- | Serve a use by the instance for its type, and keep a use for each
 -- thing that instance's context needs, which comes back to be served in
 -- turn. 'Nothing' when nothing says the type yet.
 reduceUse :: Decls -> Pending -> Infer (Maybe [Pending])
+reduceUse _ p
+  -- Eq has no instance anyone wrote: a type is one when == can walk it,
+  -- given that each variable in it is.
+  | pendingClass p == cdName eqClass = do
+      ty <- zonkType (pendingType p)
+      needs <- comparableNeeds (pendingSpan p) ty
+      case (ty, needs) of
+        (TypeVar _, _) -> pure Nothing
+        (_, Nothing) -> refuseCompare (pendingSpan p) (pendingUse p) ty
+        (_, Just vars) -> do
+          subs <- for (nub vars) $ \v ->
+            registerPending $ \n -> p {pendingId = n, pendingType = TypeVar v}
+          recordReduced (pendingId p) (Identifier "==") (map pendingId subs)
+          pure (Just subs)
 reduceUse ops p = do
   found <- instanceFor ops p
   case found of
@@ -1682,10 +1728,14 @@ planDictionaries ops = do
         Just more -> traverse_ settle more
         Nothing -> do
           ty <- zonkType (pendingType p)
-          throwType (MethodNeedsKnownType (pendingSpan p) (usedName (pendingUse p)) ty)
+          if pendingClass p == cdName eqClass
+            then refuseCompare (pendingSpan p) (pendingUse p) ty
+            else throwType (MethodNeedsKnownType (pendingSpan p) (usedName (pendingUse p)) ty)
+    -- Only these are rewritten in the tree. == stays the operator it is.
     isWritten = \case
-      UseContext _ -> False
-      _ -> True
+      UseMethod _ -> True
+      UseArgument _ _ -> True
+      _ -> False
 
 -- | Put the dictionaries in, once a tree is typed: the tree everything after
 -- the typechecker sees has records, lambdas and calls, and no class.
@@ -1793,7 +1843,7 @@ useOf :: Decls -> Plan -> Members -> Typed -> Identifier -> Infer (Expr Typed)
 useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (planUses plan) of
   [(UseMethod method, n)] -> case M.lookup n (planServed plan) of
     Just (ByInstance held subs) -> do
-      given <- traverse (dictionaryFor ops plan) subs
+      given <- traverse (dictionaryFor ops plan) (passed plan subs)
       pure (outermost ann (foldl apply (Expr ann {typedSpan = unwritten, typedType = foldr (takes . typeOf) (typedType ann) given} (Var held)) given))
     Just (ByParameter d) -> do
       (cls, at) <- needOf plan n
@@ -1801,7 +1851,7 @@ useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (pla
       pure (Expr ann (Field (Expr (Typed unwritten dict []) (Var d)) (methodLabel method)))
     Nothing -> pure (Expr ann (Var name))
   uses -> do
-    given <- traverse (dictionaryFor ops plan . snd) (sortOn argumentIndex [u | u@(UseArgument _ _, _) <- uses])
+    given <- traverse (dictionaryFor ops plan) (passed plan (map snd (sortOn argumentIndex [u | u@(UseArgument _ _, _) <- uses])))
     own <- case M.lookup name members of
       Just params -> traverse (\(d, cls, v) -> (\t -> Expr (Typed unwritten t []) (Var d)) <$> dictionaryType ops cls (TypeVar v)) params
       Nothing -> pure []
@@ -1832,6 +1882,11 @@ takes d acc = TypeFun d RowEmpty acc
 outermost :: Typed -> Expr Typed -> Expr Typed
 outermost ann (Expr t body) = Expr t {typedSpan = typedSpan ann} body
 
+-- | The uses a dictionary is passed for: all but Eq's, since nothing is
+-- passed for Eq.
+passed :: Plan -> [Int] -> [Int]
+passed plan = filter (\n -> (fst <$> M.lookup n (planNeeds plan)) /= Just (cdName eqClass))
+
 -- | What a use needs: a class at a type.
 needOf :: Plan -> Int -> Infer (TyName, Type)
 needOf plan n = maybe (throwType (UnknownType unwritten (TyName "a dictionary"))) pure (M.lookup n (planNeeds plan))
@@ -1845,7 +1900,7 @@ dictionaryFor ops plan n = do
   case M.lookup n (planServed plan) of
     Just (ByParameter d) -> pure (Expr (Typed unwritten dict []) (Var d))
     Just (ByInstance held subs) -> do
-      given <- traverse (dictionaryFor ops plan) subs
+      given <- traverse (dictionaryFor ops plan) (passed plan subs)
       pure (foldl apply (Expr (Typed unwritten (foldr (takes . typeOf) dict given) []) (Var held)) given)
     Nothing -> throwType (UnknownType unwritten cls)
 
@@ -2159,15 +2214,15 @@ typeErrorMessage = \case
     let name = T.unpack (baseName t)
      in "a " <> name <> " is built with its fields written: " <> name <> " { .. }"
   EqualNotComparable _ (TypeVar _) ->
-    "equal has to know what it compares, and the type is not known here."
-      <> " A signature on the function it is in, or a named function with one, says what it is"
+    "equal has to know what it compares, and nothing here says."
+      <> " A binding around it would take Eq of it, and this is not in one"
   EqualNotComparable _ other ->
     "equal cannot compare "
       <> renderOne other
       <> ". It compares the way == does, and == cannot either"
   NotComparable _ (TypeVar _) ->
-    "== has to know what it compares, and the type is not known here."
-      <> " A signature on the function it is in, or a named function with one, says what it is"
+    "== has to know what it compares, and nothing here says."
+      <> " A binding around it would take Eq of it, and this is not in one"
   NotComparable _ (TypeRigid (TyVar name) _) ->
     "== cannot compare " <> T.unpack name <> ", because the operation says it is any type"
   NotComparable _ other ->

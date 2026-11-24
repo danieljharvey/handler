@@ -2416,6 +2416,27 @@ in a type.
    what a function for a list of boxes written by hand does: 130 ms
    against 133 ms at a million.
 
+   **`Eq`. Done, built in.** `==` at a type not known where it is written
+   is `Eq` of that type, which a binding around it claims the way it
+   claims a method's use, so `let same x y = x == y` is
+   `a -> a -> Bool where Eq a`, and a signature has to say it. A use at a
+   type with variables inside it, `List<a>`, is `Eq` of each variable, by
+   the walk `comparable` does. A use at a type `==` can never walk, a
+   function or an open record, is refused where it is known.
+
+   Nothing is passed for `Eq`. The machines compare by looking at the
+   values, so a generic `==` is the same primitive as any other, and
+   costs what it does: `Eq a` says only which types a binding may be
+   used at. So `Eq` has no methods and no instance anyone writes, every
+   program has it the way it has `Option`, and declaring it or an
+   instance of it is refused. The harness's `equal` is checked the same
+   way, so a generic test helper with `where Eq a` works.
+
+   The check that the defunctionalised code is well formed refused `==`
+   on two values of a type the machine does not know. That is a generic
+   function's `Eq` now, and Wasm's `$same` compares those by looking, so
+   it is allowed. See `a-generic-function-compares`.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

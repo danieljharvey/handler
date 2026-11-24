@@ -1,0 +1,3 @@
+-- A signature says everything its binding needs, Eq too.
+let same x y: a -> a -> Bool = x == y;
+same 1 1

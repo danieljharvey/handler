@@ -1,0 +1,43 @@
+-- == at a type not known where it is written is Eq of that type, which the
+-- binding around it takes, so a generic function can compare. Nothing is
+-- passed for it: the machines compare by looking at the values. A use at
+-- a type == can walk is fine, and one at a function is not.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+let same x y = x == y;
+
+let rec contains x xs =
+  match xs with { Nil -> false, Cons c -> c.head == x || contains x c.tail };
+
+let differ x y: a -> a -> Bool where Eq a = x != y;
+
+let rec index_of x xs i: a -> Array<a> -> Int -> Int where Eq a =
+  match get xs i with {
+    Some y -> if y == x then i else index_of x xs (i + 1),
+    None -> -1
+  };
+
+let found =
+  contains { x: 1 } (
+    Cons {
+      head: { x: 2 },
+      tail: Cons { head: { x: 1 }, tail: Nil }
+    }
+  );
+
+test "a generic test helper compares" =
+  (
+    let same_twice x y: a -> a -> Unit where Eq a =
+      (
+        perform equal { title: "first", got: x, want: y };
+        perform equal { title: "second", got: y, want: x }
+      );
+    same_twice "a" "a";
+    same_twice [1, 2] [1, 2]
+  );
+
+same 1 1 && same "a" "a" && found && differ true false && index_of
+  "c"
+  ["a", "b", "c"]
+  0
+  == 2
