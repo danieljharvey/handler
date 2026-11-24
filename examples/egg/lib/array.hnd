@@ -4,6 +4,10 @@
 -- n values copies about n log n of them. One push at a time would copy n
 -- squared.
 import "./list.hnd" (List, Cons, Nil, size as list_size);
+import "./functor.hnd" (Functor);
+import "./foldable.hnd" (Foldable);
+import "./applicative.hnd" (Applicative);
+import "./traversable.hnd" (Traversable);
 
 -- The first n values of xs as an array, and what is left of xs.
 let rec take_array xs n =
@@ -53,8 +57,38 @@ let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
       xs
   );
 
-let map f xs: (a -> b) -> Array<a> -> Array<b> =
-  indexed_map (\i -> \v -> f v) xs;
+instance Functor Array { map f xs = indexed_map (\i -> \v -> f v) xs }
+
+-- A loop over the places, from the first or from the last.
+instance Foldable Array {
+  fold_left f start xs =
+    (
+      let rec go i acc =
+        if i == size xs then
+          acc
+        else
+          go (i + 1) (match get xs i with { Some x -> f acc x, None -> acc });
+      go 0 start
+    ),
+  fold_right f start xs =
+    (
+      let rec go i acc =
+        if i < 0 then
+          acc
+        else
+          go (i - 1) (match get xs i with { Some x -> f x acc, None -> acc });
+      go (size xs - 1) start
+    )
+}
+
+-- Each value's result, pushed onto what the ones before it made.
+instance Traversable Array {
+  traverse f xs =
+    fold_left
+      (\made -> \x -> apply (map (\done -> \y -> push done y) made) (f x))
+      (pure [])
+      xs
+}
 
 -- f of the values at each place both arrays have.
 let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
@@ -95,5 +129,35 @@ test "map" =
       title: "zip_with stops at the shorter",
       got: zip_with (\a -> \b -> a ++ b) ["a", "b", "c"] ["x", "y"],
       want: ["ax", "by"]
+    }
+  );
+test "fold and traverse" =
+  (
+    let half n = if n % 2 == 0 then Some (n / 2) else None;
+    perform equal {
+      title: "fold_left goes from the first",
+      got: fold_left (\acc -> \x -> acc * 10 + x) 0 [1, 2, 3],
+      want: 123
+    };
+    perform equal {
+      title: "fold_right goes from the last",
+      got: fold_right (\x -> \acc -> acc * 10 + x) 0 [1, 2, 3],
+      want: 321
+    };
+    perform equal {
+      title: "an empty fold",
+      got: fold_left (\a -> \b -> a + b) 7 [],
+      want: 7
+    };
+    perform equal {
+      title: "every one even",
+      got: traverse half [2, 4, 6],
+      want: Some [1, 2, 3]
+    };
+    perform equal { title: "one odd", got: traverse half [2, 3, 6], want: None };
+    perform equal {
+      title: "nothing to traverse",
+      got: traverse half [],
+      want: Some []
     }
   );

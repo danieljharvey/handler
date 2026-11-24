@@ -1,0 +1,27 @@
+-- A Functor and a Foldable that can map with a function whose results an
+-- Applicative holds, and hold what it makes in that Applicative, the way
+-- Haskell's Traversable is. traverse with Option is a map that gives None
+-- if any one result is None. Option's instance is here; List's is in
+-- list.hnd and Array's in array.hnd.
+import "./functor.hnd" (Functor);
+import "./foldable.hnd" (Foldable);
+import "./applicative.hnd" (Applicative);
+
+class Traversable t where Functor t, Foldable t {
+  traverse: (a -> f<b>) -> t<a> -> f<t<b>> where Applicative f
+}
+
+instance Traversable Option {
+  traverse f o =
+    match o with { Some x -> map (\y -> Some y) (f x), None -> pure None }
+}
+test "traverse an option" =
+  (
+    let half n = if n % 2 == 0 then Some (n / 2) else None;
+    perform equal {
+      title: "even",
+      got: traverse half (Some 4),
+      want: Some (Some 2)
+    };
+    perform equal { title: "odd", got: traverse half (Some 3), want: None }
+  );

@@ -1,6 +1,6 @@
 -- Egg.Logic.Action: what the tiles do to the players on them, and what the
 -- players do to the tiles below them.
-import "../lib/list.hnd" (List, Cons, Nil, fold_right, any_of, one, two);
+import "../lib/list.hnd" (List, Cons, Nil, any_of, one, two);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, to_indexed);
 import "../lib/map.hnd" (Table, lookup);
@@ -14,6 +14,7 @@ import "../types/tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel,
 import "../data/tile_set.hnd" (tiles);
 import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array);
 import "./map.hnd" (switch_tiles);
+import "../lib/foldable.hnd" (Foldable);
 
 type TileReturn = { outcome: Outcome, board: Grid<Tile>, score: Score }
 

@@ -1,7 +1,7 @@
 -- Egg.Logic.TakeTurn: one frame of the game. resizeBoard keeps only the
 -- action to go back to: the screen size it also set is the browser's, and
 -- the game state here has none.
-import "../lib/list.hnd" (List, Cons, Nil, filter, size, fold_right, first);
+import "../lib/list.hnd" (List, Cons, Nil, filter, size, first);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, set, to_indexed);
 import "../lib/map.hnd" (Table, lookup);
@@ -24,6 +24,7 @@ import "./initialise_level.hnd" (initialise_game_state);
 import "./map.hnd" (rotate_board, rotate_player, change_render_angle);
 import "./movement.hnd" (move_players);
 import "../lib/functor.hnd" (Functor);
+import "../lib/foldable.hnd" (Foldable);
 
 let spin_speed = 3;
 

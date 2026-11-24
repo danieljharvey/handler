@@ -38,6 +38,57 @@ instance Functor List {
     }
 }
 
+-- Two methods that do not call each other, the way most instances are.
+class Foldable t {
+  fold_left: (b -> a -> b) -> b -> t<a> -> b,
+  fold_right: (a -> b -> b) -> b -> t<a> -> b
+}
+
+instance Foldable List {
+  fold_left g start xs =
+    match xs with {
+      Nil -> start,
+      Cons c -> fold_left g (g start c.head) c.tail
+    },
+  fold_right g start xs =
+    match xs with {
+      Nil -> start,
+      Cons c -> g c.head (fold_right g start c.tail)
+    }
+}
+
+-- And a method with a constraint of its own.
+class Applicative f where Functor f {
+  pure: a -> f<a>,
+  apply: f<a -> b> -> f<a> -> f<b>
+}
+
+class Traversable t where Functor t, Foldable t {
+  traverse: (a -> f<b>) -> t<a> -> f<t<b>> where Applicative f
+}
+
+instance Functor Option {
+  map g o = match o with { Some x -> Some (g x), None -> None }
+}
+
+instance Applicative Option {
+  pure x = Some x,
+  apply og ox = match og with { Some g -> map g ox, None -> None }
+}
+
+instance Traversable List {
+  traverse g xs =
+    match xs with {
+      Nil -> pure Nil,
+      Cons c ->
+        apply (map (\h -> \t -> Cons { head: h, tail: t }) (g c.head)) (
+          traverse
+            g
+            c.tail
+        )
+    }
+}
+
 type SizeDict<a> = { size_of: a -> Int }
 
 let box_dict = SizeDict { size_of: \b -> b.w * b.h };
@@ -62,6 +113,46 @@ let rec total xs: List<Int> -> Int =
 
 -- The same through a constraint, for any f.
 let areas xs: f<Box> -> f<Int> where Functor f = map area xs;
+
+-- fold_left and traverse, written by hand for a list.
+let rec list_fold g start xs: (b -> a -> b) -> b -> List<a> -> b =
+  match xs with { Nil -> start, Cons c -> list_fold g (g start c.head) c.tail };
+
+let rec list_traverse g xs: (a -> Option<b>) -> List<a> -> Option<List<b>> =
+  match xs with {
+    Nil -> Some Nil,
+    Cons c ->
+      match g c.head with {
+        Some h ->
+          match list_traverse g c.tail with {
+            Some t -> Some (Cons { head: h, tail: t }),
+            None -> None
+          },
+        None -> None
+      }
+  };
+
+-- The same steps as Traversable List with Option, written by hand: a
+-- closure mapped into an option, then applied.
+let option_map g o: (a -> b) -> Option<a> -> Option<b> =
+  match o with { Some x -> Some (g x), None -> None };
+
+let option_apply og ox: Option<a -> b> -> Option<a> -> Option<b> =
+  match og with { Some g -> option_map g ox, None -> None };
+
+let rec list_traverse_applied g xs: (a -> Option<b>) -> List<a> -> Option<List<b>> =
+  match xs with {
+    Nil -> Some Nil,
+    Cons c ->
+      option_apply
+        (option_map (\h -> \t -> Cons { head: h, tail: t }) (g c.head))
+        (list_traverse_applied g c.tail)
+  };
+
+let positive b: Box -> Option<Int> = if b.w > 0 then Some (area b) else None;
+
+let traversed o: Option<List<Int>> -> Int =
+  match o with { Some xs -> total xs, None -> -1 };
 
 let rec boxes n acc: Int -> List<Box> -> List<Box> =
   if n == 0 then
@@ -227,6 +318,21 @@ test "each way gives the same answer" =
       want: total (list_map area (boxes 100 Nil))
     };
     perform equal {
+      title: "fold, by Foldable",
+      got: fold_left (\a -> \b -> a + area b) 0 (boxes 100 Nil),
+      want: list_fold (\a -> \b -> a + area b) 0 (boxes 100 Nil)
+    };
+    perform equal {
+      title: "traverse, by Traversable",
+      got: traversed (traverse positive (boxes 100 Nil)),
+      want: traversed (list_traverse positive (boxes 100 Nil))
+    };
+    perform equal {
+      title: "traverse, by hand with map and apply",
+      got: traversed (list_traverse_applied positive (boxes 100 Nil)),
+      want: traversed (list_traverse positive (boxes 100 Nil))
+    };
+    perform equal {
       title: "large",
       got: large_by_dictionary 1000 0,
       want: large_by_hand 1000 0
@@ -281,6 +387,33 @@ bench "a map by Functor" n =
   perform check { title: "runs", ok: total (map area (boxes n Nil)) >= 0 };
 bench "a map with a constraint" n =
   perform check { title: "runs", ok: total (areas (boxes n Nil)) >= 0 };
+
+bench "a fold by hand" n =
+  perform check {
+    title: "runs",
+    ok: list_fold (\a -> \b -> a + area b) 0 (boxes n Nil) >= 0
+  };
+bench "a fold by Foldable" n =
+  perform check {
+    title: "runs",
+    ok: fold_left (\a -> \b -> a + area b) 0 (boxes n Nil) >= 0
+  };
+
+bench "a traverse by hand" n =
+  perform check {
+    title: "runs",
+    ok: traversed (list_traverse positive (boxes n Nil)) >= 0
+  };
+bench "a traverse by hand, with map and apply" n =
+  perform check {
+    title: "runs",
+    ok: traversed (list_traverse_applied positive (boxes n Nil)) >= 0
+  };
+bench "a traverse by Traversable" n =
+  perform check {
+    title: "runs",
+    ok: traversed (traverse positive (boxes n Nil)) >= 0
+  };
 
 bench "a generic function with a superclass" n =
   perform equal {

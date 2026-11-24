@@ -2137,9 +2137,11 @@ resolve program = do
           )
     plainLabel (Identifier n) = Label (baseName n)
 
+    -- A library is resolved again where a file imports it, and its
+    -- dictionaries have their fields from the first time.
     withSupers supers held value@(Expr at inner) = case (M.lookup held supers, inner) of
       (Just these@(_ : _), Record fields) ->
-        Expr at (Record (fields <> [(superLabel sup, superField at sup) | sup <- these]))
+        Expr at (Record (fields <> [(superLabel sup, superField at sup) | sup <- these, superLabel sup `notElem` map fst fields]))
       _ -> value
 
     -- Eq's field is == at the instance's type, which is what checks the type

@@ -7,5 +7,8 @@ pass: each way gives the same answer / generic
 pass: each way gives the same answer / generic, by a constraint
 pass: each way gives the same answer / map, by Functor
 pass: each way gives the same answer / map, by a constraint
+pass: each way gives the same answer / fold, by Foldable
+pass: each way gives the same answer / traverse, by Traversable
+pass: each way gives the same answer / traverse, by hand with map and apply
 pass: each way gives the same answer / large
 pass: each way gives the same answer / large, by a constraint

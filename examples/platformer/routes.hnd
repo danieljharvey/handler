@@ -6,7 +6,8 @@
 import "./game.hnd" (Game, step, from_level);
 import "./physics.hnd" (Input, nothing);
 import "./levels/levels.hnd" (level1, level2, level3, level5, level6, level7, LevelData);
-import "../egg/lib/list.hnd" (List, Cons, Nil, fold_left);
+import "../egg/lib/list.hnd" (List, Cons, Nil);
+import "../egg/lib/foldable.hnd" (Foldable);
 
 -- The keys a route holds, the way game.rs's tests write them.
 let keys k: String -> Input =
