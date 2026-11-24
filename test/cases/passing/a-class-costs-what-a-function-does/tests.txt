@@ -1,3 +1,4 @@
+pass: each way gives the same answer / generic, by a superclass
 pass: each way gives the same answer / a list, by an instance that needs one
 pass: each way gives the same answer / a let rec
 pass: each way gives the same answer / an instance

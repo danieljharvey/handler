@@ -1,0 +1,6 @@
+[error]: this instance needs one of Show for Box, the class above its own, and there is none above here
+     ╭──▶ input@9:1-9:41
+     │
+   9 │ instance Pretty Box { pretty b = "box" }
+     • ┬───────────────────────────────────────
+─────╯

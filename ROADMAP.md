@@ -2437,6 +2437,35 @@ in a type.
    function's `Eq` now, and Wasm's `$same` compares those by looking, so
    it is allowed. See `a-generic-function-compares`.
 
+   **Superclasses. Done.** A class says what is above it after `where`:
+   `class Ord a where Eq a { less: a -> a -> Bool }`. A class's
+   dictionary holds each superclass's in a field, `$super@Show`, named by
+   the class as written. The resolve pass puts that field in each
+   instance's dictionary and its signature, with a name the typechecker
+   serves the way it serves any use, so an instance needs one of each
+   class above it for its type, and a context serves one where it needs
+   it. A class comes after the classes above it, and one above itself is
+   refused.
+
+   A binding that has a class has every class above it: a use of one of
+   them is read from the class's dictionary, a field at a time, so a
+   signature that says `Ord a` need not also say `Eq a`. With no
+   signature, a class another one claimed has above it is not taken
+   twice.
+
+   `Eq` above a class is checked the same way and costs a closure: its
+   field holds `==` at the instance's type, which is what checks the type
+   is one `==` can walk, and nothing reads it. An empty record said
+   nothing about the type, and an instance at a function type passed.
+
+   Two uses in one place are told apart by the name written there as
+   well as by the place. An instance's dictionary is one place, the
+   instance, holding its methods and the classes above it, and the first
+   superclass's use took over the record's first method.
+
+   A generic function that has `size_of` only through a class below
+   `Size` takes what one written by hand does: 175 ms against 176 ms.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

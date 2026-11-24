@@ -1,0 +1,11 @@
+-- An instance of a class needs an instance of each class above it, for the
+-- same type.
+type Box = { held: Int }
+
+class Show a { show: a -> String }
+
+class Pretty a where Show a { pretty: a -> String }
+
+instance Pretty Box { pretty b = "box" }
+
+1

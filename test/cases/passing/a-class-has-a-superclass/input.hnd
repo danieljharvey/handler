@@ -1,0 +1,40 @@
+-- A class may have classes above it, after where: an Ord compares with ==
+-- as well as with less, so every Ord is an Eq. An instance of it needs an
+-- instance of each above it for its type, and a binding that has Ord a has
+-- each of them too, so its signature says only Ord a.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Show a { show: a -> String }
+
+class Ord a where Eq a { less: a -> a -> Bool }
+
+class Pretty a where Show a { pretty: a -> String }
+
+instance Show Int {
+  show n = if n < 0 then "-" else if n == 0 then "0" else "+"
+}
+
+instance Ord Int { less x y = x < y }
+
+instance Pretty Int { pretty n = "<" ++ show n ++ ">" }
+
+-- == and less, from Ord a alone.
+let rec insert x xs: a -> List<a> -> List<a> where Ord a =
+  match xs with {
+    Nil -> Cons { head: x, tail: Nil },
+    Cons c ->
+      if x == c.head then
+        xs
+      else if less x c.head then
+        Cons { head: x, tail: xs }
+      else
+        Cons { head: c.head, tail: insert x c.tail }
+  };
+
+-- show, from Pretty a alone.
+let both x: a -> String where Pretty a = show x ++ pretty x;
+
+let rec all xs: List<a> -> String where Pretty a =
+  match xs with { Nil -> "", Cons c -> both c.head ++ all c.tail };
+
+all (insert 2 (insert (-1) (insert 3 (insert 2 Nil))))

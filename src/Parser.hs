@@ -23,6 +23,8 @@ import Compiler.Types
     instanceBinding,
     instanceDictionary,
     eqClass,
+    superLabel,
+    superName,
     substituteTy,
     Clause (..),
     Effect (..),
@@ -178,6 +180,8 @@ data ResolveError
     InstanceExtraMethod Span TyName Identifier
   | -- | A signature's constraint on a variable its type does not have.
     ConstraintNotInType Span TyName TyVar
+  | -- | A class that is its own superclass, directly or through others.
+    SuperclassCycle Span TyName
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -216,6 +220,7 @@ resolveSpan = \case
   InstanceMissingMethod s _ _ -> s
   InstanceExtraMethod s _ _ -> s
   ConstraintNotInType s _ _ -> s
+  SuperclassCycle s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -278,6 +283,7 @@ resolveMessage = \case
   DuplicateInstance _ (TyName c) ty -> "there are two instances of " <> named c <> " for " <> spellTy ty
   InstanceMissingMethod _ (TyName c) (Identifier m) -> "the instance of " <> named c <> " has no " <> named m
   InstanceExtraMethod _ (TyName c) (Identifier m) -> named c <> " has no method " <> named m <> " for this instance to give, or the instance gives it twice"
+  SuperclassCycle _ (TyName c) -> "the class " <> named c <> " is its own superclass, through the ones it names"
   ConstraintNotInType _ (TyName c) (TyVar v) ->
     named c <> " " <> T.unpack v <> " is about " <> T.unpack v <> ", and the type has no " <> T.unpack v
   where
@@ -750,10 +756,19 @@ classDeclParser = do
   at <- getOffset
   cdName <- TyName <$> typeName at
   cdParam <- typeParamParser
+  cdSupers <- option [] (keyword "where" *> (superParser cdParam `sepBy1` symbol ","))
   cdMethods <- braces (methodSigParser `sepEndBy1` symbol ",")
   end <- getOffset
-  pure ClassDecl {cdSpan = Span start end, cdName, cdParam, cdMethods, cdFile = Nothing}
+  pure ClassDecl {cdSpan = Span start end, cdName, cdParam, cdSupers, cdMethods, cdFile = Nothing}
   where
+    -- A superclass is about the class's own parameter.
+    superParser param = do
+      at <- getOffset
+      cls <- TyName <$> typeName at
+      v <- typeParamParser
+      if v == param
+        then pure cls
+        else failAt at "a superclass is about the class's own parameter"
     methodSigParser = do
       from <- getOffset
       msName <- identifier
@@ -1838,8 +1853,8 @@ resolve program = do
       ty <- [opParam sig, opResult sig]
     ]
   classes <- resolveClasses table
-  signatures <- resolveInstances table classes
-  body' <- builtins mempty <$> go table cases effects operations (withSignatures signatures body)
+  (signatures, supers) <- resolveInstances table classes
+  body' <- builtins mempty <$> go table cases effects operations (withSignatures signatures supers body)
   tests <-
     traverse
       (\t -> (\b -> t {testBody = builtins (boundAbove (testSpan t)) b}) <$> go table cases effects operations (testBody t))
@@ -1890,12 +1905,24 @@ resolve program = do
       traverse_
         (\m -> Left (BuiltInName (msSpan m) ((\(Identifier n) -> n) (msName m))))
         [m | m <- methods, M.member (msName m) builtinFunctions]
+      -- A superclass is a class, and a class comes after its superclasses,
+      -- so a unit that names one is after it. A class cannot be its own.
+      let names = S.fromList (map cdName classes)
+      traverse_ (\(c, sup) -> Left (UnknownClass (cdSpan c) sup)) [(c, sup) | c <- classes, sup <- cdSupers c, not (S.member sup names)]
+      ordered <- inOrder [] classes
       traverse
         ( \c -> do
             methods' <- traverse (method table c) (cdMethods c)
             pure c {cdMethods = methods'}
         )
-        classes
+        ordered
+    inOrder done [] = pure (reverse done)
+    inOrder done waiting = case [c | c <- waiting, all (`elem` map cdName done) (cdSupers c)] of
+      [] -> Left (SuperclassCycle (cdSpan (head' waiting)) (cdName (head' waiting)))
+      ready -> inOrder (reverse ready <> done) [c | c <- waiting, c `notElem` ready]
+    head' = \case
+      (c : _) -> c
+      [] -> eqClass
     method table c m = do
       let ty = refer table (S.singleton (cdParam c)) (msType m)
       checkArities table (msSpan m) ty
@@ -1913,7 +1940,8 @@ resolve program = do
       case firstDuplicate fst [((inClass i, instanceBinding (Identifier "") (inType i)), i) | (i, _) <- checked] of
         Just (_, i) -> Left (DuplicateInstance (inSpan i) (inClass i) (inType i))
         Nothing -> pure ()
-      pure (M.fromList (concatMap snd checked))
+      let supers = M.fromList [(inDictionary i, maybe [] cdSupers (M.lookup (inClass i) byName)) | (i, _) <- checked]
+      pure (M.fromList (concatMap snd checked), supers)
     instanceOf table byName i = do
       -- Every type == can walk has Eq already.
       when (inClass i == cdName eqClass) (Left (BuiltInName (inSpan i) "Eq"))
@@ -1952,25 +1980,58 @@ resolve program = do
       -- Each method has the class's type for it, and needs what the
       -- instance does. So does the dictionary, a record of the methods,
       -- so every use gives it what it needs in the order the context says.
+      -- It holds a dictionary for each superclass too, at the same type.
       let needs t = if null (inContext i) then t else TConstrained t (inContext i)
           methodType m = substituteTy (M.singleton (cdParam c) ty) (msType m)
-          plain (Identifier n) = Label (baseName n)
       pure
         ( i {inType = ty},
-          (inDictionary i, needs (TRecord (sortOn fst [(plain (msName m), methodType m) | m <- cdMethods c])))
+          (inDictionary i, needs (dictionaryTy byName (cdName c) ty))
             : [ (held, needs (methodType m))
               | (methodName, held) <- inMethods i,
                 m <- cdMethods c,
                 msName m == methodName
               ]
         )
+    -- A class's dictionary at a type, as a written type: a field for each
+    -- method, by its name as written, and one for each superclass's.
+    dictionaryTy byName cls ty = case M.lookup cls byName of
+      -- Eq's is == at the type: it is compared there, and nothing reads it.
+      _ | cls == cdName eqClass -> TFun ty (TFun ty TBool)
+      Nothing -> TRecord []
+      Just c ->
+        TRecord
+          ( sortOn
+              fst
+              ( [(plainLabel (msName m), substituteTy (M.singleton (cdParam c) ty) (msType m)) | m <- cdMethods c]
+                  <> [(superLabel sup, dictionaryTy byName sup ty) | sup <- cdSupers c]
+              )
+          )
+    plainLabel (Identifier n) = Label (baseName n)
+
+    withSupers supers held value@(Expr at inner) = case (M.lookup held supers, inner) of
+      (Just these@(_ : _), Record fields) ->
+        Expr at (Record (fields <> [(superLabel sup, superField at sup) | sup <- these]))
+      _ -> value
+
+    -- Eq's field is == at the instance's type, which is what checks the type
+    -- is one == can walk. Any other's is the class's dictionary there.
+    superField at sup
+      | sup == cdName eqClass =
+          let x = Identifier "$x"
+              y = Identifier "$y"
+           in Expr at (Lambda x (Expr at (Lambda y (Expr at (Prim PEq [Expr at (Var x), Expr at (Var y)])))))
+      | otherwise = Expr at (Var (superName sup))
 
     -- The signatures go on the groups the instances are, which are in the
     -- file's own block.
-    withSignatures signatures = spine
+    --
+    -- An instance's dictionary gets a field for each superclass's, which
+    -- names the class: the typechecker serves it the way it serves a use.
+    withSignatures signatures supers = spine
       where
         spine (Expr ann expr) = Expr ann $ case expr of
-          Let held said value rest -> Let held (maybe said Just (M.lookup held signatures)) value (spine rest)
+          Let held said value rest ->
+            Let held (maybe said Just (M.lookup held signatures)) (withSupers supers held value) (spine rest)
           LetRec group rest ->
             LetRec
               [b {rbSignature = maybe (rbSignature b) Just (M.lookup (rbName b) signatures)} | b <- group]

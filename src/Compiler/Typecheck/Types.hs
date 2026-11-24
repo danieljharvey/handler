@@ -40,6 +40,8 @@ module Compiler.Typecheck.Types
     claimPending,
     recordReduced,
     takeReduced,
+    recordVia,
+    takeVia,
     pendingById,
     takeClaimed,
     recordTakes,
@@ -387,6 +389,10 @@ data InferState = InferState
     isReduced :: M.Map Int (Identifier, [Int]),
     -- | Every use kept in this run, by its number, whatever became of it.
     isEvery :: M.Map Int Pending,
+    -- | A dictionary a binding has through another it takes: the parameter
+    -- it is read from, that parameter's class, and the superclasses from
+    -- there to it, a field each.
+    isVia :: M.Map Identifier (Identifier, TyName, [TyName]),
     -- | The dictionaries each binding with a constraint takes.
     isTakes :: Takes
   }
@@ -432,6 +438,9 @@ data Use
     UseCompare
   | -- | The test effect's @equal@, which compares the way @==@ does.
     UseEqual
+  | -- | A superclass's dictionary, in an instance's dictionary, by the
+    -- name the parser wrote there.
+    UseSuper Identifier
   deriving (Eq, Show)
 
 -- | Keep a use, with a number of its own.
@@ -465,6 +474,17 @@ takeReduced = Infer $ do
   reduced <- gets isReduced
   modify' (\state -> state {isReduced = mempty})
   pure reduced
+
+-- | Say a dictionary is read from another a binding takes.
+recordVia :: Identifier -> (Identifier, TyName, [TyName]) -> Infer ()
+recordVia name via = Infer (modify' (\state -> state {isVia = M.insert name via (isVia state)}))
+
+-- | What is read from another dictionary so far, and none after.
+takeVia :: Infer (M.Map Identifier (Identifier, TyName, [TyName]))
+takeVia = Infer $ do
+  via <- gets isVia
+  modify' (\state -> state {isVia = mempty})
+  pure via
 
 -- | A use kept in this run, by its number.
 pendingById :: Int -> Infer (Maybe Pending)
@@ -539,7 +559,7 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty)
+  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty)
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))

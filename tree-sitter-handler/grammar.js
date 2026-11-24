@@ -117,6 +117,7 @@ module.exports = grammar({
       'class',
       field('name', alias($.constructor, $.type_name)),
       field('parameter', alias($.name, $.type_parameter)),
+      optional($.where_clause),
       '{',
       sepEnd1(',', $.method_signature),
       '}',
