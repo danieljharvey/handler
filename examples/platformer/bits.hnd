@@ -11,9 +11,10 @@
 -- original draws them from a 64 bit xorshift, and an int is 32 bits, so this
 -- draws them from Park and Miller's generator, worked by Schrage's method so
 -- that no product grows past 32 bits.
-import "../egg/lib/list.hnd" (List, Cons, Nil, map, filter, any_of, size as size_of);
+import "../egg/lib/list.hnd" (List, Cons, Nil, filter, any_of, size as size_of);
 import "../egg/lib/number.hnd" (modulo);
 import "./sine.hnd" (sine, cosine);
+import "../egg/lib/functor.hnd" (Functor);
 
 -- colour is a CSS colour. id is the same bit from one frame to the next, so
 -- the host can draw between them.

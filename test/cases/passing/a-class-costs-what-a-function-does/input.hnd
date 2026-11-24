@@ -27,6 +27,17 @@ instance Size List<a> where Size a {
     match xs with { Nil -> 0, Cons c -> size_of c.head + size_of c.tail }
 }
 
+-- A class over a type that takes an argument: map has a and b of its own.
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+instance Functor List {
+  map g xs =
+    match xs with {
+      Nil -> Nil,
+      Cons c -> Cons { head: g c.head, tail: map g c.tail }
+    }
+}
+
 type SizeDict<a> = { size_of: a -> Int }
 
 let box_dict = SizeDict { size_of: \b -> b.w * b.h };
@@ -38,6 +49,19 @@ let rec area_rec b: Box -> Int = b.w * b.h;
 -- The same, written by hand for a list of boxes.
 let rec list_area xs: List<Box> -> Int =
   match xs with { Nil -> 0, Cons c -> area c.head + list_area c.tail };
+
+-- map, written by hand for a list.
+let rec list_map g xs: (a -> b) -> List<a> -> List<b> =
+  match xs with {
+    Nil -> Nil,
+    Cons c -> Cons { head: g c.head, tail: list_map g c.tail }
+  };
+
+let rec total xs: List<Int> -> Int =
+  match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+
+-- The same through a constraint, for any f.
+let areas xs: f<Box> -> f<Int> where Functor f = map area xs;
 
 let rec boxes n acc: Int -> List<Box> -> List<Box> =
   if n == 0 then
@@ -193,6 +217,16 @@ test "each way gives the same answer" =
       want: want
     };
     perform equal {
+      title: "map, by Functor",
+      got: total (map area (boxes 100 Nil)),
+      want: total (list_map area (boxes 100 Nil))
+    };
+    perform equal {
+      title: "map, by a constraint",
+      got: total (areas (boxes 100 Nil)),
+      want: total (list_map area (boxes 100 Nil))
+    };
+    perform equal {
       title: "large",
       got: large_by_dictionary 1000 0,
       want: large_by_hand 1000 0
@@ -240,6 +274,13 @@ bench "a list by hand" n =
   perform check { title: "runs", ok: list_area (boxes n Nil) >= 0 };
 bench "a list by an instance that needs one" n =
   perform check { title: "runs", ok: size_of (boxes n Nil) >= 0 };
+
+bench "a map by hand" n =
+  perform check { title: "runs", ok: total (list_map area (boxes n Nil)) >= 0 };
+bench "a map by Functor" n =
+  perform check { title: "runs", ok: total (map area (boxes n Nil)) >= 0 };
+bench "a map with a constraint" n =
+  perform check { title: "runs", ok: total (areas (boxes n Nil)) >= 0 };
 
 bench "a generic function with a superclass" n =
   perform equal {

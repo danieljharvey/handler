@@ -2510,6 +2510,29 @@ in a type.
    application. A method with no function argument has a row nothing
    fills, as before. The examples compile to the same code as before.
 
+   **`Functor`. Done.** A type variable can take type arguments: `f<a>`.
+   `class Functor f { map: (a -> b) -> f<a> -> f<b> }` is a class over a
+   type that still takes one, and `instance Functor List` is for `List`
+   with its argument left off.
+   - `f<a>` unifies with a name by its last arguments, the way Haskell's
+     rule goes, so `f<a>` against `Result<String, Int>` gives
+     `f := Result<String>`, and `instance Functor Result<e>` maps over
+     what is `Ok`.
+   - resolve counts arguments in place of kinds. One type gives a
+     variable one number of them, a constraint gives its class's number,
+     an instance leaves off the class's number, and a type's or an
+     operation's declaration gives a variable none. `list<Int>` with
+     `List` declared is still a type written in lower case.
+   - `Functor` is the egg's, in `lib/functor.hnd`, with `Option`'s
+     instance, and `List`'s is in `lib/list.hnd`. `map_option` is gone.
+     The egg and the platformer compile to the same code as before, so
+     the classes cost nothing there.
+   - In the cost case, a map over a million boxes takes 197 ms by hand,
+     197 ms through `Functor` and 200 ms through a constraint.
+
+   Not yet: `Functor Array`, because `Array` is not a declared name, and
+   `Foldable` and `Traversable`.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

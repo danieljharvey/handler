@@ -7,9 +7,9 @@
 -- list of entries kept sorted by key, the way Data.Map keeps them, and not
 -- the game's table, which keeps the order things were put in. It has no
 -- name of its own, and is written out as list<path_entry> where it is used.
-import "../lib/list.hnd" (List, Cons, Nil, map, find, any_of, concat, size, nub_by, fold_right);
-import "../lib/option.hnd" (map_option);
+import "../lib/list.hnd" (List, Cons, Nil, find, any_of, concat, size, nub_by, fold_right);
 import "./coord.hnd" (SmallCoord, small_coord_before, same_small_coord);
+import "../lib/functor.hnd" (Functor);
 
 type PathEntry = { key: SmallCoord, value: List<SmallCoord> }
 
@@ -64,7 +64,7 @@ let is_key c p: SmallCoord -> List<PathEntry> -> Bool =
   any_of p (\e -> same_small_coord e.key c);
 
 let lookup c p: SmallCoord -> List<PathEntry> -> Option<List<SmallCoord>> =
-  map_option (\e -> e.value) (find (\e -> same_small_coord e.key c) p);
+  map (\e -> e.value) (find (\e -> same_small_coord e.key c) p);
 
 let get_previously_found p: List<PathEntry> -> List<SmallCoord> =
   nub_by same_small_coord (concat (list_to_items p));

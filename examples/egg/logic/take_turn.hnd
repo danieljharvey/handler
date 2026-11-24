@@ -1,8 +1,8 @@
 -- Egg.Logic.TakeTurn: one frame of the game. resizeBoard keeps only the
 -- action to go back to: the screen size it also set is the browser's, and
 -- the game state here has none.
-import "../lib/list.hnd" (List, Cons, Nil, map, filter, size, fold_right, first);
-import "../lib/option.hnd" (with_default, map_option);
+import "../lib/list.hnd" (List, Cons, Nil, filter, size, fold_right, first);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, set, to_indexed);
 import "../lib/map.hnd" (Table, lookup);
 import "../types/action.hnd" (Action, Paused, Playing, Turning, Resize);
@@ -23,6 +23,7 @@ import "./create_players.hnd" (change_player_kind);
 import "./initialise_level.hnd" (initialise_game_state);
 import "./map.hnd" (rotate_board, rotate_player, change_render_angle);
 import "./movement.hnd" (move_players);
+import "../lib/functor.hnd" (Functor);
 
 let spin_speed = 3;
 
@@ -282,7 +283,7 @@ test "Take turn / go" =
     let gs = test_game_state;
     perform equal {
       title: "a turn moves on by the spin speed",
-      got: map_option (\g -> g.current) (
+      got: map (\g -> g.current) (
         go 1 (Some RightArrow) {
           ...gs,
           current: Playing
@@ -292,7 +293,7 @@ test "Take turn / go" =
     };
     perform equal {
       title: "a finished turn turns the board",
-      got: map_option (\g -> g.rotations) (
+      got: map (\g -> g.rotations) (
         go 1 None {
           ...gs,
           current: Turning { clockwise: Clockwise, angle: 90 }

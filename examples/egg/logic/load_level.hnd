@@ -2,8 +2,8 @@
 -- a level's JSON with Data.Argonaut, which is not ported: the levels are
 -- written out as source in ../levels, and what is left here is turning a
 -- board of tile ids into a level.
-import "../lib/list.hnd" (List, Cons, Nil, map, all_of, filter, size);
-import "../lib/option.hnd" (with_default, map_option);
+import "../lib/list.hnd" (List, Cons, Nil, all_of, filter, size);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, indexed_map, from_rows, get);
 import "../lib/map.hnd" (Table, lookup);
 import "../types/board.hnd" (BoardSize);
@@ -12,6 +12,7 @@ import "../types/tile.hnd" (Tile, JsonTile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
 import "../levels/levels.hnd" (Level as LevelText, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19);
 import "../levels/level.hnd" (rows);
+import "../lib/functor.hnd" (Functor);
 
 let get_tile_by_id tile_map i: Table<Int, Tile> -> Int -> Tile =
   with_default empty_tile (lookup tile_map i);
@@ -21,9 +22,10 @@ let tile_from_json tile_map json: Table<Int, Tile> -> JsonTile -> Tile =
 
 -- Ragged rows are no board, the way Matrix.fromArray says.
 let create_board tile_map json: Table<Int, Tile> -> List<List<JsonTile>> -> Option<Grid<Tile>> =
-  map_option
-    (\g -> indexed_map (\x -> \y -> \t -> tile_from_json tile_map t) g)
-    (from_rows json);
+  map (\g -> indexed_map (\x -> \y -> \t -> tile_from_json tile_map t) g) (
+    from_rows
+      json
+  );
 
 let check_width_and_height board bs: Grid<Tile> -> BoardSize -> Option<BoardSize> =
   if bs.width == board.width && bs.height == board.height then Some bs else None;
@@ -98,13 +100,13 @@ test "LoadLevel / convert" =
       );
     perform equal {
       title: "a level of the size it says",
-      got: map_option (\l -> l.level_id) converted,
+      got: map (\l -> l.level_id) converted,
       want: Some 7
     };
     perform equal {
       title: "each id is its tile",
       got: match converted with {
-        Some l -> map_option (\t -> t.title) (get l.board 1 0),
+        Some l -> map (\t -> t.title) (get l.board 1 0),
         None -> None
       },
       want: Some "Egg Cup"
@@ -116,7 +118,7 @@ test "LoadLevel / convert" =
     };
     perform equal {
       title: "a size that does not match is no level",
-      got: map_option (\l -> l.level_id) (
+      got: map (\l -> l.level_id) (
         convert tiles (
           JsonLevel {
             board: small_board,

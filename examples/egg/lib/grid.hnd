@@ -4,8 +4,9 @@
 -- at y * width + x and a lookup is one step. A function here that has the
 -- name of a built-in uses the built-in in its own body, because a binding
 -- is not in scope in what it binds.
-import "./list.hnd" (List, Cons, Nil, map, concat, size as list_size, all_of, first);
+import "./list.hnd" (List, Cons, Nil, concat, size as list_size, all_of, first);
 import "./array.hnd" (from_list, indexed_map as indexed_map_array, zip_with as zip_with_array);
+import "./functor.hnd" (Functor);
 
 type Grid<a> = { width: Int, height: Int, cells: Array<a> }
 
