@@ -84,6 +84,7 @@ shapeOf table ty = do
       TypeFun {} -> Left "a function, and nothing can compare a made-up function"
       TypeVar _ -> Left "not known, and nothing is made up for any type. A signature says which type it means"
       TypeRigid _ _ -> Left "not known, and nothing is made up for any type. A signature says which type it means"
+      TypeApply {} -> Left "not known, and nothing is made up for any type. A signature says which type it means"
 
 -- | What a declared type stands for, with its arguments put in.
 unfold :: TypeTable -> TyName -> [Shape] -> Either String Shape
@@ -103,6 +104,7 @@ unfold table name args = case M.lookup name table of
       TArray inner -> SArray <$> fromTy env inner
       TVar v -> maybe (Left ("the type " <> spellName name <> ", whose parameter is not given")) Right (M.lookup v env)
       TFun _ _ -> Left ("the type " <> spellName name <> ", which holds a function, and nothing can compare a made-up function")
+      TApply _ _ -> Left ("the type " <> spellName name <> ", whose parameter takes arguments")
 
 spellName :: TyName -> String
 spellName (TyName n) = T.unpack (T.takeWhile (/= '#') n)

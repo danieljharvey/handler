@@ -1,0 +1,4 @@
+-- One type gives f one type argument and then none.
+let odd x: f<Int> -> f = x;
+
+1

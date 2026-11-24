@@ -204,6 +204,7 @@ surfaceVars = \case
   TArray held -> surfaceVars held
   TUnit -> mempty
   TVar var -> S.singleton var
+  TApply var args -> S.insert var (foldMap surfaceVars args)
   TFun from to -> surfaceVars from <> surfaceVars to
 
 -------------------------------------------------------------------------------
@@ -256,6 +257,7 @@ typeFree = \case
   TypeVariant cases tailVar ->
     foldMap (typeFree . snd) cases <> maybe mempty S.singleton tailVar
   TypeNamed _ args -> foldMap typeFree args
+  TypeApply held args -> typeFree held <> foldMap typeFree args
   TypeArray held -> typeFree held
   TypeUnit -> mempty
   -- A row carries the arguments of every label it has, so a type variable
@@ -278,6 +280,7 @@ rowFreeOfType = \case
   TypeRecord fields _ -> foldMap (rowFreeOfType . snd) fields
   TypeVariant cases _ -> foldMap (rowFreeOfType . snd) cases
   TypeNamed _ args -> foldMap rowFreeOfType args
+  TypeApply held args -> rowFreeOfType held <> foldMap rowFreeOfType args
   TypeArray held -> rowFreeOfType held
   TypeUnit -> mempty
   TypeFun from row to ->
@@ -596,6 +599,7 @@ quietType ty = plain
       TypeRecord fields tailVar -> TypeRecord [(label, quiet t) | (label, t) <- fields] tailVar
       TypeVariant cases tailVar -> TypeVariant [(label, quiet t) | (label, t) <- cases] tailVar
       TypeNamed name args -> TypeNamed name (map quiet args)
+      TypeApply held args -> TypeApply (quiet held) (map quiet args)
       TypeArray held -> TypeArray (quiet held)
       other -> other
     quietRow = \case
@@ -892,6 +896,7 @@ canonicalScheme (Scheme _ _ ty constraints) =
       TypeRecord fields tailVar -> TypeRecord (map (fmap renameType) fields) (var <$> tailVar)
       TypeVariant cases tailVar -> TypeVariant (map (fmap renameType) cases) (var <$> tailVar)
       TypeNamed name args -> TypeNamed name (map renameType args)
+      TypeApply held args -> TypeApply (renameType held) (map renameType args)
       TypeArray held -> TypeArray (renameType held)
       TypeFun from row to -> TypeFun (renameType from) (renameRow row) (renameType to)
       other -> other
@@ -906,6 +911,7 @@ schemeRefs = S.toList . go . schemeType
   where
     go = \case
       TypeNamed name args -> S.insert (RefType name) (foldMap go args)
+      TypeApply held args -> go held <> foldMap go args
       TypeArray held -> go held
       TypeRecord fields _ -> foldMap (go . snd) fields
       TypeVariant cases _ -> foldMap (go . snd) cases
@@ -2222,6 +2228,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
       TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
       TypeNamed _ args -> foldMap rigidsOf args
+      TypeApply held args -> rigidsOf held <> foldMap rigidsOf args
       TypeArray held -> rigidsOf held
       TypeFun from row to -> rigidsOf from <> rigidsOfRow row <> rigidsOf to
     rigidsOfRow row = case row of
@@ -2459,6 +2466,8 @@ renderType names@(Names typeNames _) = \case
   TypeNamed (TyName name) [] -> T.unpack (baseName name)
   TypeNamed (TyName name) args ->
     T.unpack (baseName name) <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
+  TypeApply held args ->
+    renderType names held <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeArray held -> "Array<" <> renderType names held <> ">"
   TypeUnit -> "Unit"
   TypeFun from row to ->
@@ -2504,6 +2513,7 @@ typeVarsInOrder = \case
   TypeVariant cases tailVar ->
     concatMap (typeVarsInOrder . snd) cases <> maybe [] pure tailVar
   TypeNamed _ args -> concatMap typeVarsInOrder args
+  TypeApply held args -> typeVarsInOrder held <> concatMap typeVarsInOrder args
   TypeArray held -> typeVarsInOrder held
   TypeUnit -> []
   TypeFun from row to ->
@@ -2526,6 +2536,7 @@ rowVarsOfTypeInOrder = \case
   TypeRecord fields _ -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeVariant cases _ -> concatMap (rowVarsOfTypeInOrder . snd) cases
   TypeNamed _ args -> concatMap rowVarsOfTypeInOrder args
+  TypeApply held args -> rowVarsOfTypeInOrder held <> concatMap rowVarsOfTypeInOrder args
   TypeArray held -> rowVarsOfTypeInOrder held
   TypeUnit -> []
   TypeFun from row to ->

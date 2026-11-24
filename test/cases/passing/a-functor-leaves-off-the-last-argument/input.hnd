@@ -1,0 +1,18 @@
+-- Result takes two type arguments, and Functor's variable takes one, so the
+-- instance is for Result<e>: the error stays as it is and map reaches only
+-- what is Ok. That is Haskell's rule, the last argument is the one left off.
+type Result<e, a> = < Err: e, Ok: a >
+
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+instance Functor Result<e> {
+  map g r = match r with { Err e -> Err e, Ok x -> Ok (g x) }
+}
+
+let twice r: f<Int> -> f<Int> where Functor f =
+  map (\x -> x * 2) (map (\x -> x + 1) r);
+
+let shown r: Result<String, Int> -> String =
+  match r with { Err e -> e, Ok 8 -> "eight", Ok -> "other" };
+
+shown (twice (Ok 3)) ++ " " ++ shown (twice (Err "no"))

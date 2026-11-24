@@ -1,0 +1,6 @@
+[error]: only the type of a binding or a method can give the type variable f type arguments
+     ╭──▶ input@2:1-2:34
+     │
+   2 │ type Holder<f> = { held: f<Int> }
+     • ┬────────────────────────────────
+─────╯

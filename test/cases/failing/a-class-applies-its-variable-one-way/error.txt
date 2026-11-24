@@ -1,0 +1,6 @@
+[error]: the type variable f has a different number of type arguments in two places
+     ╭──▶ input@2:1-2:50
+     │
+   2 │ class Odd f { one: f<Int> -> Int, two: f -> Int }
+     • ┬────────────────────────────────────────────────
+─────╯

@@ -1,0 +1,6 @@
+[error]: the signature says f, which is any type, but the body needs List there
+     ╭──▶ input@4:24-4:51
+     │
+   4 │ let one x: a -> f<a> = Cons { head: x, tail: Nil };
+     •                        ┬──────────────────────────
+─────╯

@@ -259,6 +259,7 @@ tyNames = \case
   TString -> mempty
   TUnit -> mempty
   TVar _ -> mempty
+  TApply _ args -> foldMap tyNames args
   -- A constraint names a class, which is a unit the way a type is.
   TConstrained inner constraints -> tyNames inner <> S.fromList (map fst constraints)
 
@@ -583,6 +584,7 @@ encTy = \case
   TVariant cases -> B.char7 'v' <> encList (\(l, t) -> encLabel l <> encTy t) cases
   TNamed (TyName n) args -> B.char7 'n' <> encText n <> encList encTy args
   TVar v -> B.char7 'a' <> encTyVar v
+  TApply v args -> B.char7 'p' <> encTyVar v <> encList encTy args
   TFun from to -> B.char7 'f' <> encTy from <> encTy to
   TArray inner -> B.char7 'l' <> encTy inner
   TConstrained inner constraints ->

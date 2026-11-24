@@ -1,0 +1,6 @@
+[error]: a type's name starts with a capital letter: List, not list
+     ╭──▶ input@4:1-4:33
+     │
+   4 │ let first xs: list<Int> -> Int = 0;
+     • ┬───────────────────────────────
+─────╯

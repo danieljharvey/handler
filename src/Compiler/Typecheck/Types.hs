@@ -57,6 +57,8 @@ module Compiler.Typecheck.Types
     declaredType,
     fromSurface,
     fromMethod,
+    applyTo,
+    splitApplied,
     unfold,
     extendSubst,
     zonkType,
@@ -128,6 +130,12 @@ data Type
     -- agree, which is what makes a type that mentions itself terminate: the
     -- comparison stops at the name.
     TypeNamed TyName [Type]
+  | -- | A variable applied to arguments: @f<a>@, where @f@ stands for a
+    -- type that still takes them, such as @List@. The head is a variable,
+    -- or what one was renamed to. Once it is solved to a name,
+    -- 'applyType' puts the arguments after the name's own, so @f<a>@ with
+    -- @f := List@ is @List<a>@. See 'applyTo'.
+    TypeApply Type [Type]
   | -- | @array<a>@. See 'Compiler.Types.TArray'.
     TypeArray Type
   | TypeUnit
@@ -258,6 +266,7 @@ applyType subst = go
             -- Nothing else can be in a tail, so leave it as it is.
             _ -> TypeVariant applied tailVar
     go (TypeNamed name args) = TypeNamed name (map go args)
+    go (TypeApply held args) = applyTo (go held) (map go args)
     go (TypeArray held) = TypeArray (go held)
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
@@ -267,6 +276,24 @@ applyType subst = go
     solvedTail var = case M.lookup var (substTypes subst) of
       Just (TypeVar next) -> Just (fromMaybe (TypeVar next) (solvedTail next))
       other -> other
+
+-- | A type that still takes arguments, given them. A name takes them after
+-- its own, which is what lets @f := Result<e>@ make @f<a>@ a
+-- @Result<e, a>@. Anything else stays an application.
+applyTo :: Type -> [Type] -> Type
+applyTo held [] = held
+applyTo (TypeNamed name args) more = TypeNamed name (args <> more)
+applyTo (TypeApply held args) more = TypeApply held (args <> more)
+applyTo held more = TypeApply held more
+
+-- | A type as something applied to its last @n@ arguments, and those
+-- arguments: @List<Int>@ at one is @List@ and @[Int]@. 'Nothing' when it
+-- does not have that many.
+splitApplied :: Int -> Type -> Maybe (Type, [Type])
+splitApplied n = \case
+  TypeNamed name args | length args >= n -> Just (TypeNamed name (take (length args - n) args), drop (length args - n) args)
+  TypeApply held args | length args >= n -> Just (applyTo held (take (length args - n) args), drop (length args - n) args)
+  _ -> Nothing
 
 applyRow :: Subst -> Row -> Row
 applyRow subst = go
@@ -659,6 +686,9 @@ fromSurfaceWith arrowRow assign = \case
   TArray held -> TypeArray <$> fromSurfaceWith arrowRow assign held
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
+  TApply name args -> do
+    held <- maybe freshType pure (M.lookup name assign)
+    applyTo held <$> traverse (fromSurfaceWith arrowRow assign) args
   TFun from to ->
     TypeFun <$> fromSurfaceWith arrowRow assign from <*> arrowRow <*> fromSurfaceWith arrowRow assign to
 

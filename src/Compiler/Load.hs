@@ -611,6 +611,7 @@ signatureNames (Expr at body) = here <> foldMap signatureNames body
       TNamed n args -> n : concatMap tyNames' args
       TFun from to -> tyNames' from <> tyNames' to
       TArray inner -> tyNames' inner
+      TApply _ args -> concatMap tyNames' args
       TRecord fields -> concatMap (tyNames' . snd) fields
       TVariant cases -> concatMap (tyNames' . snd) cases
       TConstrained inner constraints -> map fst constraints <> tyNames' inner
@@ -915,6 +916,7 @@ renameTy r params = go
       TVariant cases -> TVariant [(look (rCases r) c, go t) | (c, t) <- cases]
       TFun from to -> TFun (go from) (go to)
       TArray inner -> TArray (go inner)
+      TApply v args -> TApply v (map go args)
       -- A constraint names a class, which an import renames as a type.
       TConstrained inner constraints -> TConstrained (go inner) [(look (rTypes r) c, v) | (c, v) <- constraints]
       other -> other

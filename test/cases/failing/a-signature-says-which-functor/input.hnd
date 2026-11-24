@@ -1,0 +1,6 @@
+-- The signature says any f, and the body gives a List.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+let one x: a -> f<a> = Cons { head: x, tail: Nil };
+
+1

@@ -1,0 +1,6 @@
+[error]: the type variable f has a different number of type arguments in two places
+     ╭──▶ input@2:1-2:25
+     │
+   2 │ let odd x: f<Int> -> f = x;
+     • ┬───────────────────────
+─────╯

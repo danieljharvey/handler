@@ -285,6 +285,8 @@ printType col level ty = case ty of
   TString -> "String"
   TUnit -> "Unit"
   TVar (TyVar name) -> T.unpack name
+  TApply (TyVar name) args ->
+    T.unpack name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"
   TNamed (TyName name) [] -> T.unpack name
   TNamed (TyName name) args ->
     T.unpack name <> "<" <> intercalate ", " (map (printType col 0) args) <> ">"

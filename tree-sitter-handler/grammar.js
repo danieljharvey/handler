@@ -184,8 +184,13 @@ module.exports = grammar({
 
     // @List<Int>@. A type with its arguments. The built-in types are type
     // names like any other: Int, Bool, String, Unit, Array and Option.
+    // @f<a>@ is a type variable given arguments, which a class such as
+    // Functor is over.
     applied_type: $ => seq(
-      field('name', alias($.constructor, $.type_name)),
+      field('name', choice(
+        alias($.constructor, $.type_name),
+        alias($.name, $.type_variable),
+      )),
       '<',
       sepEnd1(',', field('argument', $._type)),
       '>',

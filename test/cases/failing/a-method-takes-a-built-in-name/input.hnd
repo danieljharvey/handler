@@ -1,0 +1,4 @@
+-- size is a built-in function, so a method may not take its name.
+class Sized f { size: f<a> -> Int }
+
+1

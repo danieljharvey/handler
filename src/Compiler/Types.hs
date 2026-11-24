@@ -418,6 +418,13 @@ substituteTy assign = go
   where
     go = \case
       TVar name -> M.findWithDefault (TVar name) name assign
+      -- What the variable stands for takes the arguments after its own, so
+      -- @f<a>@ with @List@ for @f@ is @List<a>@.
+      TApply name args -> case M.lookup name assign of
+        Just (TNamed held more) -> TNamed held (more <> map go args)
+        Just (TApply held more) -> TApply held (more <> map go args)
+        Just (TVar held) -> TApply held (map go args)
+        _ -> TApply name (map go args)
       TRecord fields -> TRecord [(label, go ty) | (label, ty) <- fields]
       TVariant cases -> TVariant [(label, go ty) | (label, ty) <- cases]
       TNamed name args -> TNamed name (map go args)
@@ -803,6 +810,10 @@ data Ty
     TArray Ty
   | TUnit
   | TVar TyVar
+  | -- | @f<a>@: a variable applied to arguments. The variable stands for a
+    -- type that still takes them, such as @List@, which is what a class
+    -- like @Functor@ is over.
+    TApply TyVar [Ty]
   | TFun Ty Ty
   | -- | @a -> String where Describe a@: a signature and the constraints it
     -- writes, each a class and the variable it is for. Only a binding's

@@ -1,0 +1,6 @@
+[error]: an instance of Functor is for a type with its last 1 type argument left off, and List<a> does not leave off that many
+     ╭──▶ input@7:1-7:43
+     │
+   7 │ instance Functor List<a> { map g xs = xs }
+     • ┬─────────────────────────────────────────
+─────╯
