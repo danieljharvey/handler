@@ -1,3 +1,4 @@
--- == has to know what it compares, the same way a field read has to know
--- its record. Here nothing says what x and y are.
+-- == at a type nothing settles is Eq of that type, which a binding around
+-- it takes. Here there is no binding: the lambda is what the program
+-- answers, so nothing says what x and y are.
 \x -> \y -> x == y

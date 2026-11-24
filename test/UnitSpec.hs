@@ -170,8 +170,8 @@ examples =
                   <> "let b x = x;\n"
                   <> "b 1"
         assertEqual
-          "the effects and a"
-          [[RefType (TyName "Option")], [RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefValue (Identifier "a")]]
+          "the effects, Eq, which every program has, and a"
+          [[RefType (TyName "Option")], [RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefType (TyName "Eq")], [RefValue (Identifier "a")]]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do
         let units =

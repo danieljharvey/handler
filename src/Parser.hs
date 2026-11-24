@@ -22,6 +22,7 @@ import Compiler.Types
     MethodSig (..),
     instanceBinding,
     instanceDictionary,
+    eqClass,
     substituteTy,
     Clause (..),
     Effect (..),
@@ -58,7 +59,7 @@ import Compiler.Types
     testEffect,
     wildcardCase,
   )
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Control.Monad.State (State, evalState, get, modify, put)
 import Data.Either (lefts, rights)
 import Data.Foldable (traverse_)
@@ -251,6 +252,7 @@ resolveMessage = \case
   ReservedName _ n -> T.unpack n <> " is part of the effect test, which every program has"
   BuiltInName _ n
     | n `elem` ["Option", "Array", "Int", "Bool", "String", "Unit"] -> T.unpack n <> " is built in, so a program may not declare it"
+    | n == "Eq" -> "Eq is built in: every type == can compare has it, and nothing declares it or an instance of it"
     | otherwise -> T.unpack n <> " is a case of Option, which is built in"
   TypeArity _ (TyName t) wanted given ->
     named t
@@ -1877,7 +1879,9 @@ resolve program = do
     -- type has to say where the parameter goes, or a use could not say
     -- which instance it means.
     resolveClasses table = do
-      let classes = pClasses program
+      -- Eq is every program's, and nothing may declare it.
+      traverse_ (\c -> Left (BuiltInName (cdSpan c) "Eq")) [c | c <- pClasses program, cdName c == cdName eqClass, c /= eqClass]
+      let classes = filter (/= eqClass) (pClasses program) <> [eqClass]
           isType n = M.member n table || n `elem` map TyName ["Array", "Int", "Bool", "String", "Unit"]
       traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) [c | c <- classes, isType (cdName c)]
       traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) (firstDuplicate cdName classes)
@@ -1911,6 +1915,8 @@ resolve program = do
         Nothing -> pure ()
       pure (M.fromList (concatMap snd checked))
     instanceOf table byName i = do
+      -- Every type == can walk has Eq already.
+      when (inClass i == cdName eqClass) (Left (BuiltInName (inSpan i) "Eq"))
       c <- maybe (Left (UnknownClass (inSpan i) (inClass i))) Right (M.lookup (inClass i) byName)
       let ty = refer table mempty (inType i)
           vars = [v | TVar v <- argsOf ty]
@@ -2044,7 +2050,7 @@ resolve program = do
           -- Each constraint names a class, and a variable the type has.
           case referred of
             TConstrained inner constraints -> do
-              let classes = S.fromList (map cdName (pClasses program))
+              let classes = S.fromList (cdName eqClass : map cdName (pClasses program))
               traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
               traverse_
                 (\(c, v) -> Left (ConstraintNotInType ann c v))

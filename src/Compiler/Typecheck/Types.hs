@@ -428,6 +428,10 @@ data Use
   | -- | A dictionary an instance's context needs, to serve a use of the
     -- name written.
     UseContext Identifier
+  | -- | @==@ or @!=@ at a type not known where it is written: an @Eq@.
+    UseCompare
+  | -- | The test effect's @equal@, which compares the way @==@ does.
+    UseEqual
   deriving (Eq, Show)
 
 -- | Keep a use, with a number of its own.

@@ -1,0 +1,6 @@
+-- Every type == can walk has Eq, and nothing writes an instance of it.
+type Box = { held: Int }
+
+instance Eq Box { eq a = true }
+
+1

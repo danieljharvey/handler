@@ -682,8 +682,9 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
     suffix unitId = "#" <> maybe "" (T.pack . take 16 . renderHash) (M.lookup unitId hashOf)
     numbered = zip (map UnitId [0 ..]) (unitList units)
     isOwn n = not (T.elem '#' n)
-    -- Option is every program's, so no file exports it.
+    -- Option is every program's, so no file exports it, and so is Eq.
     isOwnType n = isOwn n && TyName n /= tdName optionType
+    isOwnClass n = isOwn n && TyName n /= cdName eqClass
     -- Every name asked about is one this file declares, so a unit has it.
     unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of
       (unitId : _) -> unitId
@@ -721,13 +722,13 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
       M.fromList
         [ (TyName n, TyName (n <> suffix (unitOf (RefType (TyName n)))))
         | ClassDecl {cdName = TyName n} <- pClasses resolved,
-          isOwn n
+          isOwnClass n
         ]
     methodNames =
       M.fromList
         [ (Identifier m, Identifier (m <> suffix (unitOf (RefType (TyName c)))))
         | ClassDecl {cdName = TyName c, cdMethods = methods} <- pClasses resolved,
-          isOwn c,
+          isOwnClass c,
           MethodSig {msName = Identifier m} <- methods
         ]
     globals = Renames (typeNames <> classNames) caseNames effectNames operationNames
@@ -735,7 +736,7 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
     ownClasses =
       [ (renameClassDecl globals methodNames c) {cdFile = Just file}
       | c <- pClasses resolved,
-        isOwn (unTyName (cdName c))
+        isOwnClass (unTyName (cdName c))
       ]
     -- An instance's methods are bindings, renamed as its own bindings are.
     -- An instance of a class it imported names that class's methods, which

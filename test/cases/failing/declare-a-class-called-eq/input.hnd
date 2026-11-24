@@ -1,0 +1,4 @@
+-- Eq is every program's, and nothing declares it.
+class Eq a { eq: a -> a -> Bool }
+
+1

@@ -1,0 +1,6 @@
+[error]: Eq is built in: every type == can compare has it, and nothing declares it or an instance of it
+     ╭──▶ input@4:1-4:32
+     │
+   4 │ instance Eq Box { eq a = true }
+     • ┬──────────────────────────────
+─────╯

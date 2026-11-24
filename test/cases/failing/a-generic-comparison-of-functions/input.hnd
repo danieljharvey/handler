@@ -1,0 +1,6 @@
+-- same takes Eq of what it compares, and a function is not a type == can
+-- walk, so same cannot be used at one.
+let same x y = x == y;
+
+let inc x = x + 1;
+same inc inc

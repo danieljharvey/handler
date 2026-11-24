@@ -1,6 +1,6 @@
-[error]: == has to know what it compares, and the type is not known here. A signature on the function it is in, or a named function with one, says what it is
-     ╭──▶ input@3:13-3:19
+[error]: == has to know what it compares, and nothing here says. A binding around it would take Eq of it, and this is not in one
+     ╭──▶ input@4:13-4:19
      │
-   3 │ \x -> \y -> x == y
+   4 │ \x -> \y -> x == y
      •             ┬─────
 ─────╯

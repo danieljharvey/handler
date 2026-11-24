@@ -1,0 +1,4 @@
+pass: a generic test helper compares / first
+pass: a generic test helper compares / second
+pass: a generic test helper compares / first
+pass: a generic test helper compares / second
