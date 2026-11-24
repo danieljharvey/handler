@@ -32,6 +32,13 @@ unify ann left right = do
     -- A rigid variable is only ever itself. Every other pairing falls to the
     -- mismatch at the end.
     go (TypeRigid _ a) (TypeRigid _ b) | a == b = pure ()
+    -- @f<a>@ against anything applied to as many arguments: the heads
+    -- unify, then the arguments. A name keeps its first arguments in its
+    -- head, so @f<a>@ against @Result<String, Int>@ is @f := Result<String>@
+    -- and @a := Int@. That is Haskell's rule: a class's variable stands for
+    -- a type with its last parameters left off.
+    go (TypeApply f as) ty = applied ann f as ty (TypeMismatch ann (TypeApply f as) ty)
+    go ty (TypeApply f as) = applied ann f as ty (TypeMismatch ann ty (TypeApply f as))
     -- Two names are the same type only when they are the same name. That is
     -- what stops a type that mentions itself from unfolding for ever, and it
     -- makes two unrelated names fail at once rather than by walking.
@@ -75,6 +82,21 @@ unify ann left right = do
       toB' <- zonkType toB
       unify ann toA' toB'
     go a b = throwType (TypeMismatch ann a b)
+
+-- | A variable applied to arguments meets another type.
+--
+-- A name that only renames another is looked under when it has too few
+-- arguments of its own.
+applied :: Span -> Type -> [Type] -> Type -> TypeError -> Infer ()
+applied ann f as ty mismatch = case splitApplied (length as) ty of
+  Just (held, bs) -> do
+    unify ann f held
+    zipWithM_ (unify ann) as bs
+  Nothing -> case ty of
+    TypeNamed name args -> do
+      under <- renaming name args
+      maybe (throwType mismatch) (\ty' -> applied ann f as ty' mismatch) under
+    _ -> throwType mismatch
 
 -- | A name meets a shape. The name stands for @under@, with its arguments
 -- in.
@@ -273,6 +295,7 @@ occursType var = go
     -- An argument may hold the variable, so @a := list<a>@ is caught here
     -- the way it is inside a record.
     go (TypeNamed _ args) = any go args
+    go (TypeApply held args) = go held || any go args
     go (TypeArray held) = go held
     go (TypeRecord fields tailVar) = any (go . snd) fields || tailVar == Just var
     -- A tail is a variable too, so an infinite variant is caught here.

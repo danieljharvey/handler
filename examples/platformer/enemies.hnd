@@ -10,11 +10,12 @@
 -- This file is how they move on the board. What they do to switches, doors
 -- and eggs is in game.hnd.
 import "../egg/lib/number.hnd" (modulo, min);
-import "../egg/lib/list.hnd" (List, map, filter, map_with_index);
+import "../egg/lib/list.hnd" (List, filter, map_with_index);
 import "../egg/lib/grid.hnd" (to_indexed);
 import "./board.hnd" (Board, solid_at, by_column);
 import "./physics.hnd" (unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of);
 import "./tiles.hnd" (EnemyKind, Enemy, Saw, Drifter, SawVertical);
+import "../egg/lib/functor.hnd" (Functor);
 
 -- A blade is 26 pixels square.
 let blade_size = 26 * unit;

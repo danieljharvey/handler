@@ -1,10 +1,11 @@
 -- Egg.Data.TileSet: every tile the levels are made of, by id.
-import "../lib/list.hnd" (List, Cons, Nil, map);
+import "../lib/list.hnd" (List, Cons, Nil);
 import "../lib/map.hnd" (Table, Entry, values, lookup);
 import "../types/player_type.hnd" (PlayerKind, Egg, SilverEgg, Blade, FindBlade);
 import "../types/resource_url.hnd" (ResourceUrl, TileResource);
 import "../types/tile.hnd" (Tile, default_tile, empty_tile);
 import "../types/tile_action.hnd" (TileAction, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, SwitchColour, Pink, Green);
+import "../lib/functor.hnd" (Functor);
 
 let same_id a b: Int -> Int -> Bool = a == b;
 

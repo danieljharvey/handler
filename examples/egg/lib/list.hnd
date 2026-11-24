@@ -4,13 +4,17 @@
 -- Nothing here compares two elements, because == has to know what it
 -- compares where it is written. A function that would, takes a test instead.
 
+import "./functor.hnd" (Functor);
+
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-let rec map f xs =
-  match xs with {
-    Nil -> Nil,
-    Cons { head, tail } -> Cons { head: f head, tail: map f tail }
-  };
+instance Functor List {
+  map f xs =
+    match xs with {
+      Nil -> Nil,
+      Cons { head, tail } -> Cons { head: f head, tail: map f tail }
+    }
+}
 
 let rec filter keep xs =
   match xs with {

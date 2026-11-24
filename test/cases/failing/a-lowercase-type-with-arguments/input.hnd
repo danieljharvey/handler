@@ -1,0 +1,6 @@
+-- List is declared, so list<Int> is the type written in lower case.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+let first xs: list<Int> -> Int = 0;
+
+1

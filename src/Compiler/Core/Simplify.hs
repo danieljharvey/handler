@@ -30,7 +30,7 @@ module Compiler.Core.Simplify (simplify, Supply, runSupply, fresh, freshen, subs
 
 import Compiler.Core.Free (freeVars)
 import Compiler.Core.Types
-import Compiler.Typecheck.Types (Row (..), Subst (..), Type (..))
+import Compiler.Typecheck.Types (Row (..), Subst (..), Type (..), applyTo, splitApplied)
 import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isValuePrim, sortFields)
 import Control.Monad.State.Strict (State, evalState, gets, modify)
 import Data.Foldable (toList)
@@ -433,6 +433,10 @@ instantiate fnType argType resultType = Subst (go mempty pairs) mempty
       (TypeVariant xs _, TypeVariant ys _) -> go assigned (matching xs ys <> rest)
       (TypeNamed a as, TypeNamed b bs) | a == b -> go assigned (zip as bs <> rest)
       (TypeArray a, TypeArray b) -> go assigned ((a, b) : rest)
+      -- @f<a>@ at @List<Int>@ is @f@ at @List@ and @a@ at @Int@.
+      (TypeApply f as, _)
+        | Just (held, bs) <- splitApplied (length as) specific ->
+            go assigned ((f, held) : zip as bs <> rest)
       _ -> go assigned rest
     matching :: [(Label, Type)] -> [(Label, Type)] -> [(Type, Type)]
     matching xs ys = [(x, y) | (label, x) <- xs, Just y <- [lookup label ys]]
@@ -474,6 +478,7 @@ applyOnce subst = go
               _ -> TypeVariant applied tailVar
       TypeNamed name args -> TypeNamed name (map go args)
       TypeArray held -> TypeArray (go held)
+      TypeApply held args -> applyTo (go held) (map go args)
       TypeFun from row to -> TypeFun (go from) (goRow row) (go to)
       other -> other
     goRow = \case

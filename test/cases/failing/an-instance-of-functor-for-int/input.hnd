@@ -1,0 +1,6 @@
+-- Int takes no type argument, so there is nothing for Functor to leave off.
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+instance Functor Int { map g n = n }
+
+1

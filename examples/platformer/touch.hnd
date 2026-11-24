@@ -10,10 +10,11 @@
 -- A finger starts fresh. Past the dead zone it walks, and is no longer a tap
 -- or a hold, so a drag off an egg never takes it. Resting on an egg for the
 -- hold, it takes the egg, and is spent. A fresh finger that lifts was a tap.
-import "../egg/lib/list.hnd" (List, Cons, Nil, map, filter, find, any_of, append);
+import "../egg/lib/list.hnd" (List, Cons, Nil, filter, find, any_of, append);
 import "../egg/lib/array.hnd" (to_list);
 import "./game.hnd" (Game, egg_near);
 import "./physics.hnd" (Input, Touch);
+import "../egg/lib/functor.hnd" (Functor);
 
 type Role = < Fresh, Walk, Took >
 

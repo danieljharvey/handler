@@ -1,0 +1,6 @@
+[error]: Functor is for a type that takes 1 type argument, and a takes 0 here
+     ╭──▶ input@4:1-4:37
+     │
+   4 │ let same x: a -> a where Functor a = x;
+     • ┬───────────────────────────────────
+─────╯

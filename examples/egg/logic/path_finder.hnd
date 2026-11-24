@@ -1,7 +1,7 @@
 -- Egg.Logic.PathFinder: the way a seeking blade finds its way to an egg.
 -- The JavaScript left in a comment at the end of the original is not ported.
-import "../lib/list.hnd" (List, Cons, Nil, map, filter, concat, any_of, present, sort, sort_by, first, size as list_size, reverse, nth, last, two);
-import "../lib/option.hnd" (with_default, map_option);
+import "../lib/list.hnd" (List, Cons, Nil, filter, concat, any_of, present, sort, sort_by, first, size as list_size, reverse, nth, last, two);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, get, at);
 import "../lib/array.hnd" (from_list);
 import "../lib/number.hnd" (modulo);
@@ -9,6 +9,7 @@ import "../types/board.hnd" (BoardSize);
 import "../types/coord.hnd" (Coord, SmallCoord, add_small_coord, same_small_coord, from_coord, to_coord, direction_coord, create_coord);
 import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
 import "../types/path_list.hnd" (PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
+import "../lib/functor.hnd" (Functor);
 
 let rec overflow max num: Int -> Int -> Int =
   if num < 0 then
@@ -131,8 +132,7 @@ let list_to_direction path: List<SmallCoord> -> Coord =
   (
     let current =
       match last path with { Some c -> to_coord c, None -> create_coord 0 0 };
-    let second_last =
-      with_default current (map_option to_coord (nth (reverse path) 1));
+    let second_last = with_default current (map to_coord (nth (reverse path) 1));
     direction_coord current second_last
   );
 
@@ -152,7 +152,7 @@ let choose_direction path_map targets current: Grid<Bool> -> List<Coord> -> Coor
           (\c -> seek_until path_map (from_coord c) limit initial)
           targets
       );
-    map_option list_to_direction (first (sort_by shorter_first possibilities))
+    map list_to_direction (first (sort_by shorter_first possibilities))
   );
 
 let is_found o: Option<List<SmallCoord>> -> Bool =

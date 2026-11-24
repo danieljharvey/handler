@@ -2489,6 +2489,50 @@ in a type.
    came in, which `a <= b` in its test had not. The examples compile to
    the same code as before.
 
+   **A method's own variables and its effects. Done.** This is the start
+   of `Functor`, whose `map` has `a` and `b` as well as its class's `f`.
+
+   A method may have type variables of its own, and a dictionary passed
+   as a parameter serves them already. Haskell gives a dictionary's field
+   a `forall`, and this needs none: each use of a method takes a new copy
+   of the class's signature, not the dictionary's type, and WasmGC holds
+   every function field as `(ref eq)`. A function too large to copy into
+   its calls keeps its dictionary at run time, and uses `open` at `Bool`
+   and at `String` with it.
+
+   A method's effects were wrong. A signature gives each arrow a new row,
+   so `open 3 (\n -> perform say n)`, through a method, performed nothing
+   by its type, and the program's world did not import `say`. Now every
+   arrow of a method's signature has one row, new at each use, and the
+   instance is checked against the same. That is sound: an instance's
+   method performs nothing of its own, so its effects come from the
+   functions it is given, and one row says they happen at any
+   application. A method with no function argument has a row nothing
+   fills, as before. The examples compile to the same code as before.
+
+   **`Functor`. Done.** A type variable can take type arguments: `f<a>`.
+   `class Functor f { map: (a -> b) -> f<a> -> f<b> }` is a class over a
+   type that still takes one, and `instance Functor List` is for `List`
+   with its argument left off.
+   - `f<a>` unifies with a name by its last arguments, the way Haskell's
+     rule goes, so `f<a>` against `Result<String, Int>` gives
+     `f := Result<String>`, and `instance Functor Result<e>` maps over
+     what is `Ok`.
+   - resolve counts arguments in place of kinds. One type gives a
+     variable one number of them, a constraint gives its class's number,
+     an instance leaves off the class's number, and a type's or an
+     operation's declaration gives a variable none. `list<Int>` with
+     `List` declared is still a type written in lower case.
+   - `Functor` is the egg's, in `lib/functor.hnd`, with `Option`'s
+     instance, and `List`'s is in `lib/list.hnd`. `map_option` is gone.
+     The egg and the platformer compile to the same code as before, so
+     the classes cost nothing there.
+   - In the cost case, a map over a million boxes takes 197 ms by hand,
+     197 ms through `Functor` and 200 ms through a constraint.
+
+   Not yet: `Functor Array`, because `Array` is not a declared name, and
+   `Foldable` and `Traversable`.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

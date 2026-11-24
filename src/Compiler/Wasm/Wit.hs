@@ -136,6 +136,7 @@ witType types = \case
   TVariant _ -> "unit"
   TArray held -> "list<" <> witType types held <> ">"
   TVar (TyVar name) -> T.unpack name
+  TApply {} -> "unit"
   TFun {} -> "unit"
   TConstrained inner _ -> witType types inner
 

@@ -166,6 +166,10 @@
           {
             "type": "type_name",
             "named": true
+          },
+          {
+            "type": "type_variable",
+            "named": true
           }
         ]
       }

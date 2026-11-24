@@ -1,7 +1,7 @@
 -- Egg.Logic.Map: turning the board and what is on it. The JavaScript left in
 -- a comment at the end of the original is not ported.
-import "../lib/list.hnd" (List, Cons, Nil, map, find, one, two, three);
-import "../lib/option.hnd" (with_default, map_option);
+import "../lib/list.hnd" (List, Cons, Nil, find, one, two, three);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, Indexed, indexed_map, to_indexed, get);
 import "../lib/map.hnd" (Table, lookup);
 import "../lib/number.hnd" (modulo);
@@ -14,6 +14,7 @@ import "../types/tile.hnd" (Tile, default_tile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
 import "./board.hnd" (board_size_from_board, board_from_array);
 import "./movement.hnd" (is_stationary);
+import "../lib/functor.hnd" (Functor);
 
 let translate_rotation size c turn: BoardSize -> Coord -> Clockwise -> Coord =
   match turn with {
@@ -37,11 +38,9 @@ let update_render_item size turn item: BoardSize -> Clockwise -> GenericRenderIt
   );
 
 let find_array_item c items: Coord -> List<GenericRenderItem<a>> -> Option<a> =
-  map_option (\item -> item.value) (
-    find
-      (\item -> item.x == c.x && item.y == c.y)
-      items
-  );
+  map
+    (\item -> item.value)
+    (find (\item -> item.x == c.x && item.y == c.y) items);
 
 -- The cell that turning moves to c: translate_rotation the other way.
 let rotation_source size c turn: BoardSize -> Coord -> Clockwise -> Coord =

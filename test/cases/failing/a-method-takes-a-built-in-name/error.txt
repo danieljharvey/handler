@@ -1,0 +1,6 @@
+[error]: size is a built-in function, so a method may not take its name
+     ╭──▶ input@2:17-2:34
+     │
+   2 │ class Sized f { size: f<a> -> Int }
+     •                 ┬────────────────
+─────╯

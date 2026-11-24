@@ -1,7 +1,7 @@
 -- Egg.Logic.CreatePlayers: the players a board starts with, one for each
 -- tile that makes one.
 import "../lib/list.hnd" (List, Cons, Nil, present, map_with_index, size, first);
-import "../lib/option.hnd" (with_default, map_option);
+import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, to_indexed, set, repeat);
 import "../lib/map.hnd" (Table, lookup);
 import "../types/board.hnd" (GenericRenderItem);
@@ -11,6 +11,7 @@ import "../types/player.hnd" (Player);
 import "../types/player_type.hnd" (PlayerKind, Egg, BlueEgg, PlayerType);
 import "../types/tile.hnd" (Tile, empty_tile);
 import "../data/player_types.hnd" (player_types);
+import "../lib/functor.hnd" (Functor);
 
 let get_player_type_by_kind kind: PlayerKind -> Option<PlayerType> =
   lookup player_types kind;
@@ -32,7 +33,7 @@ let create_player i c t: Int -> Coord -> PlayerType -> Player =
 let create_player_from_tile i item: Int -> GenericRenderItem<Tile> -> Option<Player> =
   match item.value.create_player with {
     Some kind ->
-      map_option (create_player i (create_coord item.x item.y)) (
+      map (create_player i (create_coord item.x item.y)) (
         get_player_type_by_kind
           kind
       ),
@@ -57,17 +58,17 @@ test "players from a board" =
     perform equal { title: "one player", got: size players, want: 1 };
     perform equal {
       title: "where its tile is",
-      got: map_option (\p -> p.coords) (first players),
+      got: map (\p -> p.coords) (first players),
       want: Some (create_coord 1 1)
     };
     perform equal {
       title: "numbered by where its tile is",
-      got: map_option (\p -> p.id) (first players),
+      got: map (\p -> p.id) (first players),
       want: Some 4
     };
     perform equal {
       title: "changing kind",
-      got: map_option (\p -> (change_player_kind p BlueEgg).player_type.kind) (
+      got: map (\p -> (change_player_kind p BlueEgg).player_type.kind) (
         first
           players
       ),

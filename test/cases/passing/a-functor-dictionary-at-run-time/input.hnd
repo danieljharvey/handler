@@ -1,0 +1,78 @@
+-- A function too large to copy into its calls keeps its Functor
+-- dictionary at run time. map has its own a and b, and each use here takes
+-- new ones: f<Int> to f<Bool>, and f<Int> to f<String>. It is used at List
+-- and at Option, so no one copy of it serves both.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+class Counted f { count: f<a> -> Int }
+
+instance Functor List {
+  map g xs =
+    match xs with {
+      Nil -> Nil,
+      Cons c -> Cons { head: g c.head, tail: map g c.tail }
+    }
+}
+
+instance Counted List {
+  count xs = match xs with { Nil -> 0, Cons c -> 1 + count c.tail }
+}
+
+instance Functor Option {
+  map g o = match o with { Some x -> Some (g x), None -> None }
+}
+
+instance Counted Option { count o = match o with { Some -> 1, None -> 0 } }
+
+let rec join xs = match xs with { Nil -> "", Cons c -> c.head ++ join c.tail };
+
+let both xs: f<Int> -> String where Functor f, Counted f =
+  (if count (map (\n -> n == 0) xs) == 0 then "0" else "")
+    ++ (if count (map (\n -> n == 1) xs) == 1 then "1" else "")
+    ++ (if count (map (\n -> n == 2) xs) == 2 then "2" else "")
+    ++ (if count (map (\n -> n == 3) xs) == 3 then "3" else "")
+    ++ (if count (map (\n -> n == 4) xs) == 4 then "4" else "")
+    ++ (if count (map (\n -> n == 5) xs) == 5 then "5" else "")
+    ++ (if count (map (\n -> n == 6) xs) == 6 then "6" else "")
+    ++ (if count (map (\n -> n == 7) xs) == 7 then "7" else "")
+    ++ (if count (map (\n -> n == 8) xs) == 8 then "8" else "")
+    ++ (if count (map (\n -> n == 9) xs) == 9 then "9" else "")
+    ++ (if count (map (\n -> n == 10) xs) == 10 then "10" else "")
+    ++ (if count (map (\n -> n == 11) xs) == 11 then "11" else "")
+    ++ (if count (map (\n -> n == 12) xs) == 12 then "12" else "")
+    ++ (if count (map (\n -> n == 13) xs) == 13 then "13" else "")
+    ++ (if count (map (\n -> n == 14) xs) == 14 then "14" else "")
+    ++ (if count (map (\n -> n == 15) xs) == 15 then "15" else "")
+    ++ (if count (map (\n -> n == 16) xs) == 16 then "16" else "")
+    ++ (if count (map (\n -> n == 17) xs) == 17 then "17" else "")
+    ++ (if count (map (\n -> n == 18) xs) == 18 then "18" else "")
+    ++ (if count (map (\n -> n == 19) xs) == 19 then "19" else "")
+    ++ (if count (map (\n -> n == 20) xs) == 20 then "20" else "")
+    ++ (if count (map (\n -> n == 21) xs) == 21 then "21" else "")
+    ++ (if count (map (\n -> n == 22) xs) == 22 then "22" else "")
+    ++ (if count (map (\n -> n == 23) xs) == 23 then "23" else "")
+    ++ (if count (map (\n -> n == 24) xs) == 24 then "24" else "")
+    ++ (if count (map (\n -> n == 25) xs) == 25 then "25" else "")
+    ++ (if count (map (\n -> n == 26) xs) == 26 then "26" else "")
+    ++ (if count (map (\n -> n == 27) xs) == 27 then "27" else "")
+    ++ (if count (map (\n -> n == 28) xs) == 28 then "28" else "")
+    ++ (if count (map (\n -> n == 29) xs) == 29 then "29" else "")
+    ++ (if count (map (\n -> "s") xs) == 3 then "!" else "?");
+
+both (
+  Cons {
+    head: 1,
+    tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } }
+  }
+)
+  ++ join (
+    map (\n -> if n > 1 then "b" else "a") (
+      Cons {
+        head: 1,
+        tail: Cons { head: 2, tail: Nil }
+      }
+    )
+  )
+  ++ both (Some 7)

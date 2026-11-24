@@ -2,7 +2,7 @@
 -- the copies of a player half off one edge that are drawn at the other. It
 -- serves drawing, but nothing in it is the browser's, so a terminal can use
 -- it too.
-import "../lib/list.hnd" (List, Cons, Nil, map, filter, fold_right, concat_map, append, range, one, two);
+import "../lib/list.hnd" (List, Cons, Nil, filter, fold_right, concat_map, append, range, one, two);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, get, set, repeat, to_indexed, zip_cells);
 import "../lib/number.hnd" (modulo);
@@ -12,6 +12,7 @@ import "../types/game_state.hnd" (GameState, create_game_state);
 import "../types/player.hnd" (Player, default_player);
 import "../types/tile.hnd" (Tile, tile_size);
 import "./board.hnd" (board_size_from_board);
+import "../lib/functor.hnd" (Functor);
 
 let needs_full_refresh old new: GameState -> GameState -> Bool =
   old.rotate_angle != new.rotate_angle || old.turns == 0;

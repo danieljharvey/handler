@@ -1,0 +1,6 @@
+-- A signature says its constraints, and map needs Functor f.
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+let bump xs: f<Int> -> f<Int> = map (\x -> x + 1) xs;
+
+1

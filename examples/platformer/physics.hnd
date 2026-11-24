@@ -11,9 +11,10 @@
 -- gravity that is not down, come later.
 import "../egg/lib/number.hnd" (floor_div, modulo, min, max);
 import "../egg/lib/grid.hnd" (repeat, indexed_map);
-import "../egg/lib/list.hnd" (List, Cons, Nil, fold_left, range, map, append, concat);
+import "../egg/lib/list.hnd" (List, Cons, Nil, fold_left, range, append, concat);
 import "./board.hnd" (Board, solid_at, cell_at, set_cell);
 import "./tiles.hnd" (EggKind, Cell, sky, Ground, Crate, Normal, Heavy, Bouncy, Float, Sticky);
+import "../egg/lib/functor.hnd" (Functor);
 
 -- 256ths of a pixel in a pixel.
 let unit = 256;

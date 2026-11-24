@@ -1,0 +1,20 @@
+-- map calls the function it is given, so what that function performs, map
+-- performs. Through a constraint as well, and the host serves it.
+effect writer { print: Int -> Unit }
+
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+instance Functor List {
+  map g xs =
+    match xs with {
+      Nil -> Nil,
+      Cons c -> Cons { head: g c.head, tail: map g c.tail }
+    }
+}
+
+let say xs: f<Int> -> f<Unit> where Functor f = map (\n -> perform print n) xs;
+
+say (Cons { head: 1, tail: Cons { head: 2, tail: Nil } });
+()

@@ -56,6 +56,9 @@ module Compiler.Typecheck.Types
     currentSubst,
     declaredType,
     fromSurface,
+    fromMethod,
+    applyTo,
+    splitApplied,
     unfold,
     extendSubst,
     zonkType,
@@ -127,6 +130,12 @@ data Type
     -- agree, which is what makes a type that mentions itself terminate: the
     -- comparison stops at the name.
     TypeNamed TyName [Type]
+  | -- | A variable applied to arguments: @f<a>@, where @f@ stands for a
+    -- type that still takes them, such as @List@. The head is a variable,
+    -- or what one was renamed to. Once it is solved to a name,
+    -- 'applyType' puts the arguments after the name's own, so @f<a>@ with
+    -- @f := List@ is @List<a>@. See 'applyTo'.
+    TypeApply Type [Type]
   | -- | @array<a>@. See 'Compiler.Types.TArray'.
     TypeArray Type
   | TypeUnit
@@ -257,6 +266,7 @@ applyType subst = go
             -- Nothing else can be in a tail, so leave it as it is.
             _ -> TypeVariant applied tailVar
     go (TypeNamed name args) = TypeNamed name (map go args)
+    go (TypeApply held args) = applyTo (go held) (map go args)
     go (TypeArray held) = TypeArray (go held)
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
@@ -266,6 +276,24 @@ applyType subst = go
     solvedTail var = case M.lookup var (substTypes subst) of
       Just (TypeVar next) -> Just (fromMaybe (TypeVar next) (solvedTail next))
       other -> other
+
+-- | A type that still takes arguments, given them. A name takes them after
+-- its own, which is what lets @f := Result<e>@ make @f<a>@ a
+-- @Result<e, a>@. Anything else stays an application.
+applyTo :: Type -> [Type] -> Type
+applyTo held [] = held
+applyTo (TypeNamed name args) more = TypeNamed name (args <> more)
+applyTo (TypeApply held args) more = TypeApply held (args <> more)
+applyTo held more = TypeApply held more
+
+-- | A type as something applied to its last @n@ arguments, and those
+-- arguments: @List<Int>@ at one is @List@ and @[Int]@. 'Nothing' when it
+-- does not have that many.
+splitApplied :: Int -> Type -> Maybe (Type, [Type])
+splitApplied n = \case
+  TypeNamed name args | length args >= n -> Just (TypeNamed name (take (length args - n) args), drop (length args - n) args)
+  TypeApply held args | length args >= n -> Just (applyTo held (take (length args - n) args), drop (length args - n) args)
+  _ -> Nothing
 
 applyRow :: Subst -> Row -> Row
 applyRow subst = go
@@ -621,26 +649,48 @@ extendSubst new =
 -- fresh open row. A declared name stays a name: unfolding it here would not
 -- stop for a type that mentions itself.
 fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
-fromSurface assign = \case
+fromSurface = fromSurfaceWith freshRow
+
+-- | A method's type, the way its class writes it: every arrow in it has the
+-- same row, fresh each time.
+--
+-- An instance's method performs nothing of its own (see
+-- 'Compiler.Typecheck.pureMethod'), so whatever it performs comes from a
+-- function it was given. A use of the method sees only the class's
+-- signature, not the instance, so the signature has to say where those
+-- effects go. One row for every arrow says they can happen at any
+-- application, which is true of every instance. A fresh row per arrow, as
+-- 'fromSurface' gives, would let @map (\\x -> perform say x) xs@ perform
+-- nothing.
+fromMethod :: M.Map TyVar Type -> Ty -> Infer Type
+fromMethod assign written = do
+  row <- freshRow
+  fromSurfaceWith (pure row) assign written
+
+fromSurfaceWith :: Infer Row -> M.Map TyVar Type -> Ty -> Infer Type
+fromSurfaceWith arrowRow assign = \case
   -- What the constraints say is the typechecker's to check, not the type's.
-  TConstrained ty _ -> fromSurface assign ty
+  TConstrained ty _ -> fromSurfaceWith arrowRow assign ty
   TInt -> pure TypeInt
   TBool -> pure TypeBool
   TString -> pure TypeString
   TRecord fields ->
     -- A written record type names every field it has, so it is closed.
     (\built -> TypeRecord (sortFields built) Nothing)
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurfaceWith arrowRow assign ty) fields
   -- A written variant type names every case it has, so it is closed.
   TVariant cases ->
     (\built -> TypeVariant (sortFields built) Nothing)
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) cases
-  TNamed name args -> TypeNamed name <$> traverse (fromSurface assign) args
-  TArray held -> TypeArray <$> fromSurface assign held
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurfaceWith arrowRow assign ty) cases
+  TNamed name args -> TypeNamed name <$> traverse (fromSurfaceWith arrowRow assign) args
+  TArray held -> TypeArray <$> fromSurfaceWith arrowRow assign held
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
+  TApply name args -> do
+    held <- maybe freshType pure (M.lookup name assign)
+    applyTo held <$> traverse (fromSurfaceWith arrowRow assign) args
   TFun from to ->
-    TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
+    TypeFun <$> fromSurfaceWith arrowRow assign from <*> arrowRow <*> fromSurfaceWith arrowRow assign to
 
 -- | What a name stands for, as an inference type, with its arguments put in
 -- for its parameters.

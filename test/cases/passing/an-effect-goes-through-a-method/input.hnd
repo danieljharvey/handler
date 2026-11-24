@@ -1,0 +1,16 @@
+-- A method can call a function it is given, so what that function performs
+-- happens when the method runs. Every arrow of a method's signature has one
+-- row, so the use of open below performs say, and the host serves it. With a
+-- row for each arrow, the program performed say and its world did not
+-- import it.
+effect writer { print: Int -> Unit }
+
+class Box a { open: a -> (Int -> b) -> b }
+
+instance Box Int { open n k = k n }
+
+let twice x: a -> Unit where Box a =
+  (open x (\n -> perform print n); open x (\n -> perform print (n + 1)));
+
+open 3 (\n -> perform print n);
+twice 7

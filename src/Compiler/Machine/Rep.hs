@@ -35,6 +35,9 @@ repOf :: TypeTable -> Type -> Rep
 repOf table = \case
   TypeVar _ -> RAny
   TypeRigid {} -> RAny
+  -- What the head stands for is not known here, so it is held the way a
+  -- variable is.
+  TypeApply {} -> RAny
   TypeInt -> RInt
   TypeBool -> RBool
   TypeString -> RString
@@ -51,6 +54,8 @@ surfaceRep :: TypeTable -> M.Map TyVar Type -> Ty -> Rep
 surfaceRep table assign = \case
   TConstrained inner _ -> surfaceRep table assign inner
   TVar var -> maybe RAny (repOf table) (M.lookup var assign)
+  -- No declared type's body applies a variable; resolve refuses one.
+  TApply {} -> RAny
   TInt -> RInt
   TBool -> RBool
   TString -> RString

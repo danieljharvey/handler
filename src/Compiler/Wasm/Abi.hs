@@ -222,6 +222,7 @@ crosses table = go mempty
       TArray held -> go seen held || inMemory seen held
       TConstrained inner _ -> go seen inner
       TVar _ -> False
+      TApply {} -> False
       TFun {} -> False
     -- A record too wide to flatten can still be written into memory.
     inMemory seen = \case

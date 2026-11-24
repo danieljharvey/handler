@@ -1,0 +1,33 @@
+-- A class's variable can stand for a type that still takes a type argument:
+-- Functor's f is List or Option, and f<a> is one of those with a in. An
+-- instance is for the type with its last argument left off, and a binding
+-- that has Functor f maps over any of them.
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+instance Functor List {
+  map g xs =
+    match xs with {
+      Nil -> Nil,
+      Cons c -> Cons { head: g c.head, tail: map g c.tail }
+    }
+}
+
+instance Functor Option {
+  map g o = match o with { Some x -> Some (g x), None -> None }
+}
+
+let double xs: f<Int> -> f<Int> where Functor f = map (\x -> x * 2) xs;
+
+let rec sum xs = match xs with { Nil -> 0, Cons c -> c.head + sum c.tail };
+
+let lengths xs: f<Int> -> f<Bool> where Functor f =
+  map (\n -> n > 2) (double xs);
+
+let total = sum (double (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }));
+
+match lengths (Some 1) with {
+  Some b -> if b then total else 0 - total,
+  None -> 0
+}

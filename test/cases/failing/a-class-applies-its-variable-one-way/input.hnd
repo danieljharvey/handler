@@ -1,0 +1,4 @@
+-- Each method gives the class's variable as many type arguments.
+class Odd f { one: f<Int> -> Int, two: f -> Int }
+
+1

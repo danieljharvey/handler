@@ -170,6 +170,22 @@ data ResolveError
     MethodMissesParameter Span TyName Identifier
   | -- | @instance Show Coord@ where no class @Show@ is declared.
     UnknownClass Span TyName
+  | -- | One type gives a variable different numbers of type arguments:
+    -- @f<a> -> f@.
+    VariableArity Span TyVar
+  | -- | A constraint on a variable the type gives a different number of
+    -- type arguments than the class's does: @Functor a@ with @a -> a@. The
+    -- numbers are what the class gives and what the type does.
+    ConstraintArity Span TyName TyVar Int Int
+  | -- | A variable with type arguments where only a binding or a method
+    -- may write one: in a type's or an operation's declaration.
+    AppliedVariable Span TyVar
+  | -- | @list<Int>@, where @List@ is declared: a type written in lower
+    -- case, the old way.
+    LowercaseType Span Text
+  | -- | An instance whose type does not leave off as many type arguments
+    -- as its class's variable takes. The number is the class's.
+    InstanceArity Span TyName Ty Int
   | -- | An instance for a type that is not a built-in one or a declared
     -- record or variant, with a variable for each parameter.
     InstanceType Span TyName Ty
@@ -217,6 +233,11 @@ resolveSpan = \case
   BuiltInName s _ -> s
   DuplicateMethod s _ -> s
   MethodMissesParameter s _ _ -> s
+  VariableArity s _ -> s
+  ConstraintArity s _ _ _ _ -> s
+  AppliedVariable s _ -> s
+  LowercaseType s _ -> s
+  InstanceArity s _ _ _ -> s
   UnknownClass s _ -> s
   InstanceType s _ _ -> s
   InstanceForAlias s _ _ -> s
@@ -265,7 +286,9 @@ resolveMessage = \case
     | n == "Ord" -> "Ord is built in, so a program may not declare it, only write instances of it"
     | n == "Ordering" -> "Ordering is built in, so a program may not declare it"
     | n `elem` ["Less", "Equal", "Greater"] -> T.unpack n <> " is a case of Ordering, which is built in"
-    | otherwise -> T.unpack n <> " is a case of Option, which is built in"
+    | n `elem` ["Some", "None"] -> T.unpack n <> " is a case of Option, which is built in"
+    -- What is left is a method with a built-in function's name.
+    | otherwise -> T.unpack n <> " is a built-in function, so a method may not take its name"
   TypeArity _ (TyName t) wanted given ->
     named t
       <> " takes "
@@ -280,6 +303,29 @@ resolveMessage = \case
       <> named c
       <> ", so no use of it could say which instance it means"
   UnknownClass _ (TyName c) -> "no class named " <> named c <> " is declared"
+  VariableArity _ (TyVar v) ->
+    "the type variable " <> named v <> " has a different number of type arguments in two places"
+  ConstraintArity _ (TyName c) (TyVar v) wanted given ->
+    named c
+      <> " is for a type that takes "
+      <> howMany wanted "type argument"
+      <> ", and "
+      <> named v
+      <> " takes "
+      <> show given
+      <> " here"
+  AppliedVariable _ (TyVar v) ->
+    "only the type of a binding or a method can give the type variable " <> named v <> " type arguments"
+  LowercaseType _ spelled ->
+    "a type's name starts with a capital letter: " <> T.unpack (capitalised spelled) <> ", not " <> T.unpack spelled
+  InstanceArity _ (TyName c) ty wanted ->
+    "an instance of "
+      <> named c
+      <> " is for a type with its last "
+      <> howMany wanted "type argument"
+      <> " left off, and "
+      <> spellTy ty
+      <> " does not leave off that many"
   InstanceType _ (TyName c) ty ->
     "an instance of "
       <> named c
@@ -303,6 +349,7 @@ resolveMessage = \case
 surfaceTyVars :: Ty -> S.Set TyVar
 surfaceTyVars = \case
   TVar v -> S.singleton v
+  TApply v args -> S.insert v (foldMap surfaceTyVars args)
   TNamed _ args -> foldMap surfaceTyVars args
   TArray held -> surfaceTyVars held
   TFun from to -> surfaceTyVars from <> surfaceTyVars to
@@ -319,6 +366,7 @@ spellTy = \case
   TString -> "String"
   TUnit -> "Unit"
   TVar (TyVar v) -> T.unpack v
+  TApply (TyVar v) args -> T.unpack v <> "<" <> intercalate ", " (map spellTy args) <> ">"
   TNamed (TyName n) [] -> T.unpack (baseName n)
   TNamed (TyName n) args -> T.unpack (baseName n) <> "<" <> intercalate ", " (map spellTy args) <> ">"
   TArray held -> "Array<" <> spellTy held <> ">"
@@ -570,15 +618,12 @@ atomTypeParser =
     toType "Unit" [] = TUnit
     toType "Array" [held] = TArray held
     toType other args = TNamed (TyName other) args
-    -- A variable takes no arguments: there are no higher-kinded ones. A
-    -- lowercase name with angles after it is a type written the old way.
+    -- A variable with angles after it is given type arguments: @f<a>@,
+    -- where @f@ stands for a type that takes them.
     typeVariable = do
-      at <- getOffset
       spelled <- name
-      bracketed <- optional (lookAhead (symbol "<"))
-      case bracketed of
-        Just _ -> failAt at ("a type's name starts with a capital letter: " <> T.unpack (capitalised spelled) <> ", not " <> T.unpack spelled)
-        Nothing -> pure (TVar (TyVar spelled))
+      args <- option [] (angles (typeParser `sepEndBy1` symbol ","))
+      pure (if null args then TVar (TyVar spelled) else TApply (TyVar spelled) args)
 
 -- | A name with its first letter a capital, for a message about a type
 -- written in lower case.
@@ -1859,6 +1904,12 @@ resolve program = do
       sig <- edOps d,
       ty <- [opParam sig, opResult sig]
     ]
+  -- A type's parameters and an effect's take no type arguments.
+  traverse_
+    (\(at, v) -> Left (AppliedVariable at v))
+    ( [(tdSpan t, v) | t <- types, Just v <- [appliedVariable (tdType t)]]
+        <> [(opSpan sig, v) | d <- referred, sig <- edOps d, Just v <- [appliedVariable (TFun (opParam sig) (opResult sig))]]
+    )
   classes <- resolveClasses table
   (signatures, supers) <- resolveInstances table classes
   -- The instances every program has go at the top of its block.
@@ -1926,6 +1977,9 @@ resolve program = do
       traverse
         ( \c -> do
             methods' <- traverse (method table c) (cdMethods c)
+            -- Every method gives the class's variable as many type arguments.
+            let counts = M.findWithDefault mempty (cdParam c) (M.unionsWith (<>) (map (applications . msType) methods'))
+            when (S.size counts > 1) (Left (VariableArity (cdSpan c) (cdParam c)))
             pure c {cdMethods = methods'}
         )
         ordered
@@ -1981,7 +2035,17 @@ resolve program = do
                 TNamed other _ -> Left (InstanceForAlias (inSpan i) (inClass i) other)
                 _ -> Left (InstanceForAlias (inSpan i) (inClass i) n)
         _ -> Left (InstanceType (inSpan i) (inClass i) ty)
-      checkArities table (inSpan i) ty
+      -- A class whose variable takes type arguments is for a type with that
+      -- many of its last ones left off: Functor List, not Functor List<a>.
+      let leftOff = classArity c
+      if leftOff == 0
+        then checkArities table (inSpan i) ty
+        else case ty of
+          TNamed n args
+            | Just (params, _) <- M.lookup n table,
+              length params - length args == leftOff ->
+                mapM_ (checkArities table (inSpan i)) args
+          _ -> Left (InstanceArity (inSpan i) (inClass i) ty leftOff)
       -- The context is about the type's own variables, and names classes.
       traverse_ (\(cls, _) -> Left (UnknownClass (inSpan i) cls)) [one | one@(cls, _) <- inContext i, not (M.member cls byName)]
       traverse_ (\(cls, v) -> Left (ConstraintNotInType (inSpan i) cls v)) [one | one@(_, v) <- inContext i, v `notElem` vars]
@@ -2062,6 +2126,7 @@ resolve program = do
       TNamed found args -> TNamed found (map (refer table held) args)
       TFun from to -> TFun (refer table held from) (refer table held to)
       TArray inner -> TArray (refer table held inner)
+      TApply v args -> TApply v (map (refer table held) args)
       TRecord fields -> TRecord [(f, refer table held t) | (f, t) <- fields]
       TVariant cases -> TVariant [(c, refer table held t) | (c, t) <- cases]
       TConstrained inner constraints -> TConstrained (refer table held inner) constraints
@@ -2129,6 +2194,17 @@ resolve program = do
               traverse_
                 (\(c, v) -> Left (ConstraintNotInType ann c v))
                 [one | one@(_, v) <- constraints, not (S.member v (surfaceTyVars inner))]
+              -- And the variable takes as many type arguments as the class's.
+              let arities = M.fromList [(cdName c, classArity c) | c <- pClasses program]
+                  given = applications inner
+              traverse_
+                (\(c, v, wanted, got) -> Left (ConstraintArity ann c v wanted got))
+                [ (c, v, wanted, got)
+                | (c, v) <- constraints,
+                  let wanted = M.findWithDefault 0 c arities,
+                  got <- S.toList (M.findWithDefault mempty v given),
+                  got /= wanted
+                ]
             _ -> pure ()
           pure referred
 
@@ -2248,6 +2324,7 @@ declaredTypes types = do
       TNamed found args -> TNamed found (map (referenced held) args)
       TFun from to -> TFun (referenced held from) (referenced held to)
       TArray inner -> TArray (referenced held inner)
+      TApply v args -> TApply v (map (referenced held) args)
       TRecord fields -> TRecord [(f, referenced held t) | (f, t) <- fields]
       TVariant cases -> TVariant [(c, referenced held t) | (c, t) <- cases]
       other -> other
@@ -2287,9 +2364,16 @@ bodyOf table decl = maybe (tdType decl) snd (M.lookup (tdName decl) table)
 -- @unbound : string -> a@ says "any type". A name with arguments can only be
 -- a declared type, so this is where a wrong one is caught.
 checkArities :: TypeTable -> Span -> Ty -> Either ResolveError ()
-checkArities table at = go
+checkArities table at whole = do
+  go whole
+  traverse_ (Left . VariableArity at) (mixedArity whole)
   where
     go ty = case ty of
+      -- @list<Int>@ where @List@ is declared is a type written the old way,
+      -- not a variable given an argument.
+      TApply (TyVar spelled) args
+        | M.member (TyName (capitalised spelled)) table -> Left (LowercaseType at spelled)
+        | otherwise -> mapM_ go args
       TNamed found args -> case M.lookup found table of
         Nothing -> Left (UnknownTypeName at found)
         Just (params, _)
@@ -2302,6 +2386,38 @@ checkArities table at = go
       TVariant cases -> mapM_ (go . snd) cases
       TConstrained inner _ -> go inner
       _ -> Right ()
+
+-- | How many type arguments each variable of a written type is given, at
+-- each place it is written. A constraint's variable is not counted.
+applications :: Ty -> M.Map TyVar (S.Set Int)
+applications = \case
+  TVar v -> M.singleton v (S.singleton 0)
+  TApply v args -> M.unionsWith (<>) (M.singleton v (S.singleton (length args)) : map applications args)
+  TNamed _ args -> M.unionsWith (<>) (map applications args)
+  TArray held -> applications held
+  TFun from to -> M.unionWith (<>) (applications from) (applications to)
+  TRecord fields -> M.unionsWith (<>) (map (applications . snd) fields)
+  TVariant cases -> M.unionsWith (<>) (map (applications . snd) cases)
+  TConstrained inner _ -> applications inner
+  _ -> mempty
+
+-- | A variable one type gives different numbers of type arguments.
+mixedArity :: Ty -> Maybe TyVar
+mixedArity ty = case [v | (v, counts) <- M.toList (applications ty), S.size counts > 1] of
+  (v : _) -> Just v
+  [] -> Nothing
+
+-- | A variable written with type arguments.
+appliedVariable :: Ty -> Maybe TyVar
+appliedVariable ty = case [v | (v, counts) <- M.toList (applications ty), any (> 0) (S.toList counts)] of
+  (v : _) -> Just v
+  [] -> Nothing
+
+-- | How many type arguments a class's variable takes: none for @Show@,
+-- one for @Functor@. resolve checks that every method agrees.
+classArity :: ClassDecl -> Int
+classArity c =
+  maybe 0 S.findMax (M.lookup (cdParam c) (M.unionsWith (<>) (map (applications . msType) (cdMethods c))))
 
 -- | The types a terminating program can produce a value of.
 --

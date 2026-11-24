@@ -96,6 +96,7 @@ typeAt analysis offset
       TypeFun from row to -> TypeFun (named from) row (named to)
       TypeNamed name args -> TypeNamed name (map named args)
       TypeArray held -> TypeArray (named held)
+      TypeApply held args -> TypeApply (named held) (map named args)
       other -> other
     units = [u | u <- analysisUnits analysis, covers (typedUnitSpan u)]
     nodes = [(typedSpan t, t) | u <- units, tree <- typedUnitTrees u, t <- everyNode tree, typedSpan t /= Span 0 0]
