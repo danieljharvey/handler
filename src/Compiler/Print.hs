@@ -256,7 +256,13 @@ classDecl decl = group 0 shape
   where
     TyName spelled = cdName decl
     TyVar param = cdParam decl
-    name = T.unpack spelled <> " " <> T.unpack param
+    name =
+      T.unpack spelled
+        <> " "
+        <> T.unpack param
+        <> case cdSupers decl of
+          [] -> ""
+          supers -> " where " <> intercalate ", " [T.unpack s <> " " <> T.unpack param | TyName s <- supers]
     shape flat
       | flat = "class " <> name <> " { " <> intercalate ", " signatures <> " }"
       | otherwise = "class " <> name <> " {\n  " <> intercalate ",\n  " signatures <> "\n}"

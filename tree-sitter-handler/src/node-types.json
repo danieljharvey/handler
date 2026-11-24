@@ -1064,6 +1064,10 @@
         {
           "type": "method_signature",
           "named": true
+        },
+        {
+          "type": "where_clause",
+          "named": true
         }
       ]
     }

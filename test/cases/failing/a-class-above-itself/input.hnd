@@ -1,0 +1,6 @@
+-- A class cannot be above itself, through the classes it names.
+class First a where Second a { one: a -> Int }
+
+class Second a where First a { two: a -> Int }
+
+1

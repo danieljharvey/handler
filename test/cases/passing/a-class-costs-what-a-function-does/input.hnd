@@ -12,7 +12,13 @@ type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 class Size a { size_of: a -> Int }
 
+-- A class with Size above it, so a binding that has it has size_of too,
+-- read through the field its dictionary holds Size's in.
+class Measure a where Size a { twice: a -> Int }
+
 instance Size Box { size_of b = b.w * b.h }
+
+instance Measure Box { twice b = 2 * size_of b }
 
 -- A list's size is the sizes of what it holds, so its instance needs one
 -- for what it holds.
@@ -71,6 +77,13 @@ let rec generic_by_constraint make n acc =
     acc
   else
     generic_by_constraint make (n - 1) (acc + size_of (make n));
+
+-- The same, with only the class below Size: size_of comes through it.
+let rec generic_by_superclass make n acc: (Int -> a) -> Int -> Int -> Int where Measure a =
+  if n == 0 then
+    acc
+  else
+    generic_by_superclass make (n - 1) (acc + size_of (make n));
 
 -- A function too large to copy into every call, and not recursive, given
 -- the dictionary from a loop. The sum stays below a million, so it fits in
@@ -148,6 +161,11 @@ let rec large_by_constraint n acc: Int -> Int -> Int =
 test "each way gives the same answer" =
   (
     perform equal {
+      title: "generic, by a superclass",
+      got: generic_by_superclass (\i -> Box { w: i, h: 2 }) 1000 0,
+      want: through_let 1000 0
+    };
+    perform equal {
       title: "a list, by an instance that needs one",
       got: size_of (boxes 100 Nil),
       want: list_area (boxes 100 Nil)
@@ -222,5 +240,12 @@ bench "a list by hand" n =
   perform check { title: "runs", ok: list_area (boxes n Nil) >= 0 };
 bench "a list by an instance that needs one" n =
   perform check { title: "runs", ok: size_of (boxes n Nil) >= 0 };
+
+bench "a generic function with a superclass" n =
+  perform equal {
+    title: "sum",
+    got: generic_by_superclass (\i -> Box { w: i, h: 2 }) n 0,
+    want: n * (n + 1)
+  };
 
 through_instance 10 0

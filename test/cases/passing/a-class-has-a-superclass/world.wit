@@ -1,0 +1,5 @@
+package handler:program;
+
+world program {
+  export run: func() -> string;
+}

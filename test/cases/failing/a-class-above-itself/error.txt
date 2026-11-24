@@ -1,0 +1,6 @@
+[error]: the class First is its own superclass, through the ones it names
+     ╭──▶ input@2:1-2:47
+     │
+   2 │ class First a where Second a { one: a -> Int }
+     • ┬─────────────────────────────────────────────
+─────╯

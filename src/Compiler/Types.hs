@@ -28,6 +28,8 @@ module Compiler.Types
     instanceBinding,
     instanceDictionary,
     instanceHead,
+    superLabel,
+    superName,
     Program (..),
     ImportDecl (..),
     ImportItem (..),
@@ -454,6 +456,10 @@ data ClassDecl = ClassDecl
     cdName :: TyName,
     -- | The one parameter. A method's type says where it goes.
     cdParam :: TyVar,
+    -- | Its superclasses, after @where@: @class Ord a where Eq a@. An
+    -- instance of the class needs one of each for its type, and a binding
+    -- that has the class has each of them too.
+    cdSupers :: [TyName],
     cdMethods :: [MethodSig],
     -- | The file that declares it, when that is not the file a build starts
     -- from, the way 'tdFile' is.
@@ -501,6 +507,17 @@ instanceBinding (Identifier method) ty = Identifier (method <> "@" <> instanceHe
 -- | The binding that holds an instance's dictionary: @dict\@Show\@Coord@.
 instanceDictionary :: TyName -> Ty -> Identifier
 instanceDictionary (TyName cls) ty = Identifier ("dict@" <> cls <> "@" <> instanceHead ty)
+
+-- | The field a dictionary holds a superclass's dictionary in. It is named
+-- by the class as written, the way a method's field is, since an import
+-- renames the class.
+superLabel :: TyName -> Label
+superLabel (TyName n) = Label ("$super@" <> baseName n)
+
+-- | What the parser writes in that field: a name no source can write, which
+-- names the class, and which the typechecker serves with its dictionary.
+superName :: TyName -> Identifier
+superName (TyName n) = Identifier ("$super@" <> n)
 
 -- | What tells instances of one class apart: the name of the type each is
 -- for, without its arguments.
@@ -595,6 +612,7 @@ eqClass =
     { cdSpan = Span 0 0,
       cdName = TyName "Eq",
       cdParam = TyVar "a",
+      cdSupers = [],
       cdMethods = [],
       cdFile = Nothing
     }

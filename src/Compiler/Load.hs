@@ -927,6 +927,7 @@ renameClassDecl :: Renames -> M.Map Identifier Identifier -> ClassDecl -> ClassD
 renameClassDecl r methods decl =
   decl
     { cdName = look (rTypes r) (cdName decl),
+      cdSupers = map (look (rTypes r)) (cdSupers decl),
       cdMethods =
         [ m {msName = look methods (msName m), msType = renameTy r (S.singleton (cdParam decl)) (msType m)}
         | m <- cdMethods decl

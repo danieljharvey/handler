@@ -55,10 +55,11 @@ import Compiler.Unit
     unitDefines,
     unitHashes,
   )
-import Control.Monad (foldM_, unless, when)
+import Control.Monad (foldM, foldM_, unless, when)
 import Data.ByteString.Builder qualified as B
 import Data.Foldable (foldrM, for_, traverse_)
 import Data.List (intercalate, nub, nubBy, sortOn)
+import Data.Maybe (isJust)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -123,7 +124,7 @@ data Decls = Decls
     declDictionaries :: M.Map TyName (M.Map Text Identifier),
     -- | Each class's parameter and its methods, which say what its
     -- dictionary holds.
-    declClasses :: M.Map TyName (TyVar, [(Identifier, Ty)]),
+    declClasses :: M.Map TyName (TyVar, [(Identifier, Ty)], [TyName]),
     -- | What each instance needs, by its class and the type it is for: the
     -- type's variables, and the class each of those needs.
     declContexts :: M.Map (TyName, Text) ([TyVar], [(TyName, TyVar)]),
@@ -749,7 +750,7 @@ declsOf program =
           [(inClass i, M.singleton (instanceHead (inType i)) (inDictionary i)) | i <- pInstances program],
       declClasses =
         M.fromList
-          [(cdName c, (cdParam c, [(msName m, msType m) | m <- cdMethods c])) | c <- pClasses program],
+          [(cdName c, (cdParam c, [(msName m, msType m) | m <- cdMethods c], cdSupers c)) | c <- pClasses program],
       declContexts =
         M.fromList
           [ ((inClass i, instanceHead (inType i)), ([v | TVar v <- argsOf (inType i)], inContext i))
@@ -989,7 +990,27 @@ infer ops env (Expr ann body) = case body of
   Lit lit@(LBool _) -> (,) (node ann TypeBool [] (Lit lit)) <$> freshRow
   Lit lit@(LString _) -> (,) (node ann TypeString [] (Lit lit)) <$> freshRow
   Lit LUnit -> (,) (node ann TypeUnit [] (Lit LUnit)) <$> freshRow
-  Var identifier -> case M.lookup identifier env of
+  Var identifier@(Identifier spelled) -> case M.lookup identifier env of
+    -- A superclass's dictionary, which the parser put in an instance's
+    -- dictionary: the dictionary of that class at a type the record's
+    -- signature settles, served the way any use is.
+    Nothing
+      | Just named <- T.stripPrefix "$super@" spelled -> do
+          let cls = TyName named
+              inScope = S.fromList [held | held <- declInstanceBindings ops, M.member held env]
+          at <- freshType
+          dict <- dictionaryType ops cls at
+          _ <- addPending $ \n ->
+            Pending
+              { pendingId = n,
+                pendingSpan = ann,
+                pendingUse = UseSuper identifier,
+                pendingClass = cls,
+                pendingType = at,
+                pendingInstances = M.findWithDefault mempty cls (declDictionaries ops),
+                pendingInScope = inScope
+              }
+          (,) (node ann dict [] (Var identifier)) <$> freshRow
     Nothing
       | Just (cls, param, written) <- M.lookup identifier (declMethods ops) -> do
           -- A method: the class's type for it, with a fresh variable for
@@ -1473,8 +1494,9 @@ claimFor ops keys schemes said = do
       pairs <- for (constraintsOf written) $ \(cls, w) -> do
         ty <- zonkType (M.findWithDefault TypeUnit w assign)
         pure (cls, w, ty)
+      -- One the signature writes, or one a class it writes has above it.
       for_ claimed $ \(_, cls, v) ->
-        unless (any (\(c, _, ty) -> c == cls && ty == TypeVar v) pairs) $ do
+        unless (any (\(c, _, ty) -> ty == TypeVar v && (c == cls || isJust (superPath ops c cls))) pairs) $ do
           let spelled = [w | (w, ty) <- M.toList assign, ty == TypeVar v]
           solved <- traverse zonkType assign
           let named = case [w | (w, ty) <- M.toList solved, ty == TypeVar v] <> spelled of
@@ -1489,7 +1511,14 @@ claimFor ops keys schemes said = do
       for order $ \(cls, v) -> case [name | (name, c, v') <- claimed, c == cls, v' == v] of
         (name : _) -> pure (name, cls, v)
         [] -> (\n -> (Identifier (T.pack ("$dict" <> show n)), cls, v)) <$> freshTypeVar'
-    [] -> pure claimed
+    -- With no signature, one another has above it is not taken.
+    [] -> pure [one | one@(_, cls, v) <- claimed, not (any (\(_, c, v') -> v' == v && c /= cls && isJust (superPath ops c cls)) claimed)]
+  -- What is claimed and not taken is read from one that is.
+  for_ claimed $ \(name, cls, v) ->
+    unless (any (\(n, _, _) -> n == name) params) $
+      case [(p, c, path) | (p, c, v') <- params, v' == v, Just path <- [superPath ops c cls]] of
+        (via : _) -> recordVia name via
+        [] -> pure ()
   unless (null params) $ do
     let at = case keys of
           ((_, span') : _) -> span'
@@ -1585,10 +1614,14 @@ pureMethod ann held ty = do
 -- use needs, a class at a type; and what every binding with a constraint
 -- takes.
 data Plan = Plan
-  { planUses :: M.Map Span [(Use, Int)],
+  { -- | By where each is and the name written there: one place can hold
+    -- several, the way an instance's dictionary does.
+    planUses :: M.Map (Span, Identifier) [(Use, Int)],
     planServed :: M.Map Int Served,
     planNeeds :: M.Map Int (TyName, Type),
-    planTakes :: Takes
+    planTakes :: Takes,
+    -- | A dictionary read from another a binding takes, by its name.
+    planVia :: M.Map Identifier (Identifier, TyName, [TyName])
   }
 
 data Served
@@ -1639,6 +1672,7 @@ usedName = \case
   UseContext name -> name
   UseCompare -> Identifier "=="
   UseEqual -> Identifier "equal"
+  UseSuper _ -> Identifier "$super"
 
 -- | Serve a use by the instance for its type, and keep a use for each
 -- thing that instance's context needs, which comes back to be served in
@@ -1707,6 +1741,7 @@ planDictionaries ops = do
   claimed <- takeClaimed
   reduced <- takeReduced
   taken <- takeTakes
+  via <- takeVia
   let served =
         M.fromList ([(pendingId p, ByParameter d) | (p, d) <- claimed] <> [(n, ByInstance held subs) | (n, (held, subs)) <- M.toList reduced])
   every <- traverse (\n -> (,) n <$> pendingById n) (M.keys served)
@@ -1716,10 +1751,11 @@ planDictionaries ops = do
       { planUses =
           M.fromListWith
             (<>)
-            [(pendingSpan p, [(pendingUse p, n)]) | (n, p) <- known, isWritten (pendingUse p)],
+            [((pendingSpan p, writtenAs (pendingUse p)), [(pendingUse p, n)]) | (n, p) <- known, isWritten (pendingUse p)],
         planServed = served,
         planNeeds = M.fromList [(n, (pendingClass p, pendingType p)) | (n, p) <- known],
-        planTakes = taken
+        planTakes = taken,
+        planVia = via
       }
   where
     settle p = do
@@ -1731,10 +1767,14 @@ planDictionaries ops = do
           if pendingClass p == cdName eqClass
             then refuseCompare (pendingSpan p) (pendingUse p) ty
             else throwType (MethodNeedsKnownType (pendingSpan p) (usedName (pendingUse p)) ty)
+    writtenAs = \case
+      UseSuper name -> name
+      other -> usedName other
     -- Only these are rewritten in the tree. == stays the operator it is.
     isWritten = \case
       UseMethod _ -> True
       UseArgument _ _ -> True
+      UseSuper _ -> True
       _ -> False
 
 -- | Put the dictionaries in, once a tree is typed: the tree everything after
@@ -1840,16 +1880,22 @@ takeOne ops at (param, cls, v) inner = do
 -- constraints, or a member of the group around it, is given its
 -- dictionaries.
 useOf :: Decls -> Plan -> Members -> Typed -> Identifier -> Infer (Expr Typed)
-useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann) (planUses plan) of
+useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann, name) (planUses plan) of
   [(UseMethod method, n)] -> case M.lookup n (planServed plan) of
     Just (ByInstance held subs) -> do
       given <- traverse (dictionaryFor ops plan) (passed plan subs)
       pure (outermost ann (foldl apply (Expr ann {typedSpan = unwritten, typedType = foldr (takes . typeOf) (typedType ann) given} (Var held)) given))
     Just (ByParameter d) -> do
       (cls, at) <- needOf plan n
-      dict <- dictionaryType ops cls at
-      pure (Expr ann (Field (Expr (Typed unwritten dict []) (Var d)) (methodLabel method)))
+      dict <- parameter ops plan d cls at
+      pure (Expr ann (Field dict (methodLabel method)))
     Nothing -> pure (Expr ann (Var name))
+  -- Eq's dictionary holds nothing, and its use was checked all the same.
+  [(UseSuper _, n)] -> do
+    (cls, _) <- needOf plan n
+    if cls == cdName eqClass
+      then pure (Expr ann (Record []))
+      else outermost ann <$> dictionaryFor ops plan n
   uses -> do
     given <- traverse (dictionaryFor ops plan) (passed plan (map snd (sortOn argumentIndex [u | u@(UseArgument _ _, _) <- uses])))
     own <- case M.lookup name members of
@@ -1887,6 +1933,18 @@ outermost ann (Expr t body) = Expr t {typedSpan = typedSpan ann} body
 passed :: Plan -> [Int] -> [Int]
 passed plan = filter (\n -> (fst <$> M.lookup n (planNeeds plan)) /= Just (cdName eqClass))
 
+-- | A dictionary a binding takes, or one read from it, a superclass's field
+-- at a time.
+parameter :: Decls -> Plan -> Identifier -> TyName -> Type -> Infer (Expr Typed)
+parameter ops plan d cls at = case M.lookup d (planVia plan) of
+  Nothing -> (\t -> Expr (Typed unwritten t []) (Var d)) <$> dictionaryType ops cls at
+  Just (from, fromClass, path) -> do
+    start <- (\t -> Expr (Typed unwritten t []) (Var from)) <$> dictionaryType ops fromClass at
+    foldM
+      (\inner sup -> (\t -> Expr (Typed unwritten t []) (Field inner (superLabel sup))) <$> dictionaryType ops sup at)
+      start
+      path
+
 -- | What a use needs: a class at a type.
 needOf :: Plan -> Int -> Infer (TyName, Type)
 needOf plan n = maybe (throwType (UnknownType unwritten (TyName "a dictionary"))) pure (M.lookup n (planNeeds plan))
@@ -1898,7 +1956,7 @@ dictionaryFor ops plan n = do
   (cls, at) <- needOf plan n
   dict <- dictionaryType ops cls at
   case M.lookup n (planServed plan) of
-    Just (ByParameter d) -> pure (Expr (Typed unwritten dict []) (Var d))
+    Just (ByParameter d) -> parameter ops plan d cls at
     Just (ByInstance held subs) -> do
       given <- traverse (dictionaryFor ops plan) (passed plan subs)
       pure (foldl apply (Expr (Typed unwritten (foldr (takes . typeOf) dict given) []) (Var held)) given)
@@ -1912,13 +1970,33 @@ unwritten = Span 0 0
 -- method, named by the method, holding the method at that type.
 dictionaryType :: Decls -> TyName -> Type -> Infer Type
 dictionaryType ops cls at = case M.lookup cls (declClasses ops) of
+  -- Eq's is == at the type, which only a superclass's field holds.
+  _ | cls == cdName eqClass -> do
+    inner <- freshRow
+    outer <- freshRow
+    pure (TypeFun at outer (TypeFun at inner TypeBool))
   Nothing -> throwType (UnknownType (Span 0 0) cls)
-  Just (param, methods) -> do
+  Just (param, methods, supers) -> do
     fields <- for methods $ \(method, written) -> do
       others <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
       ty <- fromSurface (M.insert param at others) written
       pure (methodLabel method, ty)
-    pure (TypeRecord (sortFields fields) Nothing)
+    -- And a superclass's dictionary at the same type, in a field of its own.
+    above <- for supers $ \sup -> (,) (superLabel sup) <$> dictionaryType ops sup at
+    pure (TypeRecord (sortFields (fields <> above)) Nothing)
+
+-- | The superclasses from one class down to another, each a field to read,
+-- when the first has the second through them.
+superPath :: Decls -> TyName -> TyName -> Maybe [TyName]
+superPath ops from to = go (S.singleton from) [(from, [])]
+  where
+    go _ [] = Nothing
+    go seen ((cls, path) : queue) =
+      let supers = maybe [] (\(_, _, s) -> s) (M.lookup cls (declClasses ops))
+          next = [(sup, path <> [sup]) | sup <- supers, not (S.member sup seen)]
+       in case [p | (sup, p) <- next, sup == to] of
+            (found : _) -> Just found
+            [] -> go (foldr (S.insert . fst) seen next) (queue <> next)
 
 -- | A method's field in a dictionary: its name as written. An import
 -- renames a method by its class's hash, and the dictionary's record was
@@ -2260,6 +2338,12 @@ typeErrorMessage = \case
     T.unpack (baseName m)
       <> " has to know which type it is used at here, to choose an instance,"
       <> " and nothing here says which: not the type of the binding it is in, and not a type it meets"
+  NoInstance _ (TyName c) (Identifier "$super") ty ->
+    "this instance needs one of "
+      <> T.unpack (baseName c)
+      <> " for "
+      <> renderOne ty
+      <> ", the class above its own, and there is none above here"
   NoInstance _ (TyName c) (Identifier m) ty ->
     "there is no instance of "
       <> T.unpack (baseName c)

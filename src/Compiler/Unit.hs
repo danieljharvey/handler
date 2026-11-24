@@ -181,7 +181,9 @@ usesOf caseTypes scope = \case
       scope
       ( S.map
           RefType
-          (foldMap (tyNames . msType) (cdMethods decl) `S.difference` S.singleton (paramName (cdParam decl)))
+          ( (foldMap (tyNames . msType) (cdMethods decl) <> S.fromList (cdSupers decl))
+              `S.difference` S.singleton (paramName (cdParam decl))
+          )
       )
   UnitValue _ signature bound ->
     usesOfExpr caseTypes scope bound <> resolve scope (S.map RefType (foldMap tyNames signature))
@@ -517,6 +519,7 @@ encodeBody ann = \case
     B.char7 'K'
       <> tyName (cdName decl)
       <> encTyVar (cdParam decl)
+      <> encList tyName (cdSupers decl)
       <> encList (\m -> encIdent (msName m) <> encTy (msType m)) (cdMethods decl)
   UnitValue name said bound -> B.char7 'V' <> encIdent name <> encOptional encTy said <> encodeExpr ann bound
   UnitGroup group -> B.char7 'G' <> encList (encBinding ann) group
