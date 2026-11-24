@@ -4,7 +4,6 @@ import "../lib/option.hnd" (with_default);
 import "../lib/map.hnd" (Table, Entry, values, lookup);
 import "../types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, PlayerType, default_player_type);
 import "../types/resource_url.hnd" (ResourceUrl, SpriteResource);
-import "../lib/functor.hnd" (Functor);
 
 let same_kind a b: PlayerKind -> PlayerKind -> Bool = a == b;
 

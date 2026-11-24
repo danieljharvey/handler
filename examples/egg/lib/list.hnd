@@ -4,8 +4,6 @@
 -- Nothing here compares two elements, because == has to know what it
 -- compares where it is written. A function that would, takes a test instead.
 
-import "./functor.hnd" (Functor);
-
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 instance Functor List {
@@ -26,17 +24,31 @@ let rec filter keep xs =
         filter keep tail
   };
 
-let rec fold_right f start xs =
-  match xs with {
-    Nil -> start,
-    Cons { head, tail } -> f head (fold_right f start tail)
-  };
+instance Foldable List {
+  fold_right f start xs =
+    match xs with {
+      Nil -> start,
+      Cons { head, tail } -> f head (fold_right f start tail)
+    },
+  fold_left f start xs =
+    match xs with {
+      Nil -> start,
+      Cons { head, tail } -> fold_left f (f start head) tail
+    }
+}
 
-let rec fold_left f start xs =
-  match xs with {
-    Nil -> start,
-    Cons { head, tail } -> fold_left f (f start head) tail
-  };
+instance Traversable List {
+  traverse f xs =
+    match xs with {
+      Nil -> pure Nil,
+      Cons { head, tail } ->
+        apply (map (\h -> \t -> Cons { head: h, tail: t }) (f head)) (
+          traverse
+            f
+            tail
+        )
+    }
+}
 
 let append xs ys =
   fold_right (\x -> \rest -> Cons { head: x, tail: rest }) ys xs;
@@ -377,4 +389,18 @@ property "a sort is in order and keeps every element" xs: List<Int> -> Unit =
       };
     perform equal { title: "every element", got: size sorted, want: size xs };
     perform check { title: "in order", ok: ordered sorted }
+  );
+test "traverse" =
+  (
+    let half n = if n % 2 == 0 then Some (n / 2) else None;
+    perform equal {
+      title: "every one even",
+      got: traverse half (Cons { head: 2, tail: Cons { head: 4, tail: Nil } }),
+      want: Some (Cons { head: 1, tail: Cons { head: 2, tail: Nil } })
+    };
+    perform equal {
+      title: "one odd",
+      got: traverse half (Cons { head: 2, tail: Cons { head: 3, tail: Nil } }),
+      want: None
+    }
   );

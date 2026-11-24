@@ -35,6 +35,10 @@ module.exports = grammar({
 
   extras: $ => [/\s/, $.comment],
 
+  // In a class, a comma after a method's constraint may be another
+  // constraint or the next method. Which one is known at the next word.
+  conflicts: $ => [[$.where_clause]],
+
   rules: {
     // The declarations are items of the block or the library, so a type or
     // an effect may come before the first statement or between any two.
@@ -123,10 +127,12 @@ module.exports = grammar({
       '}',
     ),
 
+    // A method may have constraints of its own: traverse's Applicative f.
     method_signature: $ => seq(
       field('name', $.name),
       ':',
       field('type', $._type),
+      optional($.where_clause),
     ),
 
     // @instance Show Coord { show c = .. }@. Each method is written the way

@@ -6,8 +6,8 @@
 --
 -- The entries are an array, so a map written out is a record of values,
 -- and a record of values is generalised like a function is.
-import "./list.hnd" (List, Cons, Nil, fold_left);
-import "./array.hnd" (to_list, map as map_array);
+import "./list.hnd" (List, Cons, Nil);
+import "./array.hnd" (to_list);
 
 type Entry<k, v> = { key: k, value: v }
 
@@ -45,7 +45,7 @@ let singleton same k v = insert (empty same) k v;
 let from_list same pairs =
   fold_left (\m -> \e -> insert m e.key e.value) (empty same) pairs;
 
-let values m = to_list (map_array (\e -> e.value) m.entries);
+let values m = to_list (map (\e -> e.value) m.entries);
 
 -- Every key of both. Where both have one, f joins the two values.
 let union_with f a b =

@@ -1,0 +1,4 @@
+-- Functor is every program's, so a program may not declare it.
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+1

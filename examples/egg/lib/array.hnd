@@ -53,9 +53,6 @@ let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
       xs
   );
 
-let map f xs: (a -> b) -> Array<a> -> Array<b> =
-  indexed_map (\i -> \v -> f v) xs;
-
 -- f of the values at each place both arrays have.
 let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
   build_range
@@ -95,5 +92,35 @@ test "map" =
       title: "zip_with stops at the shorter",
       got: zip_with (\a -> \b -> a ++ b) ["a", "b", "c"] ["x", "y"],
       want: ["ax", "by"]
+    }
+  );
+test "fold and traverse" =
+  (
+    let half n = if n % 2 == 0 then Some (n / 2) else None;
+    perform equal {
+      title: "fold_left goes from the first",
+      got: fold_left (\acc -> \x -> acc * 10 + x) 0 [1, 2, 3],
+      want: 123
+    };
+    perform equal {
+      title: "fold_right goes from the last",
+      got: fold_right (\x -> \acc -> acc * 10 + x) 0 [1, 2, 3],
+      want: 321
+    };
+    perform equal {
+      title: "an empty fold",
+      got: fold_left (\a -> \b -> a + b) 7 [],
+      want: 7
+    };
+    perform equal {
+      title: "every one even",
+      got: traverse half [2, 4, 6],
+      want: Some [1, 2, 3]
+    };
+    perform equal { title: "one odd", got: traverse half [2, 3, 6], want: None };
+    perform equal {
+      title: "nothing to traverse",
+      got: traverse half [],
+      want: Some []
     }
   );

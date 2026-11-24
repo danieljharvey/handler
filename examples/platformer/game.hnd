@@ -10,7 +10,7 @@
 -- Eggs are solid to each other, so an egg stops flush against another, and
 -- that touch nests it. A waiting egg is a weight on a plate, and a door will
 -- not shut on it.
-import "../egg/lib/list.hnd" (List, Cons, Nil, filter, fold_left, any_of, append, range, concat_map, map_with_index, reverse, size, nth);
+import "../egg/lib/list.hnd" (List, Cons, Nil, filter, any_of, append, range, concat_map, map_with_index, reverse, size, nth);
 import "../egg/lib/grid.hnd" (to_indexed, repeat, indexed_map);
 import "../egg/lib/number.hnd" (modulo, min);
 import "./levels/levels.hnd" (LevelData, level1);
@@ -20,7 +20,6 @@ import "./board.hnd" (Board, Spawn, spawns, cell_at, set_cell, solid_at, layer, 
 import "./physics.hnd" (Egg, Input, Spot, Direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, Fall, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit, insets, solid_column);
 import "./enemies.hnd" (Blade, blade_size, blades_of, move_blade, works_switches);
 import "./tiles.hnd" (Cell, Tile, Colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Enemy, Saw, Drifter, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky, is_solid);
-import "../egg/lib/functor.hnd" (Functor);
 
 -- A board with every cell a sticky egg cannot reach made solid, and which
 -- cells it can, from the board it was made from.

@@ -14,7 +14,6 @@
 import "../egg/lib/list.hnd" (List, Cons, Nil, filter, any_of, size as size_of);
 import "../egg/lib/number.hnd" (modulo);
 import "./sine.hnd" (sine, cosine);
-import "../egg/lib/functor.hnd" (Functor);
 
 -- colour is a CSS colour. id is the same bit from one frame to the next, so
 -- the host can draw between them.

@@ -1,0 +1,16 @@
+pass: Option / map
+pass: Option / map over none
+pass: Option / fold_left
+pass: Option / fold_right over none
+pass: Option / pure
+pass: Option / apply
+pass: Option / apply to none
+pass: Option / traverse
+pass: Option / traverse to none
+pass: Array / map
+pass: Array / map over none
+pass: Array / fold_left
+pass: Array / fold_right
+pass: Array / traverse
+pass: Array / traverse to none
+pass: Array / traverse none

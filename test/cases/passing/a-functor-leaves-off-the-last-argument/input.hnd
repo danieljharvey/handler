@@ -3,8 +3,6 @@
 -- what is Ok. That is Haskell's rule, the last argument is the one left off.
 type Result<e, a> = < Err: e, Ok: a >
 
-class Functor f { map: (a -> b) -> f<a> -> f<b> }
-
 instance Functor Result<e> {
   map g r = match r with { Err e -> Err e, Ok x -> Ok (g x) }
 }

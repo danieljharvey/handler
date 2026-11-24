@@ -34,6 +34,7 @@ import Compiler.Typecheck.Types (Row (..), Subst (..), Type (..), applyTo, split
 import Compiler.Types (Compared (..), Label, Lit (..), PrimOp (..), applyPrim, isValuePrim, sortFields)
 import Control.Monad.State.Strict (State, evalState, gets, modify)
 import Data.Foldable (toList)
+import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
@@ -137,6 +138,12 @@ walk known seen counts start (Core ann body) = case body of
     -- what makes one that does not as cheap as a binding.
     | all (\(name, _, _) -> M.findWithDefault 0 name inside == 0) group ->
         walk known seen counts start (foldr asLet rest group)
+    -- Functions that do not call each other are groups of their own, each
+    -- bound before the ones that call it. An instance's methods are one
+    -- group, and fold_left alone in its group is one a call that gives it
+    -- a known function can have a copy of.
+    | (_ : _ : _) <- components ->
+        walk known seen counts start (foldr (\one after -> Core ann (CLetRec (flattenSCC one) after)) rest components)
     | otherwise -> do
         group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start lambda) group
         -- A function alone in its group is known to the rest, so a call
@@ -261,6 +268,13 @@ walk known seen counts start (Core ann body) = case body of
     inside = case body of
       CLetRec group _ -> M.unionsWith (+) [uses lambda | (_, _, lambda) <- group]
       _ -> mempty
+    -- A group's functions by which call which, in the order a call needs:
+    -- a function's group comes after the groups of those it calls.
+    components = case body of
+      CLetRec group _ ->
+        let names = S.fromList [name | (name, _, _) <- group]
+         in stronglyConnComp [(one, name, filter (`S.member` names) (M.keys (uses lambda))) | one@(name, _, lambda) <- group]
+      _ -> []
     asLet (name, param, lambda) after =
       Core ann (CLet name (Core (Ann (annSpan (coreAnn lambda)) (nameType name)) (CLam param lambda)) after)
     readCount name

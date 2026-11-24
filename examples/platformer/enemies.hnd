@@ -15,7 +15,6 @@ import "../egg/lib/grid.hnd" (to_indexed);
 import "./board.hnd" (Board, solid_at, by_column);
 import "./physics.hnd" (unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of);
 import "./tiles.hnd" (EnemyKind, Enemy, Saw, Drifter, SawVertical);
-import "../egg/lib/functor.hnd" (Functor);
 
 -- A blade is 26 pixels square.
 let blade_size = 26 * unit;

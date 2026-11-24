@@ -41,6 +41,7 @@ import Compiler.Unit
     Unit (..),
     UnitBody (..),
     UnitHash,
+    hashBytes,
     UnitId (..),
     Units (..),
     encodeBody,
@@ -130,6 +131,10 @@ data Decls = Decls
     declContexts :: M.Map (TyName, Text) ([TyVar], [(TyName, TyVar)]),
     -- | Every instance's bindings: its methods and its dictionary.
     declInstanceBindings :: [Identifier],
+    -- | How many constraints of its own each instance's method has, by its
+    -- binding. Its dictionary holds it without them, so a use of the
+    -- method gives them.
+    declOwn :: M.Map Identifier Int,
     -- | The parameters of each effect, so a handler can make one assignment
     -- for the whole group without naming an operation first.
     declEffects :: M.Map Effect [TyVar]
@@ -762,6 +767,16 @@ declsOf program =
           ],
       declInstanceBindings =
         [held | i <- pInstances program, held <- inDictionary i : map snd (inMethods i)],
+      declOwn =
+        M.fromList
+          [ (held, length (ownConstraints (msType m)))
+          | i <- pInstances program,
+            (method, held) <- inMethods i,
+            c <- pClasses program,
+            cdName c == inClass i,
+            m <- cdMethods c,
+            msName m == method
+          ],
       declEffects = effectEnv (pDecls program)
     }
 
@@ -930,7 +945,7 @@ typeKey start unit interfaces =
       <> encodeBody span' (relative (unitBody unit))
       <> foldMap
         ( \(ref, unitId) ->
-            encodeRef (relativeRef ref) <> B.string7 (maybe "?" renderHash (M.lookup unitId interfaces))
+            encodeRef (relativeRef ref) <> maybe (B.char7 '?') ((B.char7 '+' <>) . hashBytes) (M.lookup unitId interfaces)
         )
         (M.toList (unitUses unit))
   where
@@ -949,6 +964,8 @@ typeKey start unit interfaces =
 -- stays where it is.
 shiftSpan :: Int -> Span -> Span
 shiftSpan _ (Span 0 0) = Span 0 0
+-- The prelude's, which is in no file. See 'Parser.prelude'.
+shiftSpan _ here@(Span from _) | inPrelude from = here
 shiftSpan by (Span from to) = Span (from + by) (to + by)
 
 -- | Move a checked unit by this many bytes: every span, and every name the
@@ -1037,11 +1054,27 @@ infer ops env (Expr ann body) = case body of
                 pendingInstances = instances,
                 pendingInScope = inScope
               }
+          -- And a dictionary for each constraint of its own, which the
+          -- use gives it after the instance's.
+          for_ (zip [0 ..] (ownConstraints written)) $ \(i, (own, v)) ->
+            addPending $ \n ->
+              Pending
+                { pendingId = n,
+                  pendingSpan = ann,
+                  pendingUse = UseOwn identifier i,
+                  pendingClass = own,
+                  pendingType = M.findWithDefault TypeUnit v assign,
+                  pendingInstances = M.findWithDefault mempty own (declDictionaries ops),
+                  pendingInScope = inScope
+                }
           (,) (node ann ty [] (Var identifier)) <$> freshRow
       | otherwise -> throwType (UnboundVariable ann identifier)
     Just scheme -> do
-      (ty, constraints) <- instantiateWith scheme
+      (ty, every) <- instantiateWith scheme
       let inScope = S.fromList [held | held <- declInstanceBindings ops, M.member held env]
+          -- An instance's method is used only in its dictionary, which
+          -- holds it without its own constraints: a use gives those.
+          constraints = take (length every - M.findWithDefault 0 identifier (declOwn ops)) every
       -- A binding with constraints takes a dictionary for each, which an
       -- instance gives or a binding around this one passes on.
       for_ (zip [0 ..] constraints) $ \(i, (cls, at)) -> do
@@ -1674,6 +1707,8 @@ instanceFor ops p = do
         TypeString -> pure (Just (TString, []))
         TypeUnit -> pure (Just (TUnit, []))
         TypeArray held -> pure (Just (TArray TUnit, [held]))
+        -- Array with its argument left off: Functor Array.
+        TypeNamed name [] | name == arrayName -> pure (Just (TNamed name [], []))
         TypeNamed name args -> do
           declared <- declaredType name
           case declared of
@@ -1691,6 +1726,7 @@ usedName = \case
   UseCompare -> Identifier "=="
   UseEqual -> Identifier "equal"
   UseSuper _ -> Identifier "$super"
+  UseOwn m _ -> m
 
 -- | Serve a use by the instance for its type, and keep a use for each
 -- thing that instance's context needs, which comes back to be served in
@@ -1793,6 +1829,7 @@ planDictionaries ops = do
       UseMethod _ -> True
       UseArgument _ _ -> True
       UseSuper _ -> True
+      UseOwn _ _ -> True
       _ -> False
 
 -- | Put the dictionaries in, once a tree is typed: the tree everything after
@@ -1899,15 +1936,22 @@ takeOne ops at (param, cls, v) inner = do
 -- dictionaries.
 useOf :: Decls -> Plan -> Members -> Typed -> Identifier -> Infer (Expr Typed)
 useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann, name) (planUses plan) of
-  [(UseMethod method, n)] -> case M.lookup n (planServed plan) of
-    Just (ByInstance held subs) -> do
-      given <- traverse (dictionaryFor ops plan) (passed plan subs)
-      pure (outermost ann (foldl apply (Expr ann {typedSpan = unwritten, typedType = foldr (takes . typeOf) (typedType ann) given} (Var held)) given))
-    Just (ByParameter d) -> do
-      (cls, at) <- needOf plan n
-      dict <- parameter ops plan d cls at
-      pure (Expr ann (Field dict (methodLabel method)))
-    Nothing -> pure (Expr ann (Var name))
+  uses
+    | [(method, n)] <- [(m, n) | (UseMethod m, n) <- uses] -> do
+        -- What the method's own constraints need, in their order, given
+        -- after what serves the method.
+        own <- traverse (dictionaryFor ops plan) (passed plan (map snd (sortOn fst [(i, k) | (UseOwn _ i, k) <- uses])))
+        let wanting = foldr (takes . typeOf) (typedType ann) own
+        served <- case M.lookup n (planServed plan) of
+          Just (ByInstance held subs) -> do
+            given <- traverse (dictionaryFor ops plan) (passed plan subs)
+            pure (Just (foldl apply (Expr ann {typedSpan = unwritten, typedType = foldr (takes . typeOf) wanting given} (Var held)) given))
+          Just (ByParameter d) -> do
+            (cls, at) <- needOf plan n
+            dict <- parameter ops plan d cls at
+            pure (Just (Expr ann {typedSpan = unwritten, typedType = wanting} (Field dict (methodLabel method))))
+          Nothing -> pure Nothing
+        pure (maybe (Expr ann (Var name)) (\fn -> outermost ann (foldl apply fn own)) served)
   -- Eq's dictionary holds nothing, and its use was checked all the same.
   [(UseSuper _, n)] -> do
     (cls, _) <- needOf plan n
@@ -1997,8 +2041,13 @@ dictionaryType ops cls at = case M.lookup cls (declClasses ops) of
   Just (param, methods, supers) -> do
     fields <- for methods $ \(method, written) -> do
       others <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
-      ty <- fromMethod (M.insert param at others) written
-      pure (methodLabel method, ty)
+      let assign = M.insert param at others
+      ty <- fromMethod assign written
+      -- A method with constraints of its own takes their dictionaries
+      -- first, the way a binding with constraints does.
+      own <- for (ownConstraints written) $ \(cls', v) ->
+        dictionaryType ops cls' (M.findWithDefault TypeUnit v assign)
+      pure (methodLabel method, foldr takes ty own)
     -- And a superclass's dictionary at the same type, in a field of its own.
     above <- for supers $ \sup -> (,) (superLabel sup) <$> dictionaryType ops sup at
     pure (TypeRecord (sortFields (fields <> above)) Nothing)

@@ -1,0 +1,92 @@
+-- Functor, Foldable, Applicative and Traversable are built in, the way Eq
+-- and Ord are, with instances for Option and for Array. Every program has
+-- them, so nothing here declares a class or an instance.
+let half n = if n % 2 == 0 then Some (n / 2) else None;
+
+let sum xs: t<Int> -> Int where Foldable t = fold_left (\a -> \b -> a + b) 0 xs;
+
+test "Option" =
+  (
+    perform equal {
+      title: "map",
+      got: map (\x -> x * 2) (Some 4),
+      want: Some 8
+    };
+    perform equal {
+      title: "map over none",
+      got: map (\x -> x * 2) None,
+      want: None
+    };
+    perform equal {
+      title: "fold_left",
+      got: fold_left (\a -> \b -> a + b) 1 (Some 2),
+      want: 3
+    };
+    perform equal {
+      title: "fold_right over none",
+      got: fold_right (\a -> \b -> a + b) 1 None,
+      want: 1
+    };
+    perform equal { title: "pure", got: pure 1, want: Some 1 };
+    perform equal {
+      title: "apply",
+      got: apply (Some (\x -> x + 1)) (Some 2),
+      want: Some 3
+    };
+    perform equal {
+      title: "apply to none",
+      got: apply (Some (\x -> x + 1)) None,
+      want: None
+    };
+    perform equal {
+      title: "traverse",
+      got: traverse half (Some 4),
+      want: Some (Some 2)
+    };
+    perform equal {
+      title: "traverse to none",
+      got: traverse half (Some 3),
+      want: None
+    }
+  );
+
+test "Array" =
+  (
+    perform equal {
+      title: "map",
+      got: map (\x -> x * 2) [1, 2, 3],
+      want: [2, 4, 6]
+    };
+    perform equal {
+      title: "map over none",
+      got: map (\x -> x * 2) [],
+      want: []
+    };
+    perform equal {
+      title: "fold_left",
+      got: fold_left (\a -> \x -> a * 10 + x) 0 [1, 2, 3],
+      want: 123
+    };
+    perform equal {
+      title: "fold_right",
+      got: fold_right (\x -> \a -> a * 10 + x) 0 [1, 2, 3],
+      want: 321
+    };
+    perform equal {
+      title: "traverse",
+      got: traverse half [2, 4, 6, 8, 10],
+      want: Some [1, 2, 3, 4, 5]
+    };
+    perform equal {
+      title: "traverse to none",
+      got: traverse half [2, 3, 6],
+      want: None
+    };
+    perform equal {
+      title: "traverse none",
+      got: traverse half [],
+      want: Some []
+    }
+  );
+
+sum [1, 2, 3] + sum (Some 4)

@@ -1,6 +1,6 @@
 [error]: an instance of Functor is for a type with its last 1 type argument left off, and Int does not leave off that many
-     ╭──▶ input@4:1-4:37
+     ╭──▶ input@2:1-2:37
      │
-   4 │ instance Functor Int { map g n = n }
+   2 │ instance Functor Int { map g n = n }
      • ┬───────────────────────────────────
 ─────╯

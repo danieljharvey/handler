@@ -2530,8 +2530,60 @@ in a type.
    - In the cost case, a map over a million boxes takes 197 ms by hand,
      197 ms through `Functor` and 200 ms through a constraint.
 
-   Not yet: `Functor Array`, because `Array` is not a declared name, and
-   `Foldable` and `Traversable`.
+   **`Foldable`, `Applicative` and `Traversable`, and `Array`. Done.**
+   - `Array` with its argument left off is a name, so `Functor Array` is
+     an instance, and `f<a>` with `f := Array` is `Array<a>` again.
+   - A method may have constraints of its own, on its own variables:
+     `traverse: (a -> f<b>) -> t<a> -> f<t<b>> where Applicative f`. The
+     instance's method takes their dictionaries after its context's. Its
+     dictionary holds it without them, and each use gives them, from an
+     instance or from a constraint around the use. The only use of an
+     instance's binding is in its dictionary, because no source can
+     write a name with `@`, so that use is where they are left off.
+   - The egg has `lib/foldable.hnd`, `lib/applicative.hnd` and
+     `lib/traversable.hnd`, each with `Option`'s instance. `List` has
+     `Foldable` and `Traversable` in `lib/list.hnd`, and `Array` has
+     `Functor`, `Foldable` and `Traversable` in `lib/array.hnd`.
+     `fold_left` and `fold_right` are `Foldable`'s methods now.
+   - An instance with two methods made them one `let rec` group, and the
+     simplifier copies a recursive function for a known function only
+     when it is alone in its group. The platformer was about 8% slower.
+     The simplifier now splits a group into the functions that call each
+     other. The bench programs compile to the same code as before, and
+     the platformer and the egg are 2% to 3% faster than before Foldable.
+   - A library's instance with a class above it from another library
+     failed. A library is resolved again where a file imports it, and its
+     dictionary got the field for the class above a second time.
+   - In the cost case, `fold_left` takes 295 ms through `Foldable` and
+     288 ms by hand. `traverse` takes 386 ms through `Traversable` and
+     391 ms by hand with the same `map` and `apply`. A `traverse` that
+     matches on `Option` directly takes 250 ms: an `Option` of a closure,
+     then `apply`, is what costs, and the simplifier does not see through
+     it yet.
+
+   **Built in. Done.** `Functor`, `Foldable`, `Applicative` and
+   `Traversable` are every program's, the way `Eq` and `Ord` are, with
+   instances for `Option` and `Array`. A built-in type's instances are
+   built in too. `List` is the egg's, so its instances stay there.
+   - They are written as source, in `Parser.preludeSource`, and read
+     once. An instance for an array is a loop, which a tree written in
+     Haskell says badly. An array is built in halves and joined, the way
+     the egg's always was.
+   - The prelude's spans are at `preludeOffset`, 2^50 below zero. The
+     dictionary pass tells two uses apart by where they are, so each
+     node needs a place of its own, and the cache keeps a span relative
+     to its unit, so a span below zero can be a file's. Nothing is shown
+     there, and the cache moves neither a span nor a made-up name there.
+   - A program that writes an instance every program has, such as
+     `Functor Option` or `Ord Int`, is refused. Before, its own replaced
+     the built-in one, because linking can bring the built-ins in.
+   - A program that uses none of them compiles to the same code as
+     before: snake and every bench program.
+   - Checking the egg took 60% longer once it had these instances. Every
+     value unit depends on every instance above it, and its key wrote
+     each one's hash as hex, a digit at a time. The key has the hash's
+     bytes now. The egg checks in 755 ms, against 795 ms before
+     Foldable, and the platformer in 715 ms, against 677 ms.
 
 ### Open questions
 

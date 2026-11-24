@@ -12,7 +12,6 @@ import "../types/tile.hnd" (Tile, JsonTile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
 import "../levels/levels.hnd" (Level as LevelText, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19);
 import "../levels/level.hnd" (rows);
-import "../lib/functor.hnd" (Functor);
 
 let get_tile_by_id tile_map i: Table<Int, Tile> -> Int -> Tile =
   with_default empty_tile (lookup tile_map i);

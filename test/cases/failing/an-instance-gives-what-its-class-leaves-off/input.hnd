@@ -2,8 +2,6 @@
 -- the argument left off, not for List<a>.
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-class Functor f { map: (a -> b) -> f<a> -> f<b> }
-
 instance Functor List<a> { map g xs = xs }
 
 1

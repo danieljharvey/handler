@@ -1,6 +1,6 @@
 -- Egg.Logic.Action: what the tiles do to the players on them, and what the
 -- players do to the tiles below them.
-import "../lib/list.hnd" (List, Cons, Nil, fold_right, any_of, one, two);
+import "../lib/list.hnd" (List, Cons, Nil, any_of, one, two);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, to_indexed);
 import "../lib/map.hnd" (Table, lookup);

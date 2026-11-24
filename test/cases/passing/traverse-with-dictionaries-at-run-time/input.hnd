@@ -1,0 +1,58 @@
+-- traverse has a constraint of its own. Here a function too large to copy
+-- into its calls takes Traversable t and Applicative f as parameters, and
+-- each use of traverse in it gives the Applicative's dictionary to the
+-- Traversable's method at run time.
+-- A second Applicative, which holds one value.
+type Id<a> = { value: a }
+
+instance Functor Id { map g x = Id { value: g x.value } }
+
+instance Applicative Id {
+  pure x = Id { value: x },
+  apply ig ix = Id { value: ig.value ix.value }
+}
+
+instance Foldable Id {
+  fold_left g start x = g start x.value,
+  fold_right g start x = g x.value start
+}
+
+-- And a second Traversable.
+let count xs: f<t<Int>> -> Int where Foldable f, Foldable t =
+  fold_left (\n -> \inner -> n + fold_left (\m -> \x -> m + 1) 0 inner) 0 xs;
+
+let sum xs: t<Int> -> Int where Foldable t = fold_left (\a -> \b -> a + b) 0 xs;
+
+-- Too large to copy into each call, and used at Array with Option and at
+-- Option with Id, so its dictionaries stay parameters at run time.
+let large wrap xs: (Int -> f<Int>) -> t<Int> -> String where Traversable t, Applicative f, Foldable f =
+  (if count (traverse (\n -> wrap (n + 0)) xs) == 0 then "0" else "")
+    ++ (if count (traverse (\n -> wrap (n + 1)) xs) == 1 then "1" else "")
+    ++ (if count (traverse (\n -> wrap (n + 2)) xs) == 2 then "2" else "")
+    ++ (if count (traverse (\n -> wrap (n + 3)) xs) == 3 then "3" else "")
+    ++ (if count (traverse (\n -> wrap (n + 4)) xs) == 4 then "4" else "")
+    ++ (if count (traverse (\n -> wrap (n + 5)) xs) == 5 then "5" else "")
+    ++ (if count (traverse (\n -> wrap (n + 6)) xs) == 6 then "6" else "")
+    ++ (if count (traverse (\n -> wrap (n + 7)) xs) == 7 then "7" else "")
+    ++ (if count (traverse (\n -> wrap (n + 8)) xs) == 8 then "8" else "")
+    ++ (if count (traverse (\n -> wrap (n + 9)) xs) == 9 then "9" else "")
+    ++ (if count (traverse (\n -> wrap (n + 10)) xs) == 10 then "10" else "")
+    ++ (if count (traverse (\n -> wrap (n + 11)) xs) == 11 then "11" else "")
+    ++ (if count (traverse (\n -> wrap (n + 12)) xs) == 12 then "12" else "")
+    ++ (if count (traverse (\n -> wrap (n + 13)) xs) == 13 then "13" else "")
+    ++ (if count (traverse (\n -> wrap (n + 14)) xs) == 14 then "14" else "")
+    ++ (if count (traverse (\n -> wrap (n + 15)) xs) == 15 then "15" else "")
+    ++ (if count (traverse (\n -> wrap (n + 16)) xs) == 16 then "16" else "")
+    ++ (if count (traverse (\n -> wrap (n + 17)) xs) == 17 then "17" else "")
+    ++ (if count (traverse (\n -> wrap (n + 18)) xs) == 18 then "18" else "")
+    ++ (if count (traverse (\n -> wrap (n + 19)) xs) == 19 then "19" else "")
+    ++ (if count (traverse (\n -> wrap (n + 20)) xs) == 20 then "20" else "")
+    ++ (if count (traverse (\n -> wrap (n + 21)) xs) == 21 then "21" else "")
+    ++ (if count (traverse (\n -> wrap (n + 22)) xs) == 22 then "22" else "")
+    ++ (if count (traverse (\n -> wrap (n + 23)) xs) == 23 then "23" else "")
+    ++ (if count (traverse (\n -> wrap (n + 24)) xs) == 24 then "24" else "")
+    ++ (if sum xs > 0 then "+" else "-");
+
+large (\n -> if n > 0 then Some n else None) [1, 2, 3]
+  ++ " "
+  ++ large (\n -> Id { value: n }) (Some 5)

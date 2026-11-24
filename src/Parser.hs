@@ -11,10 +11,14 @@ module Parser
     resolveSpan,
     resolveMessage,
     renderParseError,
+    builtinClasses,
+    builtinInstances,
+    withoutBuiltins,
   )
 where
 
 import Compiler.Report (Colour (Plain), report, reportAt)
+import Compiler.Unit (renameExpr, shiftMadeUp)
 import Compiler.Types
   ( Arm (..),
     ClassDecl (..),
@@ -25,8 +29,7 @@ import Compiler.Types
     eqClass,
     ordClass,
     orderingType,
-    builtinInstances,
-    withoutBuiltins,
+    ordInstances,
     superLabel,
     superName,
     substituteTy,
@@ -61,6 +64,8 @@ import Compiler.Types
     expand,
     mergeSpan,
     optionType,
+    ownConstraints,
+    preludeOffset,
     primOperandTypes,
     testEffect,
     wildcardCase,
@@ -170,6 +175,9 @@ data ResolveError
     MethodMissesParameter Span TyName Identifier
   | -- | @instance Show Coord@ where no class @Show@ is declared.
     UnknownClass Span TyName
+  | -- | A method with a constraint on its class's own variable:
+    -- @class Sorted a { sort: List<a> -> List<a> where Ord a }@.
+    MethodConstrainsItsClass Span TyName TyVar
   | -- | One type gives a variable different numbers of type arguments:
     -- @f<a> -> f@.
     VariableArity Span TyVar
@@ -194,6 +202,8 @@ data ResolveError
     InstanceForAlias Span TyName TyName
   | -- | Two instances of one class for one type.
     DuplicateInstance Span TyName Ty
+  | -- | An instance every program has, written again: @Functor Option@.
+    BuiltInInstance Span TyName Ty
   | -- | An instance without a method its class has.
     InstanceMissingMethod Span TyName Identifier
   | -- | An instance with a method its class does not have, or with one twice.
@@ -234,6 +244,7 @@ resolveSpan = \case
   DuplicateMethod s _ -> s
   MethodMissesParameter s _ _ -> s
   VariableArity s _ -> s
+  MethodConstrainsItsClass s _ _ -> s
   ConstraintArity s _ _ _ _ -> s
   AppliedVariable s _ -> s
   LowercaseType s _ -> s
@@ -242,6 +253,7 @@ resolveSpan = \case
   InstanceType s _ _ -> s
   InstanceForAlias s _ _ -> s
   DuplicateInstance s _ _ -> s
+  BuiltInInstance s _ _ -> s
   InstanceMissingMethod s _ _ -> s
   InstanceExtraMethod s _ _ -> s
   ConstraintNotInType s _ _ -> s
@@ -283,7 +295,7 @@ resolveMessage = \case
   BuiltInName _ n
     | n `elem` ["Option", "Array", "Int", "Bool", "String", "Unit"] -> T.unpack n <> " is built in, so a program may not declare it"
     | n == "Eq" -> "Eq is built in: every type == can compare has it, and nothing declares it or an instance of it"
-    | n == "Ord" -> "Ord is built in, so a program may not declare it, only write instances of it"
+    | n `elem` ["Ord", "Functor", "Foldable", "Applicative", "Traversable"] -> T.unpack n <> " is built in, so a program may not declare it, only write instances of it"
     | n == "Ordering" -> "Ordering is built in, so a program may not declare it"
     | n `elem` ["Less", "Equal", "Greater"] -> T.unpack n <> " is a case of Ordering, which is built in"
     | n `elem` ["Some", "None"] -> T.unpack n <> " is a case of Option, which is built in"
@@ -303,6 +315,14 @@ resolveMessage = \case
       <> named c
       <> ", so no use of it could say which instance it means"
   UnknownClass _ (TyName c) -> "no class named " <> named c <> " is declared"
+  MethodConstrainsItsClass _ (TyName c) (TyVar v) ->
+    "a method's constraints are on its own variables, and "
+      <> named v
+      <> " is its class's: say "
+      <> named c
+      <> " "
+      <> named v
+      <> " after the class's where, as a class above it"
   VariableArity _ (TyVar v) ->
     "the type variable " <> named v <> " has a different number of type arguments in two places"
   ConstraintArity _ (TyName c) (TyVar v) wanted given ->
@@ -334,6 +354,7 @@ resolveMessage = \case
   InstanceForAlias _ (TyName c) (TyName t) ->
     named t <> " only stands for another type, so an instance of " <> named c <> " for it would be one for that type"
   DuplicateInstance _ (TyName c) ty -> "there are two instances of " <> named c <> " for " <> spellTy ty
+  BuiltInInstance _ (TyName c) ty -> spellTy ty <> " has an instance of " <> named c <> " already: every program has it"
   InstanceMissingMethod _ (TyName c) (Identifier m) -> "the instance of " <> named c <> " has no " <> named m
   InstanceExtraMethod _ (TyName c) (Identifier m) -> named c <> " has no method " <> named m <> " for this instance to give, or the instance gives it twice"
   SuperclassCycle _ (TyName c) -> "the class " <> named c <> " is its own superclass, through the ones it names"
@@ -447,6 +468,126 @@ parseImports input =
   case evalState (runParserT (spaceConsumer *> many importParser) "input" input) mempty of
     Left err -> Left (syntaxError err)
     Right imports -> Right imports
+
+-- | The classes every program has, and their instances for the built-in
+-- types, written the way a program writes them. 'builtinClasses' and
+-- 'builtinInstances' read it once.
+--
+-- Eq and Ord are made in "Compiler.Types", because Ord's instances need
+-- nothing this text could not say but came first. These four are written
+-- here because an instance for an array is a loop.
+--
+-- An array is built in halves, joined, so a map over one copies each value
+-- about log n times and not n times, the way the egg's arrays always were.
+preludeSource :: Text
+preludeSource =
+  T.unlines
+    [ "class Functor f { map: (a -> b) -> f<a> -> f<b> }",
+      "class Foldable t {",
+      "  fold_left: (b -> a -> b) -> b -> t<a> -> b,",
+      "  fold_right: (a -> b -> b) -> b -> t<a> -> b",
+      "}",
+      "class Applicative f where Functor f { pure: a -> f<a>, apply: f<a -> b> -> f<a> -> f<b> }",
+      "class Traversable t where Functor t, Foldable t {",
+      "  traverse: (a -> f<b>) -> t<a> -> f<t<b>> where Applicative f",
+      "}",
+      "instance Functor Option {",
+      "  map f o = match o with { Some x -> Some (f x), None -> None }",
+      "}",
+      "instance Foldable Option {",
+      "  fold_left f start o = match o with { Some x -> f start x, None -> start },",
+      "  fold_right f start o = match o with { Some x -> f x start, None -> start }",
+      "}",
+      "instance Applicative Option {",
+      "  pure x = Some x,",
+      "  apply of ox = match of with { Some f -> map f ox, None -> None }",
+      "}",
+      "instance Traversable Option {",
+      "  traverse f o = match o with { Some x -> map (\\y -> Some y) (f x), None -> pure None }",
+      "}",
+      "instance Functor Array {",
+      "  map f xs = (",
+      "    let rec build low high =",
+      "      if high - low == 0 then []",
+      "      else if high - low == 1 then match get xs low with { Some x -> [f x], None -> [] }",
+      "      else (let middle = low + (high - low) / 2; append (build low middle) (build middle high));",
+      "    build 0 (size xs)",
+      "  )",
+      "}",
+      "instance Foldable Array {",
+      "  fold_left f start xs = (",
+      "    let rec go i acc =",
+      "      if i == size xs then acc",
+      "      else go (i + 1) (match get xs i with { Some x -> f acc x, None -> acc });",
+      "    go 0 start",
+      "  ),",
+      "  fold_right f start xs = (",
+      "    let rec go i acc =",
+      "      if i < 0 then acc",
+      "      else go (i - 1) (match get xs i with { Some x -> f x acc, None -> acc });",
+      "    go (size xs - 1) start",
+      "  )",
+      "}",
+      "instance Traversable Array {",
+      "  traverse f xs = (",
+      "    let rec build low high =",
+      "      if high - low == 0 then pure []",
+      "      else if high - low == 1 then",
+      "        match get xs low with { Some x -> map (\\y -> [y]) (f x), None -> pure [] }",
+      "      else (",
+      "        let middle = low + (high - low) / 2;",
+      "        apply (map (\\a -> \\b -> append a b) (build low middle)) (build middle high)",
+      "      );",
+      "    build 0 (size xs)",
+      "  )",
+      "}",
+      "()"
+    ]
+
+-- | 'preludeSource' read: its classes, and its instances, each with the
+-- bindings that are it, to go at the top of a block the way Ord's do.
+--
+-- A span in it would point into a file that is not there, so each one is
+-- moved to before the start of any file: below zero, where nothing is
+-- shown and the cache does not move it. Each still has a place of its own,
+-- because the dictionary pass tells two uses of a method apart by where
+-- they are. The two nodes of each instance that hold the rest of the block
+-- have the rest's span.
+prelude :: ([ClassDecl], [(InstanceDecl, Expr Span -> Expr Span)])
+prelude = case parseSyntax mempty preludeSource of
+  Left err -> error ("the prelude does not parse: " <> show err)
+  Right program ->
+    ( [c {cdSpan = nowhere, cdMethods = [m {msSpan = nowhere} | m <- cdMethods c]} | c <- pClasses program],
+      zip [i {inSpan = nowhere} | i <- pInstances program] (pieces (renameExpr (shiftMadeUp under) (fmap below (pBody program))))
+    )
+  where
+    nowhere = Span 0 0
+    -- The names the parser made up from a place move with it.
+    under = preludeOffset
+    below (Span from to) = Span (from + under) (to + under)
+    -- Each instance is a group of its methods and then its dictionary.
+    pieces = \case
+      Expr _ (LetRec group (Expr _ (Let dictionary said record rest))) ->
+        (\after -> Expr (exprAnn after) (LetRec group (Expr (exprAnn after) (Let dictionary said record after)))) : pieces rest
+      _ -> []
+
+-- | Every class every program has.
+builtinClasses :: [ClassDecl]
+builtinClasses = [eqClass, ordClass] <> fst prelude
+
+-- | Every instance every program has, each with the bindings that are it.
+builtinInstances :: [(InstanceDecl, Expr Span -> Expr Span)]
+builtinInstances = ordInstances <> snd prelude
+
+-- | A block without the instances every program has at its top: what a
+-- program wrote.
+withoutBuiltins :: Expr a -> Expr a
+withoutBuiltins e = case exprBody e of
+  LetRec group rest | any ((`elem` builtinNames) . rbName) group -> withoutBuiltins rest
+  Let held _ _ rest | held `elem` builtinNames -> withoutBuiltins rest
+  _ -> e
+  where
+    builtinNames = [held | (i, _) <- builtinInstances, held <- inDictionary i : map snd (inMethods i)]
 
 -- | Parse a block with no declarations. A @perform@ cannot resolve without
 -- a declaration, so this rejects one.
@@ -582,7 +723,9 @@ spanned parser = do
 signatureParser :: Parser Ty
 signatureParser = do
   ty <- typeParser
-  constraints <- option [] (keyword "where" *> (constraintParser `sepBy1` symbol ","))
+  -- A comma after a constraint may start the next method of a class, so a
+  -- constraint after a comma is tried and given back if it is not one.
+  constraints <- option [] (keyword "where" *> ((:) <$> constraintParser <*> many (try (symbol "," *> constraintParser))))
   pure (if null constraints then ty else TConstrained ty constraints)
   where
     constraintParser = do
@@ -825,7 +968,9 @@ classDeclParser = do
       from <- getOffset
       msName <- identifier
       _ <- symbol ":"
-      msType <- typeParser
+      -- A method may have constraints of its own, on its own variables:
+      -- traverse's Applicative f.
+      msType <- signatureParser
       to <- getOffset
       pure MethodSig {msSpan = Span from to, msName, msType}
 
@@ -1911,6 +2056,16 @@ resolve program = do
         <> [(opSpan sig, v) | d <- referred, sig <- edOps d, Just v <- [appliedVariable (TFun (opParam sig) (opResult sig))]]
     )
   classes <- resolveClasses table
+  -- A built-in type's instance of a built-in class is every program's, so
+  -- one a program writes is a second. Linking can bring the built-in ones
+  -- in, which have no span.
+  traverse_
+    (\i -> Left (BuiltInInstance (inSpan i) (inClass i) (inType i)))
+    [ i
+    | i <- pInstances program,
+      inSpan i /= Span 0 0,
+      inDictionary i `elem` map (inDictionary . fst) builtinInstances
+    ]
   (signatures, supers) <- resolveInstances table classes
   -- The instances every program has go at the top of its block.
   let withBuiltins = foldr snd body missingBuiltins
@@ -1959,8 +2114,11 @@ resolve program = do
     resolveClasses table = do
       -- Eq is every program's, and nothing may declare it.
       traverse_ (\c -> Left (BuiltInName (cdSpan c) "Eq")) [c | c <- pClasses program, cdName c == cdName eqClass, c /= eqClass]
-      traverse_ (\c -> Left (BuiltInName (cdSpan c) "Ord")) [c | c <- pClasses program, cdName c == cdName ordClass, c /= ordClass]
-      let classes = filter (`notElem` [eqClass, ordClass]) (pClasses program) <> [eqClass, ordClass]
+      -- Nor any other class every program has.
+      traverse_
+        (\c -> Left (BuiltInName (cdSpan c) (unTyName (cdName c))))
+        [c | c <- pClasses program, cdName c `elem` map cdName (drop 1 builtinClasses), c `notElem` builtinClasses]
+      let classes = filter (`notElem` builtinClasses) (pClasses program) <> builtinClasses
           isType n = M.member n table || n `elem` map TyName ["Array", "Int", "Bool", "String", "Unit"]
       traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) [c | c <- classes, isType (cdName c)]
       traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) (firstDuplicate cdName classes)
@@ -1983,6 +2141,27 @@ resolve program = do
             pure c {cdMethods = methods'}
         )
         ordered
+    -- Each constraint names a class, and a variable the type has, which
+    -- takes as many type arguments as the class's does.
+    checkConstraints ann = \case
+      TConstrained inner constraints -> do
+        let classes = S.fromList (map cdName (builtinClasses <> pClasses program))
+        traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
+        traverse_
+          (\(c, v) -> Left (ConstraintNotInType ann c v))
+          [one | one@(_, v) <- constraints, not (S.member v (surfaceTyVars inner))]
+        let arities = M.fromList [(cdName c, classArity c) | c <- builtinClasses <> pClasses program]
+            given = applications inner
+        traverse_
+          (\(c, v, wanted, got) -> Left (ConstraintArity ann c v wanted got))
+          [ (c, v, wanted, got)
+          | (c, v) <- constraints,
+            let wanted = M.findWithDefault 0 c arities,
+            got <- S.toList (M.findWithDefault mempty v given),
+            got /= wanted
+          ]
+      _ -> pure ()
+
     inOrder done [] = pure (reverse done)
     inOrder done waiting = case [c | c <- waiting, all (`elem` map cdName done) (cdSupers c)] of
       [] -> Left (SuperclassCycle (cdSpan (head' waiting)) (cdName (head' waiting)))
@@ -1992,7 +2171,14 @@ resolve program = do
       [] -> eqClass
     method table c m = do
       let ty = refer table (S.singleton (cdParam c)) (msType m)
-      checkArities table (msSpan m) ty
+      checkAritiesFor (S.fromList (cdParam c : map snd (ownConstraints ty))) table (msSpan m) ty
+      checkConstraints (msSpan m) ty
+      -- A method's own constraints are on its own variables. The class's
+      -- is the class's to say, as a superclass.
+      case ty of
+        TConstrained _ constraints ->
+          traverse_ (\(cls, v) -> Left (MethodConstrainsItsClass (msSpan m) cls v)) [one | one@(_, v) <- constraints, v == cdParam c]
+        _ -> pure ()
       unless (cdParam c `S.member` surfaceTyVars ty) $
         Left (MethodMissesParameter (msSpan m) (cdName c) (msName m))
       pure m {msType = ty}
@@ -2025,6 +2211,8 @@ resolve program = do
         TString -> pure ()
         TUnit -> pure ()
         TArray (TVar _) -> pure ()
+        -- Array with its argument left off, for a class like Functor.
+        TNamed (TyName "Array") [] -> pure ()
         TNamed n args
           | length vars == length args,
             length (nub vars) == length vars,
@@ -2041,6 +2229,7 @@ resolve program = do
       if leftOff == 0
         then checkArities table (inSpan i) ty
         else case ty of
+          TNamed (TyName "Array") [] | leftOff == 1 -> pure ()
           TNamed n args
             | Just (params, _) <- M.lookup n table,
               length params - length args == leftOff ->
@@ -2058,7 +2247,12 @@ resolve program = do
       -- instance does. So does the dictionary, a record of the methods,
       -- so every use gives it what it needs in the order the context says.
       -- It holds a dictionary for each superclass too, at the same type.
-      let needs t = if null (inContext i) then t else TConstrained t (inContext i)
+      -- A method's own constraints come after the instance's, which is
+      -- the order a use gives their dictionaries in.
+      let needs t = case t of
+            TConstrained inner own -> TConstrained inner (inContext i <> own)
+            _ | null (inContext i) -> t
+            _ -> TConstrained t (inContext i)
           methodType m = substituteTy (M.singleton (cdParam c) ty) (msType m)
       pure
         ( i {inType = ty},
@@ -2085,9 +2279,11 @@ resolve program = do
           )
     plainLabel (Identifier n) = Label (baseName n)
 
+    -- A library is resolved again where a file imports it, and its
+    -- dictionaries have their fields from the first time.
     withSupers supers held value@(Expr at inner) = case (M.lookup held supers, inner) of
       (Just these@(_ : _), Record fields) ->
-        Expr at (Record (fields <> [(superLabel sup, superField at sup) | sup <- these]))
+        Expr at (Record (fields <> [(superLabel sup, superField at sup) | sup <- these, superLabel sup `notElem` map fst fields]))
       _ -> value
 
     -- Eq's field is == at the instance's type, which is what checks the type
@@ -2185,27 +2381,8 @@ resolve program = do
         -- the arguments it was written with.
         signature ann ty = do
           let referred = refer table mempty ty
-          checkArities table ann referred
-          -- Each constraint names a class, and a variable the type has.
-          case referred of
-            TConstrained inner constraints -> do
-              let classes = S.fromList (cdName eqClass : cdName ordClass : map cdName (pClasses program))
-              traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
-              traverse_
-                (\(c, v) -> Left (ConstraintNotInType ann c v))
-                [one | one@(_, v) <- constraints, not (S.member v (surfaceTyVars inner))]
-              -- And the variable takes as many type arguments as the class's.
-              let arities = M.fromList [(cdName c, classArity c) | c <- pClasses program]
-                  given = applications inner
-              traverse_
-                (\(c, v, wanted, got) -> Left (ConstraintArity ann c v wanted got))
-                [ (c, v, wanted, got)
-                | (c, v) <- constraints,
-                  let wanted = M.findWithDefault 0 c arities,
-                  got <- S.toList (M.findWithDefault mempty v given),
-                  got /= wanted
-                ]
-            _ -> pure ()
+          checkAritiesFor (S.fromList (map snd (ownConstraints referred))) table ann referred
+          checkConstraints ann referred
           pure referred
 
         -- A case nothing declares is not an error now: the typechecker gives
@@ -2364,7 +2541,13 @@ bodyOf table decl = maybe (tdType decl) snd (M.lookup (tdName decl) table)
 -- @unbound : string -> a@ says "any type". A name with arguments can only be
 -- a declared type, so this is where a wrong one is caught.
 checkArities :: TypeTable -> Span -> Ty -> Either ResolveError ()
-checkArities table at whole = do
+checkArities = checkAritiesFor mempty
+
+-- | The same, where these variables are given arguments on purpose: a
+-- class's, or one a constraint names. @t<a>@ with a type @T@ declared is
+-- not @T@ written in lower case there.
+checkAritiesFor :: S.Set TyVar -> TypeTable -> Span -> Ty -> Either ResolveError ()
+checkAritiesFor meant table at whole = do
   go whole
   traverse_ (Left . VariableArity at) (mixedArity whole)
   where
@@ -2372,7 +2555,9 @@ checkArities table at whole = do
       -- @list<Int>@ where @List@ is declared is a type written the old way,
       -- not a variable given an argument.
       TApply (TyVar spelled) args
-        | M.member (TyName (capitalised spelled)) table -> Left (LowercaseType at spelled)
+        | not (S.member (TyVar spelled) meant),
+          M.member (TyName (capitalised spelled)) table ->
+            Left (LowercaseType at spelled)
         | otherwise -> mapM_ go args
       TNamed found args -> case M.lookup found table of
         Nothing -> Left (UnknownTypeName at found)

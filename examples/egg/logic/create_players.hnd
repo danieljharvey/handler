@@ -11,7 +11,6 @@ import "../types/player.hnd" (Player);
 import "../types/player_type.hnd" (PlayerKind, Egg, BlueEgg, PlayerType);
 import "../types/tile.hnd" (Tile, empty_tile);
 import "../data/player_types.hnd" (player_types);
-import "../lib/functor.hnd" (Functor);
 
 let get_player_type_by_kind kind: PlayerKind -> Option<PlayerType> =
   lookup player_types kind;

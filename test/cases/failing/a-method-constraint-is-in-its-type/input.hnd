@@ -1,0 +1,4 @@
+-- A method's constraint is on a variable its type has.
+class Holder f { held: f<Int> -> Int where Ord b }
+
+1

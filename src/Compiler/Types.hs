@@ -28,6 +28,9 @@ module Compiler.Types
     instanceBinding,
     instanceDictionary,
     instanceHead,
+    ownConstraints,
+    preludeOffset,
+    inPrelude,
     superLabel,
     superName,
     Program (..),
@@ -43,8 +46,7 @@ module Compiler.Types
     orderingType,
     eqClass,
     ordClass,
-    builtinInstances,
-    withoutBuiltins,
+    ordInstances,
     builtinNullary,
     importedAs,
     baseName,
@@ -421,6 +423,7 @@ substituteTy assign = go
       -- What the variable stands for takes the arguments after its own, so
       -- @f<a>@ with @List@ for @f@ is @List<a>@.
       TApply name args -> case M.lookup name assign of
+        Just (TNamed (TyName "Array") []) | [one] <- args -> TArray (go one)
         Just (TNamed held more) -> TNamed held (more <> map go args)
         Just (TApply held more) -> TApply held (more <> map go args)
         Just (TVar held) -> TApply held (map go args)
@@ -532,6 +535,24 @@ superName (TyName n) = Identifier ("$super@" <> n)
 
 -- | What tells instances of one class apart: the name of the type each is
 -- for, without its arguments.
+-- | Where the prelude's spans are: far enough below zero that no span the
+-- cache keeps, which is from where its unit starts, comes near. Nothing
+-- shows a span there, and the cache does not move one. See
+-- 'Parser.prelude'.
+preludeOffset :: Int
+preludeOffset = negate (2 ^ (50 :: Int))
+
+-- | A place in the prelude, not in a file.
+inPrelude :: Int -> Bool
+inPrelude at = at < preludeOffset `div` 2
+
+-- | A method's constraints of its own, on its own variables: traverse's
+-- @Applicative f@.
+ownConstraints :: Ty -> [(TyName, TyVar)]
+ownConstraints = \case
+  TConstrained _ constraints -> constraints
+  _ -> []
+
 instanceHead :: Ty -> Text
 instanceHead = \case
   TNamed (TyName n) _ -> n
@@ -663,8 +684,8 @@ ordClass =
 -- | The instances every program has, @Ord Int@ and @Ord Bool@, each with the
 -- bindings that are it, to go at the top of a block. A string has none:
 -- ordering one is a decision, not an operator.
-builtinInstances :: [(InstanceDecl, Expr Span -> Expr Span)]
-builtinInstances =
+ordInstances :: [(InstanceDecl, Expr Span -> Expr Span)]
+ordInstances =
   [ ordInstance TInt $ \x y ->
       If (node (Prim PLess [x, y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater"))),
     -- false comes before true.
@@ -700,16 +721,6 @@ builtinInstances =
                   (around rest (Let dictionary Nothing (node (Record [(Label "compare", node (Var held))])) rest))
               )
        in (decl, group)
-
--- | A block without the instances every program has at its top: what a
--- program wrote.
-withoutBuiltins :: Expr a -> Expr a
-withoutBuiltins e = case exprBody e of
-  LetRec [b] rest | rbName b `elem` builtinNames -> withoutBuiltins rest
-  Let held _ _ rest | held `elem` builtinNames -> withoutBuiltins rest
-  _ -> e
-  where
-    builtinNames = [held | (i, _) <- builtinInstances, held <- inDictionary i : map snd (inMethods i)]
 
 optionType :: TypeDecl
 optionType =

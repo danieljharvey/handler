@@ -10,7 +10,6 @@ import "../types/player.hnd" (Player, default_player);
 import "../types/tile.hnd" (Tile, default_tile);
 import "../types/tile_action.hnd" (TileAction, NoOp, Teleport);
 import "./board.hnd" (board_size_from_board, get_tile_by_coord, board_from_array);
-import "../lib/functor.hnd" (Functor);
 
 let move_division = 64;
 

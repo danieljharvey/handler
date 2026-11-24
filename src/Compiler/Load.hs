@@ -59,7 +59,7 @@ import Data.Text.IO qualified as TIO
 import Data.Text.Encoding qualified as TE
 import Data.ByteString qualified as BS
 import Crypto.Hash.SHA256 qualified as SHA256
-import Parser (ParseError (..), parseImports, parseSyntax, renderParseError, resolve)
+import Parser (ParseError (..), builtinClasses, builtinInstances, parseImports, parseSyntax, renderParseError, resolve)
 import System.FilePath (joinPath, makeRelative, splitDirectories, takeDirectory, (</>))
 
 -- | Every file a build may read, by its path. A path is relative to where
@@ -685,7 +685,7 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
     isOwn n = not (T.elem '#' n)
     -- Option is every program's, so no file exports it, and so is Eq.
     isOwnType n = isOwn n && TyName n `notElem` [tdName optionType, tdName orderingType]
-    isOwnClass n = isOwn n && TyName n `notElem` [cdName eqClass, cdName ordClass]
+    isOwnClass n = isOwn n && TyName n `notElem` map cdName builtinClasses
     -- Every name asked about is one this file declares, so a unit has it.
     unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of
       (unitId : _) -> unitId

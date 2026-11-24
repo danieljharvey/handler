@@ -17,6 +17,7 @@ module Compiler.Unit
     Ref (..),
     Units (..),
     UnitHash,
+    hashBytes,
     renderHash,
     hashText,
     hashBuilder,
@@ -37,15 +38,14 @@ where
 import Compiler.Types
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as B
+import Data.ByteString.Lazy.Char8 qualified as BL8
 import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.Read qualified as TR
-import Numeric (showHex)
 
 -- | Where a unit is in 'unitList'. Every unit a unit names comes before it.
 newtype UnitId = UnitId Int
@@ -330,11 +330,18 @@ hashText = UnitHash . SHA256.hash . TE.encodeUtf8 . T.pack
 hashBuilder :: B.Builder -> UnitHash
 hashBuilder = UnitHash . SHA256.hashlazy . B.toLazyByteString
 
+-- | The hash's bytes, for a key made of other hashes. Its own length, so
+-- what follows it cannot be read as part of it.
+hashBytes :: UnitHash -> B.Builder
+hashBytes (UnitHash bytes) = B.byteString bytes
+
 -- | The hash as lower-case hex.
+--
+-- A key names each unit it depends on by this, and every value unit
+-- depends on every instance above it, so it is written by the encoder and
+-- not a digit at a time.
 renderHash :: UnitHash -> String
-renderHash (UnitHash bytes) = concatMap byte (BS.unpack bytes)
-  where
-    byte b = let digits = showHex b "" in replicate (2 - length digits) '0' <> digits
+renderHash (UnitHash bytes) = BL8.unpack (B.toLazyByteString (B.byteStringHex bytes))
 
 -- | The hash of every unit, in order, and of the entry point.
 --
@@ -440,7 +447,9 @@ shiftMadeUp :: Int -> Identifier -> Identifier
 shiftMadeUp by = \case
   Identifier spelled
     | Just number <- T.stripPrefix "$" spelled,
-      Right (at, rest) <- TR.signed TR.decimal number ->
+      Right (at, rest) <- TR.signed TR.decimal number,
+      -- The prelude's, which is in no file. See 'Parser.prelude'.
+      not (inPrelude at) ->
         Identifier ("$" <> T.pack (show (at + by :: Int)) <> rest)
   name -> name
 

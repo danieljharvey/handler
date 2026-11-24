@@ -1,0 +1,34 @@
+-- Functor, Foldable, Applicative and Traversable, the way Haskell has them,
+-- for Array, with Option as the Applicative. traverse has a constraint of
+-- its own, Applicative f, on a variable that is not its class's: its
+-- instance takes that dictionary as well as its class's, and each use of it
+-- gives it, whether from an instance or from a constraint around the use.
+let halve n = if n % 2 == 0 then Some (n / 2) else None;
+
+let sum xs: t<Int> -> Int where Foldable t = fold_left (\a -> \b -> a + b) 0 xs;
+
+-- traverse through constraints: t is a parameter here, and f is Option.
+let halves xs: t<Int> -> Option<t<Int>> where Traversable t = traverse halve xs;
+
+-- And both are parameters.
+let through g xs: (a -> f<b>) -> t<a> -> f<t<b>> where Traversable t, Applicative f =
+  traverse g xs;
+
+let shown o: Option<Array<Int>> -> String =
+  match o with {
+    Some xs -> "some " ++ (if sum xs == 6 then "6" else "?"),
+    None -> "none"
+  };
+
+shown (traverse halve [2, 4, 6])
+  ++ ", "
+  ++ shown (halves [2, 3, 6])
+  ++ ", "
+  ++ shown (through halve [4, 8])
+  ++ ", "
+  ++ (
+    if fold_right (\x -> \acc -> acc * 10 + x) 0 [1, 2, 3] == 321 then
+      "right"
+    else
+      "wrong"
+  )

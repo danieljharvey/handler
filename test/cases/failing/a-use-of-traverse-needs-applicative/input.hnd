@@ -1,0 +1,5 @@
+-- traverse needs Applicative f, so a signature that uses it says so.
+let each g xs: (a -> f<b>) -> t<a> -> f<t<b>> where Traversable t =
+  traverse g xs;
+
+1

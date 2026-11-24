@@ -22,7 +22,6 @@ import "./bits.hnd" (Bit);
 import "./physics.hnd" (Egg, Input, nothing, unit, egg_size);
 import "./tiles.hnd" (Cell, image, tint, egg_tint, sprite_image, palette, title_of, Sky, Enemy, SawVertical);
 import "../egg/lib/text.hnd" (Show);
-import "../egg/lib/functor.hnd" (Functor);
 
 -- A tile to draw, by its cell, and how far it is turned.
 type Square = { x: Int, y: Int, img: String, turn: Int, tint: String }

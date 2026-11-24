@@ -7,9 +7,8 @@
 -- list of entries kept sorted by key, the way Data.Map keeps them, and not
 -- the game's table, which keeps the order things were put in. It has no
 -- name of its own, and is written out as list<path_entry> where it is used.
-import "../lib/list.hnd" (List, Cons, Nil, find, any_of, concat, size, nub_by, fold_right);
+import "../lib/list.hnd" (List, Cons, Nil, find, any_of, concat, size, nub_by);
 import "./coord.hnd" (SmallCoord, small_coord_before, same_small_coord);
-import "../lib/functor.hnd" (Functor);
 
 type PathEntry = { key: SmallCoord, value: List<SmallCoord> }
 
