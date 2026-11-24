@@ -1,0 +1,5 @@
+-- A method's constraints are on its own variables. One on the class's is a
+-- class above it, and says so after the class's where.
+class Sorted a { sorted: a -> a where Ord a }
+
+1

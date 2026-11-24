@@ -1,0 +1,6 @@
+[error]: a method's constraints are on its own variables, and a is its class's: say Ord a after the class's where, as a class above it
+     ╭──▶ input@3:18-3:44
+     │
+   3 │ class Sorted a { sorted: a -> a where Ord a }
+     •                  ┬─────────────────────────
+─────╯

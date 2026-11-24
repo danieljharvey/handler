@@ -1,0 +1,16 @@
+-- traverse needs Applicative f, so a signature that uses it says so.
+class Functor f { map: (a -> b) -> f<a> -> f<b> }
+
+class Applicative f where Functor f {
+  pure: a -> f<a>,
+  apply: f<a -> b> -> f<a> -> f<b>
+}
+
+class Traversable t where Functor t {
+  traverse: (a -> f<b>) -> t<a> -> f<t<b>> where Applicative f
+}
+
+let each g xs: (a -> f<b>) -> t<a> -> f<t<b>> where Traversable t =
+  traverse g xs;
+
+1

@@ -58,6 +58,7 @@ module Compiler.Typecheck.Types
     fromSurface,
     fromMethod,
     applyTo,
+    arrayName,
     splitApplied,
     unfold,
     extendSubst,
@@ -282,15 +283,24 @@ applyType subst = go
 -- @Result<e, a>@. Anything else stays an application.
 applyTo :: Type -> [Type] -> Type
 applyTo held [] = held
+-- Array is not a declared name, so given its argument it is an array again.
+applyTo (TypeNamed name []) [one] | name == arrayName = TypeArray one
 applyTo (TypeNamed name args) more = TypeNamed name (args <> more)
 applyTo (TypeApply held args) more = TypeApply held (args <> more)
 applyTo held more = TypeApply held more
+
+-- | @Array@ with its argument left off, which is what a class over a type
+-- that takes one, such as @Functor@, has for an array: a name, so it can
+-- stand where @List@ does.
+arrayName :: TyName
+arrayName = TyName (T.pack "Array")
 
 -- | A type as something applied to its last @n@ arguments, and those
 -- arguments: @List<Int>@ at one is @List@ and @[Int]@. 'Nothing' when it
 -- does not have that many.
 splitApplied :: Int -> Type -> Maybe (Type, [Type])
 splitApplied n = \case
+  TypeArray held | n == 1 -> Just (TypeNamed arrayName [], [held])
   TypeNamed name args | length args >= n -> Just (TypeNamed name (take (length args - n) args), drop (length args - n) args)
   TypeApply held args | length args >= n -> Just (applyTo held (take (length args - n) args), drop (length args - n) args)
   _ -> Nothing
@@ -469,6 +479,9 @@ data Use
   | -- | A superclass's dictionary, in an instance's dictionary, by the
     -- name the parser wrote there.
     UseSuper Identifier
+  | -- | The dictionary a method's own constraint needs, at a use of the
+    -- method, by the constraint's place: traverse's @Applicative f@.
+    UseOwn Identifier Int
   deriving (Eq, Show)
 
 -- | Keep a use, with a number of its own.

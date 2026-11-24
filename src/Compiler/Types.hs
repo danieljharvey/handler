@@ -28,6 +28,7 @@ module Compiler.Types
     instanceBinding,
     instanceDictionary,
     instanceHead,
+    ownConstraints,
     superLabel,
     superName,
     Program (..),
@@ -421,6 +422,7 @@ substituteTy assign = go
       -- What the variable stands for takes the arguments after its own, so
       -- @f<a>@ with @List@ for @f@ is @List<a>@.
       TApply name args -> case M.lookup name assign of
+        Just (TNamed (TyName "Array") []) | [one] <- args -> TArray (go one)
         Just (TNamed held more) -> TNamed held (more <> map go args)
         Just (TApply held more) -> TApply held (more <> map go args)
         Just (TVar held) -> TApply held (map go args)
@@ -532,6 +534,13 @@ superName (TyName n) = Identifier ("$super@" <> n)
 
 -- | What tells instances of one class apart: the name of the type each is
 -- for, without its arguments.
+-- | A method's constraints of its own, on its own variables: traverse's
+-- @Applicative f@.
+ownConstraints :: Ty -> [(TyName, TyVar)]
+ownConstraints = \case
+  TConstrained _ constraints -> constraints
+  _ -> []
+
 instanceHead :: Ty -> Text
 instanceHead = \case
   TNamed (TyName n) _ -> n

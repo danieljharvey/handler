@@ -1,0 +1,6 @@
+[error]: Ord b is about b, and the type has no b
+     ╭──▶ input@2:18-2:49
+     │
+   2 │ class Holder f { held: f<Int> -> Int where Ord b }
+     •                  ┬──────────────────────────────
+─────╯

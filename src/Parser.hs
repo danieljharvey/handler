@@ -170,6 +170,9 @@ data ResolveError
     MethodMissesParameter Span TyName Identifier
   | -- | @instance Show Coord@ where no class @Show@ is declared.
     UnknownClass Span TyName
+  | -- | A method with a constraint on its class's own variable:
+    -- @class Sorted a { sort: List<a> -> List<a> where Ord a }@.
+    MethodConstrainsItsClass Span TyName TyVar
   | -- | One type gives a variable different numbers of type arguments:
     -- @f<a> -> f@.
     VariableArity Span TyVar
@@ -234,6 +237,7 @@ resolveSpan = \case
   DuplicateMethod s _ -> s
   MethodMissesParameter s _ _ -> s
   VariableArity s _ -> s
+  MethodConstrainsItsClass s _ _ -> s
   ConstraintArity s _ _ _ _ -> s
   AppliedVariable s _ -> s
   LowercaseType s _ -> s
@@ -303,6 +307,14 @@ resolveMessage = \case
       <> named c
       <> ", so no use of it could say which instance it means"
   UnknownClass _ (TyName c) -> "no class named " <> named c <> " is declared"
+  MethodConstrainsItsClass _ (TyName c) (TyVar v) ->
+    "a method's constraints are on its own variables, and "
+      <> named v
+      <> " is its class's: say "
+      <> named c
+      <> " "
+      <> named v
+      <> " after the class's where, as a class above it"
   VariableArity _ (TyVar v) ->
     "the type variable " <> named v <> " has a different number of type arguments in two places"
   ConstraintArity _ (TyName c) (TyVar v) wanted given ->
@@ -582,7 +594,9 @@ spanned parser = do
 signatureParser :: Parser Ty
 signatureParser = do
   ty <- typeParser
-  constraints <- option [] (keyword "where" *> (constraintParser `sepBy1` symbol ","))
+  -- A comma after a constraint may start the next method of a class, so a
+  -- constraint after a comma is tried and given back if it is not one.
+  constraints <- option [] (keyword "where" *> ((:) <$> constraintParser <*> many (try (symbol "," *> constraintParser))))
   pure (if null constraints then ty else TConstrained ty constraints)
   where
     constraintParser = do
@@ -825,7 +839,9 @@ classDeclParser = do
       from <- getOffset
       msName <- identifier
       _ <- symbol ":"
-      msType <- typeParser
+      -- A method may have constraints of its own, on its own variables:
+      -- traverse's Applicative f.
+      msType <- signatureParser
       to <- getOffset
       pure MethodSig {msSpan = Span from to, msName, msType}
 
@@ -1983,6 +1999,27 @@ resolve program = do
             pure c {cdMethods = methods'}
         )
         ordered
+    -- Each constraint names a class, and a variable the type has, which
+    -- takes as many type arguments as the class's does.
+    checkConstraints ann = \case
+      TConstrained inner constraints -> do
+        let classes = S.fromList (cdName eqClass : cdName ordClass : map cdName (pClasses program))
+        traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
+        traverse_
+          (\(c, v) -> Left (ConstraintNotInType ann c v))
+          [one | one@(_, v) <- constraints, not (S.member v (surfaceTyVars inner))]
+        let arities = M.fromList [(cdName c, classArity c) | c <- pClasses program]
+            given = applications inner
+        traverse_
+          (\(c, v, wanted, got) -> Left (ConstraintArity ann c v wanted got))
+          [ (c, v, wanted, got)
+          | (c, v) <- constraints,
+            let wanted = M.findWithDefault 0 c arities,
+            got <- S.toList (M.findWithDefault mempty v given),
+            got /= wanted
+          ]
+      _ -> pure ()
+
     inOrder done [] = pure (reverse done)
     inOrder done waiting = case [c | c <- waiting, all (`elem` map cdName done) (cdSupers c)] of
       [] -> Left (SuperclassCycle (cdSpan (head' waiting)) (cdName (head' waiting)))
@@ -1993,6 +2030,13 @@ resolve program = do
     method table c m = do
       let ty = refer table (S.singleton (cdParam c)) (msType m)
       checkArities table (msSpan m) ty
+      checkConstraints (msSpan m) ty
+      -- A method's own constraints are on its own variables. The class's
+      -- is the class's to say, as a superclass.
+      case ty of
+        TConstrained _ constraints ->
+          traverse_ (\(cls, v) -> Left (MethodConstrainsItsClass (msSpan m) cls v)) [one | one@(_, v) <- constraints, v == cdParam c]
+        _ -> pure ()
       unless (cdParam c `S.member` surfaceTyVars ty) $
         Left (MethodMissesParameter (msSpan m) (cdName c) (msName m))
       pure m {msType = ty}
@@ -2025,6 +2069,8 @@ resolve program = do
         TString -> pure ()
         TUnit -> pure ()
         TArray (TVar _) -> pure ()
+        -- Array with its argument left off, for a class like Functor.
+        TNamed (TyName "Array") [] -> pure ()
         TNamed n args
           | length vars == length args,
             length (nub vars) == length vars,
@@ -2041,6 +2087,7 @@ resolve program = do
       if leftOff == 0
         then checkArities table (inSpan i) ty
         else case ty of
+          TNamed (TyName "Array") [] | leftOff == 1 -> pure ()
           TNamed n args
             | Just (params, _) <- M.lookup n table,
               length params - length args == leftOff ->
@@ -2058,7 +2105,12 @@ resolve program = do
       -- instance does. So does the dictionary, a record of the methods,
       -- so every use gives it what it needs in the order the context says.
       -- It holds a dictionary for each superclass too, at the same type.
-      let needs t = if null (inContext i) then t else TConstrained t (inContext i)
+      -- A method's own constraints come after the instance's, which is
+      -- the order a use gives their dictionaries in.
+      let needs t = case t of
+            TConstrained inner own -> TConstrained inner (inContext i <> own)
+            _ | null (inContext i) -> t
+            _ -> TConstrained t (inContext i)
           methodType m = substituteTy (M.singleton (cdParam c) ty) (msType m)
       pure
         ( i {inType = ty},
@@ -2186,26 +2238,7 @@ resolve program = do
         signature ann ty = do
           let referred = refer table mempty ty
           checkArities table ann referred
-          -- Each constraint names a class, and a variable the type has.
-          case referred of
-            TConstrained inner constraints -> do
-              let classes = S.fromList (cdName eqClass : cdName ordClass : map cdName (pClasses program))
-              traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
-              traverse_
-                (\(c, v) -> Left (ConstraintNotInType ann c v))
-                [one | one@(_, v) <- constraints, not (S.member v (surfaceTyVars inner))]
-              -- And the variable takes as many type arguments as the class's.
-              let arities = M.fromList [(cdName c, classArity c) | c <- pClasses program]
-                  given = applications inner
-              traverse_
-                (\(c, v, wanted, got) -> Left (ConstraintArity ann c v wanted got))
-                [ (c, v, wanted, got)
-                | (c, v) <- constraints,
-                  let wanted = M.findWithDefault 0 c arities,
-                  got <- S.toList (M.findWithDefault mempty v given),
-                  got /= wanted
-                ]
-            _ -> pure ()
+          checkConstraints ann referred
           pure referred
 
         -- A case nothing declares is not an error now: the typechecker gives
