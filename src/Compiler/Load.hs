@@ -683,8 +683,8 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
     numbered = zip (map UnitId [0 ..]) (unitList units)
     isOwn n = not (T.elem '#' n)
     -- Option is every program's, so no file exports it, and so is Eq.
-    isOwnType n = isOwn n && TyName n /= tdName optionType
-    isOwnClass n = isOwn n && TyName n /= cdName eqClass
+    isOwnType n = isOwn n && TyName n `notElem` [tdName optionType, tdName orderingType]
+    isOwnClass n = isOwn n && TyName n `notElem` [cdName eqClass, cdName ordClass]
     -- Every name asked about is one this file declares, so a unit has it.
     unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of
       (unitId : _) -> unitId
@@ -750,7 +750,8 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
             inDictionary = look bindingNames (inDictionary i)
           }
       | i <- pInstances resolved,
-        all (\(_, Identifier held) -> isOwn held) (inMethods i)
+        all (\(_, Identifier held) -> isOwn held) (inMethods i),
+        inDictionary i `notElem` builtinDictionaries
       ]
     bindingNames =
       M.fromList
@@ -774,9 +775,12 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
     -- The library's own bindings are the ones after what it imported. Every
     -- binding of a library is a unit, in the order the block has them, so
     -- the units after the declarations line up with the bindings.
-    ownBlock = drop depCount (headBindings (pBody resolved))
+    -- The instances every program has come first, and are nobody's own.
+    ownBlock = drop (depCount + builtinCount) (headBindings (pBody resolved))
     valueUnits = [unitId | (unitId, unit) <- numbered, isValueUnit (unitBody unit)]
-    ownValues = renameValues globals methodNames (zip ownBlock (map suffix (drop depCount valueUnits)))
+    ownValues = renameValues globals methodNames (zip ownBlock (map suffix (drop (depCount + builtinCount) valueUnits)))
+    builtinCount = length [() | i <- pInstances resolved, inDictionary i `elem` builtinDictionaries] * 2
+    builtinDictionaries = map (inDictionary . fst) builtinInstances
 
     -- A name bound twice is exported as the last binding of it, the one the
     -- end of the file sees.

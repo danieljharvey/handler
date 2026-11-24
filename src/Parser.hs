@@ -23,6 +23,10 @@ import Compiler.Types
     instanceBinding,
     instanceDictionary,
     eqClass,
+    ordClass,
+    orderingType,
+    builtinInstances,
+    withoutBuiltins,
     superLabel,
     superName,
     substituteTy,
@@ -258,6 +262,9 @@ resolveMessage = \case
   BuiltInName _ n
     | n `elem` ["Option", "Array", "Int", "Bool", "String", "Unit"] -> T.unpack n <> " is built in, so a program may not declare it"
     | n == "Eq" -> "Eq is built in: every type == can compare has it, and nothing declares it or an instance of it"
+    | n == "Ord" -> "Ord is built in, so a program may not declare it, only write instances of it"
+    | n == "Ordering" -> "Ordering is built in, so a program may not declare it"
+    | n `elem` ["Less", "Equal", "Greater"] -> T.unpack n <> " is a case of Ordering, which is built in"
     | otherwise -> T.unpack n <> " is a case of Option, which is built in"
   TypeArity _ (TyName t) wanted given ->
     named t
@@ -396,7 +403,7 @@ parseImports input =
 -- | Parse a block with no declarations. A @perform@ cannot resolve without
 -- a declaration, so this rejects one.
 parseExpr :: Text -> Either ParseError (Expr Span)
-parseExpr = fmap pBody . parseProgram
+parseExpr = fmap (withoutBuiltins . pBody) . parseProgram
 
 -------------------------------------------------------------------------------
 -- lexer
@@ -1832,7 +1839,7 @@ resolve program = do
   -- signature would read as the built-in one.
   traverse_
     (\t -> Left (BuiltInName (tdSpan t) (unTyName (tdName t))))
-    [t | t <- ownTypes, tdName t `elem` (tdName optionType : map TyName ["Array", "Int", "Bool", "String", "Unit"])]
+    [t | t <- ownTypes, tdName t `elem` (tdName optionType : tdName orderingType : map TyName ["Array", "Int", "Bool", "String", "Unit"])]
   traverse_
     (\(t, Label c) -> Left (BuiltInName (tdSpan t) c))
     [(t, c) | t <- ownTypes, TVariant cases <- [tdType t], (c, _) <- cases, c `elem` builtinCases]
@@ -1854,20 +1861,25 @@ resolve program = do
     ]
   classes <- resolveClasses table
   (signatures, supers) <- resolveInstances table classes
-  body' <- builtins mempty <$> go table cases effects operations (withSignatures signatures supers body)
+  -- The instances every program has go at the top of its block.
+  let withBuiltins = foldr snd body missingBuiltins
+  body' <- builtins mempty <$> go table cases effects operations (withSignatures signatures supers withBuiltins)
   tests <-
     traverse
       (\t -> (\b -> t {testBody = builtins (boundAbove (testSpan t)) b}) <$> go table cases effects operations (testBody t))
       (pTests program)
-  pure program {pTypes = named, pDecls = referred, pClasses = classes, pBody = body', pTests = tests}
+  pure program {pTypes = named, pDecls = referred, pClasses = classes, pInstances = instancesAll, pBody = body', pTests = tests}
   where
     -- A test sees the bindings of the block above it, so a name one of
     -- those binds hides a built-in function there.
     boundAbove at = S.fromList [n | (start, n) <- topBindings body, start < spanStart at]
     -- What the file declares, and option after it.
-    ownTypes = filter (/= optionType) (pTypes program)
-    types = ownTypes <> [optionType]
-    builtinCases = [c | TVariant cases <- [tdType optionType], (c, _) <- cases]
+    ownTypes = filter (`notElem` [optionType, orderingType]) (pTypes program)
+    types = ownTypes <> [optionType, orderingType]
+    builtinCases = [c | decl <- [optionType, orderingType], TVariant cases <- [tdType decl], (c, _) <- cases]
+    -- The instances every program has, unless linking put them here already.
+    missingBuiltins = [one | one@(decl, _) <- builtinInstances, inDictionary decl `notElem` map inDictionary (pInstances program)]
+    instancesAll = pInstances program <> map fst missingBuiltins
     unTyName (TyName t) = t
     body = pBody program
     -- What the file declares, and the effect every program has after it.
@@ -1896,7 +1908,8 @@ resolve program = do
     resolveClasses table = do
       -- Eq is every program's, and nothing may declare it.
       traverse_ (\c -> Left (BuiltInName (cdSpan c) "Eq")) [c | c <- pClasses program, cdName c == cdName eqClass, c /= eqClass]
-      let classes = filter (/= eqClass) (pClasses program) <> [eqClass]
+      traverse_ (\c -> Left (BuiltInName (cdSpan c) "Ord")) [c | c <- pClasses program, cdName c == cdName ordClass, c /= ordClass]
+      let classes = filter (`notElem` [eqClass, ordClass]) (pClasses program) <> [eqClass, ordClass]
           isType n = M.member n table || n `elem` map TyName ["Array", "Int", "Bool", "String", "Unit"]
       traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) [c | c <- classes, isType (cdName c)]
       traverse_ (\c -> Left (DuplicateType (cdSpan c) (cdName c))) (firstDuplicate cdName classes)
@@ -1936,7 +1949,7 @@ resolve program = do
     -- signature its group is checked against.
     resolveInstances table classes = do
       let byName = M.fromList [(cdName c, c) | c <- classes]
-      checked <- traverse (instanceOf table byName) (pInstances program)
+      checked <- traverse (instanceOf table byName) instancesAll
       case firstDuplicate fst [((inClass i, instanceBinding (Identifier "") (inType i)), i) | (i, _) <- checked] of
         Just (_, i) -> Left (DuplicateInstance (inSpan i) (inClass i) (inType i))
         Nothing -> pure ()
@@ -2111,7 +2124,7 @@ resolve program = do
           -- Each constraint names a class, and a variable the type has.
           case referred of
             TConstrained inner constraints -> do
-              let classes = S.fromList (cdName eqClass : map cdName (pClasses program))
+              let classes = S.fromList (cdName eqClass : cdName ordClass : map cdName (pClasses program))
               traverse_ (\(c, _) -> Left (UnknownClass ann c)) [one | one@(c, _) <- constraints, not (S.member c classes)]
               traverse_
                 (\(c, v) -> Left (ConstraintNotInType ann c v))

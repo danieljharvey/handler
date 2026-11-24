@@ -2466,6 +2466,29 @@ in a type.
    A generic function that has `size_of` only through a class below
    `Size` takes what one written by hand does: 175 ms against 176 ms.
 
+   **`Ord`, built in. Done.** Every program has
+   `type Ordering = < Less, Equal, Greater >` and
+   `class Ord a where Eq a { compare: a -> a -> Ordering }`, the way
+   Haskell's is built on `compare`, with instances for `Int` and `Bool`. A
+   program writes instances for its own types: an order is a choice a
+   type makes, where `==` is not. With no default methods, `less`, `max`
+   and the rest are functions with `Ord a`, which cost nothing. A string
+   has no instance: ordering one is a decision, not an operator.
+
+   The two instances are bindings, so the resolve pass puts them at the
+   top of every block, and nothing renames or exports them, the way
+   `Option` is every file's own. Every file has the same, so none is
+   ever two instances. The two nodes of each that hold the rest of the
+   block have its span, so the block's span is the one the program
+   wrote; a cache key leaves `Span 0 0` where it is, so a program that
+   moves down its file still finds them; and a test sees them above it,
+   as it sees what the file imports.
+
+   The egg's `sort_by` takes an `Ordering`, the way Haskell's `sortBy`
+   does, and `sort` is `sort_by compare`. A tie keeps the order the two
+   came in, which `a <= b` in its test had not. The examples compile to
+   the same code as before.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

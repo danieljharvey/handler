@@ -1,6 +1,6 @@
 -- Egg.Logic.PathFinder: the way a seeking blade finds its way to an egg.
 -- The JavaScript left in a comment at the end of the original is not ported.
-import "../lib/list.hnd" (List, Cons, Nil, map, filter, concat, any_of, present, sort_by, first, size as list_size, reverse, nth, last, two);
+import "../lib/list.hnd" (List, Cons, Nil, map, filter, concat, any_of, present, sort, sort_by, first, size as list_size, reverse, nth, last, two);
 import "../lib/option.hnd" (with_default, map_option);
 import "../lib/grid.hnd" (Grid, get, at);
 import "../lib/array.hnd" (from_list);
@@ -57,8 +57,6 @@ let find_adjacent path_map previous c: Grid<Bool> -> List<SmallCoord> -> SmallCo
 -- square is numbered row by row, the numbers are sorted into an array, and a
 -- square is looked for by halving. The answer is the same: a square off the
 -- grid is never open, so it is never looked up, and it is left out.
-let ascending a b: Int -> Int -> Bool = a < b;
-
 let found_numbers path_map coords: Grid<Bool> -> List<SmallCoord> -> Array<Int> =
   (
     let on_grid =
@@ -68,8 +66,7 @@ let found_numbers path_map coords: Grid<Bool> -> List<SmallCoord> -> Array<Int> 
             < path_map.height
         )
         coords;
-    from_list
-      (sort_by ascending (map (\c -> c.y * path_map.width + c.x) on_grid))
+    from_list (sort (map (\c -> c.y * path_map.width + c.x) on_grid))
   );
 
 -- Whether n is in the sorted numbers between low and high.
@@ -140,8 +137,8 @@ let list_to_direction path: List<SmallCoord> -> Coord =
   );
 
 -- compareNEALengths: the shorter path first.
-let shorter_first a b: List<SmallCoord> -> List<SmallCoord> -> Bool =
-  list_size a < list_size b;
+let shorter_first a b: List<SmallCoord> -> List<SmallCoord> -> Ordering =
+  compare (list_size a) (list_size b);
 
 -- pass a map, a list of possible locations, a current location
 -- and it will return a direction towards the closest one (if any)

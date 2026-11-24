@@ -1,8 +1,6 @@
 -- Every Ord is an Eq, so an instance of Ord is for a type == can walk.
 type Fn = { run: Int -> Int }
 
-class Ord a where Eq a { less: a -> a -> Bool }
-
-instance Ord Fn { less f g = false }
+instance Ord Fn { compare f g = Equal }
 
 1

@@ -156,10 +156,10 @@ examples =
                   <> "type Forest = < Empty, More: { first: Tree, rest: Forest } >\n"
                   <> "type Alone = { x: Int }\n"
                   <> "1"
-        -- The first is option, which every program has.
+        -- The first two are Ordering and Option, which every program has.
         assertEqual
-          "option, then the two groups"
-          [1, 2, 1]
+          "Ordering, Option, then the two groups"
+          [1, 1, 2, 1]
           [length decls | Unit (UnitTypes decls) _ <- units],
       testCase "a statement that runs something ends the units" $ do
         let units =
@@ -170,8 +170,19 @@ examples =
                   <> "let b x = x;\n"
                   <> "b 1"
         assertEqual
-          "the effects, Eq, which every program has, and a"
-          [[RefType (TyName "Option")], [RefEffect (Effect "writer")], [RefEffect (Effect "test")], [RefType (TyName "Eq")], [RefValue (Identifier "a")]]
+          "what every program has, the effects, and a"
+          [ [RefType (TyName "Ordering")],
+            [RefType (TyName "Option")],
+            [RefEffect (Effect "writer")],
+            [RefEffect (Effect "test")],
+            [RefType (TyName "Eq")],
+            [RefType (TyName "Ord"), RefValue (Identifier "compare")],
+            [RefValue (Identifier "compare@Int")],
+            [RefValue (Identifier "dict@Ord@Int")],
+            [RefValue (Identifier "compare@Bool")],
+            [RefValue (Identifier "dict@Ord@Bool")],
+            [RefValue (Identifier "a")]
+          ]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do
         let units =
@@ -180,10 +191,17 @@ examples =
                   <> "let k = 1;\n"
                   <> "let h u = handle perform ask () with ask { ask x k -> k 2 };\n"
                   <> "h ()"
+        -- Every value unit uses every instance above it, which every
+        -- program has, so only what h names besides those is asked about.
         assertEqual
           "h names ask and not k"
           [RefEffect (Effect "ask")]
-          (concatMap (M.keys . unitUses) (drop 2 units)),
+          [ ref
+          | unit <- units,
+            RefValue (Identifier "h") `elem` unitDefines (unitBody unit),
+            ref <- M.keys (unitUses unit),
+            not (builtin ref)
+          ],
       testCase "an edit that keeps a scheme checks nothing that names it" $ do
         let program body =
               "let double x = "
@@ -191,7 +209,8 @@ examples =
                 <> ";\nlet quad x = double (double x);\nquad 1"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "x * 2"))
             (_, _, stats) = typecheckCached cache (parsed (program "x + x"))
-        assertEqual "double again, quad from the cache" (CacheStats 1 1) stats,
+        -- And the four units of the instances every program has.
+        assertEqual "double again, quad from the cache" (CacheStats 5 1) stats,
       testCase "an edit that changes a scheme checks what names it" $ do
         let program body =
               "let first a b = "
@@ -199,8 +218,16 @@ examples =
                 <> ";\nlet pick x = first x 1;\npick 2"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "a"))
             (_, _, stats) = typecheckCached cache (parsed (program "b"))
-        assertEqual "both again" (CacheStats 0 2) stats
+        assertEqual "both again, and the instances every program has from the cache" (CacheStats 4 2) stats
     ]
+
+-- | What every program has: Eq, Ord, Ordering, and the instances of Ord
+-- for Int and Bool. Only the parser makes a name with an @\@@.
+builtin :: Ref -> Bool
+builtin = \case
+  RefValue (Identifier n) -> T.elem '@' n
+  RefType (TyName n) -> n `elem` ["Eq", "Ord", "Ordering"]
+  _ -> False
 
 parsed :: Text -> Program Span
 parsed source = case parseProgram source of
@@ -214,7 +241,13 @@ hashesOf = unitHashes . splitUnits
 -- effect, so counting from the first unit would count that.
 valuesOf :: Program a -> ([UnitHash], UnitHash)
 valuesOf program =
-  ([hash | (hash, unit) <- zip hashes (unitList units), isValue (unitBody unit)], entry)
+  ( [ hash
+    | (hash, unit) <- zip hashes (unitList units),
+      isValue (unitBody unit),
+      not (any builtin (unitDefines (unitBody unit)))
+    ],
+    entry
+  )
   where
     units = splitUnits program
     (hashes, entry) = unitHashes units
