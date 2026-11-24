@@ -1,0 +1,4 @@
+-- Option has Functor already, and a type has one instance of a class.
+instance Functor Option { map g o = o }
+
+1

@@ -1,6 +1,4 @@
 -- Functor is for a type that takes a type argument, and a here takes none.
-class Functor f { map: (a -> b) -> f<a> -> f<b> }
-
 let same x: a -> a where Functor a = x;
 
 1

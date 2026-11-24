@@ -171,17 +171,35 @@ examples =
                   <> "b 1"
         assertEqual
           "what every program has, the effects, and a"
-          [ [RefType (TyName "Ordering")],
-            [RefType (TyName "Option")],
-            [RefEffect (Effect "writer")],
-            [RefEffect (Effect "test")],
-            [RefType (TyName "Eq")],
-            [RefType (TyName "Ord"), RefValue (Identifier "compare")],
-            [RefValue (Identifier "compare@Int")],
-            [RefValue (Identifier "dict@Ord@Int")],
-            [RefValue (Identifier "compare@Bool")],
-            [RefValue (Identifier "dict@Ord@Bool")],
-            [RefValue (Identifier "a")]
+          [ [RefType (TyName "Ordering")]
+            , [RefType (TyName "Option")]
+            , [RefEffect (Effect "writer")]
+            , [RefEffect (Effect "test")]
+            , [RefType (TyName "Eq")]
+            , [RefType (TyName "Functor"), RefValue (Identifier "map")]
+            , [RefType (TyName "Foldable"), RefValue (Identifier "fold_left"), RefValue (Identifier "fold_right")]
+            , [RefType (TyName "Ord"), RefValue (Identifier "compare")]
+            , [RefType (TyName "Applicative"), RefValue (Identifier "pure"), RefValue (Identifier "apply")]
+            , [RefType (TyName "Traversable"), RefValue (Identifier "traverse")]
+            , [RefValue (Identifier "compare@Int")]
+            , [RefValue (Identifier "dict@Ord@Int")]
+            , [RefValue (Identifier "compare@Bool")]
+            , [RefValue (Identifier "dict@Ord@Bool")]
+            , [RefValue (Identifier "map@Option")]
+            , [RefValue (Identifier "dict@Functor@Option")]
+            , [RefValue (Identifier "fold_left@Option"), RefValue (Identifier "fold_right@Option")]
+            , [RefValue (Identifier "dict@Foldable@Option")]
+            , [RefValue (Identifier "pure@Option"), RefValue (Identifier "apply@Option")]
+            , [RefValue (Identifier "dict@Applicative@Option")]
+            , [RefValue (Identifier "traverse@Option")]
+            , [RefValue (Identifier "dict@Traversable@Option")]
+            , [RefValue (Identifier "map@Array")]
+            , [RefValue (Identifier "dict@Functor@Array")]
+            , [RefValue (Identifier "fold_left@Array"), RefValue (Identifier "fold_right@Array")]
+            , [RefValue (Identifier "dict@Foldable@Array")]
+            , [RefValue (Identifier "traverse@Array")]
+            , [RefValue (Identifier "dict@Traversable@Array")]
+            , [RefValue (Identifier "a")]
           ]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do
@@ -209,8 +227,8 @@ examples =
                 <> ";\nlet quad x = double (double x);\nquad 1"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "x * 2"))
             (_, _, stats) = typecheckCached cache (parsed (program "x + x"))
-        -- And the four units of the instances every program has.
-        assertEqual "double again, quad from the cache" (CacheStats 5 1) stats,
+        -- And the eighteen units of the instances every program has.
+        assertEqual "double again, quad from the cache" (CacheStats 19 1) stats,
       testCase "an edit that changes a scheme checks what names it" $ do
         let program body =
               "let first a b = "
@@ -218,15 +236,15 @@ examples =
                 <> ";\nlet pick x = first x 1;\npick 2"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "a"))
             (_, _, stats) = typecheckCached cache (parsed (program "b"))
-        assertEqual "both again, and the instances every program has from the cache" (CacheStats 4 2) stats
+        assertEqual "both again, and the instances every program has from the cache" (CacheStats 18 2) stats
     ]
 
--- | What every program has: Eq, Ord, Ordering, and the instances of Ord
--- for Int and Bool. Only the parser makes a name with an @\@@.
+-- | What every program has: the built-in classes, Ordering, and their
+-- instances. Only the parser makes a name with an @\@@.
 builtin :: Ref -> Bool
 builtin = \case
   RefValue (Identifier n) -> T.elem '@' n
-  RefType (TyName n) -> n `elem` ["Eq", "Ord", "Ordering"]
+  RefType (TyName n) -> n `elem` ["Eq", "Ord", "Ordering", "Functor", "Foldable", "Applicative", "Traversable"]
   _ -> False
 
 parsed :: Text -> Program Span

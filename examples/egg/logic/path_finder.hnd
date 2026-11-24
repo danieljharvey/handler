@@ -9,7 +9,6 @@ import "../types/board.hnd" (BoardSize);
 import "../types/coord.hnd" (Coord, SmallCoord, add_small_coord, same_small_coord, from_coord, to_coord, direction_coord, create_coord);
 import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
 import "../types/path_list.hnd" (PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
-import "../lib/functor.hnd" (Functor);
 
 let rec overflow max num: Int -> Int -> Int =
   if num < 0 then

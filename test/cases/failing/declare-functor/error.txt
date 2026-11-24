@@ -1,0 +1,6 @@
+[error]: Functor is built in, so a program may not declare it, only write instances of it
+     ╭──▶ input@2:1-2:50
+     │
+   2 │ class Functor f { map: (a -> b) -> f<a> -> f<b> }
+     • ┬────────────────────────────────────────────────
+─────╯

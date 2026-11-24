@@ -4,8 +4,6 @@ effect writer { print: Int -> Unit }
 
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-class Functor f { map: (a -> b) -> f<a> -> f<b> }
-
 instance Functor List {
   map g xs =
     match xs with {

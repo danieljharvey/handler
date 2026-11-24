@@ -1,6 +1,6 @@
 [error]: each needs Applicative f, so its signature has to say so: where Applicative f
-     ╭──▶ input@14:3-14:16
+     ╭──▶ input@3:3-3:16
      │
-  14 │   traverse g xs;
+   3 │   traverse g xs;
      •   ┬────────────
 ─────╯

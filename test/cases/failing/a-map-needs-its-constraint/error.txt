@@ -1,6 +1,6 @@
 [error]: bump needs Functor f, so its signature has to say so: where Functor f
-     ╭──▶ input@4:33-4:53
+     ╭──▶ input@2:33-2:53
      │
-   4 │ let bump xs: f<Int> -> f<Int> = map (\x -> x + 1) xs;
+   2 │ let bump xs: f<Int> -> f<Int> = map (\x -> x + 1) xs;
      •                                 ┬───────────────────
 ─────╯

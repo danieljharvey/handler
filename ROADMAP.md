@@ -2561,6 +2561,30 @@ in a type.
      then `apply`, is what costs, and the simplifier does not see through
      it yet.
 
+   **Built in. Done.** `Functor`, `Foldable`, `Applicative` and
+   `Traversable` are every program's, the way `Eq` and `Ord` are, with
+   instances for `Option` and `Array`. A built-in type's instances are
+   built in too. `List` is the egg's, so its instances stay there.
+   - They are written as source, in `Parser.preludeSource`, and read
+     once. An instance for an array is a loop, which a tree written in
+     Haskell says badly. An array is built in halves and joined, the way
+     the egg's always was.
+   - The prelude's spans are at `preludeOffset`, 2^50 below zero. The
+     dictionary pass tells two uses apart by where they are, so each
+     node needs a place of its own, and the cache keeps a span relative
+     to its unit, so a span below zero can be a file's. Nothing is shown
+     there, and the cache moves neither a span nor a made-up name there.
+   - A program that writes an instance every program has, such as
+     `Functor Option` or `Ord Int`, is refused. Before, its own replaced
+     the built-in one, because linking can bring the built-ins in.
+   - A program that uses none of them compiles to the same code as
+     before: snake and every bench program.
+   - Checking the egg took 60% longer once it had these instances. Every
+     value unit depends on every instance above it, and its key wrote
+     each one's hash as hex, a digit at a time. The key has the hash's
+     bytes now. The egg checks in 755 ms, against 795 ms before
+     Foldable, and the platformer in 715 ms, against 677 ms.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and

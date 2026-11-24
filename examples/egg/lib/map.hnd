@@ -8,8 +8,6 @@
 -- and a record of values is generalised like a function is.
 import "./list.hnd" (List, Cons, Nil);
 import "./array.hnd" (to_list);
-import "./functor.hnd" (Functor);
-import "./foldable.hnd" (Foldable);
 
 type Entry<k, v> = { key: k, value: v }
 

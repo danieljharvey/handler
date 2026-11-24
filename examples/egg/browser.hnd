@@ -21,7 +21,6 @@ import "./types/render_angle.hnd" (RenderAngle, increase);
 import "./types/resource_url.hnd" ();
 import "./types/tile.hnd" (Tile);
 import "./lib/text.hnd" (Show);
-import "./lib/functor.hnd" (Functor);
 
 -- A frame is one call: each tile at a place on the board, each player at a
 -- place in pixels with which of its picture's frames to show, and what the

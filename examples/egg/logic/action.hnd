@@ -14,7 +14,6 @@ import "../types/tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel,
 import "../data/tile_set.hnd" (tiles);
 import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array);
 import "./map.hnd" (switch_tiles);
-import "../lib/foldable.hnd" (Foldable);
 
 type TileReturn = { outcome: Outcome, board: Grid<Tile>, score: Score }
 

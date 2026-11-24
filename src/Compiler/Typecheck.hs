@@ -41,6 +41,7 @@ import Compiler.Unit
     Unit (..),
     UnitBody (..),
     UnitHash,
+    hashBytes,
     UnitId (..),
     Units (..),
     encodeBody,
@@ -944,7 +945,7 @@ typeKey start unit interfaces =
       <> encodeBody span' (relative (unitBody unit))
       <> foldMap
         ( \(ref, unitId) ->
-            encodeRef (relativeRef ref) <> B.string7 (maybe "?" renderHash (M.lookup unitId interfaces))
+            encodeRef (relativeRef ref) <> maybe (B.char7 '?') ((B.char7 '+' <>) . hashBytes) (M.lookup unitId interfaces)
         )
         (M.toList (unitUses unit))
   where
@@ -963,6 +964,8 @@ typeKey start unit interfaces =
 -- stays where it is.
 shiftSpan :: Int -> Span -> Span
 shiftSpan _ (Span 0 0) = Span 0 0
+-- The prelude's, which is in no file. See 'Parser.prelude'.
+shiftSpan _ here@(Span from _) | inPrelude from = here
 shiftSpan by (Span from to) = Span (from + by) (to + by)
 
 -- | Move a checked unit by this many bytes: every span, and every name the

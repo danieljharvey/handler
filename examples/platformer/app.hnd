@@ -24,8 +24,6 @@ import "./levels/levels.hnd" (levels, LevelData);
 import "./physics.hnd" (Input, Touch, nothing);
 import "./tiles.hnd" (Cell, Tile, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground);
 import "../egg/lib/text.hnd" (Show);
-import "../egg/lib/functor.hnd" (Functor);
-import "../egg/lib/foldable.hnd" (Foldable);
 
 type Mode = < Menu, Play, Edit >
 

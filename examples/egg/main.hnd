@@ -10,8 +10,6 @@ import "./types/player.hnd" (Player);
 import "./types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
 import "./types/coord.hnd" (subparts, total_x, total_y);
 import "./types/tile.hnd" (Tile);
-import "./lib/functor.hnd" (Functor);
-import "./lib/foldable.hnd" (Foldable);
 
 effect screen { draw: String -> Unit }
 effect keys { key: Unit -> Int }

@@ -9,8 +9,6 @@
 -- name of its own, and is written out as list<path_entry> where it is used.
 import "../lib/list.hnd" (List, Cons, Nil, find, any_of, concat, size, nub_by);
 import "./coord.hnd" (SmallCoord, small_coord_before, same_small_coord);
-import "../lib/functor.hnd" (Functor);
-import "../lib/foldable.hnd" (Foldable);
 
 type PathEntry = { key: SmallCoord, value: List<SmallCoord> }
 

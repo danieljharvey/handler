@@ -14,8 +14,6 @@ import "../egg/lib/grid.hnd" (repeat, indexed_map);
 import "../egg/lib/list.hnd" (List, Cons, Nil, range, append, concat);
 import "./board.hnd" (Board, solid_at, cell_at, set_cell);
 import "./tiles.hnd" (EggKind, Cell, sky, Ground, Crate, Normal, Heavy, Bouncy, Float, Sticky);
-import "../egg/lib/functor.hnd" (Functor);
-import "../egg/lib/foldable.hnd" (Foldable);
 
 -- 256ths of a pixel in a pixel.
 let unit = 256;

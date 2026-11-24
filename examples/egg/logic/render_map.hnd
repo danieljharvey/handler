@@ -12,8 +12,6 @@ import "../types/game_state.hnd" (GameState, create_game_state);
 import "../types/player.hnd" (Player, default_player);
 import "../types/tile.hnd" (Tile, tile_size);
 import "./board.hnd" (board_size_from_board);
-import "../lib/functor.hnd" (Functor);
-import "../lib/foldable.hnd" (Foldable);
 
 let needs_full_refresh old new: GameState -> GameState -> Bool =
   old.rotate_angle != new.rotate_angle || old.turns == 0;

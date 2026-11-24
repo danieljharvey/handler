@@ -23,8 +23,6 @@ import "./create_players.hnd" (change_player_kind);
 import "./initialise_level.hnd" (initialise_game_state);
 import "./map.hnd" (rotate_board, rotate_player, change_render_angle);
 import "./movement.hnd" (move_players);
-import "../lib/functor.hnd" (Functor);
-import "../lib/foldable.hnd" (Foldable);
 
 let spin_speed = 3;
 

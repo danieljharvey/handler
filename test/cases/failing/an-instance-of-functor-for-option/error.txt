@@ -1,0 +1,6 @@
+[error]: Option has an instance of Functor already: every program has it
+     ╭──▶ input@2:1-2:40
+     │
+   2 │ instance Functor Option { map g o = o }
+     • ┬──────────────────────────────────────
+─────╯

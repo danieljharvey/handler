@@ -61,6 +61,7 @@ import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeAlone, renderTypeError, typeErrorMessage, typeErrorSpan, typecheckCached, typecheckOpenCached)
 import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
 import Compiler.Types
+import Parser (builtinInstances)
 import Compiler.Unit (UnitHash, freeVars, hashText, performsNothingWritten, renderHash, splitUnits, unitHashes)
 import Compiler.Wasm.Embedded (Ending (..), Event (..), runEmbedded)
 import Compiler.Wasm.Emit (Host (Component), answerOf, emitModule)

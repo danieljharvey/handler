@@ -14,7 +14,6 @@ import "../types/tile.hnd" (Tile, default_tile, empty_tile);
 import "../data/tile_set.hnd" (tiles);
 import "./board.hnd" (board_size_from_board, board_from_array);
 import "./movement.hnd" (is_stationary);
-import "../lib/functor.hnd" (Functor);
 
 let translate_rotation size c turn: BoardSize -> Coord -> Clockwise -> Coord =
   match turn with {

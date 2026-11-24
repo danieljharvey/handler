@@ -8,7 +8,6 @@ import "../egg/lib/number.hnd" (modulo);
 import "../egg/lib/list.hnd" (List, Cons, Nil, filter, concat_map, range);
 import "./tiles.hnd" (Cell, Tile, EggKind, sky, decode_tile, is_solid, PlayerStart, Enemy, Sky, Normal);
 import "./levels/levels.hnd" (LevelData);
-import "../egg/lib/functor.hnd" (Functor);
 
 type Board = Grid<Cell>
 

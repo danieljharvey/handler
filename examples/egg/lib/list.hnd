@@ -4,11 +4,6 @@
 -- Nothing here compares two elements, because == has to know what it
 -- compares where it is written. A function that would, takes a test instead.
 
-import "./functor.hnd" (Functor);
-import "./foldable.hnd" (Foldable);
-import "./applicative.hnd" (Applicative);
-import "./traversable.hnd" (Traversable);
-
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 instance Functor List {

@@ -14,7 +14,6 @@ import "../egg/lib/list.hnd" (List, Cons, Nil, filter, find, any_of, append);
 import "../egg/lib/array.hnd" (to_list);
 import "./game.hnd" (Game, egg_near);
 import "./physics.hnd" (Input, Touch);
-import "../egg/lib/functor.hnd" (Functor);
 
 type Role = < Fresh, Walk, Took >
 

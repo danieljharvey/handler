@@ -4,8 +4,6 @@
 -- and at Option, so no one copy of it serves both.
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-class Functor f { map: (a -> b) -> f<a> -> f<b> }
-
 class Counted f { count: f<a> -> Int }
 
 instance Functor List {
@@ -18,10 +16,6 @@ instance Functor List {
 
 instance Counted List {
   count xs = match xs with { Nil -> 0, Cons c -> 1 + count c.tail }
-}
-
-instance Functor Option {
-  map g o = match o with { Some x -> Some (g x), None -> None }
 }
 
 instance Counted Option { count o = match o with { Some -> 1, None -> 0 } }

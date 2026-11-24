@@ -2,64 +2,6 @@
 -- into its calls takes Traversable t and Applicative f as parameters, and
 -- each use of traverse in it gives the Applicative's dictionary to the
 -- Traversable's method at run time.
-class Functor f { map: (a -> b) -> f<a> -> f<b> }
-
-class Foldable t {
-  fold_left: (b -> a -> b) -> b -> t<a> -> b,
-  fold_right: (a -> b -> b) -> b -> t<a> -> b
-}
-
-class Applicative f where Functor f {
-  pure: a -> f<a>,
-  apply: f<a -> b> -> f<a> -> f<b>
-}
-
-class Traversable t where Functor t, Foldable t {
-  traverse: (a -> f<b>) -> t<a> -> f<t<b>> where Applicative f
-}
-
-instance Functor Option {
-  map g o = match o with { Some x -> Some (g x), None -> None }
-}
-
-instance Applicative Option {
-  pure x = Some x,
-  apply of ox = match of with { Some g -> map g ox, None -> None }
-}
-
-instance Foldable Array {
-  fold_left g start xs =
-    (
-      let rec go i acc =
-        if i == size xs then
-          acc
-        else
-          go (i + 1) (match get xs i with { Some x -> g acc x, None -> acc });
-      go 0 start
-    ),
-  fold_right g start xs =
-    (
-      let rec go i acc =
-        if i < 0 then
-          acc
-        else
-          go (i - 1) (match get xs i with { Some x -> g x acc, None -> acc });
-      go (size xs - 1) start
-    )
-}
-
-instance Functor Array {
-  map g xs = fold_left (\acc -> \x -> push acc (g x)) [] xs
-}
-
-instance Traversable Array {
-  traverse g xs =
-    fold_left
-      (\acc -> \x -> apply (map (\done -> \y -> push done y) acc) (g x))
-      (pure [])
-      xs
-}
-
 -- A second Applicative, which holds one value.
 type Id<a> = { value: a }
 
@@ -76,16 +18,6 @@ instance Foldable Id {
 }
 
 -- And a second Traversable.
-instance Foldable Option {
-  fold_left g start o = match o with { Some x -> g start x, None -> start },
-  fold_right g start o = match o with { Some x -> g x start, None -> start }
-}
-
-instance Traversable Option {
-  traverse g o =
-    match o with { Some x -> map (\y -> Some y) (g x), None -> pure None }
-}
-
 let count xs: f<t<Int>> -> Int where Foldable f, Foldable t =
   fold_left (\n -> \inner -> n + fold_left (\m -> \x -> m + 1) 0 inner) 0 xs;
 
