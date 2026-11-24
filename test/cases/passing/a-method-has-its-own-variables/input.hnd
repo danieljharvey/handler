@@ -1,0 +1,54 @@
+-- A method may have type variables of its own, as well as its class's. Here
+-- open has b, and both uses open at Bool and at String. both is too large to
+-- copy into its calls, so its dictionary stays a parameter at run time, and
+-- each use of open takes a new b all the same.
+class Box a { open: a -> (Int -> b) -> b }
+
+instance Box Int { open n k = k n }
+
+instance Box Bool { open b k = k (if b then 1 else 0) }
+
+let both x: a -> String where Box a =
+  (if open x (\n -> n == 0) then "0" else "")
+    ++ (if open x (\n -> n == 1) then "1" else "")
+    ++ (if open x (\n -> n == 2) then "2" else "")
+    ++ (if open x (\n -> n == 3) then "3" else "")
+    ++ (if open x (\n -> n == 4) then "4" else "")
+    ++ (if open x (\n -> n == 5) then "5" else "")
+    ++ (if open x (\n -> n == 6) then "6" else "")
+    ++ (if open x (\n -> n == 7) then "7" else "")
+    ++ (if open x (\n -> n == 8) then "8" else "")
+    ++ (if open x (\n -> n == 9) then "9" else "")
+    ++ (if open x (\n -> n == 10) then "10" else "")
+    ++ (if open x (\n -> n == 11) then "11" else "")
+    ++ (if open x (\n -> n == 12) then "12" else "")
+    ++ (if open x (\n -> n == 13) then "13" else "")
+    ++ (if open x (\n -> n == 14) then "14" else "")
+    ++ (if open x (\n -> n == 15) then "15" else "")
+    ++ (if open x (\n -> n == 16) then "16" else "")
+    ++ (if open x (\n -> n == 17) then "17" else "")
+    ++ (if open x (\n -> n == 18) then "18" else "")
+    ++ (if open x (\n -> n == 19) then "19" else "")
+    ++ (if open x (\n -> n == 20) then "20" else "")
+    ++ (if open x (\n -> n == 21) then "21" else "")
+    ++ (if open x (\n -> n == 22) then "22" else "")
+    ++ (if open x (\n -> n == 23) then "23" else "")
+    ++ (if open x (\n -> n == 24) then "24" else "")
+    ++ (if open x (\n -> n == 25) then "25" else "")
+    ++ (if open x (\n -> n == 26) then "26" else "")
+    ++ (if open x (\n -> n == 27) then "27" else "")
+    ++ (if open x (\n -> n == 28) then "28" else "")
+    ++ (if open x (\n -> n == 29) then "29" else "")
+    ++ (if open x (\n -> n == 30) then "30" else "")
+    ++ (if open x (\n -> n == 31) then "31" else "")
+    ++ (if open x (\n -> n == 32) then "32" else "")
+    ++ (if open x (\n -> n == 33) then "33" else "")
+    ++ (if open x (\n -> n == 34) then "34" else "")
+    ++ (if open x (\n -> n == 35) then "35" else "")
+    ++ (if open x (\n -> n == 36) then "36" else "")
+    ++ (if open x (\n -> n == 37) then "37" else "")
+    ++ (if open x (\n -> n == 38) then "38" else "")
+    ++ (if open x (\n -> n == 39) then "39" else "")
+    ++ open x (\n -> "!");
+
+both 3 ++ both true

@@ -1020,7 +1020,7 @@ infer ops env (Expr ann body) = case body of
           let instances = M.findWithDefault mempty identifier (declInstances ops)
               inScope = S.fromList [held | held <- declInstanceBindings ops, M.member held env]
           assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
-          ty <- fromSurface assign written
+          ty <- fromMethod assign written
           _ <- addPending $ \n ->
             Pending
               { pendingId = n,
@@ -1437,6 +1437,12 @@ openSignature said = do
   assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars said))
   (,) assign <$> fromSurface assign said
 
+-- | 'openSignature' for an instance's method. See 'fromMethod'.
+openMethod :: Ty -> Infer (M.Map TyVar Type, Type)
+openMethod said = do
+  assign <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars said))
+  (,) assign <$> fromMethod assign said
+
 -- | Unify what the binding said with what its body gives, then check the
 -- variables it wrote.
 closeSignature :: TypeEnv -> Span -> M.Map TyVar Type -> Type -> Type -> Infer ()
@@ -1563,7 +1569,12 @@ inferGroup ops env group = do
     -- A signature goes in before the body is read, so the parameter and the
     -- result are known inside it. The arrow is ours, so unifying is all it
     -- takes; a plain @let@ has to peel the lambdas by hand instead.
-    said <- traverse openSignature (rbSignature b)
+    -- An instance's method is checked against its class's signature, with
+    -- one row for every arrow, the way each use of it reads that signature.
+    let opening
+          | isInstanceBinding (rbName b) = openMethod
+          | otherwise = openSignature
+    said <- traverse opening (rbSignature b)
     for_ said $ \(_, declared) -> unify at declared self
     let inner = M.insert (rbParam b) (mono paramType) known
     (body', bodyRow) <- case said of
@@ -1980,7 +1991,7 @@ dictionaryType ops cls at = case M.lookup cls (declClasses ops) of
   Just (param, methods, supers) -> do
     fields <- for methods $ \(method, written) -> do
       others <- traverse (const freshType) (M.fromSet (const ()) (surfaceVars written))
-      ty <- fromSurface (M.insert param at others) written
+      ty <- fromMethod (M.insert param at others) written
       pure (methodLabel method, ty)
     -- And a superclass's dictionary at the same type, in a field of its own.
     above <- for supers $ \sup -> (,) (superLabel sup) <$> dictionaryType ops sup at

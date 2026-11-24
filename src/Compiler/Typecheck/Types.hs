@@ -56,6 +56,7 @@ module Compiler.Typecheck.Types
     currentSubst,
     declaredType,
     fromSurface,
+    fromMethod,
     unfold,
     extendSubst,
     zonkType,
@@ -621,26 +622,45 @@ extendSubst new =
 -- fresh open row. A declared name stays a name: unfolding it here would not
 -- stop for a type that mentions itself.
 fromSurface :: M.Map TyVar Type -> Ty -> Infer Type
-fromSurface assign = \case
+fromSurface = fromSurfaceWith freshRow
+
+-- | A method's type, the way its class writes it: every arrow in it has the
+-- same row, fresh each time.
+--
+-- An instance's method performs nothing of its own (see
+-- 'Compiler.Typecheck.pureMethod'), so whatever it performs comes from a
+-- function it was given. A use of the method sees only the class's
+-- signature, not the instance, so the signature has to say where those
+-- effects go. One row for every arrow says they can happen at any
+-- application, which is true of every instance. A fresh row per arrow, as
+-- 'fromSurface' gives, would let @map (\\x -> perform say x) xs@ perform
+-- nothing.
+fromMethod :: M.Map TyVar Type -> Ty -> Infer Type
+fromMethod assign written = do
+  row <- freshRow
+  fromSurfaceWith (pure row) assign written
+
+fromSurfaceWith :: Infer Row -> M.Map TyVar Type -> Ty -> Infer Type
+fromSurfaceWith arrowRow assign = \case
   -- What the constraints say is the typechecker's to check, not the type's.
-  TConstrained ty _ -> fromSurface assign ty
+  TConstrained ty _ -> fromSurfaceWith arrowRow assign ty
   TInt -> pure TypeInt
   TBool -> pure TypeBool
   TString -> pure TypeString
   TRecord fields ->
     -- A written record type names every field it has, so it is closed.
     (\built -> TypeRecord (sortFields built) Nothing)
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) fields
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurfaceWith arrowRow assign ty) fields
   -- A written variant type names every case it has, so it is closed.
   TVariant cases ->
     (\built -> TypeVariant (sortFields built) Nothing)
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurface assign ty) cases
-  TNamed name args -> TypeNamed name <$> traverse (fromSurface assign) args
-  TArray held -> TypeArray <$> fromSurface assign held
+      <$> traverse (\(name, ty) -> (,) name <$> fromSurfaceWith arrowRow assign ty) cases
+  TNamed name args -> TypeNamed name <$> traverse (fromSurfaceWith arrowRow assign) args
+  TArray held -> TypeArray <$> fromSurfaceWith arrowRow assign held
   TUnit -> pure TypeUnit
   TVar name -> maybe freshType pure (M.lookup name assign)
   TFun from to ->
-    TypeFun <$> fromSurface assign from <*> freshRow <*> fromSurface assign to
+    TypeFun <$> fromSurfaceWith arrowRow assign from <*> arrowRow <*> fromSurfaceWith arrowRow assign to
 
 -- | What a name stands for, as an inference type, with its arguments put in
 -- for its parameters.

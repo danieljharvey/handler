@@ -2489,6 +2489,27 @@ in a type.
    came in, which `a <= b` in its test had not. The examples compile to
    the same code as before.
 
+   **A method's own variables and its effects. Done.** This is the start
+   of `Functor`, whose `map` has `a` and `b` as well as its class's `f`.
+
+   A method may have type variables of its own, and a dictionary passed
+   as a parameter serves them already. Haskell gives a dictionary's field
+   a `forall`, and this needs none: each use of a method takes a new copy
+   of the class's signature, not the dictionary's type, and WasmGC holds
+   every function field as `(ref eq)`. A function too large to copy into
+   its calls keeps its dictionary at run time, and uses `open` at `Bool`
+   and at `String` with it.
+
+   A method's effects were wrong. A signature gives each arrow a new row,
+   so `open 3 (\n -> perform say n)`, through a method, performed nothing
+   by its type, and the program's world did not import `say`. Now every
+   arrow of a method's signature has one row, new at each use, and the
+   instance is checked against the same. That is sound: an instance's
+   method performs nothing of its own, so its effects come from the
+   functions it is given, and one row says they happen at any
+   application. A method with no function argument has a row nothing
+   fills, as before. The examples compile to the same code as before.
+
 ### Open questions
 
 - `class` and `instance`, or other words? Answered: `class` and
