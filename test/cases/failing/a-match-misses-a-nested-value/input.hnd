@@ -1,0 +1,5 @@
+-- Every case has an arm, and still one value has none.
+type Item = < Broom, Mop >
+type Verb = < Look, Walk, Use: Option<Item> >
+let f v: Verb -> Int = match v with { Use (Some Broom) -> 10, Use None -> 20, Look -> 1, Walk -> 2 };
+f Look

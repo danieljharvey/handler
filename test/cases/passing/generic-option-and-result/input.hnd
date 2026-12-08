@@ -23,7 +23,11 @@ let checked n =
 let report r = match r with { Ok value -> spell (named value), Err why -> why };
 
 perform print_string (spell (named 5));
+
 perform print_string (spell (named 2));
+
 perform print_string (report (checked 3));
+
 perform print_string (report (checked 20));
+
 report (checked (0 - 1))

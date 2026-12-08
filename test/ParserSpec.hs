@@ -65,6 +65,11 @@ parsesTo input expected = fmap stripSpans (parseExpr input) @?= Right expected
 parsesWithDeclsTo :: Text -> Expr () -> Assertion
 parsesWithDeclsTo input = parsesTo (decls <> input)
 
+-- | Where the else of an if is.
+elseSpan :: Expr Span -> Maybe Span
+elseSpan (Expr _ (If _ _ that)) = Just (exprAnn that)
+elseSpan _ = Nothing
+
 parserTests :: TestTree
 parserTests =
   testGroup
@@ -80,6 +85,19 @@ parserTests =
         "x -1" `parsesTo` e (Prim PSub [e (Var (Identifier "x")), e (Lit (LInt 1))]),
       testCase "A negative argument is in brackets" $
         "f (-1)" `parsesTo` e (App (e (Var (Identifier "f"))) (e (Lit (LInt (-1))))),
+      testCase "An if with no else gives ()" $
+        "if a then b"
+          `parsesTo` e (If (e (Var (Identifier "a"))) (e (Var (Identifier "b"))) (e (Lit LUnit))),
+      testCase "An else goes with the nearest if" $
+        "if a then if b then x else y"
+          `parsesTo` e
+            ( If
+                (e (Var (Identifier "a")))
+                (e (If (e (Var (Identifier "b"))) (e (Var (Identifier "x"))) (e (Var (Identifier "y")))))
+                (e (Lit LUnit))
+            ),
+      testCase "The () an if with no else gives is empty, where its then ends" $
+        fmap elseSpan (parseExpr "if a then b ") @?= Right (Just (Span 12 12)),
       testCase "Unit literal" $
         "()" `parsesTo` e (Lit LUnit),
       testCase "Variable" $

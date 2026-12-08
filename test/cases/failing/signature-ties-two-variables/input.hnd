@@ -1,4 +1,5 @@
 -- The signature says a and b are two types, but the body answers with its
 -- second argument, which makes them one.
 let same x y: a -> b -> a = y;
+
 same 1 2

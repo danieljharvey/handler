@@ -7,6 +7,9 @@
 -- neither one is an operator that takes two values. Each is an if, and the
 -- printer reads it back.
 let halves = 17 / 5 + 17 / 0;
+
 let ordered = 3 <= 3 && 4 >= 4 && not (5 <= 4);
+
 let either = 1 != 2 || 1 == 2;
+
 if ordered && either then halves else 0

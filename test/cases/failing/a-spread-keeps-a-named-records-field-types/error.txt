@@ -1,6 +1,6 @@
 [error]: cannot match Int with String
-     ╭──▶ input@6:12-6:17
+     ╭──▶ input@7:12-7:17
      │
-   6 │ { ...c, x: "one" }
+   7 │ { ...c, x: "one" }
      •            ┬────
 ─────╯

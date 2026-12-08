@@ -5,5 +5,7 @@
 type Binding = { var: String, held: Int }
 
 let same a b: String -> String -> Bool = a == b;
+
 let rec holds b needle: Binding -> String -> Bool = same b.var needle;
+
 if holds (Binding { var: "a", held: 1 }) "a" then 1 else 0

@@ -1,0 +1,5 @@
+-- A case that carries something goes in brackets after another case, or
+-- Use Some t would read as two arguments.
+type Verb = < Look, Use: Option<Int> >
+let f v: Verb -> Int = match v with { Use Some t -> t, _ -> 0 };
+f Look

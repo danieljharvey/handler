@@ -14,7 +14,9 @@ type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 type Binding = { var: String, ty: Ty }
 
 effect error<e> { throw: e -> a }
+
 effect writer { print_string: String -> Unit }
+
 effect vars { bind_var: Binding -> Unit, lookup_var: String -> Option<Ty> }
 
 let unify tyL tyR =
@@ -108,4 +110,5 @@ let test_expr =
   };
 
 check missing_var_expr;
+
 check test_expr

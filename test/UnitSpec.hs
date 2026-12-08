@@ -9,7 +9,7 @@
 module UnitSpec (unitTests) where
 
 import Compiler.Typecheck (CacheStats (..), emptyTypeCache, typecheckCached)
-import Compiler.Types (Effect (..), Expr (..), Identifier (..), Program (..), Span (..), TyName (..))
+import Compiler.Types (Effect (..), Expr (..), Identifier (..), Program (..), Span (..), TyName (..), TypeDecl (..), TypeDocs (..), MemberComments (..))
 import Compiler.Unit
 import Data.ByteString qualified as BS
 import Data.List (sort, (\\))
@@ -149,6 +149,40 @@ examples =
             (old, _) = valuesOf (parsed (program "2"))
             (new, _) = valuesOf (parsed (program "3"))
         assertEqual "g names the first f" (old !! 1) (new !! 1),
+      testCase "a field's default is part of its type's hash, and of what it names" $ do
+        let program look =
+              "type Look = < Plain, Fancy >\n"
+                <> "type Thing = { id: Int, look: Look = "
+                <> look
+                <> " }\n"
+                <> "type Other = { x: Int }\n"
+                <> "1"
+            typeHashes source =
+              let units = splitUnits (parsed source)
+               in [ (map tdName decls, hash)
+                  | (hash, Unit (UnitTypes decls) _) <- zip (fst (unitHashes units)) (unitList units)
+                  ]
+            before = typeHashes (program "Plain")
+            after = typeHashes (program "Fancy")
+            hashOf name = lookup [TyName name]
+        assertBool "Thing changed" (hashOf "Thing" before /= hashOf "Thing" after)
+        assertEqual "Look did not" (hashOf "Look" before) (hashOf "Look" after)
+        assertEqual "Other did not" (hashOf "Other" before) (hashOf "Other" after)
+        assertBool
+          "Thing names Look, which its default builds"
+          (or [M.member (RefType (TyName "Look")) uses | Unit (UnitTypes [decl]) uses <- unitList (splitUnits (parsed (program "Plain"))), tdName decl == TyName "Thing"]),
+      testCase "a type's docs are kept, and are not part of any hash" $ do
+        let program doc =
+              "-- " <> doc <> "\n"
+                <> "type Thing =\n  -- its id, " <> doc <> "\n  { id: Int\n  , look: String = \"\"\n  }\n"
+                <> "let t = Thing { id: 1 };\n"
+                <> "t.id"
+            docsOf source = [tdDocs d | d <- pTypes (parsed source), tdName d == TyName "Thing"]
+        assertEqual
+          "the docs"
+          [(["-- A thing."], [("id", ["-- its id, A thing."]), ("look", [])])]
+          [(docsOwn d, [(n, mcBefore c) | (n, c) <- docsMembers d]) | d <- docsOf (program "A thing.")]
+        assertEqual "every hash" (hashesOf (parsed (program "A thing."))) (hashesOf (parsed (program "Something else, and longer."))),
       testCase "types that mention each other are one unit" $ do
         let units =
               unitList . splitUnits . parsed $

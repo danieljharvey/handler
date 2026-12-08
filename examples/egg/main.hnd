@@ -12,7 +12,9 @@ import "./types/coord.hnd" (subparts, total_x, total_y);
 import "./types/tile.hnd" (Tile);
 
 effect screen { draw: String -> Unit }
+
 effect keys { key: Unit -> Int }
+
 effect clock { sleep: Int -> Unit }
 
 -- Two characters a cell, so the board is about as wide as it is tall.
@@ -95,7 +97,9 @@ let render gs: GameState -> String =
 -- The terminal's three functions for the loop.
 let display n gs: Int -> GameState -> Unit =
   perform draw ("level " ++ show n ++ "\n" ++ render gs);
+
 let wait ms: Int -> Unit = perform sleep ms;
+
 let read u: Unit -> Int = perform key ();
 
 -- The first level, played for twenty ticks with no key and then quit. Every
@@ -131,4 +135,5 @@ test "the first level" =
     perform equal { title: "twenty-one frames", got: played.frames, want: 21 };
     perform check { title: "a score", ok: played.score >= 0 }
   );
+
 match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }

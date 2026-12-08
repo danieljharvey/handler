@@ -4,8 +4,11 @@
 import "./rules.hnd" (Game, width, height, start, turn, advance, place, render);
 
 effect screen { draw: String -> Unit }
+
 effect keys { key: Unit -> Int }
+
 effect clock { sleep: Int -> Unit }
+
 effect dice { roll: Int -> Int }
 
 -- A snake that has just eaten gets new food, somewhere the dice say.
@@ -60,4 +63,5 @@ test "a short game" =
       };
     perform equal { title: "ate once", got: score, want: 1 }
   );
+
 play start

@@ -4,12 +4,19 @@
 effect reader { read: Unit -> Int }
 
 let rec sum3 a b c = if a == 0 then b + c else sum3 (a - 1) (b + 1) c;
+
 let add x y = x + y;
+
 let twice f x = f (f x);
+
 let inc = add 1;
+
 let both = add 10;
+
 let pick b = if b then add 2 3 else 0;
+
 let more u = add;
+
 handle
   (
     let a = sum3 3 4 5;

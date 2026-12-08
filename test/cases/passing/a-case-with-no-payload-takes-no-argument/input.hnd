@@ -8,6 +8,9 @@ let same l r =
     TyInt -> match r with { TyInt -> true, TyBool -> false },
     TyBool -> match r with { TyInt -> false, TyBool -> true }
   };
+
 let agree = same TyInt TyInt;
+
 let differ = same TyInt TyBool;
+
 if agree then if differ then 0 else 1 else 0

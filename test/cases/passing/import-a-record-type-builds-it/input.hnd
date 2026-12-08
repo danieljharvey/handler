@@ -4,4 +4,5 @@
 import "./coord.hnd" (type Coord as Point);
 
 let p = Point { x: 3, y: 4 };
+
 p.x * p.y

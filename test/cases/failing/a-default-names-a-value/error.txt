@@ -1,0 +1,6 @@
+[error]: a field's default can name only cases and its own parameters, not always. It is copied to every record that leaves the field out, so it cannot use what is in scope where it is written
+     ╭──▶ input@4:47-4:53
+     │
+   4 │ type Thing = { id: Int, allows: Int -> Bool = always }
+     •                                               ┬─────
+─────╯

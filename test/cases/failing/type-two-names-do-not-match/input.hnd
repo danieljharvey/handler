@@ -1,6 +1,7 @@
 -- inches and feet are both int, and neither is the other. That is the whole
 -- point of naming them.
 type Inches = Int
+
 type Feet = Int
 
 effect host { read_int: Unit -> Feet, discard: Inches -> Unit }

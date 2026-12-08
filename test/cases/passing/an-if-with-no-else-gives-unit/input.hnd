@@ -1,0 +1,22 @@
+-- An if with no else gives () when its condition is false. An else goes
+-- with the nearest if that has none, so in both the else is the inner if's,
+-- and pick needs brackets to give its else to the outer one.
+effect writer { print: Int -> Unit }
+
+let say n = if n > 2 then perform print n;
+
+let both a b = if a then if b then perform print 1 else perform print 2;
+
+let pick a b = if a then (if b then perform print 3) else perform print 4;
+
+say 3;
+
+say 1;
+
+both true false;
+
+both false false;
+
+pick true false;
+
+pick false true

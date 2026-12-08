@@ -8,6 +8,7 @@
 effect writer { print_string: String -> Unit }
 
 let shout s answer = (perform print_string s; answer);
+
 handle
   (
     let a = shout "ran" true && shout "ran too" false;

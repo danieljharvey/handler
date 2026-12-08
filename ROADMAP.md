@@ -299,11 +299,31 @@ match s with {
 }
 ```
 
-The last arm for a case tests nothing, which is what says the case has no
-value the match misses. An arm before it has to test something, or nothing
-after it could run. Those two rules are what keep the check that every case
-has an arm exactly as it was: a case still has one arm by the time anything
-else looks, because the group becomes one.
+**Whether the arms take every value, and whether every arm can run, is a
+real check. Done.** When every case a match names is declared, the parser
+checks the arms the way Maranget's "Warnings for pattern matching" does: a
+row for each arm, a column for each place in the value, cases, literals,
+record fields and names all taken apart together. A match that misses a
+value names one, `this match has no arm for Use (Some Mop)`, and an arm the
+arms above it already take is refused, `this arm can never run`. So the
+arms for a case may come in any order, and the last of them may test:
+
+```
+match v with {
+  Use (Some w) -> x,
+  Use None -> y,
+  Look -> a,
+  Walk -> b
+}
+```
+
+What the last arm for a case does not take goes to a loop that calls
+itself, which the check says nothing reaches; the printer does not write it.
+A case still has one arm by the time anything else looks, because the group
+becomes one, so nothing after the parser changed. The parser knows each
+case's variant from the file's declarations and, through "Compiler.Load",
+from the files it imports. A match on a case nothing declares keeps the old
+rule: the last arm for a case tests nothing.
 
 **Every field is bound before the tests run**, so a test reads a name and not
 a field. That is what keeps the fields of a pattern in the order they were
@@ -333,8 +353,7 @@ is refused in a pattern. A variant with one case leaves the `_` arm nothing
 to cover, and that one is dropped and not refused.
 
 **A case is always a test**, even when its variant has only that one case.
-The parser does not know the variant, so the last arm for a case cannot hold
-one, and a value match's last arm cannot either. See
+A value match's last arm cannot hold one. See
 `test/cases/passing/a-pattern-holds-a-case` and the three failing cases
 whose names start with `a-pattern-holds`, `a-value-arm-holds` and
 `last-arm-for-a-case-holds`.
@@ -637,6 +656,21 @@ because folding it would drop what was written in front of it. See
 
 A match arm has no offset of its own, so a comment in front of one comes out
 in front of the arm body. Giving an arm a span is what that would need.
+
+A comment inside a type's record or variant goes with the field or case
+after it, and one at the end of a field's line stays there. The parser
+keeps them on the declaration (`tdDocs`), and the type is printed one field
+to a line, each comment above the field it is in front of. One between
+`type T =` and `{ first` is the first field's. The `--` lines right above a
+type, or a field or case, with no blank line between, are its doc, which
+the language server shows. Docs are not in a unit's hash, so editing one
+rebuilds nothing.
+
+There is one blank line between the things at the top of a file: each
+declaration, test, `let` or `let rec` group, and the expression at the end.
+Imports stay together. A comment above something stays with it, and the
+blank line goes above the comment. The statements of a block inside brackets
+are left as they are.
 
 The parser desugars, and the printer puts every one of them back. A record
 pattern is a run of field reads off the arm's binder, a match on a value is
@@ -1260,8 +1294,16 @@ the other.
 Diagnostics are done: `compiler --lsp` reports every syntax error and every
 unit's type error in a file as it is edited, and `compiler --check file`
 prints the same. See `Compiler.Diagnose`, `app/Server.hs`, and
-`DiagnoseSpec`. The type under the cursor, where a name is bound, and test
-results are still to do. An editor shows every error in a file as it is typed, the type
+`DiagnoseSpec`. Go to definition works on an import: on its path it opens
+that file, and on a name in its list it goes to where that file declares
+the name (`Diagnose.definitionAt`). Hover shows the type under the cursor
+(`Diagnose.hoverAt`). On a type's name, wherever it is written and whatever
+file declares it, it shows the type's doc and its declaration as the
+formatter prints it, every field with its type, its default and its
+comments. On a case, the case's doc, what building it takes and its type's
+declaration. On a field's name in a record, a spread or a field read, the
+field as declared, with its doc. Where any other name is bound, and test
+results, are still to do. An editor shows every error in a file as it is typed, the type
 of a name under the cursor, and where a name is bound. One syntax error
 must not hide every other diagnostic in the file.
 
@@ -1343,6 +1385,9 @@ is read from the editor; what it imports is read from disk.
    unit's type error reported. Done.
 4. `--lsp`, with diagnostics on each change. Done.
 5. The type under the cursor, and where a name is bound, across imports.
+   Go to definition on an import's path and on the names it lists is done;
+   a name used in the body is not. Hover is done, with docs on types,
+   fields and cases.
 6. Test results as diagnostics.
 
 ## A compiler in Rust

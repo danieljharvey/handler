@@ -4,8 +4,10 @@
 effect writer { print_int: Int -> Unit }
 
 let step = 2;
+
 let rec down n = if n == 0 then 0 else up (n - step)
 and up n = if n == 0 then 1 else down (n - step);
+
 handle (let answer = down 6; perform print_int answer; answer) with writer {
   print_int i k -> k ()
 }

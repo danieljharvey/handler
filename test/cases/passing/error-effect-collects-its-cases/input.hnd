@@ -5,6 +5,7 @@
 -- the handler's match are what close it. Leaving one out is a type error,
 -- because the arms are a closed variant and the subject still has the case.
 effect error<e> { throw: e -> a }
+
 effect writer { print_string: String -> Unit }
 
 let checked n =
@@ -28,5 +29,7 @@ let report n =
   };
 
 report 7;
+
 report (0 - 2);
+
 report 20

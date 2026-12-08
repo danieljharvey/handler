@@ -1,0 +1,6 @@
+[error]: Plain is not imported. It is a case of Look, from look.hnd, so import it from there
+     ╭──▶ input@5:38-5:43
+     │
+   5 │ type Thing = { id: Int, look: Look = Plain }
+     •                                      ┬────
+─────╯

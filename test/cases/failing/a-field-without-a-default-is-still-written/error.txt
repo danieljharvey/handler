@@ -1,0 +1,6 @@
+[error]: a Thing has a field id, and it is not written here
+     ╭──▶ input@4:1-4:23
+     │
+   4 │ Thing { name: "lamp" }
+     • ┬─────────────────────
+─────╯

@@ -5,12 +5,15 @@
 -- A record's fields are in label order wherever they are built, so the walk
 -- compares them by position and needs no second scan for labels.
 type Point = { x: Int, y: Int }
+
 type Line = { a: Point, b: Point }
+
 type Outcome = < Ok: Point, Err: String >
 
 let show b = if b then "true" else "false";
 
 let here = { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } };
+
 let there = { a: { x: 1, y: 2 }, b: { x: 3, y: 5 } };
 
 show ({ x: 1, y: 2 } == { x: 1, y: 2 })

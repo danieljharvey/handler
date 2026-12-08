@@ -5,6 +5,9 @@ type Shape = < Box: { width: Int, height: Int }, Label: String, Gone >
 effect sink { discard: Shape -> Unit }
 
 perform discard (Box { width: 3, height: 4 });
+
 perform discard (Label "a label");
+
 perform discard Gone;
+
 1

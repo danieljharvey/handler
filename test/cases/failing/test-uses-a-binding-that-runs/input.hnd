@@ -3,5 +3,7 @@
 effect console { read: Unit -> Int }
 
 let seed = perform read ();
+
 test "seed" = perform check { title: "one", ok: seed == 1 };
+
 seed

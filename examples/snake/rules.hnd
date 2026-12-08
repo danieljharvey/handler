@@ -4,6 +4,7 @@ import "./list.hnd" (List, Cons, Nil, any_of, drop_last);
 import "./text.hnd" (Show);
 
 type Point = { x: Int, y: Int }
+
 type Heading = < North, South, East, West >
 
 -- grew says the last step reached the food, so the loop knows to place more.
@@ -17,6 +18,7 @@ type Game =
   }
 
 let width = 20;
+
 let height = 12;
 
 -- One step past an edge comes back in at the other side.

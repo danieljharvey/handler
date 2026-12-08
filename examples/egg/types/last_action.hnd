@@ -1,6 +1,7 @@
 -- Egg.Types.LastAction: something a player did that should not happen again
 -- straight away.
 import "../lib/text.hnd" (Show);
+
 type LastAction = < Split, Teleported >
 
 -- LastAction's Show.

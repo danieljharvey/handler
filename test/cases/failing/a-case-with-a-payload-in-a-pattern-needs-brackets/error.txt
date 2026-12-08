@@ -1,0 +1,6 @@
+[error]: a case that carries something goes in brackets here: (Some ..)
+     ╭──▶ input@4:43-4:44
+     │
+   4 │ let f v: Verb -> Int = match v with { Use Some t -> t, _ -> 0 };
+     •                                           ┬
+─────╯

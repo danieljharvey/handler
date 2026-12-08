@@ -5,4 +5,5 @@ effect choose { flip: Unit -> Bool }
 
 let rec count n =
   if n == 0 then 0 else (if perform flip () then 1 else 0) + count (n - 1);
+
 handle count 6 with choose { flip x k -> k true + k false }

@@ -13,6 +13,9 @@ test "some fail" =
     };
     perform equal { title: "a string", got: "s", want: "s" }
   );
+
 test "never ends" = (let rec spin n = spin n; spin 0);
+
 test "checks nothing" = ();
+
 double 21

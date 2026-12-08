@@ -13,4 +13,5 @@ let twice x: a -> Unit where Box a =
   (open x (\n -> perform print n); open x (\n -> perform print (n + 1)));
 
 open 3 (\n -> perform print n);
+
 twice 7

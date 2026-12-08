@@ -1,2 +1,3 @@
 let helper x = x;
+
 let double x = helper x * 2;

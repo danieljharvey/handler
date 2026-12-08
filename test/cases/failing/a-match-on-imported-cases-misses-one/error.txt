@@ -1,0 +1,11 @@
+[error]: this match has no arm for Use (Some Mop)
+     ╭──▶ input@5:3-10:4
+     │
+   5 │ ╭┤   match v with {
+   6 │ │      Use (Some Broom) -> 1,
+   7 │ │      Use (Some Bucket) -> 2,
+   8 │ │      Use None -> 3,
+   9 │ │      Look -> 5
+  10 │ ├┤   };
+     • │
+─────╯

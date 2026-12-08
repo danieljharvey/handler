@@ -1,0 +1,40 @@
+-- Arms for one case may test nested cases in any order. The match has an
+-- arm for every value, so the last arm for a case may test too, and a _
+-- takes only what the arms above it leave.
+type Item = < Broom, Mop >
+
+type Verb = < Look, Walk, Use: Option<Item> >
+
+let f v: Verb -> Int =
+  match v with { Use (Some w) -> 10, Use None -> 20, Look -> 1, Walk -> 2 };
+
+let g v: Verb -> Int =
+  match v with {
+    Look -> 1,
+    Walk -> 2,
+    Use None -> 3,
+    Use (Some Broom) -> 4,
+    _ -> 5
+  };
+
+let h v: Verb -> Int =
+  match v with {
+    Use (Some Mop) -> 7,
+    Use (Some Broom) -> 8,
+    Use None -> 9,
+    Look -> 1,
+    Walk -> 2
+  };
+
+[
+  f (Use (Some Mop)),
+  f (Use None),
+  f Look,
+  g (Use (Some Mop)),
+  g (Use (Some Broom)),
+  g Walk,
+  h (Use (Some Broom)),
+  h (Use (Some Mop)),
+  h (Use None),
+  h Walk
+]

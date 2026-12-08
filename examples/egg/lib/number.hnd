@@ -50,9 +50,7 @@ test "max and min" =
   );
 property "modulo is never below zero, and below what it divides by" a b: Int -> Int -> Unit =
   if b > 0 then
-    perform check { title: "in range", ok: modulo a b >= 0 && modulo a b < b }
-  else
-    ();
+    perform check { title: "in range", ok: modulo a b >= 0 && modulo a b < b };
 -- Division rounded down and the remainder that never goes below zero put
 -- a number back together, whatever the signs, as PureScript's do.
 property "floor_div and modulo put a number back together" a b: Int -> Int -> Unit =
@@ -61,6 +59,4 @@ property "floor_div and modulo put a number back together" a b: Int -> Int -> Un
       title: "the same number",
       got: floor_div a b * b + modulo a b,
       want: a
-    }
-  else
-    ();
+    };

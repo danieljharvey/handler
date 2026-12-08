@@ -5,8 +5,12 @@ type Entry = { key: Int, value: String }
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let rec size xs = match xs with { Nil -> 0, Cons c -> 1 + size c.tail };
+
 let entry k v: Int -> String -> Entry = Entry { key: k, value: v };
+
 let one x = Cons { head: x, tail: Nil };
+
 let colours = Cons { head: entry 1 "red", tail: one (entry 2 "green") };
+
 let count = size colours;
 test "built" = perform equal { title: "two", got: count, want: 2 };

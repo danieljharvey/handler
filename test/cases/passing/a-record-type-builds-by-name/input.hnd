@@ -3,9 +3,13 @@
 -- Coord again. A record type with a parameter takes its argument from what
 -- its fields hold, so Box { held: moved } is a Box<Coord>.
 type Coord = { x: Int, y: Int }
+
 type Box<a> = { held: a }
 
 let start = Coord { x: 1, y: 2 };
+
 let moved = { ...start, x: 5 };
+
 let boxed = Box { held: moved };
+
 boxed.held.x + boxed.held.y

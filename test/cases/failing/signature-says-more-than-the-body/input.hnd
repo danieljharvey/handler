@@ -2,4 +2,5 @@
 -- alone would accept this, with a solved to int, so the signature would say
 -- more than the body gives.
 let bad x: a -> a = x + 1;
+
 bad 1

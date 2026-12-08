@@ -24,7 +24,9 @@ type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 type Binding = { var: String, ty: Ty }
 
 effect error<e> { throw: e -> a }
+
 effect writer { print_string: String -> Unit }
+
 effect vars { bind_var: Binding -> Unit, lookup_var: String -> Option<Ty> }
 
 let unify want got: Ty -> Ty -> Ty =
@@ -132,6 +134,7 @@ let run e =
   );
 
 run (Add { l: Var "a", r: IntLit 100 });
+
 run (
   Let {
     var: "a",
@@ -139,11 +142,14 @@ run (
     rest_expr: Add { l: Var "a", r: IntLit 100 }
   }
 );
+
 run (Add { l: BoolLit true, r: IntLit 1 });
+
 run (
   Add {
     l: If { p: BoolLit true, then_expr: IntLit 1, else_expr: IntLit 2 },
     r: IntLit 3
   }
 );
+
 run (If { p: IntLit 1, then_expr: IntLit 1, else_expr: IntLit 2 })

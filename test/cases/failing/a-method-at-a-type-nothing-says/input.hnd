@@ -10,4 +10,5 @@ instance Default Bool { zero u = false }
 instance Describe Bool { describe b = if b then "yes" else "no" }
 
 let fresh u = describe (zero u);
+
 fresh ()

@@ -1,0 +1,6 @@
+[error]: only a field of the record a type declaration names can have a default: type Thing = { look: String = "" }
+     ╭──▶ input@2:41-2:42
+     │
+   2 │ type Thing = { id: Int, place: { x: Int = 0 } }
+     •                                         ┬
+─────╯

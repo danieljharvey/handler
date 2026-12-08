@@ -7,6 +7,7 @@
 -- The machine runs this program. It prints 1, because the resume reinstalls
 -- the outer handler and the inner handler never serves anything.
 effect reader { read: Unit -> Int }
+
 effect writer { print: Int -> Unit }
 
 handle

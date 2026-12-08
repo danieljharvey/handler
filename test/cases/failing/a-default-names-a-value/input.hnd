@@ -1,0 +1,6 @@
+-- A default can name only cases and its own parameters. A binding could
+-- mean something else in a file that builds the record, so it is refused.
+let always x = true;
+type Thing = { id: Int, allows: Int -> Bool = always }
+
+Thing { id: 1 }

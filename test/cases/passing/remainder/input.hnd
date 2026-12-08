@@ -2,6 +2,7 @@
 -- i32.rem_s does, and anything % 0 is itself, so a == (a / b) * b + a % b
 -- holds for every b. It binds as tightly as * and /.
 let identity a b = a / b * b + a % b == a;
+
 {
   positive: 17 % 5,
   left_below_zero: (0 - 17) % 5,

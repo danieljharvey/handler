@@ -15,4 +15,5 @@ instance Functor List {
 let say xs: f<Int> -> f<Unit> where Functor f = map (\n -> perform print n) xs;
 
 say (Cons { head: 1, tail: Cons { head: 2, tail: Nil } });
+
 ()

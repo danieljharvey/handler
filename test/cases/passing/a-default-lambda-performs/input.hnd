@@ -1,0 +1,14 @@
+-- A default may be a lambda, and the lambda may perform. It names the
+-- operation, and the record that leaves the field out gets it.
+effect log { tell: Int -> Unit }
+
+type Thing = { id: Int, use: Int -> Unit = \n -> perform tell (n * 10) }
+
+let box = Thing { id: 4 };
+
+let quiet = Thing { id: 5, use: \n -> () };
+
+handle (box.use box.id; quiet.use quiet.id; box.use 1) with log {
+  return x -> 0,
+  tell v k -> v + k ()
+}

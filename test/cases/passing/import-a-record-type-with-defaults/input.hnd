@@ -1,0 +1,8 @@
+-- A default means what it means in the file that declares it. This file
+-- imports the type and none of the cases its defaults name, and building
+-- one without those fields still gets them.
+import "./thing.hnd" (type Thing, describe);
+
+let lamp = Thing { id: 7 };
+
+describe lamp

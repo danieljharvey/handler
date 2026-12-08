@@ -163,7 +163,7 @@ caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
   M.fromList
     [ (name, CaseInfo owner params payload cases)
-    | TypeDecl _ owner params (TVariant cases) _ <- types,
+    | TypeDecl {tdName = owner, tdParams = params, tdType = TVariant cases} <- types,
       (name, payload) <- cases
     ]
 
@@ -484,7 +484,8 @@ typecheckOpenCached cache program =
 -- tree, for an editor that asks what type something has.
 typecheckEveryUnit :: TypeCache -> Program Span -> ([TypeError], [TypedUnit], TypeCache)
 typecheckEveryUnit (TypeCache cache) program =
-  walk values (pBody program) mempty declInterfaces mempty [] []
+  (\(errors, typed, used) -> (defaultErrors program <> errors, typed, used)) $
+    walk values (pBody program) mempty declInterfaces mempty [] []
   where
     table = typeTable (pTypes program)
     ops = declsOf program
@@ -640,7 +641,12 @@ checkUnits ::
   (Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, r)) ->
   (Either TypeError (Expr Typed, r), TypeCache, CacheStats)
 checkUnits (TypeCache cache) program lastStep =
-  walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)
+  -- A wrong default is where its type is declared, above every unit, so
+  -- it is the error to report. The units are still checked, so the cache
+  -- has them once it is put right.
+  case (defaultErrors program, walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)) of
+    (err : _, (_, used, stats)) -> (Left err, used, stats)
+    ([], checked) -> checked
   where
     table = typeTable (pTypes program)
     ops = declsOf program
@@ -786,12 +792,47 @@ declsOf program =
 -- against what a test may perform instead, and a test never reaches a host.
 typecheckOpen :: Program Span -> Either TypeError (Expr Typed, [Effect])
 typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
+  traverse_ throwType (take 1 (defaultErrors program))
   (body, row) <- infer (declsOf program) mempty (pBody program)
   closeRow row
   labels <- rowLabels <$> zonkRow row
   subst <- currentSubst
   body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate (declsOf program) body)
   pure (body', nub (map fst labels))
+
+-- | The @()@ the parser puts where an @if@ has no @else@. Nothing written
+-- has an empty span.
+noElse :: Expr Span -> Bool
+noElse (Expr (Span start end) body) = case body of
+  Lit LUnit -> start == end
+  _ -> False
+
+-- | Each field's default, checked where its type is declared, against the
+-- field's type with the type's parameters rigid: a default has to suit
+-- every record of the type, whatever its parameters are. So a wrong one is
+-- an error there, even if nothing leaves the field out.
+defaultErrors :: Program a -> [TypeError]
+defaultErrors program =
+  [ err
+  | decl <- pTypes program,
+    TRecord fields <- [tdType decl],
+    (f, e) <- tdDefaults decl,
+    Just ty <- [lookup f fields],
+    Left err <- [runInfer table (check decl f ty e)]
+  ]
+  where
+    table = typeTable (pTypes program)
+    ops = declsOf program
+    check decl f ty e = do
+      assign <- M.fromList <$> traverse (\v -> (,) v . TypeRigid v <$> freshTypeVar) (tdParams decl)
+      wanted <- fromSurface assign ty
+      (typed, _) <- inferAgainst ops mempty wanted e
+      catchType (unify (exprAnn e) wanted (typeOf typed)) $ \case
+        TypeMismatch {} -> do
+          wanted' <- zonkType wanted
+          got <- zonkType (typeOf typed)
+          throwType (DefaultMismatch (exprAnn e) (tdName decl) f wanted' got)
+        other -> throwType other
 
 -- | Check one value unit alone. 'Nothing' when its scheme is not closed, so
 -- it cannot stand alone.
@@ -1263,7 +1304,11 @@ infer ops env (Expr ann body) = case body of
     unify (exprAnn condition) TypeBool (typeOf condition')
     (this', thisRow) <- infer ops env this
     (that', thatRow) <- infer ops env that
-    unify (exprAnn that) (typeOf this') (typeOf that')
+    if noElse that
+      then catchType (unify (exprAnn this) TypeUnit (typeOf this')) $ \case
+        TypeMismatch {} -> zonkType (typeOf this') >>= throwType . IfWithoutElse (exprAnn this)
+        other -> throwType other
+      else unify (exprAnn that) (typeOf this') (typeOf that')
     row <- freshRow
     unifyRow ann conditionRow row
     unifyRow ann thisRow row
@@ -2119,25 +2164,6 @@ envTypeFree env = do
     schemeTypeFree scheme =
       typeFree (schemeType scheme) `S.difference` S.fromList (schemeTypeVars scheme)
 
--- | Only these may be generalised.
---
--- A record, a case or an array built only from values is a value too:
--- building it runs nothing, and there is nothing in the language it could share that a
--- later use could change. Without that, a record holding a function kept one
--- effect row for every use of it, and every function that called the field
--- had its effects joined to every other's through it.
-isValue :: Expr a -> Bool
-isValue (Expr _ body) = case body of
-  Var _ -> True
-  Lit _ -> True
-  Lambda _ _ -> True
-  Record fields -> all (isValue . snd) fields
-  Spread base fields -> isValue base && all (isValue . snd) fields
-  Variant _ payload -> isValue payload
-  -- Nothing changes an array, so it shares nothing a later use could change.
-  Prim PArray values -> all isValue values
-  _ -> False
-
 -- | Applying a function absorbs the arrow's row back into the current one.
 --
 -- The function's type is taken apart by hand when it is already an arrow, so
@@ -2306,6 +2332,8 @@ typeErrorSpan = \case
   RecordNotWritten s _ -> s
   ShapeIsNotNamed s _ _ -> s
   MissingField s _ _ -> s
+  DefaultMismatch s _ _ _ _ -> s
+  IfWithoutElse s _ -> s
   NotAVariant s _ -> s
   NotComparable s _ -> s
   SpreadNotKnown s _ -> s
@@ -2328,6 +2356,25 @@ typeErrorMessage = \case
   TypeMismatch _ left right ->
     let (a, b) = renderBoth left right
      in "cannot match " <> a <> " with " <> b <> rigidNote (rigidIn left <> rigidIn right)
+  IfWithoutElse _ got ->
+    "an if with no else gives () when its condition is false, so its then has to give () too, and this gives "
+      <> renderOne got
+  DefaultMismatch _ (TyName owner) (Label f) wanted got ->
+    let (a, b) = renderBoth wanted got
+     in "the default of "
+          <> T.unpack f
+          <> " is "
+          <> b
+          <> ", and the field holds "
+          <> a
+          <> case typeRigids wanted of
+            [] -> ""
+            (TyVar v : _) ->
+              ". A "
+                <> T.unpack (baseName owner)
+                <> " can have any type for "
+                <> T.unpack v
+                <> ", so its default cannot choose one"
   RowMismatch _ left right ->
     let (a, b) = renderBothRows left right
      in "cannot match the effects " <> a <> " with " <> b
@@ -2452,6 +2499,15 @@ typeErrorMessage = \case
       <> intercalate ", " [T.unpack (baseName e) | (Effect e, _) <- rowLabels row]
       <> ", and a method may not perform"
   where
+    typeRigids = \case
+      TypeRigid v _ -> [v]
+      TypeFun from _ to -> typeRigids from <> typeRigids to
+      TypeNamed _ args -> concatMap typeRigids args
+      TypeApply held args -> typeRigids held <> concatMap typeRigids args
+      TypeArray held -> typeRigids held
+      TypeRecord fields _ -> concatMap (typeRigids . snd) fields
+      TypeVariant cases _ -> concatMap (typeRigids . snd) cases
+      _ -> []
     rigidIn = \case
       TypeRigid (TyVar name) _ -> [name]
       _ -> []

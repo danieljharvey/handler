@@ -4,6 +4,7 @@
 -- first value is worked out before the body, outside the handler, so it may
 -- perform what a handler further out serves.
 effect state { get: Unit -> Int, put: Int -> Unit }
+
 effect reader { read: Unit -> Int }
 
 let rec count n =
@@ -11,6 +12,7 @@ let rec count n =
     perform get ()
   else
     (let s = perform get (); let u = perform put (s + 1); count (n - 1));
+
 handle
   (
     handle count 10 with state(s = perform read ()) {

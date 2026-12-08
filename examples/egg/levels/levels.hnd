@@ -25,6 +25,7 @@ let level1 =
       ++ "2391e891139132"
       ++ "23222222222232"
   };
+
 let level2 =
   Level {
     id: 2,
@@ -45,6 +46,7 @@ let level2 =
       ++ "13212198384511"
       ++ "242121893818c8"
   };
+
 let level3 =
   Level {
     id: 3,
@@ -63,6 +65,7 @@ let level3 =
       ++ "113912181211"
       ++ "113912183211"
   };
+
 let level4 =
   Level {
     id: 4,
@@ -83,6 +86,7 @@ let level4 =
       ++ "11212121212121"
       ++ "23232323232323"
   };
+
 let level5 =
   Level {
     id: 5,
@@ -103,6 +107,7 @@ let level5 =
       ++ "811113bb1111h8"
       ++ "888113bb111888"
   };
+
 let level6 =
   Level {
     id: 6,
@@ -123,6 +128,7 @@ let level6 =
       ++ "b1488111111cbb"
       ++ "1e88111111kbb1"
   };
+
 let level7 =
   Level {
     id: 7,
@@ -142,6 +148,7 @@ let level7 =
       ++ "11g151111111h"
       ++ "aka1afa4aja1a"
   };
+
 let level8 =
   Level {
     id: 8,
@@ -160,6 +167,7 @@ let level8 =
       ++ "483a4212111k"
       ++ "113a1111111g"
   };
+
 let level9 =
   Level {
     id: 0,
@@ -179,6 +187,7 @@ let level9 =
       ++ "98e2111111118"
       ++ "8982111111189"
   };
+
 let level10 =
   Level {
     id: 10,
@@ -195,6 +204,7 @@ let level10 =
       ++ "23333333c9"
       ++ "a88888888a"
   };
+
 let level11 =
   Level {
     id: 0,
@@ -217,6 +227,7 @@ let level11 =
       ++ "11111111111118e8"
       ++ "8888888888888888"
   };
+
 let level12 =
   Level {
     id: 12,
@@ -235,6 +246,7 @@ let level12 =
       ++ "914444444418"
       ++ "919999999918"
   };
+
 let level13 =
   Level {
     id: 13,
@@ -253,6 +265,7 @@ let level13 =
       ++ "4lgg1111ff14"
       ++ "b4bbbbbbbb4b"
   };
+
 let level14 =
   Level {
     id: 14,
@@ -272,6 +285,7 @@ let level14 =
       ++ "3232112121212"
       ++ "3232112121212"
   };
+
 let level15 =
   Level {
     id: 0,
@@ -289,6 +303,7 @@ let level15 =
       ++ "81148114848"
       ++ "88888888888"
   };
+
 let level16 =
   Level {
     id: 16,
@@ -307,6 +322,7 @@ let level16 =
       ++ "2c11111111c2"
       ++ "222222222222"
   };
+
 let level17 =
   Level {
     id: 17,
@@ -333,6 +349,7 @@ let level17 =
       ++ "bbbbbbbbb19999999991"
       ++ "11111111111111111111"
   };
+
 let level18 =
   Level {
     id: 18,
@@ -359,6 +376,7 @@ let level18 =
       ++ "aaaa3a111a1a1aaa1aaa"
       ++ "m1113a111a111111111a"
   };
+
 let level19 =
   Level {
     id: 19,
@@ -385,6 +403,7 @@ let level19 =
       ++ "21a4a111111111111a42"
       ++ "21a4a222222222222a42"
   };
+
 let level20 =
   Level {
     id: 0,
@@ -404,6 +423,7 @@ let level20 =
       ++ "21j1211111111"
       ++ "2h21211111111"
   };
+
 let level21 =
   Level {
     id: 4,
@@ -420,6 +440,7 @@ let level21 =
       ++ "000ak0422c"
       ++ "0000a00422"
   };
+
 let level22 =
   Level {
     id: 2,

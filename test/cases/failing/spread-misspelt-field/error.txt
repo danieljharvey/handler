@@ -1,6 +1,6 @@
 [error]: there is no field z in {x: Int, y: Int}
-     ╭──▶ input@4:1-4:20
+     ╭──▶ input@5:1-5:20
      │
-   4 │ { ...origin, z: 1 }
+   5 │ { ...origin, z: 1 }
      • ┬──────────────────
 ─────╯

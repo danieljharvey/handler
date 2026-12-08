@@ -5,4 +5,5 @@ class Describe a { describe: a -> String }
 instance Describe Bool { describe b = if b then "yes" else "no" }
 
 let say x: a -> String = describe x;
+
 say true

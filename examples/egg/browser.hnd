@@ -36,7 +36,9 @@ effect canvas {
   , height: Int
   } -> Unit
 }
+
 effect keys { key: Unit -> Int }
+
 effect clock { sleep: Int -> Unit }
 
 let board_for_render angle board: RenderAngle -> Grid<Tile> -> Grid<Tile> =
@@ -108,6 +110,7 @@ let display n gs: Int -> GameState -> Unit =
   );
 
 let wait ms: Int -> Unit = perform sleep ms;
+
 let read u: Unit -> Int = perform key ();
 
 -- The first frame of the first level, and then quit. Level 1 is fourteen
@@ -146,4 +149,5 @@ test "the first frame" =
       perform equal { title: "one egg", got: drawn.sprites, want: 1 };
       perform check { title: "some tiles", ok: drawn.squares > 0 }
   };
+
 match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }

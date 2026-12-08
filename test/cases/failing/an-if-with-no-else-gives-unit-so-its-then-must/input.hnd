@@ -1,0 +1,5 @@
+-- An if with no else gives () when its condition is false, so its then has
+-- to give () as well.
+let pick n = if n > 2 then n;
+
+pick 3

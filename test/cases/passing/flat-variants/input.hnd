@@ -6,12 +6,21 @@
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let r = { head: 1, tail: Nil };
+
 let shared = Cons r;
+
 let fused = Cons { head: 1, tail: Nil };
+
 let first xs = match xs with { Nil -> { head: 0, tail: Nil }, Cons c -> c };
+
 let some = Some { x: 5 };
+
 let x = match some with { None -> 0, Some p -> p.x };
+
 let same = if shared == fused then 1 else 0;
+
 let whole = if first fused == r then 10 else 0;
+
 let differ = if Cons { head: 2, tail: fused } == fused then 0 else 100;
+
 r.head + x + same + whole + differ + (first shared).head

@@ -2,4 +2,5 @@
 import "./io.hnd" (writer, print, shout);
 
 shout 4;
+
 perform print 2

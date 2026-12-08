@@ -1,0 +1,4 @@
+-- Only the fields of the record a declaration names can have a default.
+type Thing = { id: Int, place: { x: Int = 0 } }
+
+Thing { id: 1, place: { x: 1 } }

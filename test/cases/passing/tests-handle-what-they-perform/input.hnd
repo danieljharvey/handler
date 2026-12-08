@@ -18,6 +18,7 @@ test "count adds one per step" =
       };
     perform equal { title: "ten steps", got: total, want: 10 }
   );
+
 handle count 3 with state(s = 100) {
   return x -> x,
   get u k -> k s s,

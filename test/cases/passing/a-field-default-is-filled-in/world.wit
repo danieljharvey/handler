@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-heavy-name-nowhere-plain-rules-takeable { heavy: bool, name: string, nowhere: s32, plain: s32, rules: s32, takeable: bool }
+  export run: func() -> rec-heavy-name-nowhere-plain-rules-takeable;
+}

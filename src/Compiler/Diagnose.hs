@@ -25,24 +25,72 @@ module Compiler.Diagnose
     analyse,
     diagnose,
     typeAt,
+    hoverAt,
     statementStarts,
+    definitionAt,
   )
 where
 
-import Compiler.Load (Files, LoadError (..), importMessage, importSpan, linkAnyCached, renderLoadError, tidy)
+import Compiler.Load (Files, LoadError (..), importMessage, importPath, importSpan, linkAnyCached, parseFile, renderLoadError, tidy)
+import Compiler.Print (declaredField, effectSignature, printType, typeDecl)
 import Compiler.Test (prepareEachTest, testErrorMessage, testErrorSpan)
 import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnit)
 import Compiler.Typecheck.Types (Scheme (..), Type (..), TypeError (..), Typed (..))
-import Compiler.Print (effectSignature, printType, typeDecl)
-import Compiler.Types (EffectDecl (..), Expr (..), Identifier (..), Label (..), Program (..), Span (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..))
-import Data.Set qualified as S
-import Data.Foldable (toList)
+import Compiler.Types (ClassDecl (..), Effect (..), EffectDecl (..), Expr (..), ExprF (..), Identifier (..), ImportDecl (..), ImportItem (..), ImportKind (..), Label (..), OpSig (..), Operation (..), Program (..), RecBinding (..), Span (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..), TypeDocs (..), constructors, docLines, memberDoc)
 import Data.Char (isAlphaNum, isUpper)
-import Data.List (nub)
+import Data.Foldable (toList)
+import Data.List (nub, sortOn)
 import Data.Map qualified as M
+import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
-import Parser (ParseError (..), resolveMessage, resolveSpan)
+import Parser (ParseError (..), parseImports, resolveMessage, resolveSpan)
+
+-- | Where what is at an offset of a file is defined: the file an import's
+-- path names, at its start, or the declaration of a name an import brings,
+-- in the file it comes from. Nothing when the offset is on neither, or
+-- the file is not there.
+--
+-- A name the imported file imports from another, and passes on, is not
+-- declared there, so it goes to the start of that file.
+definitionAt :: Files -> FilePath -> Int -> Maybe (FilePath, Int)
+definitionAt files path offset = do
+  source <- M.lookup (tidy path) files
+  imports <- either (const Nothing) Just (parseImports source)
+  case [(decl, item) | decl <- imports, item <- onItem decl] of
+    ((decl, item) : _) -> do
+      let target = importPath (tidy path) (idPath decl)
+      _ <- M.lookup target files
+      pure (target, maybe 0 (declaredIn target item) (either (const Nothing) Just (parseFile files target)))
+    [] -> case [decl | decl <- imports, inside (idPathSpan decl)] of
+      (decl : _) -> do
+        let target = importPath (tidy path) (idPath decl)
+        _ <- M.lookup target files
+        pure (target, 0)
+      [] -> Nothing
+  where
+    inside (Span from to) = offset >= from && offset < to
+    onItem decl = [item | item <- idItems decl, inside (iiSpan item)]
+    declaredIn _ item program =
+      let wanted = iiName item
+          types =
+            [(KindType, spanStart (tdSpan d)) | d <- pTypes program, unTyName (tdName d) == wanted]
+              <> [(KindType, spanStart (cdSpan c)) | c <- pClasses program, unTyName (cdName c) == wanted]
+          cases = [(KindType, spanStart (tdSpan d)) | d <- pTypes program, (Label c, _) <- constructors d, c == wanted]
+          effects = [(KindEffect, spanStart (edSpan d)) | d <- pDecls program, let Effect e = edName d, e == wanted]
+          operations = [(KindOperation, spanStart (opSpan o)) | d <- pDecls program, o <- edOps d, let Operation n = opName o, n == wanted]
+          values = [(KindValue, at) | (Identifier n, at) <- bindings (pBody program), n == wanted]
+          every = types <> cases <> effects <> operations <> values
+       in case iiKind item of
+            Just kind -> fromMaybe 0 (lookup kind every)
+            Nothing -> maybe 0 snd (listToMaybe every)
+    -- The names a file's block binds, where each binding starts. The last
+    -- binding of a name is the one an import gets.
+    bindings (Expr at body) = case body of
+      Let n _ _ rest -> bindings rest <> [(n, spanStart at)]
+      LetRec group rest -> bindings rest <> [(rbName b, spanStart at) | b <- group]
+      _ -> []
 
 -- | One error: where it is in the file, in characters from its start, and
 -- what it says.
@@ -141,6 +189,86 @@ typeAt analysis offset
 
 data HeadWord = Name | Parameter Int | Signature
 
+-- | What an editor shows on hover, as markdown.
+--
+-- On a type's name, wherever it is written, its doc and its declaration,
+-- every field with its type and its default. On a case, its doc, what
+-- building it takes, and its type's declaration. On a field's name in a
+-- record, a field read or a spread, the field as its type declares it,
+-- with its doc. Anywhere else, the type of what is there: see 'typeAt'.
+--
+-- A type declared in another file is shown the same way: its docs go with
+-- the declaration through linking.
+hoverAt :: Analysis -> Int -> Maybe Text
+hoverAt analysis offset
+  | Just w <- word,
+    startsUpper w,
+    Just decl <- M.lookup w (analysisCaseTypes analysis) =
+      Just (described (memberDoc (tdDocs decl) w) (maybe [] pure (M.lookup w (analysisCases analysis)) <> [shown decl]))
+  | Just w <- word,
+    startsUpper w,
+    Just decl <- M.lookup w (analysisTypeDecls analysis) =
+      Just (described (docLines (docsOwn (tdDocs decl))) [shown decl])
+  | Just w <- word,
+    not (startsUpper w),
+    Just decl <- fieldOwner w,
+    Just field <- declaredField decl w =
+      Just (described (memberDoc (tdDocs decl) w) [unhashed (T.unpack (written (unTyName (tdName decl))) <> " { " <> field <> " }")])
+  | otherwise = (\t -> described [] [t]) <$> typeAt analysis offset
+  where
+    word = wordAt (analysisText analysis) offset
+    startsUpper w = maybe False (isUpper . fst) (T.uncons w)
+    shown decl = unhashed (typeDecl decl)
+    described doc blocks =
+      T.intercalate "\n\n" ([T.intercalate "\n" doc | not (null doc)] <> ["```\n" <> T.pack b <> "\n```" | b <- blocks])
+    -- The record a field name is in, when the cursor is on a label: a
+    -- name with @:@ after it, or @.@ before it. The smallest node under the
+    -- cursor that is a record with that field, a spread that sets it, or a
+    -- read of it, says which. A default the record leaves out is filled in
+    -- at its brackets, so the smallest node there is not always the record.
+    onLabel =
+      let text = analysisText analysis
+          start = T.length (T.dropWhileEnd nameChar (T.take offset text))
+          end = offset + T.length (T.takeWhile nameChar (T.drop offset text))
+          next = T.take 1 (T.dropWhile (== ' ') (T.drop end text))
+          previous = T.takeEnd 1 (T.take start text)
+       in next == ":" || previous == "."
+    nameChar c = isAlphaNum c || c == '_' || c == '\''
+    fieldOwner w =
+      let nodes = [e | u <- analysisUnits analysis, covers (typedUnitSpan u), tree <- typedUnitTrees u, e <- everyExpr tree, typedSpan (exprAnn e) /= Span 0 0, covers (typedSpan (exprAnn e))]
+          owners =
+            [ ty
+            | onLabel,
+              e <- sortOn (width . typedSpan . exprAnn) nodes,
+              ty <- case exprBody e of
+                Field subject (Label l) | written l == w -> [typedType (exprAnn subject)]
+                Record fields | any (\(Label l, _) -> written l == w) fields -> [typedType (exprAnn e)]
+                Spread _ fields | any (\(Label l, _) -> written l == w) fields -> [typedType (exprAnn e)]
+                _ -> []
+            ]
+       in case owners of
+            (ty : _) -> recordOf w ty
+            [] -> Nothing
+    recordOf w = \case
+      TypeNamed name _ -> M.lookup (written (unTyName name)) (analysisTypeDecls analysis)
+      TypeRecord fields tailVar ->
+        let labels = S.fromList [written l | (Label l, _) <- fields]
+            declared = [d | d <- M.elems (analysisTypeDecls analysis), TRecord own <- [tdType d], let mine = S.fromList [written l | (Label l, _) <- own], w `S.member` mine]
+            fits d = case tdType d of
+              TRecord own ->
+                let mine = S.fromList [written l | (Label l, _) <- own]
+                 in if tailVar == Nothing then mine == labels else labels `S.isSubsetOf` mine
+              _ -> False
+         in case filter fits declared of
+              [d] -> Just d
+              _ -> case declared of
+                [d] -> Just d
+                _ -> Nothing
+      _ -> Nothing
+    covers (Span from to) = from <= offset && offset <= max from to
+    width (Span from to) = to - from
+    everyExpr e = e : concatMap everyExpr (toList (exprBody e))
+
 -- | The word the offset is in, or just after.
 wordAt :: Text -> Int -> Maybe Text
 wordAt text offset =
@@ -203,7 +331,12 @@ data Analysis = Analysis
     analysisTypes :: M.Map Text String,
     -- | Each case, by the name a program writes: what building it takes and
     -- gives, @Red: colour@ or @Cons: {head: a, tail: list<a>} -> list<a>@.
-    analysisCases :: M.Map Text String
+    analysisCases :: M.Map Text String,
+    -- | Each type the file can name, by the name a program writes, with its
+    -- docs: its own and what it imports.
+    analysisTypeDecls :: M.Map Text TypeDecl,
+    -- | The type each case is of, by the name a program writes.
+    analysisCaseTypes :: M.Map Text TypeDecl
   }
 
 -- | Every error in a file, and the type cache, which goes on to the next
@@ -227,7 +360,7 @@ analyse cache files path = go skipLimit text [] []
             Just (current', name) <- skip current (spanStart (parseSpan err)),
             current' /= current ->
               go (left - 1) current' (parseDiagnostic err : found) (name <> skipped)
-        Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] text M.empty M.empty M.empty, cache)
+        Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] text M.empty M.empty M.empty M.empty M.empty, cache)
         Right (program, cache') ->
           let (typeErrors, typedUnits, cache'') = typecheckEveryUnit cache' program
               testErrors = [e | Left e <- prepareEachTest cache'' program]
@@ -270,7 +403,15 @@ analyse cache files path = go skipLimit text [] []
                 payload -> unhashed (printType 0 1 payload) <> " -> " <> result
               parameters [] = ""
               parameters ps = "<" <> foldr1 (\a b -> a <> ", " <> b) [T.unpack p | TyVar p <- ps] <> ">"
-           in (Analysis (nub (reverse found <> typed <> tested)) own declared text variants types cases, cache'')
+              typeDecls = M.fromList [(written (unTyName (tdName d)), d) | d <- pTypes program]
+              caseTypes =
+                M.fromList
+                  [ (written c, d)
+                  | d <- pTypes program,
+                    TVariant variant <- [tdType d],
+                    (Label c, _) <- variant
+                  ]
+           in (Analysis (nub (reverse found <> typed <> tested)) own declared text variants types cases typeDecls caseTypes, cache'')
 
     aboutSkipped skipped = \case
       UnboundVariable _ (Identifier name) -> name `elem` skipped

@@ -3,4 +3,5 @@
 import "./point.hnd" (type Point);
 
 let point n: Int -> Point = Point { x: n, y: n };
+
 (point 3).x + (point 4).y

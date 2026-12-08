@@ -3,6 +3,7 @@
 effect host { discard: String -> Unit }
 
 let rec doubled s n = if n == 0 then s else doubled (s ++ s) (n - 1);
+
 perform discard (
   doubled
     "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv"

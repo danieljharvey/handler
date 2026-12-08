@@ -1,0 +1,4 @@
+-- An arm for one Int inside a case leaves every other Int.
+type Verb = < Look, Walk, Use: Option<Int> >
+let f v: Verb -> Int = match v with { Use (Some 3) -> 10, Use None -> 20, Look -> 1, Walk -> 2 };
+f Look

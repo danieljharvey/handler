@@ -1,9 +1,11 @@
 -- _ last in a match on cases stands for every case the arms before it do not
--- name. The last arm for a case it does name still takes every value of
--- that case.
+-- name, and what the arms for a case it does name leave.
 type Kind = < Egg, RedEgg, BlueEgg, Blade: Int >
 
 let value k: Kind -> Int = match k with { Egg -> 1, RedEgg -> 2, _ -> 0 };
+
 let tests k: Kind -> Int = match k with { Blade 0 -> 5, Blade n -> n, _ -> 9 };
+
 test "the rest" = perform equal { title: "blue", got: value BlueEgg, want: 0 };
+
 value Egg + value BlueEgg + value (Blade 3) + tests (Blade 0) + tests RedEgg

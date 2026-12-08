@@ -1,6 +1,7 @@
 -- The writer's handler sits inside what read captures. A copy of those
 -- frames has to point every frame at the copied mark, not at the old one.
 effect reader { read: Unit -> Int }
+
 effect writer { print: Int -> Unit }
 
 let rec go n =
@@ -8,6 +9,7 @@ let rec go n =
     0
   else
     (let a = perform read (); let u = perform print a; a + go (n - 1));
+
 handle (handle go 5 with writer { print v k -> 10 + k () }) with reader {
   read x k -> 2 * k 3
 }

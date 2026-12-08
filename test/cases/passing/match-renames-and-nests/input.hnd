@@ -7,6 +7,7 @@
 effect writer { print: Int -> Unit }
 
 let crate = { label: "crate", inner: { width: 3, height: 4 } };
+
 (
   let p = crate;
   let what = p.label;
@@ -15,4 +16,5 @@ let crate = { label: "crate", inner: { width: 3, height: 4 } };
   let height = p1.height;
   perform print (width * height)
 );
+
 crate.label

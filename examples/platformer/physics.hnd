@@ -746,6 +746,7 @@ test "an egg falls and lands" =
     perform check { title: "and knows it", ok: e.on_ground };
     perform equal { title: "and is still", got: e.vy, want: 0 }
   );
+
 test "a jump goes up and comes down" =
   (
     let b = floor_row 15 (-1);
@@ -804,6 +805,7 @@ let rec falls n b e: Int -> Board -> Egg -> Bool =
 let rec every_start_falls start: Int -> Bool =
   start >= 12 || falls 300 (floor_row 12 12) (egg_at start 11 Normal) && every_start_falls
     (start + 1);
+
 test "walking into a hole never steps over it" =
   perform check { title: "from every column, 4 to 11", ok: every_start_falls 4 };
 
@@ -947,6 +949,7 @@ let bounce_peak row: Int -> Int =
       - egg_size
       - go 240 (egg_at 5 row Bouncy) false (13 * cell_size)
   );
+
 -- From a_bigger_drop_gives_a_bigger_bounce in game.rs.
 test "a bigger drop gives a bigger bounce" =
   (
@@ -1046,6 +1049,7 @@ let rec leeway dir wait: Int -> Int -> Int =
 -- slip, none did.
 test "a jump gets into a gap one cell high, to the right" =
   perform check { title: "twenty or more of 36 steps", ok: leeway 1 0 >= 20 };
+
 test "a jump gets into a gap one cell high, to the left" =
   perform check { title: "twenty or more of 36 steps", ok: leeway (-1) 0 >= 20 };
 

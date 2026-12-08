@@ -1,0 +1,5 @@
+-- Use x takes every Use, so Use None after it can never run.
+type Item = < Broom, Mop >
+type Verb = < Look, Walk, Use: Option<Item> >
+let f v: Verb -> Int = match v with { Use x -> 10, Use None -> 20, _ -> 2 };
+f Look

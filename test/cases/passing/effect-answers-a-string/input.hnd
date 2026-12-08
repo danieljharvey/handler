@@ -4,4 +4,5 @@
 effect host { read_string: Unit -> String, print_string: String -> Unit }
 
 let line = perform read_string ();
+
 perform print_string ("[" ++ line ++ "]")

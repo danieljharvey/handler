@@ -1,6 +1,5 @@
 -- A literal in a pattern is a test, so an arm may fail and several arms may
--- name one case. The last arm for a case tests nothing, which is what says
--- the case has no value the match misses.
+-- name one case. Between them the arms for a case take every value of it.
 --
 -- Every field is bound before the tests run, so a test reads a name and not
 -- a field. That is what keeps the fields in the order they were written.
@@ -15,6 +14,7 @@ let area s =
     Dot n -> n,
     Gone -> 0
   };
+
 area (Box { width: 3, height: 4 })
   + area (Box { width: 0, height: 4 })
   + area (Dot 0)

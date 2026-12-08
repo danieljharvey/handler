@@ -1,5 +1,6 @@
 -- Egg.Types.Outcome: whether the level goes on.
 import "../lib/text.hnd" (Show);
+
 type Outcome = < KeepPlaying, BackAtTheEggCup >
 
 -- Outcome's Show.

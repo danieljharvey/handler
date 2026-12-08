@@ -107,18 +107,28 @@ let check_all_actions gs: GameState -> GameState =
 
 -- The spec's fixtures.
 let collectable: Tile = { ...default_tile, action: Collectable 100 };
+
 let collectable_board: Grid<Tile> = board_from_array (one (one collectable));
+
 let complete_level: Tile = { ...default_tile, action: CompleteLevel };
+
 let complete_board: Grid<Tile> = board_from_array (one (one complete_level));
+
 let pink_switch_tile: Tile = { ...default_tile, action: Switch Pink };
+
 let pink_block_tile: Tile = with_default empty_tile (lookup tiles 15);
+
 let pink_switch_board: Grid<Tile> =
   board_from_array (one (two pink_switch_tile pink_block_tile));
+
 let board_contains_id i board: Int -> Grid<Tile> -> Bool =
   any_of (to_indexed board) (\item -> item.value.id == i);
+
 let crate_tile: Tile = { ...default_tile, breakable: true };
+
 let empty_board: Grid<Tile> =
   board_from_array (two (one empty_tile) (one empty_tile));
+
 let smashable_board: Grid<Tile> =
   board_from_array (two (one empty_tile) (one crate_tile));
 test "Action / checkPlayerTileAction" =

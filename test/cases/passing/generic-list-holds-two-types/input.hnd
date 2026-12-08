@@ -15,6 +15,9 @@ let rec total xs =
   match xs with { Nil -> 0, Cons { head, tail } -> head + total tail };
 
 let words = Cons { head: "one", tail: Cons { head: "two", tail: Nil } };
+
 let numbers = Cons { head: 1, tail: Cons { head: 2, tail: Nil } };
+
 each words;
+
 total numbers

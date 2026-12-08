@@ -6,6 +6,7 @@
 -- The handler shares one assignment with every clause, which is what ties
 -- perform throw inside the body to throw why k in the clause.
 effect error<e> { throw: e -> a }
+
 effect writer { print_string: String -> Unit }
 
 let checked n = if n < 0 then perform throw "below zero" else n;
@@ -19,4 +20,5 @@ let report n =
   };
 
 report 5;
+
 report (0 - 1)

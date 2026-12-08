@@ -22,6 +22,11 @@ module Compiler.Types
     EffectDecl (..),
     OpSig (..),
     TypeDecl (..),
+    TypeDocs (..),
+    MemberComments (..),
+    noDocs,
+    docLines,
+    memberDoc,
     ClassDecl (..),
     MethodSig (..),
     InstanceDecl (..),
@@ -72,6 +77,7 @@ module Compiler.Types
     primOperandTypes,
     primResultType,
     isValuePrim,
+    isValue,
     builtinFunctions,
     Compared (..),
     applyPrim,
@@ -87,6 +93,7 @@ where
 
 import Data.Char (ord)
 import Data.List (sortOn)
+import Data.Maybe (fromMaybe)
 import Data.Map qualified as M
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
@@ -333,12 +340,64 @@ data TypeDecl = TypeDecl
     -- the same name.
     tdParams :: [TyVar],
     tdType :: Ty,
+    -- | What a record type's fields hold when a construction leaves them
+    -- out: @look: String = ""@. Each is a value that names nothing but
+    -- cases and its own parameters, so it means the same in every file and
+    -- is copied to where the record is built.
+    tdDefaults :: [(Label, Expr Span)],
+    -- | The comments written with it: the doc above it, and the comments
+    -- in its record's field list or its variant's case list. Not part of
+    -- its hash, so a comment changes nothing that uses the type.
+    tdDocs :: TypeDocs,
     -- | The file that declares it, when that is not the file a build starts
     -- from, the way 'edFile' is. A world names a type by it only when two
     -- types it carries have one name.
     tdFile :: Maybe FilePath
   }
   deriving (Eq, Ord, Show)
+
+-- | The comments of a type declaration, which the lexer throws away, so
+-- the parser finds them again in the source.
+--
+-- Its doc is the @--@ lines right above @type@, with no blank line between.
+-- Each field of a record it declares, and each case of a variant, has the
+-- comments in front of it, by the name the declaring file writes. Those
+-- right above it are its doc; one between @type T =@ and @{ first@ is the
+-- first field's.
+data TypeDocs = TypeDocs
+  { docsOwn :: [Text],
+    docsMembers :: [(Text, MemberComments)],
+    -- | Comments after the last field or case, before the bracket closes.
+    docsClosing :: [Text],
+    -- | How far from the start of the declaration its bracket closes, or 0
+    -- when it declares no record or variant at its top. The comments before
+    -- that are the declaration's, and the formatter prints them in it.
+    docsLength :: Int
+  }
+  deriving (Eq, Ord, Show)
+
+-- | The comments in front of one field or case, each as written, with an
+-- empty one for a blank line, and the one at the end of its line.
+data MemberComments = MemberComments
+  { mcBefore :: [Text],
+    mcAfter :: Maybe Text
+  }
+  deriving (Eq, Ord, Show)
+
+noDocs :: TypeDocs
+noDocs = TypeDocs [] [] [] 0
+
+-- | The @--@ lines right in front of something, as text: the run after the
+-- last blank line, if each of them is a line comment.
+docLines :: [Text] -> [Text]
+docLines before = reverse (map uncomment (takeWhile isLine (reverse before)))
+  where
+    isLine c = "--" `T.isPrefixOf` c
+    uncomment c = let rest = T.drop 2 c in fromMaybe rest (T.stripPrefix " " rest)
+
+-- | The doc of a field or a case, by the name the declaring file writes.
+memberDoc :: TypeDocs -> Text -> [Text]
+memberDoc docs name = maybe [] (docLines . mcBefore) (lookup name (docsMembers docs))
 
 -- | The name of a type alias.
 newtype TyName = TyName Text
@@ -658,6 +717,8 @@ orderingType =
       tdName = TyName "Ordering",
       tdParams = [],
       tdType = TVariant [(Label "Less", TUnit), (Label "Equal", TUnit), (Label "Greater", TUnit)],
+      tdDefaults = [],
+      tdDocs = noDocs,
       tdFile = Nothing
     }
 
@@ -729,6 +790,8 @@ optionType =
       tdName = TyName "Option",
       tdParams = [TyVar "a"],
       tdType = TVariant [(Label "Some", TVar (TyVar "a")), (Label "None", TUnit)],
+      tdDefaults = [],
+      tdDocs = noDocs,
       tdFile = Nothing
     }
 
@@ -973,6 +1036,25 @@ element = TVar (TyVar "a")
 
 arrayOf :: Ty
 arrayOf = TArray element
+
+-- | Only these may be generalised.
+--
+-- A record, a case or an array built only from values is a value too:
+-- building it runs nothing, and there is nothing in the language it could share that a
+-- later use could change. Without that, a record holding a function kept one
+-- effect row for every use of it, and every function that called the field
+-- had its effects joined to every other's through it.
+isValue :: Expr a -> Bool
+isValue (Expr _ body) = case body of
+  Var _ -> True
+  Lit _ -> True
+  Lambda _ _ -> True
+  Record fields -> all (isValue . snd) fields
+  Spread base fields -> isValue base && all (isValue . snd) fields
+  Variant _ payload -> isValue payload
+  -- Nothing changes an array, so it shares nothing a later use could change.
+  Prim PArray values -> all isValue values
+  _ -> False
 
 -- | Whether an operator is run by 'applyValuePrim' and not by 'applyPrim'.
 -- An array operator is one, because what an array holds may be anything, a

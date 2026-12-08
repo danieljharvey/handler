@@ -1,6 +1,7 @@
 -- One alias may name another. The inner record is declared first in the
 -- world, because a record has to exist before anything mentions it.
 type Point = { x: Int, y: Int }
+
 type Person = { home: Point, name: String }
 
 effect host { discard: Person -> Unit }
