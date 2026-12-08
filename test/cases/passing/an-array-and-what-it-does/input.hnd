@@ -20,6 +20,7 @@ let apply_all fs x =
   or_zero (match get fs 0 with { Some f -> Some (f x), None -> None });
 
 let words = append ["a", "b"] (repeat 2 "c");
+
 test "what an array does" =
   (
     perform equal { title: "push", got: push [1] 2, want: [1, 2] };

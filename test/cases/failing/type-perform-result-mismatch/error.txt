@@ -1,6 +1,6 @@
 [error]: cannot match Int with Unit
-     ╭──▶ input@4:22-4:39
+     ╭──▶ input@5:22-5:39
      │
-   4 │ handle perform print (perform read ()) with reader { read x k -> k () }
+   5 │ handle perform print (perform read ()) with reader { read x k -> k () }
      •                      ┬────────────────
 ─────╯

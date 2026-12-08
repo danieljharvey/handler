@@ -20,7 +20,7 @@
 --
 -- Printing a printed program gives the same text again, and every case file
 -- is already in that form. "PrintSpec" checks both.
-module Compiler.Print (printProgram, printExpr, printType, typeDecl, effectSignature, comments) where
+module Compiler.Print (printProgram, printExpr, printType, typeDecl, declaredField, effectSignature, comments) where
 
 import Compiler.Types
   ( Arm (..),
@@ -33,11 +33,12 @@ import Compiler.Types
     Handler (..),
     Identifier (..),
     ImportDecl (..),
-    InstanceDecl (..),
-    MethodSig (..),
     ImportItem (..),
+    InstanceDecl (..),
     Label (..),
     Lit (..),
+    MemberComments (..),
+    MethodSig (..),
     OpSig (..),
     Operation (..),
     PrimOp (..),
@@ -50,6 +51,7 @@ import Compiler.Types
     TyName (..),
     TyVar (..),
     TypeDecl (..),
+    TypeDocs (..),
     builtinFunctions,
     kindKeyword,
     testEffect,
@@ -105,7 +107,10 @@ printProgram source program =
     -- anything outside every test to a statement outside them all. Without
     -- that, a test would belong to its own first statement, which is only
     -- printed when the test is.
-    allComments = comments source
+    -- A comment inside a type's field or case list is printed there, by
+    -- 'typeDecl'.
+    allComments = [c | c <- comments source, not (inType (fst c))]
+    inType at = or [at > from && at < from + docsLength (tdDocs d) | d <- pTypes program, let from = spanStart (tdSpan d)]
     within (Span from to) at = at > from && at < to
     insideAny at = any (\t -> within (testSpan t) at) (pTests program)
     inner =
@@ -119,7 +124,27 @@ printProgram source program =
           <> [(spanStart (testSpan t), testDecl env t) | t <- pTests program]
           <> [(at, text) | (at, text) <- declaredAll, at > blockStart]
     (outerBefore, orphans) = attach source outerSaid (stops program)
-    before = M.unions (outerBefore : map fst inner)
+    before = M.unions (spacedOut : outerBefore : map fst inner)
+    -- One blank line in front of each thing at the top of the file, and
+    -- none between two imports. See 'spaced'.
+    topStops = sortOn id (map fst declared <> topChain body)
+    importStarts = S.fromList (map (spanStart . idSpan) (pImports program))
+    spacedOut =
+      M.fromList
+        [ (at, spaced (i == 0 || (S.member at importStarts && S.member previous importStarts)) (M.findWithDefault [] at outerBefore))
+        | (i, at, previous) <- zip3 [0 :: Int ..] topStops (-1 : topStops)
+        ]
+    -- The statements of the file's own block, which are at the top: not
+    -- those of a block inside one.
+    topChain e
+      | libraryEnd e = []
+      | Let held _ _ next <- exprBody e, held `S.member` envDictionaries env = topChain next
+      | Just _ <- asValueMatch env e = [spanStart (exprAnn e)]
+      | otherwise =
+          spanStart (exprAnn e) : case exprBody e of
+            Let _ _ _ next -> topChain next
+            LetRec _ next -> topChain next
+            _ -> []
     trailing = map snd orphans
     env =
       Env
@@ -139,6 +164,30 @@ printProgram source program =
         <> [(spanStart (cdSpan d), classDecl d) | d <- pClasses program]
     blockStart = spanStart (exprAnn body)
     declaration (at, text) = lead env at <> text <> "\n"
+
+-- | What goes in front of a thing at the top of the file, with one blank
+-- line in front of each declaration, test and statement: comments, then
+-- what they are about, with the blank line above the comments. A blank line
+-- the source had among them stays, and several are one.
+--
+-- The flag is for the first thing in the file, and an import after an
+-- import, which have none in front of them.
+spaced :: Bool -> [String] -> [String]
+spaced joined said = concat (zipWith chunk [0 :: Int ..] (chunks said))
+  where
+    chunk i lines' =
+      ["" | not (i == 0 && joined)] <> collapse (dropWhile null lines')
+    -- A run of comments ends at what they are in front of: a test or a
+    -- declaration in the list, or the statement after it.
+    chunks xs = case break isItem xs of
+      (comments', item : rest) -> (comments' <> [item]) : chunks rest
+      (comments', []) -> [comments']
+    isItem line = not (null line) && not ("--" `isPrefixOfS` line) && not ("{-" `isPrefixOfS` line)
+    isPrefixOfS a b = take (length a) b == a
+    collapse = \case
+      "" : "" : rest -> collapse ("" : rest)
+      x : rest -> x : collapse rest
+      [] -> []
 
 -- | Where a library file's block stops: the @()@ the parser put there, with
 -- nothing written under it. It is not printed.
@@ -211,14 +260,70 @@ leadLines col said =
   concat [(if null line then "" else pad col) <> line <> "\n" | line <- said]
 
 typeDecl :: TypeDecl -> String
-typeDecl decl = group 0 shape
+typeDecl decl
+  | commented = "type " <> name <> " =\n" <> withComments 2
+  | otherwise = group 0 shape
   where
     TyName spelled = tdName decl
     name = T.unpack spelled <> typeParams (tdParams decl)
     start = "type " <> name <> " = "
     shape inner
-      | inner = start <> printType (length start) 0 (tdType decl)
-      | otherwise = "type " <> name <> " =\n  " <> printType 2 0 (tdType decl)
+      | inner = start <> body (length start)
+      | otherwise = "type " <> name <> " =\n  " <> body 2
+    -- A record with defaults writes each after its field's type, and breaks
+    -- the way any record type does.
+    body col = case tdType decl of
+      TRecord fields
+        | not (null (tdDefaults decl)) ->
+            group col (\inner -> listShape (defaulted inner) col "{" "}" fields inner)
+      ty -> printType col 0 ty
+    -- A list with a comment in it has one field to a line, with each
+    -- comment on a line of its own above the field it is in front of.
+    docs = tdDocs decl
+    written' (Label l) = T.takeWhile (/= '#') l
+    comments' label = lookup (written' label) (docsMembers docs)
+    commented =
+      any (\(_, c) -> any (not . T.null) (mcBefore c) || mcAfter c /= Nothing) (docsMembers docs)
+        || any (not . T.null) (docsClosing docs)
+    withComments col = case tdType decl of
+      TRecord fields -> listed col "{" "}" (defaulted False) fields
+      TVariant cases -> listed col "<" ">" caseText cases
+      ty -> pad col <> printType col 0 ty
+    listed col open close one entries =
+      concat
+        [ commentLines col (maybe [] mcBefore (comments' label))
+            <> pad col
+            <> (if i == 0 then open else ",")
+            <> " "
+            <> one (col + 2) entry
+            <> maybe "" (\c -> " " <> T.unpack c) (mcAfter =<< comments' label)
+            <> "\n"
+        | (i, entry@(label, _)) <- zip [0 :: Int ..] entries
+        ]
+        <> commentLines col (docsClosing docs)
+        <> pad col
+        <> close
+    commentLines col = concatMap (\c -> if T.null c then "\n" else pad col <> T.unpack c <> "\n")
+    defaulted = fieldWithDefault decl
+
+-- | One field of a declared record, with its default if it has one: @look:
+-- String = ""@.
+fieldWithDefault :: TypeDecl -> Bool -> Int -> (Label, Ty) -> String
+fieldWithDefault decl inner at field@(label, _) = case lookup label (tdDefaults decl) of
+  Nothing -> fieldText at field
+  Just e ->
+    let opening = fieldText at field <> " = "
+        env = Env mempty (nameTable e) mempty mempty
+     in opening <> expr env inner at (at + length opening) 0 e
+
+-- | The field of a declared record with this name, the way the declaration
+-- writes it, by the name its file gives it.
+declaredField :: TypeDecl -> Text -> Maybe String
+declaredField decl wanted = case tdType decl of
+  TRecord fields -> case [field | field@(Label l, _) <- fields, T.takeWhile (/= '#') l == wanted] of
+    (field : _) -> Just (group 0 (\inner -> fieldWithDefault decl inner 0 field))
+    [] -> Nothing
+  _ -> Nothing
 
 -- | @effect console { print : int -> unit, read : unit -> int }@
 -- | @<a, b>@, or nothing when a declaration takes none. A type and an effect
@@ -744,28 +849,46 @@ ifShape env flat home col condition this that inner
       "if "
         <> expr env True home (col + 3) 1 condition
         <> " then "
-        <> expr env True home col 0 this
-        <> " else "
-        <> expr env True home col 0 that
+        <> expr env True home col thisLevel this
+        <> if unit that then "" else " else " <> expr env True home col 0 that
   | otherwise =
       "if "
         <> expr env flat home (col + 3) 1 condition
         <> " then\n"
         <> pad (home + 2)
-        <> expr env False (home + 2) (home + 2) 0 this
-        <> "\n"
-        <> pad home
+        <> expr env False (home + 2) (home + 2) thisLevel this
         <> rest
   where
+    -- An else that gives () is left out, written or not: an if with none
+    -- gives () already.
+    unit e = case exprBody e of
+      Lit LUnit -> True
+      _ -> False
+    -- An else goes with the nearest if that has none, so a then that ends
+    -- in one goes in brackets when this if has an else of its own.
+    thisLevel = if not (unit that) && endsOpen this then 1 else 0
     -- A chain of them reads as one thing, so it stays at one column.
-    rest = case exprBody that of
-      If nextCondition nextThis nextThat ->
-        "else "
-          <> ifShape env flat home (home + 5) nextCondition nextThis nextThat False
-      _ ->
-        "else\n"
-          <> pad (home + 2)
-          <> expr env False (home + 2) (home + 2) 0 that
+    rest
+      | unit that = ""
+      | otherwise =
+          "\n" <> pad home <> case exprBody that of
+            If nextCondition nextThis nextThat ->
+              "else "
+                <> ifShape env flat home (home + 5) nextCondition nextThis nextThat False
+            _ ->
+              "else\n"
+                <> pad (home + 2)
+                <> expr env False (home + 2) (home + 2) 0 that
+
+-- | Whether an expression ends in an if with no else, which an else written
+-- after it would join.
+endsOpen :: Expr Span -> Bool
+endsOpen e = case exprBody e of
+  If _ _ that -> case exprBody that of
+    Lit LUnit -> True
+    _ -> endsOpen that
+  Lambda _ inner -> endsOpen inner
+  _ -> False
 
 matchShape :: Env -> Int -> Int -> Expr Span -> [(String, Expr Span)] -> Bool -> String
 matchShape env home col subject arms inner =
@@ -809,6 +932,9 @@ caseArms env arms =
       (body : _) -> Just body
       [] -> Nothing
     ofCase held body
+      -- Where the last arm for a case tests, what it does not take is the
+      -- loop 'Parser.never' makes, which no value reaches and nothing wrote.
+      | isNever body = []
       -- A statement that carries a comment is not folded into the pattern.
       -- Folding it would drop what was written in front of it, and a name
       -- for the payload costs one word.
@@ -823,6 +949,12 @@ caseArms env arms =
       | otherwise = ("", body)
       where
         Identifier name = held
+
+-- | The loop the parser puts where a match's arms leave nothing.
+isNever :: Expr Span -> Bool
+isNever e = case exprBody e of
+  LetRec [RecBinding (Identifier loop) Nothing _ _] _ -> "never" `T.isSuffixOf` loop && made loop
+  _ -> False
 
 -- | One arm of a case that tests, as its pattern, its body, and the arms
 -- after it.
@@ -871,7 +1003,7 @@ asCaseTestedArm env held body = do
   if occurs missName taken || occurs heldName taken then Nothing else Just ()
   case shape of
     ShapeFields _ -> Just (shapeText shape, taken, rest)
-    ShapeCase {} -> Just ("(" <> shapeText shape <> ")", taken, rest)
+    ShapeCase {} -> Just (payloadText shape, taken, rest)
     _ -> Nothing
   where
     Identifier heldName = held
@@ -881,7 +1013,9 @@ data Shape
   = ShapeName String
   | ShapeLiteral String
   | ShapeFields [(String, Shape)]
-  | ShapeCase String (Maybe Shape)
+  | -- | A case, what it holds, and whether its type declares it with no
+    -- payload, so it needs no brackets after another case.
+    ShapeCase String (Maybe Shape) Bool
 
 -- | The pattern at a name, and the body it runs when it matches. Only a
 -- made-up name is taken apart, because the parser names every part of a
@@ -908,7 +1042,7 @@ readShape env miss held e
                   -- A made-up name nothing reads is a case with no payload.
                   ShapeName _ | made boundName -> Nothing
                   _ -> Just payload
-             in (ShapeCase (T.unpack armCase) kept, success)
+             in (ShapeCase (T.unpack armCase) kept ("nullary" `T.isSuffixOf` boundName), success)
       _ -> case fieldLets e of
         ([], _) -> (ShapeName (spell env held), e)
         (fields, remaining) ->
@@ -939,16 +1073,19 @@ shapeText = \case
   ShapeName spelled -> spelled
   ShapeLiteral spelled -> spelled
   ShapeFields fields -> fieldsText [field label inner | (label, inner) <- fields]
-  ShapeCase name payload -> name <> maybe "" ((" " <>) . payloadText) payload
+  ShapeCase name payload _ -> name <> maybe "" ((" " <>) . payloadText) payload
   where
     field label = \case
       ShapeName spelled | spelled == label -> label
       inner -> label <> ": " <> shapeText inner
-    -- A case after a case name needs brackets, or it would be read as one
-    -- more argument.
-    payloadText = \case
-      inner@(ShapeCase {}) -> "(" <> shapeText inner <> ")"
-      inner -> shapeText inner
+
+-- | A pattern after a case name. A case there needs brackets, or it would be
+-- read as one more argument, unless its type declares it with no payload.
+payloadText :: Shape -> String
+payloadText = \case
+  ShapeCase name Nothing True -> name
+  inner@(ShapeCase {}) -> "(" <> shapeText inner <> ")"
+  inner -> shapeText inner
 
 -- | The name each test compares to a literal, and the literal it wrote.
 --

@@ -94,25 +94,25 @@ let encode_tile t: Tile -> String =
     Goal -> "G",
     NightDoor -> "N",
     Splitter -> "%",
-    Teleport (Blue) -> "1",
-    Teleport (Orange) -> "2",
-    Teleport (Green) -> "3",
+    Teleport Blue -> "1",
+    Teleport Orange -> "2",
+    Teleport Green -> "3",
     Teleport -> "4",
     Door { colour: Pink, state: Closed } -> "d",
     Door { colour: Pink } -> "D",
     Door { state: Closed } -> "e",
     Door -> "E",
-    Switch (Pink) -> "s",
+    Switch Pink -> "s",
     Switch -> "S",
-    Plate (Pink) -> "l",
+    Plate Pink -> "l",
     Plate -> "L",
-    PlayerStart (Normal) -> "@",
-    PlayerStart (Heavy) -> "H",
-    PlayerStart (Sticky) -> "Y",
-    PlayerStart (Bouncy) -> "b",
+    PlayerStart Normal -> "@",
+    PlayerStart Heavy -> "H",
+    PlayerStart Sticky -> "Y",
+    PlayerStart Bouncy -> "b",
     PlayerStart -> "F",
-    Enemy (Saw) -> "x",
-    Enemy (Drifter) -> "z",
+    Enemy Saw -> "x",
+    Enemy Drifter -> "z",
     Enemy -> "v"
   };
 
@@ -167,27 +167,27 @@ let title_of t: Tile -> String =
     Cacti -> "Cacti",
     Plant -> "Plant",
     Goal -> "Goal",
-    Teleport (Blue) -> "Teleport (blue)",
-    Teleport (Orange) -> "Teleport (orange)",
-    Teleport (Green) -> "Teleport (green)",
+    Teleport Blue -> "Teleport (blue)",
+    Teleport Orange -> "Teleport (orange)",
+    Teleport Green -> "Teleport (green)",
     Teleport -> "Teleport (pink)",
     NightDoor -> "Night door",
     Door { colour: Pink, state: Closed } -> "Pink door (shut)",
     Door { colour: Pink } -> "Pink door (open)",
     Door { state: Closed } -> "Green door (shut)",
     Door -> "Green door (open)",
-    Switch (Pink) -> "Pink switch",
+    Switch Pink -> "Pink switch",
     Switch -> "Green switch",
-    Plate (Pink) -> "Pink pressure plate",
+    Plate Pink -> "Pink pressure plate",
     Plate -> "Green pressure plate",
-    PlayerStart (Normal) -> "Player start",
-    PlayerStart (Heavy) -> "Heavy egg start",
-    PlayerStart (Sticky) -> "Sticky egg start",
-    PlayerStart (Bouncy) -> "Bouncy egg start",
+    PlayerStart Normal -> "Player start",
+    PlayerStart Heavy -> "Heavy egg start",
+    PlayerStart Sticky -> "Sticky egg start",
+    PlayerStart Bouncy -> "Bouncy egg start",
     PlayerStart -> "Float egg start",
     Splitter -> "Split block",
-    Enemy (Saw) -> "Saw",
-    Enemy (Drifter) -> "Drifting saw",
+    Enemy Saw -> "Saw",
+    Enemy Drifter -> "Drifting saw",
     Enemy -> "Up-down saw"
   };
 
@@ -228,12 +228,12 @@ let image t: Tile -> String =
     Door { colour: Pink } -> tile_image "pink-door-open",
     Door { state: Closed } -> tile_image "green-door",
     Door -> tile_image "green-door-open",
-    Switch (Pink) -> tile_image "pink-switch",
+    Switch Pink -> tile_image "pink-switch",
     Switch -> tile_image "green-switch",
-    Plate (Pink) -> tile_image "pink-switch",
+    Plate Pink -> tile_image "pink-switch",
     Plate -> tile_image "green-switch",
     PlayerStart -> sprite_image "egg-sprite",
-    Enemy (Drifter) -> sprite_image "find-blade-sprite",
+    Enemy Drifter -> sprite_image "find-blade-sprite",
     Enemy -> sprite_image "blade-sprite",
     Splitter -> tile_image "egg-splitter"
   };
@@ -261,7 +261,7 @@ let egg_tint k: EggKind -> String =
 -- none.
 let tint t: Tile -> String =
   match t with {
-    Enemy (SawVertical) -> "sepia(1) saturate(6) hue-rotate(-40deg)",
+    Enemy SawVertical -> "sepia(1) saturate(6) hue-rotate(-40deg)",
     Teleport c -> colour_tint c,
     NightDoor -> "sepia(1) saturate(5) hue-rotate(215deg) brightness(0.75)",
     Door { state: Open } -> "opacity(0.25) saturate(1.5)",
@@ -269,6 +269,7 @@ let tint t: Tile -> String =
     PlayerStart k -> egg_tint k,
     _ -> ""
   };
+
 test "solid tiles" =
   (
     perform check { title: "ground", ok: is_solid Ground };
@@ -286,6 +287,7 @@ test "solid tiles" =
       ok: not (is_solid Cacti)
     }
   );
+
 test "the character table" =
   (
     perform check { title: "ground", ok: decode_tile "#" == Ground };
@@ -299,6 +301,7 @@ test "the character table" =
     };
     perform check { title: "anything else", ok: decode_tile "?" == Sky }
   );
+
 test "pictures" =
   (
     perform equal {
@@ -312,11 +315,13 @@ test "pictures" =
       want: "img/tiles/green-door.png"
     }
   );
+
 let rec all_tiles_round_trip i: Int -> Bool =
   match get palette i with {
     Some t -> decode_tile (encode_tile t) == t && all_tiles_round_trip (i + 1),
     None -> true
   };
+
 test "every tile in the palette keeps its character" =
   perform check {
     title: "decode_tile reads back what encode_tile writes",
@@ -341,6 +346,4 @@ property "a tile keeps its character" t: Tile -> Unit =
       title: "decode_tile reads back what encode_tile writes",
       got: decode_tile (encode_tile t),
       want: t
-    }
-  else
-    ();
+    };

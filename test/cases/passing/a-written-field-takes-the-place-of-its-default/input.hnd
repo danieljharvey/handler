@@ -1,0 +1,9 @@
+-- A field that is written takes the place of its default, whatever order
+-- the fields are written in.
+type Box<a> = { held: Array<a> = [], open: Bool = false, size: Int = 1 }
+
+let shut = Box { size: 3 };
+
+let full = Box { open: true, held: [1, 2] };
+
+shut.size + size full.held + (if full.open then 10 else 0) + size shut.held

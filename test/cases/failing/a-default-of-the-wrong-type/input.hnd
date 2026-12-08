@@ -1,0 +1,5 @@
+-- A default is checked where its type is declared, even when no record
+-- leaves the field out.
+type Thing = { id: Int, takeable: Bool = 0 }
+
+Thing { id: 1, takeable: true }

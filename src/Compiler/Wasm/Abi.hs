@@ -198,14 +198,16 @@ paramWords table ty = if spills table ty then 1 else flatWidth table ty
 crosses :: TypeTable -> Ty -> Bool
 crosses table = go mempty
   where
+    -- A name is seen with its arguments: option<scene> holding an
+    -- option<item> is two types, and neither mentions itself.
     go seen ty = case ty of
       TNamed name args
-        | name `S.member` seen -> False
+        | (name, args) `S.member` seen -> False
         | otherwise -> case expand table name args of
             -- A declared variant crosses as a WIT variant, so long as every
             -- payload can.
-            Just (TVariant cases) -> all (go (S.insert name seen) . snd) cases
-            Just inner -> go (S.insert name seen) inner
+            Just (TVariant cases) -> all (go (S.insert (name, args) seen) . snd) cases
+            Just inner -> go (S.insert (name, args) seen) inner
             Nothing -> False
       TUnit -> True
       TInt -> True
@@ -228,6 +230,6 @@ crosses table = go mempty
     inMemory seen = \case
       TRecord fields -> all (\(_, ty) -> go seen ty || inMemory seen ty) fields
       TNamed name args
-        | name `S.member` seen -> False
-        | otherwise -> maybe False (inMemory (S.insert name seen)) (expand table name args)
+        | (name, args) `S.member` seen -> False
+        | otherwise -> maybe False (inMemory (S.insert (name, args) seen)) (expand table name args)
       _ -> False

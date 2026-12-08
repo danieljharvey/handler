@@ -3,15 +3,21 @@
 -- ends in a call still matches on what the call answers. The numbers come
 -- from a loop, so nothing is known before the program runs.
 let pick n = if n > 2 then Some n else if n == 0 then None else Some (n * 10);
+
 let f n = match pick n with { Some x -> x + 1, None -> 0 };
+
 let g n =
   match match pick n with { Some x -> Some (x * 2), None -> None } with {
     Some y -> y,
     None -> 7
   };
+
 let rec down n = if n > 5 then down (n - 1) else Some n;
+
 let h n =
   match if n > 100 then None else down n with { Some x -> x, None -> -1 };
+
 let rec sum n =
   if n == 0 then f 0 + g 0 else f n + g n + h (n * 50) + sum (n - 1);
+
 sum 4

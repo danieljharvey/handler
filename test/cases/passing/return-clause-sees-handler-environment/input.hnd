@@ -1,4 +1,5 @@
 effect reader { read: Unit -> Int }
 
 let z = 5;
+
 handle 1 with reader { return r -> z, read x k -> k 1 }

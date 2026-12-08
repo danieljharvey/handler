@@ -1,5 +1,6 @@
 -- A case carries one value, and that value can be a record.
 type Place = { at: Int, size: Int }
+
 type Search = < Found: Place, Missing >
 
 match Found (Place { at: 3, size: 7 }) with {

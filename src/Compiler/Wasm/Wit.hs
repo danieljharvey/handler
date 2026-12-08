@@ -148,7 +148,7 @@ witType types = \case
 recordName :: [TypeDecl] -> [(Label, Ty)] -> String
 recordName types fields =
   case [ name
-       | TypeDecl _ (TyName name) [] (TRecord same) _ <- types,
+       | TypeDecl {tdName = TyName name, tdParams = [], tdType = TRecord same} <- types,
          same == fields
        ] of
     (name : _) -> typeName types (TyName name)
@@ -185,7 +185,7 @@ witKeywords :: [String]
 witKeywords =
   [ "as", "bool", "borrow", "char", "constructor", "enum", "export", "f32",
     "f64", "flags", "from", "func", "future", "import", "include", "interface",
-    "list", "option", "own", "package", "record", "resource", "result", "s16",
+    "list", "map", "option", "own", "package", "record", "resource", "result", "s16",
     "s32", "s64", "s8", "static", "stream", "string", "tuple", "type", "u16",
     "u32", "u64", "u8", "use", "variant", "with", "world"
   ]
@@ -289,7 +289,7 @@ nameByShape types ty = case ty of
     -- Only an alias with no parameters can name a shape. A parameterised
     -- one stands for a different shape for every argument.
     case [ name
-         | TypeDecl _ name [] shape _ <- types,
+         | TypeDecl {tdName = name, tdParams = [], tdType = shape} <- types,
            sameShape table shape ty
          ] of
       (found : _) -> TNamed found []

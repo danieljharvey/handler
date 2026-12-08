@@ -1,6 +1,6 @@
-[error]: every case has an arm already, so the _ arm can never run
-     ╭──▶ input@3:37-3:38
+[error]: this arm can never run: the arms above take every value it could
+     ╭──▶ input@3:32-3:38
      │
    3 │ match A with { A -> 1, B -> 2, _ -> 3 }
-     •                                     ┬
+     •                                ┬─────
 ─────╯

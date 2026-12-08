@@ -1,0 +1,16 @@
+-- A case its type declares with no payload needs no brackets after another
+-- case in a pattern: Use None, and Some Broom inside Use (Some Broom). A case
+-- that carries something still does: Use (Some t).
+type Item = < Broom, Mop >
+
+type Verb = < Look, Walk, Use: Option<Item> >
+
+let f v: Verb -> Int =
+  match v with {
+    Use (Some Broom) -> 70,
+    Use (Some t) -> 2,
+    Use None -> 0,
+    _ -> 1
+  };
+
+f (Use (Some Broom)) + f (Use (Some Mop)) + f (Use None) + f Look

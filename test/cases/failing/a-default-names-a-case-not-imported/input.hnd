@@ -1,0 +1,7 @@
+-- A default is read in the file that declares it, so the cases it names
+-- have to be in scope there.
+import "./look.hnd" (type Look, Fancy);
+
+type Thing = { id: Int, look: Look = Plain }
+
+Thing { id: 1 }

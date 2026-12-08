@@ -1,4 +1,5 @@
 -- A spread copies every field of its record, so it has to know them all.
 -- move could be given any record with an x, so a signature has to say.
 let move p = { ...p, x: 1 };
+
 move { x: 0, y: 0 }

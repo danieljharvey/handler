@@ -4,4 +4,5 @@ import "./numbers.hnd" (log, print);
 import "./words.hnd" (log as words, print_string);
 
 perform print 1;
+
 perform print_string "two"

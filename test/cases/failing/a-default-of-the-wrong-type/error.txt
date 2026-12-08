@@ -1,0 +1,6 @@
+[error]: the default of takeable is Int, and the field holds Bool
+     ╭──▶ input@3:42-3:43
+     │
+   3 │ type Thing = { id: Int, takeable: Bool = 0 }
+     •                                          ┬
+─────╯

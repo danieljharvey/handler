@@ -542,6 +542,7 @@ let rec steps n held a: Int -> Input -> App -> App =
   if n <= 0 then a else steps (n - 1) held (step_app held a);
 
 let won a: App -> App = { ...a, game: { ...a.game, won: true } };
+
 -- From the_campaign_runs_through_every_level_once_and_ends in app.rs.
 test "the campaign runs through every level once, and ends" =
   (
@@ -558,6 +559,7 @@ test "the campaign runs through every level once, and ends" =
       want: level_count - 1
     }
   );
+
 -- From the_win_banner_offers_the_way_on_or_the_way_out in app.rs.
 test "the win banner offers the way on, or the way out" =
   (
@@ -584,6 +586,7 @@ test "the win banner offers the way on, or the way out" =
       want: "Esc for menu · E to edit"
     }
   );
+
 test "the app opens on level one, with its title" =
   (
     let a = opened ();
@@ -611,6 +614,7 @@ test "the app opens on level one, with its title" =
       want: 0
     }
   );
+
 test "a won level hands over after 1.8 seconds, or at once on Enter" =
   (
     let a = won (opened ());
@@ -641,6 +645,7 @@ test "a won level hands over after 1.8 seconds, or at once on Enter" =
       want: 0
     }
   );
+
 test "the last level stays won" =
   (
     let last = won (start (level_count - 1) (opened ()));
@@ -652,6 +657,7 @@ test "the last level stays won" =
     };
     perform check { title: "still playing", ok: later.mode == Play }
   );
+
 test "Esc opens the menu on the level being played, and the menu goes round" =
   (
     let a = start 2 (opened ());
@@ -690,6 +696,7 @@ test "Esc opens the menu on the level being played, and the menu goes round" =
       want: true
     }
   );
+
 test "a click on a row plays it, and the menu button opens the menu" =
   (
     let m = { ...opened (), mode: Menu };
@@ -720,6 +727,7 @@ test "a click on a row plays it, and the menu button opens the menu" =
       ok: button.mode == Menu
     }
   );
+
 -- The editor, from handle_point and key_down in app.rs.
 let in_editor u: Unit -> App = step_app { ...nothing, letter: "e" } (opened ());
 
@@ -734,6 +742,7 @@ let press_cell gx gy: Int -> Int -> Input =
 
 let drag_cell gx gy: Int -> Int -> Input =
   { ...press_cell gx gy, press: false, drag: true };
+
 test "the menu's last row is the editor" =
   (
     let m = { ...opened (), mode: Menu, picked: level_count };
@@ -760,6 +769,7 @@ test "the menu's last row is the editor" =
       ok: clicked.mode == Edit
     }
   );
+
 test "E in play edits the level as it started" =
   (
     let a = steps 30 { ...nothing, right: true } (start 2 (opened ()));
@@ -774,6 +784,7 @@ test "E in play edits the level as it started" =
       None -> perform check { title: "a level three", ok: false }
     }
   );
+
 test "the palette picks the tile to paint with" =
   (
     let e = in_editor ();
@@ -814,6 +825,7 @@ test "the palette picks the tile to paint with" =
       want: 10
     }
   );
+
 test "a press paints, the same again turns it, and a drag paints on" =
   (
     let e = { ...in_editor (), tool: 4 };
@@ -870,6 +882,7 @@ test "a press paints, the same again turns it, and a drag paints on" =
       want: Sky
     }
   );
+
 test "a night door is in both layers" =
   (
     let e = { ...in_editor (), tool: 14 };
@@ -888,6 +901,7 @@ test "a night door is in both layers" =
         == Sky
     }
   );
+
 test "C clears the layer painted, and Enter plays the board" =
   (
     let e = step_app (press_cell 2 2) (in_editor ());
@@ -919,6 +933,7 @@ test "C clears the layer painted, and Enter plays the board" =
         == Menu
     }
   );
+
 test "S keeps the board as a level, and L asks for one" =
   (
     let e = step_app (press_cell 2 2) (in_editor ());
@@ -955,6 +970,7 @@ test "S keeps the board as a level, and L asks for one" =
       None -> perform check { title: "a level five", ok: false }
     }
   );
+
 -- The touch controls, as notes/touch-controls.md says they were checked by
 -- hand in the original.
 let finger id x y fresh down lifted: Int -> Int -> Int -> Bool -> Bool -> Bool -> Touch =

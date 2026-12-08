@@ -2,6 +2,7 @@
 type Entry = { level: Int, message: String }
 
 effect log { record_it: Entry -> Unit }
+
 effect writer { print_string: String -> Unit }
 
 handle

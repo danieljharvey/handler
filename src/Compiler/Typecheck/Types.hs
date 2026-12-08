@@ -49,6 +49,7 @@ module Compiler.Typecheck.Types
     runInfer,
     runInferFrom,
     throwType,
+    catchType,
     freshType,
     freshRow,
     freshTypeVar,
@@ -68,7 +69,7 @@ module Compiler.Typecheck.Types
 where
 
 import Compiler.Types
-import Control.Monad.Except (ExceptT, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
 import Control.Monad.State.Strict (State, evalState, gets, modify')
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
@@ -359,6 +360,12 @@ data TypeError
     ShapeIsNotNamed Span Type Type
   | -- | A record type built by its name without a field it declares.
     MissingField Span Type Label
+  | -- | An @if@ with no @else@ whose @then@ gives something other than
+    -- @()@, which is what the missing @else@ gives.
+    IfWithoutElse Span Type
+  | -- | A field's default that is not what the field holds: the record
+    -- type, the field, what the field holds, and what the default is.
+    DefaultMismatch Span TyName Label Type Type
   | -- | @==@ compares two scalars, and it has to know which where it is
     -- written. A record, a variant, a function and a type still unknown are
     -- all rejected here.
@@ -608,6 +615,10 @@ declaredType name = Infer (gets (M.lookup name . isTypes))
 
 throwType :: TypeError -> Infer a
 throwType = Infer . throwError
+
+-- | Run the handler on an error the action throws, to say it another way.
+catchType :: Infer a -> (TypeError -> Infer a) -> Infer a
+catchType (Infer action) handler = Infer (catchError action (\err -> let Infer handled = handler err in handled))
 
 nextVar :: Infer Int
 nextVar = Infer $ do

@@ -5,11 +5,16 @@
 --
 -- It checks a file when the editor opens it, changes it or saves it, and
 -- publishes every error in it: see "Compiler.Diagnose". What a check found
--- is kept for each open file, so a hover, which asks the type of what is
--- under the cursor, is answered from it with no new work. The text checked is
+-- is kept for each open file, so a hover, which asks what is under the
+-- cursor, is answered from it with no new work: a type's declaration and
+-- docs, a field's or a case's, or the type of what is there. See
+-- 'D.hoverAt'. The text checked is
 -- the editor's, unsaved edits and all; what the file imports is read from
 -- disk. The type cache goes from one check to the next, so an edit checks
 -- only the units it changed.
+--
+-- Go to definition on an import goes to the file its path names, or to
+-- where that file declares a name the import brings.
 module Server (serve) where
 
 import Compiler.Diagnose qualified as D
@@ -79,9 +84,26 @@ handlers cache =
         let uri = request ^. L.params . L.textDocument . L.uri
             at = request ^. L.params . L.position
         known <- liftIO (M.lookup (toNormalizedUri uri) <$> readIORef (worldFiles cache))
-        respond . Right $ case known >>= \(text, analysis) -> D.typeAt analysis (offsetOf text at) of
-          Just shown -> InL (Hover (InL (MarkupContent MarkupKind_Markdown ("```\n" <> T.pack shown <> "\n```"))) Nothing)
+        respond . Right $ case known >>= \(text, analysis) -> D.hoverAt analysis (offsetOf text at) of
+          Just shown -> InL (Hover (InL (MarkupContent MarkupKind_Markdown shown)) Nothing)
           Nothing -> InR Null,
+      requestHandler SMethod_TextDocumentDefinition $ \request respond -> do
+        let uri = request ^. L.params . L.textDocument . L.uri
+            at = request ^. L.params . L.position
+        known <- liftIO (M.lookup (toNormalizedUri uri) <$> readIORef (worldFiles cache))
+        found <- case (known, uriToFilePath uri) of
+          (Just (text, _), Just path) -> liftIO $ do
+            onDisk <- readFiles path
+            let files = M.insert (tidy path) text onDisk
+            pure $ do
+              (target, offset) <- D.definitionAt files path (offsetOf text at)
+              targetText <- M.lookup target files
+              let here = position targetText offset
+              pure (Location (filePathToUri target) (Range here here))
+          _ -> pure Nothing
+        respond . Right $ case found of
+          Just location -> InL (Definition (InL location))
+          Nothing -> InR (InR Null),
       notificationHandler SMethod_WorkspaceDidChangeConfiguration (\_ -> pure ()),
       notificationHandler SMethod_SetTrace (\_ -> pure ())
     ]

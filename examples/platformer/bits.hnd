@@ -46,6 +46,7 @@ let bit_gravity = 68;
 
 -- 250 pixels a second for the shell, and 400 for the confetti.
 let shell_speed = 1067;
+
 let confetti_speed = 1707;
 
 -- The next state of Park and Miller's generator, which goes round every

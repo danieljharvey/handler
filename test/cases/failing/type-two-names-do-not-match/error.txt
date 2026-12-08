@@ -1,6 +1,6 @@
 [error]: cannot match Inches with Feet
-     ╭──▶ input@8:17-8:38
+     ╭──▶ input@9:17-9:38
      │
-   8 │ perform discard (perform read_int ())
+   9 │ perform discard (perform read_int ())
      •                 ┬────────────────────
 ─────╯

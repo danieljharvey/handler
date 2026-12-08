@@ -3,7 +3,9 @@
 -- counting handler too, so a tick may not change it in place: it is copied,
 -- and the copy counts.
 effect count { tick: Unit -> Unit }
+
 effect choose { flip: Unit -> Bool }
+
 effect other { ping: Unit -> Int }
 
 handle

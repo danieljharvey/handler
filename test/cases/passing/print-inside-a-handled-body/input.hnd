@@ -1,6 +1,7 @@
 -- The handler serves both reads, and the print reaches the host through the
 -- row the handler leaves behind.
 effect reader { read: Unit -> Int }
+
 effect writer { print: Int -> Unit }
 
 handle

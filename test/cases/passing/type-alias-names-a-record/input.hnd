@@ -4,4 +4,5 @@
 type Point = { x: Int, y: Int }
 
 let here = Point { x: 11, y: 22 };
+
 here.x + here.y

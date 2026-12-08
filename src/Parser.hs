@@ -3,6 +3,8 @@
 module Parser
   ( parseProgram,
     parseSyntax,
+    Known (..),
+    knownOf,
     parseImports,
     resolve,
     parseExpr,
@@ -17,22 +19,11 @@ module Parser
   )
 where
 
+import Compiler.Print (comments)
 import Compiler.Report (Colour (Plain), report, reportAt)
-import Compiler.Unit (renameExpr, shiftMadeUp)
 import Compiler.Types
   ( Arm (..),
     ClassDecl (..),
-    InstanceDecl (..),
-    MethodSig (..),
-    instanceBinding,
-    instanceDictionary,
-    eqClass,
-    ordClass,
-    orderingType,
-    ordInstances,
-    superLabel,
-    superName,
-    substituteTy,
     Clause (..),
     Effect (..),
     EffectDecl (..),
@@ -43,8 +34,11 @@ import Compiler.Types
     ImportDecl (..),
     ImportItem (..),
     ImportKind (..),
+    InstanceDecl (..),
     Label (..),
     Lit (..),
+    MemberComments (..),
+    MethodSig (..),
     OpSig (..),
     Operation (..),
     PrimOp (..),
@@ -57,19 +51,32 @@ import Compiler.Types
     TyName (..),
     TyVar (..),
     TypeDecl (..),
+    TypeDocs (..),
     TypeTable,
     baseName,
     builtinFunctions,
-    builtinNullary,
+    constructors,
+    eqClass,
     expand,
+    instanceBinding,
+    instanceDictionary,
+    isValue,
     mergeSpan,
+    noDocs,
     optionType,
+    ordClass,
+    ordInstances,
+    orderingType,
     ownConstraints,
     preludeOffset,
     primOperandTypes,
+    substituteTy,
+    superLabel,
+    superName,
     testEffect,
     wildcardCase,
   )
+import Compiler.Unit (freeVars, renameExpr, shiftMadeUp)
 import Control.Monad (unless, when)
 import Control.Monad.State (State, evalState, get, modify, put)
 import Data.Either (lefts, rights)
@@ -77,7 +84,7 @@ import Data.Foldable (traverse_)
 import Data.List (intercalate, nub, sortOn)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -88,14 +95,44 @@ import Text.Megaparsec.Char.Lexer qualified as L
 
 -- | The parser reads the declarations before the body, so it can carry what
 -- they said. The state holds the cases that carry a unit, because those are
--- the constructors that take no argument.
-type Parser = ParsecT Hint Text (State (S.Set Label))
+-- the constructors that take no argument, and the variant each case belongs
+-- to, which is what says whether a match has an arm for every value.
+type Parser = ParsecT Hint Text (State Known)
+
+-- | What the parser knows of the cases in scope.
+data Known = Known
+  { -- | The cases that carry a unit, by the names the file uses.
+    knownNullary :: S.Set Label,
+    -- | Each case, by the name the file uses: the name the whole program
+    -- knows it by, and every case of its variant by those names.
+    knownVariants :: M.Map Label (Label, [Label]),
+    -- | The cases that carry a unit, by the names the whole program knows
+    -- them by.
+    knownBare :: S.Set Label
+  }
+
+instance Semigroup Known where
+  Known a b c <> Known a' b' c' = Known (a <> a') (b <> b') (c <> c')
+
+instance Monoid Known where
+  mempty = Known mempty mempty mempty
+
+-- | What declarations say about their cases, where the file declares them.
+knownOf :: [TypeDecl] -> Known
+knownOf types =
+  Known
+    (nullaryCases types)
+    (M.fromList [(c, (c, map fst cases)) | TypeDecl {tdType = TVariant cases} <- types, (c, _) <- cases])
+    (nullaryCases types)
 
 -- | A failure the parser raises itself, where megaparsec\'s own answer would
 -- name the token and not the mistake.
 data Hint
   = -- | A @let@ where a block cannot go. See 'letNotHere'.
     LetNeedsBrackets
+  | -- | A message about this many characters from where it is raised, such
+    -- as a whole match that has no arm for a value.
+    Spanned Int String
   deriving (Eq, Ord, Show)
 
 -- | The first line is the message and the rest go under it as notes, the
@@ -113,7 +150,9 @@ instance ShowErrorComponent Hint where
           <> " this block ends.",
         "Brackets say it: (let x = 1; x)"
       ]
+  showErrorComponent (Spanned _ message) = message
   errorComponentLen LetNeedsBrackets = 3
+  errorComponentLen (Spanned width _) = max 1 width
 
 data ParseError
   = -- | The input is not a program. The span is what the parser stopped on,
@@ -147,8 +186,6 @@ data ResolveError
   | -- | A @_@ arm in a match whose cases no type declares, so nothing says
     -- which cases are left.
     WildcardUndeclared Span
-  | -- | A @_@ arm in a match that names every case already.
-    WildcardCoversNothing Span
   | -- | A case inside a pattern whose variant no type declares, so nothing
     -- says which values the arms after it get.
     CaseInPatternUndeclared Span
@@ -212,6 +249,11 @@ data ResolveError
     ConstraintNotInType Span TyName TyVar
   | -- | A class that is its own superclass, directly or through others.
     SuperclassCycle Span TyName
+  | -- | A field's default that names a value: a binding, or a built-in
+    -- function. It would mean something else in another file.
+    DefaultNamesValue Span Identifier
+  | -- | A field's default that runs something, such as a call.
+    DefaultNotValue Span Label
   deriving (Eq, Ord, Show)
 
 -- | Where to point at in the input.
@@ -232,7 +274,6 @@ resolveSpan = \case
   ArmNotInVariant s _ -> s
   DuplicateArm s _ -> s
   WildcardUndeclared s -> s
-  WildcardCoversNothing s -> s
   CaseInPatternUndeclared s -> s
   RecursiveType s _ -> s
   UninhabitedType s _ -> s
@@ -258,6 +299,8 @@ resolveSpan = \case
   InstanceExtraMethod s _ _ -> s
   ConstraintNotInType s _ _ -> s
   SuperclassCycle s _ -> s
+  DefaultNamesValue s _ -> s
+  DefaultNotValue s _ -> s
 
 resolveMessage :: ResolveError -> String
 resolveMessage = \case
@@ -280,7 +323,6 @@ resolveMessage = \case
   ArmNotInVariant _ (Label c) -> "the variant has no case " <> named c
   DuplicateArm _ (Label c) -> "the match has two arms for " <> named c
   WildcardUndeclared _ -> "_ stands for the cases the match does not name, and no type declares these cases, so nothing says which are left"
-  WildcardCoversNothing _ -> "every case has an arm already, so the _ arm can never run"
   CaseInPatternUndeclared _ -> "a case in a pattern needs a type that declares its cases, so the arms after it know what is left"
   RecursiveType _ (TyName t) -> "the type " <> named t <> " stands for itself"
   UninhabitedType _ (TyName t) ->
@@ -358,6 +400,16 @@ resolveMessage = \case
   InstanceMissingMethod _ (TyName c) (Identifier m) -> "the instance of " <> named c <> " has no " <> named m
   InstanceExtraMethod _ (TyName c) (Identifier m) -> named c <> " has no method " <> named m <> " for this instance to give, or the instance gives it twice"
   SuperclassCycle _ (TyName c) -> "the class " <> named c <> " is its own superclass, through the ones it names"
+  DefaultNamesValue _ (Identifier n) ->
+    "a field's default can name only cases and its own parameters, not "
+      <> named n
+      <> ". It is copied to every record that leaves the field out, so it cannot use what is in scope where it is written"
+  DefaultNotValue _ (Label f) ->
+    "the default of "
+      <> named f
+      <> " has to be a value: a literal, a case, an array, a record or a lambda. It is copied to every record that leaves "
+      <> named f
+      <> " out, and runs nothing"
   ConstraintNotInType _ (TyName c) (TyVar v) ->
     named c <> " " <> T.unpack v <> " is about " <> T.unpack v <> ", and the type has no " <> T.unpack v
   where
@@ -451,16 +503,37 @@ parseProgram input = do
 -- where it is written, so a case with no payload used above it would have
 -- read the atom after it as its payload. When a type comes late, the file
 -- is read again, knowing every type's cases from the start.
-parseSyntax :: S.Set Label -> Text -> Either ParseError (Program Span)
-parseSyntax nullary input = do
-  program <- once nullary
+--
+-- A match above a late type needs its cases too, to say whether it has an
+-- arm for every value, and a file that does not parse is not read again. So
+-- every line that starts with @type@ is read for its declaration first.
+parseSyntax :: Known -> Text -> Either ParseError (Program Span)
+parseSyntax imported input = do
+  program <- once (imported <> ahead)
   let late = [t | t <- pTypes program, spanStart (tdSpan t) > spanStart (exprAnn (pBody program))]
-  if null late then pure program else once (nullary <> nullaryCases (pTypes program))
+  if null late then pure program else once (imported <> ahead <> knownOf (pTypes program))
   where
+    builtin = knownOf [optionType, orderingType]
     once known =
-      case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) (S.fromList builtinNullary <> known) of
+      case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) (builtin <> known) of
         Left err -> Left (syntaxError err)
-        Right program -> Right program
+        Right program -> Right program {pTypes = [t {tdDocs = (tdDocs t) {docsOwn = docAbove (spanStart (tdSpan t))}} | t <- pTypes program]}
+    -- The @--@ lines right above a type, with nothing else on the line
+    -- @type@ is on, and no blank line between.
+    docAbove at = case reverse (T.splitOn "\n" (T.take at input)) of
+      (partial : above)
+        | T.all (== ' ') partial -> reverse (map T.strip (takeWhile (("--" `T.isPrefixOf`) . T.stripStart) above))
+      _ -> []
+    ahead =
+      knownOf
+        [ t
+        | line <- T.splitOn "\n" input,
+          "type " `T.isPrefixOf` line,
+          Right t <- [evalState (runParserT (typeDeclParser <* many anySingle) "input" (lineAndAfter line)) (builtin <> imported)]
+        ]
+    -- The declaration may go over several lines, so it is read from where
+    -- its line starts to the end of the file.
+    lineAndAfter line = snd (T.breakOn line input)
 
 -- | The imports at the top of a file, and nothing after them.
 parseImports :: Text -> Either ParseError [ImportDecl]
@@ -790,7 +863,13 @@ caseTypeParser = do
 
 -- | @x : int@, one field of a record type.
 fieldTypeParser :: Parser (Label, Ty)
-fieldTypeParser = (,) <$> fieldLabel <* symbol ":" <*> typeParser
+fieldTypeParser = do
+  field <- (,) <$> fieldLabel <* symbol ":" <*> typeParser
+  at <- getOffset
+  defaulted <- optional (lookAhead (operatorSymbol "="))
+  case defaulted of
+    Just () -> failAt at defaultsOnlyHere
+    Nothing -> pure field
 
 fieldLabel :: Parser Label
 fieldLabel = Label <$> name
@@ -818,7 +897,7 @@ programParser = do
   declared <- many (Left <$> typeDeclParser <|> Right . Left <$> effectDeclParser <|> Right . Right <$> classDeclParser)
   let types = lefts declared
   imported <- get
-  put (imported <> nullaryCases types)
+  put (imported <> knownOf types)
   (body, items) <- topBlockParser
   pure
     Program
@@ -892,7 +971,7 @@ nullaryCases :: [TypeDecl] -> S.Set Label
 nullaryCases types =
   S.fromList
     [ held
-    | TypeDecl _ _ _ (TVariant cases) _ <- types,
+    | TypeDecl {tdType = TVariant cases} <- types,
       (held, TUnit) <- cases
     ]
 
@@ -904,14 +983,120 @@ nullaryCases types =
 typeDeclParser :: Parser TypeDecl
 typeDeclParser = do
   start <- getOffset
+  source <- getInput
   keyword "type"
   at <- getOffset
   tdName <- TyName <$> typeName at
   tdParams <- option [] (angles (typeParamParser `sepEndBy1` symbol ","))
   _ <- symbol "="
-  tdType <- typeParser
+  (tdType, tdDefaults, inList) <- declaredBody
   end <- getOffset
-  pure TypeDecl {tdSpan = Span start end, tdName, tdParams, tdType, tdFile = Nothing}
+  let tdDocs = case inList of
+        Just (members, closing) -> memberComments (T.take (closing - start) source) [(member, from - start) | (member, from) <- members]
+        Nothing -> noDocs
+  pure TypeDecl {tdSpan = Span start end, tdName, tdParams, tdType, tdDefaults, tdDocs, tdFile = Nothing}
+  where
+    -- A record the declaration writes at its top may give a field a
+    -- default: @look: String = ""@. A record inside another type may not,
+    -- and 'fieldTypeParser' says so.
+    --
+    -- A record or a variant at the top also keeps where each of its fields
+    -- or cases starts, and where its bracket closes, for the comments
+    -- between them.
+    declaredBody = do
+      at <- getOffset
+      written <- optional (listed "{" "}" defaultedField)
+      case written of
+        Nothing -> do
+          cases <- optional (listed "<" ">" placedCase)
+          case cases of
+            Nothing -> (,[],Nothing) <$> typeParser
+            Just (placed, closing) -> do
+              let variant = TVariant [held | (_, held) <- placed]
+                  members = [(member, from) | (from, (Label member, _)) <- placed]
+              to <- optional (symbol "->" *> typeParser)
+              pure $ case to of
+                Nothing -> (variant, [], Just (members, closing))
+                Just result -> (TFun variant result, [], Nothing)
+        Just (fields, closing) -> do
+          let record = TRecord [(label, ty) | (_, label, ty, _) <- fields]
+              defaults = [(label, value) | (_, label, _, Just value) <- fields]
+              members = [(member, from) | (from, Label member, _, _) <- fields]
+          to <- optional (symbol "->" *> typeParser)
+          case to of
+            Nothing -> pure (record, defaults, Just (members, closing))
+            Just result
+              | null defaults -> pure (TFun record result, [], Nothing)
+              | otherwise -> failAt at defaultsOnlyHere
+    listed open close one = do
+      _ <- symbol open
+      entries <- one `sepEndBy` symbol ","
+      closing <- getOffset
+      _ <- symbol close
+      pure (entries, closing)
+    placedCase = (,) <$> getOffset <*> caseTypeParser
+    defaultedField = do
+      from <- getOffset
+      label <- fieldLabel
+      _ <- symbol ":"
+      ty <- typeParser
+      value <- optional (operatorSymbol "=" *> exprParser)
+      pure (from, label, ty, value)
+
+-- | The comments of a declared record's fields or a variant's cases, from
+-- the text of the declaration up to its closing bracket, and where each
+-- field or case starts in it.
+--
+-- A comment on a line of its own goes with the field after it, so one
+-- between @type T =@ and @{ first@ is the first field's, and one after the
+-- last field stays at the closing bracket. A comment after something on
+-- its line goes with the field that line is in.
+memberComments :: Text -> [(Text, Int)] -> TypeDocs
+memberComments segment members =
+  TypeDocs
+    { docsOwn = [],
+      docsMembers =
+        [ (member, MemberComments (lead i from) (ending i))
+        | (i, (member, from)) <- zip [0 :: Int ..] members
+        ],
+      docsClosing = laid (T.length segment) [c | (c, Nothing, Nothing) <- placed],
+      docsLength = T.length segment
+    }
+  where
+    starts = map snd members
+    placed =
+      [ (c, owner, endOf)
+      | c@(at, _) <- comments segment,
+        let endOfLine = not (T.all (\ch -> ch == ' ' || ch == '\t') (T.takeWhileEnd (/= '\n') (T.take at segment))),
+        let before = [i | (i, from) <- zip [0 ..] starts, from < at],
+        let after = [i | (i, from) <- zip [0 ..] starts, from > at],
+        let endOf = if endOfLine && not (null before) then Just (last before) else Nothing,
+        let owner = if endOf == Nothing then listToMaybe after else Nothing
+      ]
+    mine i = [c | (c, Just j, _) <- placed, j == i]
+    -- The comments in front of a field, with a blank line where the source
+    -- had one. A blank line before the first field's first comment is
+    -- dropped: that one starts the list.
+    lead i from = (if i == 0 then dropWhile T.null else id) (laid from (mine i))
+    laid from cs =
+      concat [["" | blankBefore at] <> [T.pack text] | (at, text) <- cs]
+        <> ["" | blankBefore from, not (null cs) || from < T.length segment]
+    ending i = case [T.pack text | ((_, text), _, Just j) <- placed, j == i] of
+      [] -> Nothing
+      found -> Just (T.unwords found)
+    -- Whether a blank line is right before this offset, past the comma or
+    -- bracket in front of a field.
+    blankBefore at =
+      let text = T.dropWhileEnd (\ch -> ch == ' ' || ch == '\t') (T.take at segment)
+          text' = case T.unsnoc text of
+            Just (rest, ch) | ch `elem` [',', '{', '<'] -> rest
+            _ -> text
+       in T.count "\n" (T.takeWhileEnd (\ch -> ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') text') >= 2
+
+-- | Where a field's default may go, for a message about one written
+-- anywhere else.
+defaultsOnlyHere :: String
+defaultsOnlyHere = "only a field of the record a type declaration names can have a default: type Thing = { look: String = \"\" }"
 
 typeParamParser :: Parser TyVar
 typeParamParser = TyVar <$> name
@@ -1109,7 +1294,313 @@ caseArmParser offset = do
 
 -- | Turn the arms into a tree, or say why they are not a match.
 buildMatch :: Span -> Expr Span -> [RawArm] -> Parser (Expr Span)
-buildMatch ann subject arms = case arms of
+buildMatch ann subject arms = do
+  known <- get
+  case traverse (armPat known) arms of
+    -- Every case the arms name is declared, so the arms can be checked
+    -- against every value the subject could be. A @_@ goes last.
+    Just pats@(PCon {} : _)
+      | all isCaseArm (init arms) -> do
+          sequence_
+            [ failOver (rawArmOffset arm) (spanEnd (exprAnn (rawArmBody arm))) "this arm can never run: the arms above take every value it could"
+            | (i, arm) <- zip [0 ..] arms,
+              not (useful (siblingsIn known) [[p] | p <- take i pats] [pats !! i])
+            ]
+          case missingValue (siblingsIn known) [[p] | p <- pats] 1 of
+            Just [w] -> failOver (spanStart ann) (spanEnd ann) ("this match has no arm for " <> renderWitness known w)
+            _ -> pure ()
+          checkedMatch ann subject arms
+    _ -> uncheckedMatch ann subject arms
+
+-- | The arms of a match as patterns, when every case they name is declared.
+rawArmBody :: RawArm -> Expr Span
+rawArmBody = \case
+  CaseArm _ _ _ body -> body
+  LiteralArm _ _ body -> body
+  DefaultArm _ _ body -> body
+
+-- | Complain about everything from one offset to another, which has already
+-- gone past.
+failOver :: Int -> Int -> String -> Parser a
+failOver from to message = do
+  setOffset from
+  customFailure (Spanned (to - from) message)
+
+isCaseArm :: RawArm -> Bool
+isCaseArm = \case
+  CaseArm {} -> True
+  _ -> False
+
+armPat :: Known -> RawArm -> Maybe Pat
+armPat known = \case
+  CaseArm _ c payload _ -> PCon <$> canonical known c <*> maybe (Just PAny) (patOf known) payload
+  DefaultArm _ (PName _ (Identifier "_")) _ -> Just PAny
+  _ -> Nothing
+
+-- | A match whose cases are declared, checked already: no arm is never run,
+-- and some arm takes every value. So the last arm for a case may test, and
+-- what it does not take is a value nothing can be.
+checkedMatch :: Span -> Expr Span -> [RawArm] -> Parser (Expr Span)
+checkedMatch ann subject arms = case last arms of
+  DefaultArm _ _ body -> do
+    let named = caseArms (Just body) (init arms)
+    pure (Expr ann (Match subject (named <> [Arm wildcardCase (Identifier "_") body])))
+  _ -> pure (Expr ann (Match subject (caseArms Nothing arms)))
+  where
+    caseArms fallback raw =
+      [ oneCase (withFallback fallback group)
+      | group <- groupByCase [(offset, held, payload, body) | CaseArm offset held payload body <- raw]
+      ]
+    withFallback (Just body) (armCase, entries)
+      | (offset, _, payload, _) <- last entries,
+        maybe False refutable payload =
+          (armCase, entries <> [(offset, armCase, Nothing, body)])
+    withFallback _ group = group
+    oneCase (armCase, entries) =
+      let held = bindFor ann entries
+          final = last entries
+          ending = case final of
+            (_, _, Just p, _) | refutable p -> armStep held final (never ann)
+            _ -> armTaken held final
+       in Arm {armCase, armBind = held, armBody = foldr (armStep held) ending (init entries)}
+
+-- | Where a match's arms leave nothing: a function that calls itself. The
+-- checks say no value gets here, and it has every type, so the arm it ends
+-- has the type the others have.
+never :: Span -> Expr Span
+never ann =
+  Expr ann (LetRec [RecBinding loop Nothing unit (at (App (at (Var loop)) (at (Var unit))))] (at (App (at (Var loop)) (at (Lit LUnit)))))
+  where
+    at = Expr ann
+    loop = madeUp "never" ann
+    unit = madeUp "neverunit" ann
+
+-- | The cases in the order they were first written, each with its arms in
+-- the order they were written.
+groupByCase :: [(Int, Label, Maybe Pattern, Expr Span)] -> [(Label, [(Int, Label, Maybe Pattern, Expr Span)])]
+groupByCase entries =
+  [ (held, [entry | entry@(_, c, _, _) <- entries, c == held])
+  | held <- foldr keep [] [c | (_, c, _, _) <- entries]
+  ]
+  where
+    keep c seen = if c `elem` seen then seen else c : seen
+
+-- | One arm that binds a plain name keeps it, so a match written the way it
+-- always was lowers the way it always did. Anything else needs a name of
+-- its own for the arms of the case to share.
+bindFor :: Span -> [(Int, Label, Maybe Pattern, Expr Span)] -> Identifier
+bindFor _ [(_, _, Just (PName _ held), _)] = held
+bindFor _ ((offset, _, _, _) : _) = generated (Span offset offset)
+bindFor ann [] = generated ann
+
+-- | An arm that tests runs its body only when every test holds, and hands
+-- what is left to the arms after it.
+--
+-- The pattern binds around the @if@ and not inside it, because a test
+-- reads what the pattern bound. The arms after it sit in the same
+-- bindings, and each one binds its own names again.
+armStep :: Identifier -> (Int, Label, Maybe Pattern, Expr Span) -> Expr Span -> Expr Span
+armStep held entry@(_, _, payload, body) rest = case payload of
+  -- A case in the pattern is a match inside a match, and each match
+  -- that fails goes on to the arms after this one. Those arms are a
+  -- function of a unit, so they are written once however many places
+  -- can fail.
+  Just p
+    | holdsCase p ->
+        let at = patternSpan p
+            miss = madeUp "else" at
+         in Expr
+              at
+              ( Let
+                  miss
+                  Nothing
+                  (Expr at (Lambda (madeUp "unit" at) rest))
+                  (tryPattern miss held p body)
+              )
+  Just p
+    | Just condition <- patternTests (Expr (patternSpan p) (Var held)) p ->
+        bindPattern
+          (Expr (patternSpan p) (Var held))
+          p
+          (Expr (patternSpan p) (If condition body rest))
+  _ -> armTaken held entry
+
+-- | One arm's body, with everything its pattern names bound around it. An
+-- arm that binds the name the case already uses needs nothing.
+armTaken :: Identifier -> (Int, Label, Maybe Pattern, Expr Span) -> Expr Span
+armTaken held (_, _, payload, body) = case payload of
+  Just (PName _ h) | h == held -> body
+  Just p -> bindPattern (Expr (patternSpan p) (Var held)) p body
+  Nothing -> body
+
+-------------------------------------------------------------------------------
+-- which values a match's arms take
+-------------------------------------------------------------------------------
+
+-- $coverage
+--
+-- Whether a match has an arm for every value, and whether every arm can
+-- run, is the matrix check of Maranget's "Warnings for pattern matching".
+-- A row is the patterns of one arm and a column one place in the value.
+-- A case carries one payload, so taking a case apart puts its payload
+-- where it was, and a record puts its fields there.
+
+-- | A pattern as the check sees it.
+data Pat
+  = PAny
+  | PCon Label Pat
+  | PLiteral Lit
+  | PRecord [(Label, Pat)]
+
+-- | A value no arm takes, to name in a message.
+data Witness
+  = WAny
+  | WCon Label Witness
+  | WLiteral Lit
+  | WRecord [(Label, Witness)]
+
+-- | The name the whole program knows a case by, when it is declared.
+canonical :: Known -> Label -> Maybe Label
+canonical known c = fst <$> M.lookup c (knownVariants known)
+
+-- | Every case of the variant a case belongs to.
+siblingsIn :: Known -> Label -> Maybe [Label]
+siblingsIn known c = M.lookup c table
+  where
+    table = M.fromList [(own, every) | (own, every) <- M.elems (knownVariants known)]
+
+patOf :: Known -> Pattern -> Maybe Pat
+patOf known = \case
+  PName _ _ -> Just PAny
+  PLit _ (Expr _ (Lit LUnit)) -> Just PAny
+  PLit _ (Expr _ (Lit l)) -> Just (PLiteral l)
+  PLit _ _ -> Just PAny
+  PFields _ fields -> PRecord <$> traverse (\(f, p) -> (,) f <$> patOf known p) fields
+  PCase _ c payload _ -> PCon <$> canonical known c <*> maybe (Just PAny) (patOf known) payload
+
+-- | Rows taken apart at a case: each row for that case, with its payload in
+-- front, and each row that takes anything there.
+specialiseCase :: Label -> [[Pat]] -> [[Pat]]
+specialiseCase c = mapMaybe $ \case
+  PCon c' p : rest | c' == c -> Just (p : rest)
+  PAny : rest -> Just (PAny : rest)
+  _ -> Nothing
+
+specialiseLiteral :: Lit -> [[Pat]] -> [[Pat]]
+specialiseLiteral l = mapMaybe $ \case
+  PLiteral l' : rest | l' == l -> Just rest
+  PAny : rest -> Just rest
+  _ -> Nothing
+
+specialiseRecord :: [Label] -> [[Pat]] -> [[Pat]]
+specialiseRecord labels = mapMaybe $ \case
+  PRecord fields : rest -> Just ([fromMaybe PAny (lookup f fields) | f <- labels] <> rest)
+  PAny : rest -> Just (map (const PAny) labels <> rest)
+  _ -> Nothing
+
+-- | The rows that take anything in the first place, without it.
+defaultRows :: [[Pat]] -> [[Pat]]
+defaultRows = mapMaybe $ \case
+  PAny : rest -> Just rest
+  _ -> Nothing
+
+-- | What the rows' first places hold: the cases, the literals and the
+-- record fields.
+heads :: [[Pat]] -> ([Label], [Lit], [Label])
+heads rows =
+  ( nub [c | PCon c _ : _ <- rows],
+    nub [l | PLiteral l : _ <- rows],
+    nub [f | PRecord fields : _ <- rows, (f, _) <- fields]
+  )
+
+-- | Every value the first place can hold, when the rows name all of them.
+complete :: (Label -> Maybe [Label]) -> [Label] -> [Lit] -> Maybe (Either [Label] [Bool])
+complete siblings cases literals = case cases of
+  (c : _) | Just every <- siblings c, all (`elem` cases) every -> Just (Left every)
+  _
+    | LBool True `elem` literals, LBool False `elem` literals -> Just (Right [True, False])
+    | otherwise -> Nothing
+
+-- | Whether a row takes a value the rows above it do not.
+useful :: (Label -> Maybe [Label]) -> [[Pat]] -> [Pat] -> Bool
+useful siblings rows = \case
+  [] -> null rows
+  PCon c p : rest -> useful siblings (specialiseCase c rows) (p : rest)
+  PLiteral l : rest -> useful siblings (specialiseLiteral l rows) rest
+  PRecord fields : rest ->
+    let (_, _, inRows) = heads rows
+        labels = nub (map fst fields <> inRows)
+     in useful siblings (specialiseRecord labels rows) ([fromMaybe PAny (lookup f fields) | f <- labels] <> rest)
+  PAny : rest ->
+    let (cases, literals, labels) = heads rows
+     in if not (null labels)
+          then useful siblings (specialiseRecord labels rows) (map (const PAny) labels <> rest)
+          else case complete siblings cases literals of
+            Just (Left every) -> any (\c -> useful siblings (specialiseCase c rows) (PAny : rest)) every
+            Just (Right bools) -> any (\b -> useful siblings (specialiseLiteral (LBool b) rows) rest) bools
+            Nothing -> useful siblings (defaultRows rows) rest
+
+-- | A value of this many places that no row takes, if there is one.
+missingValue :: (Label -> Maybe [Label]) -> [[Pat]] -> Int -> Maybe [Witness]
+missingValue siblings rows width
+  | width == 0 = if null rows then Just [] else Nothing
+  | not (null labels) = do
+      found <- missingValue siblings (specialiseRecord labels rows) (length labels + width - 1)
+      let (fields, rest) = splitAt (length labels) found
+      Just (WRecord (zip labels fields) : rest)
+  | otherwise = case complete siblings cases literals of
+      Just (Left every) ->
+        listToMaybe
+          [ WCon c inner : rest
+          | c <- every,
+            Just (inner : rest) <- [missingValue siblings (specialiseCase c rows) width]
+          ]
+      Just (Right bools) ->
+        listToMaybe
+          [ WLiteral (LBool b) : rest
+          | b <- bools,
+            Just rest <- [missingValue siblings (specialiseLiteral (LBool b) rows) (width - 1)]
+          ]
+      Nothing -> do
+        rest <- missingValue siblings (defaultRows rows) (width - 1)
+        let first = case cases of
+              (c : _)
+                | Just every <- siblings c,
+                  (left : _) <- [d | d <- every, d `notElem` cases] ->
+                    WCon left WAny
+              _
+                | [LBool b] <- literals -> WLiteral (LBool (not b))
+                | otherwise -> WAny
+        Just (first : rest)
+  where
+    (cases, literals, labels) = heads rows
+
+-- | A value no arm takes, the way a pattern writes it.
+renderWitness :: Known -> Witness -> String
+renderWitness known = go
+  where
+    go = \case
+      WAny -> "_"
+      WCon c WAny | S.member c (knownBare known) -> spelled c
+      WCon c inner -> spelled c <> " " <> inside inner
+      WLiteral l -> show l
+      WRecord fields -> case [(f, w) | (f, w) <- fields, not (isAny w)] of
+        [] -> "_"
+        written -> "{ " <> intercalate ", " [spelled f <> ": " <> go w | (f, w) <- written] <> " }"
+    inside w = case w of
+      WCon c WAny | S.member c (knownBare known) -> go w
+      WCon {} -> "(" <> go w <> ")"
+      _ -> go w
+    isAny = \case
+      WAny -> True
+      _ -> False
+    spelled (Label l) = T.unpack (baseName l)
+
+-- | A match whose cases are not all declared, or a match on a value. The
+-- last arm for a case has to take every value of it, because nothing says
+-- what else the case could hold.
+uncheckedMatch :: Span -> Expr Span -> [RawArm] -> Parser (Expr Span)
+uncheckedMatch ann subject arms = case arms of
   (CaseArm {} : _)
     -- @_@ last stands for every case the arms before it do not name. The
     -- resolve pass knows the declaration, so it is what makes those arms.
@@ -1146,15 +1637,6 @@ buildMatch ann subject arms = case arms of
     onlyCase (CaseArm offset held payload body) = pure (offset, held, payload, body)
     onlyCase other = mixed (rawArmOffset other)
 
-    -- The cases in the order they were first written, each with its arms in
-    -- the order they were written.
-    groupByCase entries =
-      [ (held, [entry | entry@(_, c, _, _) <- entries, c == held])
-      | held <- foldr keep [] [c | (_, c, _, _) <- entries]
-      ]
-      where
-        keep c seen = if c `elem` seen then seen else c : seen
-
     -- One case. The arms before the last have to test something, or nothing
     -- after them could run, and the last has to test nothing, or the case
     -- would have values no arm matches.
@@ -1162,58 +1644,13 @@ buildMatch ann subject arms = case arms of
       let (earlier, final) = (init entries, last entries)
       traverse_ mustTest earlier
       mustNotTest final
-      let held = bindFor entries
+      let held = bindFor ann entries
       pure
         Arm
           { armCase,
             armBind = held,
-            armBody = foldr (step held) (taken held final) earlier
+            armBody = foldr (armStep held) (armTaken held final) earlier
           }
-
-    -- An arm that tests runs its body only when every test holds, and hands
-    -- what is left to the arms after it.
-    --
-    -- The pattern binds around the @if@ and not inside it, because a test
-    -- reads what the pattern bound. The arms after it sit in the same
-    -- bindings, and each one binds its own names again.
-    step held entry@(_, _, payload, body) rest = case payload of
-      -- A case in the pattern is a match inside a match, and each match
-      -- that fails goes on to the arms after this one. Those arms are a
-      -- function of a unit, so they are written once however many places
-      -- can fail.
-      Just p
-        | holdsCase p ->
-            let at = patternSpan p
-                miss = madeUp "else" at
-             in Expr
-                  at
-                  ( Let
-                      miss
-                      Nothing
-                      (Expr at (Lambda (madeUp "unit" at) rest))
-                      (tryPattern miss held p body)
-                  )
-      Just p
-        | Just condition <- patternTests (Expr (patternSpan p) (Var held)) p ->
-            bindPattern
-              (Expr (patternSpan p) (Var held))
-              p
-              (Expr (patternSpan p) (If condition body rest))
-      _ -> taken held entry
-
-    -- One arm's body, with everything its pattern names bound around it. An
-    -- arm that binds the name the case already uses needs nothing.
-    taken held (_, _, payload, body) = case payload of
-      Just (PName _ h) | h == held -> body
-      Just p -> bindPattern (Expr (patternSpan p) (Var held)) p body
-      Nothing -> body
-
-    -- One arm that binds a plain name keeps it, so a match written the way it
-    -- always was lowers the way it always did. Anything else needs a name of
-    -- its own for the arms of the case to share.
-    bindFor [(_, _, Just (PName _ held), _)] = held
-    bindFor ((offset, _, _, _) : _) = generated (Span offset offset)
-    bindFor [] = generated ann
 
     mustTest (offset, _, payload, _)
       | maybe False refutable payload = pure ()
@@ -1323,14 +1760,16 @@ data Pattern
     PLit Span (Expr Span)
   | -- | @Lit 0@ inside a pattern, as in @Add { left: Lit 0 }@. The payload
     -- is optional, because a case that carries a unit has nothing to name.
-    PCase Span Label (Maybe Pattern)
+    -- The flag says its type declares it with no payload, so it may stand
+    -- without brackets after another case.
+    PCase Span Label (Maybe Pattern) Bool
 
 patternSpan :: Pattern -> Span
 patternSpan = \case
   PName ann _ -> ann
   PFields ann _ -> ann
   PLit ann _ -> ann
-  PCase ann _ _ -> ann
+  PCase ann _ _ _ -> ann
 
 -- | Whether a pattern can fail. One that cannot takes every value its case
 -- holds, so nothing after it in that case could ever run.
@@ -1404,8 +1843,21 @@ patternParser =
         fields <- braces (fieldPatternParser `sepEndBy1` symbol ",")
         end <- getOffset
         pure (PFields (Span start end) fields),
+      nullaryCasePattern,
       between (symbol "(") (symbol ")") innerPatternParser
     ]
+  where
+    -- A case its type declares with no payload needs no brackets: in
+    -- @Use None@ it cannot take an argument. One that carries something
+    -- does, or @Use Some t@ would read as two arguments.
+    nullaryCasePattern = do
+      start <- getOffset
+      held@(Label spelled) <- constructor
+      end <- getOffset
+      nullary <- S.member held . knownNullary <$> get
+      if nullary
+        then pure (PCase (Span start end) held Nothing True)
+        else failAt start ("a case that carries something goes in brackets here: (" <> T.unpack spelled <> " ..)")
 
 -- | A pattern where a case may stand without brackets: the pattern of a
 -- field, and what brackets hold. @Lit 0@ is a case and its payload.
@@ -1419,7 +1871,8 @@ casePatternParser = do
   held <- constructor
   payload <- optional patternParser
   end <- getOffset
-  pure (PCase (Span start end) held payload)
+  nullary <- S.member held . knownNullary <$> get
+  pure (PCase (Span start end) held payload nullary)
 
 -- | @x@ binds the field to its own name. @x = p@ binds it to a pattern.
 fieldPatternParser :: Parser (Label, Pattern)
@@ -1447,8 +1900,10 @@ tryPattern miss held pattern success = case pattern of
     Expr ann (If (Expr ann (Prim PEq [Expr ann (Var held), literal])) success (missed ann))
   PFields ann fields ->
     foldr (bindField ann) (foldr tryField success fields) fields
-  PCase ann armCase payload ->
-    let bound = maybe (madeUp "payload" ann) binderOf payload
+  -- A case with no payload of its own names its made-up payload so,
+  -- and 'Compiler.Print' writes it without brackets.
+  PCase ann armCase payload nullary ->
+    let bound = maybe (madeUp (if nullary then "nullary" else "payload") ann) binderOf payload
         inside = maybe success (\p -> tryPattern miss bound p success) payload
      in Expr
           ann
@@ -1503,15 +1958,23 @@ generated (Span start _) = Identifier ("$" <> T.pack (show start))
 madeUp :: Text -> Span -> Identifier
 madeUp word (Span start _) = Identifier ("$" <> T.pack (show start) <> word)
 
--- | @if cond then this else that@
+-- | @if cond then this else that@, or @if cond then this@, which gives @()@
+-- when the condition is false.
+--
+-- An @else@ goes with the nearest @if@ that has none, so
+-- @if a then if b then x else y@ reads @if b then x else y@ as the branch.
+--
+-- The @()@ nothing wrote has an empty span where the branch ends, which is
+-- how the typechecker knows there was no @else@.
 ifParser :: Parser (Expr Span)
 ifParser = spanned $ do
   keyword "if"
   condition <- exprParser
   keyword "then"
   this <- exprParser
-  keyword "else"
-  If condition this <$> exprParser
+  let end = spanEnd (exprAnn this)
+  that <- option (Expr (Span end end) (Lit LUnit)) (keyword "else" *> exprParser)
+  pure (If condition this that)
 
 -- | A @let@ that is not the start of a block.
 --
@@ -1605,7 +2068,7 @@ blockParserWith top = do
     declared = do
       item <- TopType <$> typeDeclParser <|> TopEffect <$> effectDeclParser <|> TopClass <$> classDeclParser
       case item of
-        TopType t -> modify (<> nullaryCases [t])
+        TopType t -> modify (<> knownOf [t])
         _ -> pure ()
       (body, items) <- rest
       pure (body, item : items)
@@ -1954,7 +2417,7 @@ variantParser :: Parser (ExprF (Expr Span))
 variantParser = do
   at <- getOffset
   made <- constructor
-  nullary <- S.member made <$> get
+  nullary <- S.member made . knownNullary <$> get
   payload <- if nullary then pure Nothing else optional atomParser
   pure (Variant made (fromMaybe (Expr (Span at at) (Lit LUnit)) payload))
 
@@ -2041,6 +2504,14 @@ resolve program = do
   cases <- uniqueCases named
   effects <- uniqueEffects
   operations <- uniqueOperations
+  checked <- traverse (resolveDefaults table cases effects operations) named
+  -- A default may build a record that leaves out a field with a default of
+  -- its own, so the defaults are filled in too.
+  let defaults = M.fromList [(c, tdDefaults t) | t <- checked, not (null (tdDefaults t)), TRecord _ <- [tdType t], (c, _) <- constructors t]
+      typed =
+        [ t {tdDefaults = [(f, fillDefaults defaults (S.fromList (map fst (constructors t))) e) | (f, e) <- tdDefaults t]}
+        | t <- checked
+        ]
   let referred = map (referDecl table) decls
   mapM_
     (uncurry (checkArities table))
@@ -2069,12 +2540,12 @@ resolve program = do
   (signatures, supers) <- resolveInstances table classes
   -- The instances every program has go at the top of its block.
   let withBuiltins = foldr snd body missingBuiltins
-  body' <- builtins mempty <$> go table cases effects operations (withSignatures signatures supers withBuiltins)
+  body' <- fillDefaults defaults mempty . builtins mempty <$> go table cases effects operations (withSignatures signatures supers withBuiltins)
   tests <-
     traverse
-      (\t -> (\b -> t {testBody = builtins (boundAbove (testSpan t)) b}) <$> go table cases effects operations (testBody t))
+      (\t -> (\b -> t {testBody = fillDefaults defaults mempty (builtins (boundAbove (testSpan t)) b)}) <$> go table cases effects operations (testBody t))
       (pTests program)
-  pure program {pTypes = named, pDecls = referred, pClasses = classes, pInstances = instancesAll, pBody = body', pTests = tests}
+  pure program {pTypes = typed, pDecls = referred, pClasses = classes, pInstances = instancesAll, pBody = body', pTests = tests}
   where
     -- A test sees the bindings of the block above it, so a name one of
     -- those binds hides a built-in function there.
@@ -2344,12 +2815,12 @@ resolve program = do
         Nothing -> Right (M.fromList (allCases named))
     allCases named =
       [ (name', map fst variantCases)
-      | TypeDecl _ _ _ (TVariant variantCases) _ <- named,
+      | TypeDecl {tdType = TVariant variantCases} <- named,
         (name', _) <- variantCases
       ]
     spanOf named wanted =
       case [ at
-           | TypeDecl at _ _ (TVariant variantCases) _ <- named,
+           | TypeDecl {tdSpan = at, tdType = TVariant variantCases} <- named,
              wanted `elem` map fst variantCases
            ] of
         (at : _) -> at
@@ -2366,6 +2837,29 @@ resolve program = do
         Just sig -> Left (DuplicateOperation (opSpan sig) (opName sig))
         Nothing ->
           Right (M.fromList [(opName o, edName d) | d <- decls, o <- edOps d])
+
+    -- A default is resolved where its type is declared, and has to be a
+    -- value that names no binding, so it means the same in every file it
+    -- is copied to.
+    resolveDefaults table cases effects operations t = do
+      defaults <-
+        traverse
+          ( \(f, e) -> do
+              e' <- go table cases effects operations e
+              case firstFree (freeVars e') e' of
+                Just (at, n) -> Left (DefaultNamesValue at n)
+                Nothing -> pure ()
+              unless (isValue e') (Left (DefaultNotValue (exprAnn e') f))
+              pure (f, e')
+          )
+          (tdDefaults t)
+      pure t {tdDefaults = defaults}
+    firstFree free e = case [(at, n) | (at, n) <- usedNames e, S.member n free] of
+      (found : _) -> Just found
+      [] -> Nothing
+    usedNames (Expr at body') = case body' of
+      Var n -> [(at, n)]
+      other -> foldMap usedNames other
 
     go table cases effects operations = walk
       where
@@ -2413,6 +2907,52 @@ resolve program = do
           checkHandler ann effects handler
           Handle <$> walk inner <*> traverse walk handler
         walkF _ other = traverse walk other
+
+-- | Every record built by its type's name gets the fields it leaves out
+-- that have a default, after the ones it writes, so they run after them.
+--
+-- A default is filled in inside another default too, but not inside one of
+-- its own type's, which would never end. The set holds the types whose
+-- defaults are being filled in.
+--
+-- A default filled in is where the record is built: every node of it has
+-- the record's span, and every name the parser made up in it is numbered
+-- from there. So a unit that builds one has the same key wherever the type
+-- is, the way it would if the field were written.
+fillDefaults :: M.Map Label [(Label, Expr Span)] -> S.Set Label -> Expr Span -> Expr Span
+fillDefaults defaults = fill
+  where
+    fill making (Expr ann body) = Expr ann $ case body of
+      Variant made (Expr at (Record fields))
+        | Just given <- M.lookup made defaults,
+          not (S.member made making) ->
+            Variant
+              made
+              ( Expr
+                  at
+                  ( Record
+                      ( [(f, fill making e) | (f, e) <- fields]
+                          <> [(f, fill (S.insert made making) (here at e)) | (f, e) <- given, f `notElem` map fst fields]
+                      )
+                  )
+              )
+      other -> fmap (fill making) other
+    here at e = renameExpr (madeHere at (madeNames e)) (at <$ e)
+    madeHere at names (Identifier n) = case lookup n (zip names [0 :: Int ..]) of
+      Just k -> Identifier ("$" <> T.pack (show (spanStart at)) <> "default" <> T.pack (show k))
+      Nothing -> Identifier n
+    madeNames e = nub [n | Identifier n <- S.toList (boundIn e), "$" `T.isPrefixOf` n]
+    boundIn (Expr _ body) = case body of
+      Lambda x inner -> S.insert x (boundIn inner)
+      Let x _ value rest -> S.insert x (boundIn value <> boundIn rest)
+      LetRec group rest -> S.fromList (concat [[rbName b, rbParam b] | b <- group]) <> foldMap (boundIn . rbBody) group <> boundIn rest
+      Match subject arms -> boundIn subject <> foldMap (\arm -> S.insert (armBind arm) (boundIn (armBody arm))) arms
+      Handle inner handler ->
+        boundIn inner
+          <> foldMap (\(x, e) -> S.insert x (boundIn e)) (hState handler)
+          <> foldMap (\(x, e) -> S.insert x (boundIn e)) (hReturn handler)
+          <> foldMap (\c -> S.fromList [cParam c, cContinuation c] <> boundIn (cBody c)) (hClauses handler)
+      other -> foldMap boundIn other
 
 -- | A name the program does not bind, that is a built-in function, becomes
 -- that function: a lambda for each operand, around the operator.
@@ -2667,10 +3207,11 @@ coverRest cases arms = case break ((== wildcardCase) . armCase) arms of
       | otherwise -> Left (WildcardUndeclared (armSpan wild))
     Just declared -> case [c | c <- declared, c `notElem` map armCase named] of
       -- A case in a pattern whose variant has only that case always
-      -- matches, so its made-up arm for the rest has nothing to do.
-      []
-        | madeUpArm wild -> Right named
-        | otherwise -> Left (WildcardCoversNothing (armSpan wild))
+      -- matches, so its made-up arm for the rest has nothing to do. A @_@
+      -- the source wrote may still take what the arms for a case leave,
+      -- which the parser has put in as that case's last arm, and it said
+      -- already whether the @_@ can run at all.
+      [] -> Right named
       rest -> Right (named <> [wild {armCase = c} | c <- rest])
   _ -> Right arms
   where

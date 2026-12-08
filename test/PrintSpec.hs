@@ -27,7 +27,90 @@ casesDir = "test" </> "cases"
 printTests :: IO TestTree
 printTests = do
   groups <- traverse group ["passing", "failing"]
-  pure (testGroup "Printing" groups)
+  pure (testGroup "Printing" (groups <> [examples]))
+
+-- | What the printer does to a file that is not in its layout yet. A case
+-- file is in it already, so it cannot show this.
+examples :: TestTree
+examples =
+  testGroup
+    "Rewritten"
+    [ testCase "an else that gives () is left out" $
+        "let f a = if a then g 1 else ();\nf true\n"
+          `printsAs` "let f a = if a then g 1;\n\nf true\n",
+      testCase "a then that ends in an if with no else is bracketed before an else" $
+        "let f a b = if a then (if b then g 1 else ()) else g 2;\nf true\n"
+          `printsAs` "let f a b = if a then (if b then g 1) else g 2;\n\nf true\n",
+      testCase "an else goes with the nearest if, so nothing is bracketed" $
+        "let f a b = if a then (if b then g 1 else g 2);\nf true\n"
+          `printsAs` "let f a b = if a then if b then g 1 else g 2;\n\nf true\n",
+      testCase "a long if with no else breaks after then" $
+        "let f a = if a then a_function_with_a_long_name 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 else ();\nf true\n"
+          `printsAs` "let f a =\n  if a then\n    a_function_with_a_long_name 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18;\n\nf true\n",
+      testCase "a nullary case in a pattern loses its brackets" $
+        "type Item = < Broom, Mop >\nlet f v = match v with { Some (Broom) -> 1, Some m -> 2, None -> 0 };\nf None\n"
+          `printsAs` "type Item = < Broom, Mop >\n\nlet f v = match v with { Some Broom -> 1, Some m -> 2, None -> 0 };\n\nf None\n",
+      testCase "a comment in a record type stays above its field, and breaks the type" $
+        unlines
+          [ "-- A count.",
+            "type Count = { -- the flag",
+            "  flag: Bool, n: Int -- how many",
+            "  -- nothing after",
+            "}",
+            "Count { flag: true, n: 1 }"
+          ]
+          `printsAs` unlines
+            [ "-- A count.",
+              "type Count =",
+              "  -- the flag",
+              "  { flag: Bool",
+              "  , n: Int -- how many",
+              "  -- nothing after",
+              "  }",
+              "",
+              "Count { flag: true, n: 1 }"
+            ],
+      testCase "a comment in a variant type stays above its case" $
+        "type Verb = < Look,\n-- on foot\n\n-- walk\nWalk >\nLook\n"
+          `printsAs` "type Verb =\n  < Look\n  -- on foot\n\n  -- walk\n  , Walk\n  >\n\nLook\n",
+      testCase "one blank line between things at the top, and none between imports" $
+        unlines
+          [ "import \"./a.hnd\" (x);",
+            "",
+            "",
+            "import \"./b.hnd\" (y);",
+            "let a = x;",
+            "-- about b",
+            "let b = (let c = 1; let d = 2; c + d);",
+            "test \"t\" = a == 1;",
+            "a + b + y"
+          ]
+          `printsAs` unlines
+            [ "import \"./a.hnd\" (x);",
+              "import \"./b.hnd\" (y);",
+              "",
+              "let a = x;",
+              "",
+              "-- about b",
+              "let b = (let c = 1; let d = 2; c + d);",
+              "",
+              "test \"t\" = a == 1;",
+              "",
+              "a + b + y"
+            ]
+    ]
+  where
+    printsAs source expected = do
+      let files = M.fromList [("input.hnd", T.pack source), ("a.hnd", T.pack "let x = 1;\n"), ("b.hnd", T.pack "let y = 2;\n")]
+      case parseFile files "input.hnd" of
+        Left _ -> assertFailure "does not parse"
+        Right program -> do
+          let printed = printProgram (T.pack source) program
+          printed @?= expected
+          -- What it printed is in the layout, and prints the same again.
+          case parseFile (M.insert "input.hnd" (T.pack printed) files) "input.hnd" of
+            Left _ -> assertFailure "what the printer wrote does not parse"
+            Right again -> formatted "input.hnd" (M.insert "input.hnd" (T.pack printed) files) "input.hnd" again
 
 group :: FilePath -> IO TestTree
 group name = do

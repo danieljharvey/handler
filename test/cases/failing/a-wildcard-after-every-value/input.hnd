@@ -1,0 +1,4 @@
+-- Every value has an arm already, so the _ can never run.
+type Verb = < Look, Walk >
+let f v: Verb -> Int = match v with { Look -> 1, Walk -> 2, _ -> 3 };
+f Look

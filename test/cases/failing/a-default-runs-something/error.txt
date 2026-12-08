@@ -1,0 +1,6 @@
+[error]: the default of weight has to be a value: a literal, a case, an array, a record or a lambda. It is copied to every record that leaves weight out, and runs nothing
+     ╭──▶ input@3:39-3:44
+     │
+   3 │ type Thing = { id: Int, weight: Int = 1 + 2 }
+     •                                       ┬────
+─────╯

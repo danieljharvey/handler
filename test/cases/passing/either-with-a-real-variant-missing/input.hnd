@@ -14,4 +14,5 @@ let search limit =
         find (n + 1);
     handle find 1 with abort { return x -> Found x, fail u k -> Missing }
   );
+
 match search 3 with { Found n -> n, Missing -> 0 - 1 }

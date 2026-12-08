@@ -137,6 +137,7 @@ test "Map / translateRotation" =
       ok: try_rotate (create_coord 9 0) AntiClockwise (create_coord 0 0)
     }
   );
+
 test "Map / getNewPlayerDirection" =
   (
     perform equal {
@@ -155,6 +156,7 @@ test "Map / getNewPlayerDirection" =
       want: create_coord (-1) 0
     }
   );
+
 test "Map / rotateBoard" =
   (
     let d = default_tile;
@@ -174,6 +176,7 @@ test "Map / rotateBoard" =
       want: corner_left
     }
   );
+
 let try_change_angle from turn to: RenderAngle -> Clockwise -> RenderAngle -> Bool =
   change_render_angle from turn == to;
 test "Map / changeRenderAngle" =

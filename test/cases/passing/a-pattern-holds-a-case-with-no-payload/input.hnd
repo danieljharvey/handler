@@ -1,8 +1,7 @@
 -- A case that carries nothing is a whole pattern: tail: Nil.
 --
--- A case whose variant has only that case always matches, so the arm after
--- it is never reached. It still has to be there, because the last arm for a
--- case takes every value of it.
+-- A case whose variant has only that case always matches, so Box needs no
+-- arm after the one that holds Wrap n.
 type List = < Nil, Cons: { head: Int, tail: List } >
 
 type Box = < Box: { inner: Wrap } >
@@ -16,7 +15,7 @@ let rec last xs =
     Nil -> 0
   };
 
-let open b = match b with { Box { inner: Wrap n } -> n, Box -> 0 };
+let open b = match b with { Box { inner: Wrap n } -> n };
 
 last (
   Cons {

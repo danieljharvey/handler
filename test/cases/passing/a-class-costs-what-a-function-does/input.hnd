@@ -321,30 +321,37 @@ test "each way gives the same answer" =
 
 bench "a let" n =
   perform equal { title: "sum", got: through_let n 0, want: n * (n + 1) };
+
 bench "a let rec" n =
   perform equal { title: "sum", got: through_rec n 0, want: n * (n + 1) };
+
 bench "an instance" n =
   perform equal { title: "sum", got: through_instance n 0, want: n * (n + 1) };
+
 bench "a dictionary" n =
   perform equal {
     title: "sum",
     got: through_dictionary box_dict n 0,
     want: n * (n + 1)
   };
+
 bench "a generic function given a dictionary" n =
   perform equal {
     title: "sum",
     got: generic box_dict (\i -> Box { w: i, h: 2 }) n 0,
     want: n * (n + 1)
   };
+
 bench "a generic function with a constraint" n =
   perform equal {
     title: "sum",
     got: generic_by_constraint (\i -> Box { w: i, h: 2 }) n 0,
     want: n * (n + 1)
   };
+
 bench "a large function by hand" n =
   perform check { title: "runs", ok: large_by_hand n 0 >= 0 };
+
 bench "a large function given a dictionary" n =
   perform check { title: "runs", ok: large_by_dictionary n 0 >= 0 };
 
@@ -353,13 +360,16 @@ bench "a large function with a constraint" n =
 
 bench "a list by hand" n =
   perform check { title: "runs", ok: list_area (boxes n Nil) >= 0 };
+
 bench "a list by an instance that needs one" n =
   perform check { title: "runs", ok: size_of (boxes n Nil) >= 0 };
 
 bench "a map by hand" n =
   perform check { title: "runs", ok: total (list_map area (boxes n Nil)) >= 0 };
+
 bench "a map by Functor" n =
   perform check { title: "runs", ok: total (map area (boxes n Nil)) >= 0 };
+
 bench "a map with a constraint" n =
   perform check { title: "runs", ok: total (areas (boxes n Nil)) >= 0 };
 
@@ -368,6 +378,7 @@ bench "a fold by hand" n =
     title: "runs",
     ok: list_fold (\a -> \b -> a + area b) 0 (boxes n Nil) >= 0
   };
+
 bench "a fold by Foldable" n =
   perform check {
     title: "runs",
@@ -379,11 +390,13 @@ bench "a traverse by hand" n =
     title: "runs",
     ok: traversed (list_traverse positive (boxes n Nil)) >= 0
   };
+
 bench "a traverse by hand, with map and apply" n =
   perform check {
     title: "runs",
     ok: traversed (list_traverse_applied positive (boxes n Nil)) >= 0
   };
+
 bench "a traverse by Traversable" n =
   perform check {
     title: "runs",

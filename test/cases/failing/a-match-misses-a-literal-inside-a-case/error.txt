@@ -1,0 +1,6 @@
+[error]: this match has no arm for Use (Some _)
+     ╭──▶ input@3:24-3:97
+     │
+   3 │ let f v: Verb -> Int = match v with { Use (Some 3) -> 10, Use None -> 20, Look -> 1, Walk -> 2 };
+     •                        ┬────────────────────────────────────────────────────────────────────────
+─────╯

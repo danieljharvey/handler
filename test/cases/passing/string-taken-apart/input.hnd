@@ -8,14 +8,25 @@
 effect writer { print_string: String -> Unit }
 
 let show_bool b = if b then "true" else "false";
+
 let word = "hello, world";
+
 perform print_string (take word 5);
+
 perform print_string (drop word 7);
+
 perform print_string (take (drop word 5) 2);
+
 perform print_string (take word 100);
+
 perform print_string (drop word 100);
+
 perform print_string (take word (0 - 1));
+
 perform print_string (drop word (0 - 1));
+
 perform print_string (take "café" 3);
+
 perform print_string (show_bool (length "café" == 4));
+
 length word

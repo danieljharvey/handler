@@ -1,0 +1,1 @@
+{heavy: true, name: "lamp", nowhere: 1, plain: 1, rules: 0, takeable: false}

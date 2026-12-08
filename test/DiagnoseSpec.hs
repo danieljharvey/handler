@@ -4,7 +4,7 @@
 -- "Compiler.Diagnose".
 module DiagnoseSpec (diagnoseTests) where
 
-import Compiler.Diagnose (Diagnostic (..), analyse, diagnose, typeAt)
+import Compiler.Diagnose (Diagnostic (..), analyse, definitionAt, diagnose, hoverAt, typeAt)
 import Compiler.Typecheck (emptyTypeCache)
 import Compiler.Types (renderPositionIn)
 import Data.List (isInfixOf)
@@ -79,6 +79,78 @@ diagnoseTests =
         assertEqual "the binding's name says what it needs" (Just "say: a -> String where Describe a") (at "let sa")
         assertEqual "a use, with no dictionary in sight" (Just "Bool -> String") (at "\nsa")
         assertEqual "a method, with none either" (Just "a -> String") (at "= describ"),
+      testCase "an import's path goes to the file, and a name to where it is declared" $ do
+        let entry =
+              "import \"./rooms/office.hnd\" (office_room, type Thing, Desk, writer, shout);\n"
+                <> "import \"./nowhere.hnd\" (gone);\n"
+                <> "office_room\n"
+            office =
+              "import \"../engine.hnd\" (type Thing);\n\n"
+                <> "type Furniture = < Desk, Chair >\n\n"
+                <> "effect writer { shout: String -> Unit }\n\n"
+                <> "let office_room = 1;\n"
+            engine = "type Thing = { id: Int }\n"
+            files = M.fromList [("main.hnd", entry), ("rooms/office.hnd", office), ("engine.hnd", engine)]
+            at prefix = definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix entry)) + 1)
+            start text prefix = T.length (fst (T.breakOn prefix text))
+        assertEqual "the path" (Just ("rooms/office.hnd", 0)) (at "rooms/office")
+        assertEqual "a binding" (Just ("rooms/office.hnd", start office "let office_room")) (at "office_room,")
+        assertEqual "a case, at its type" (Just ("rooms/office.hnd", start office "type Furniture")) (at "Desk")
+        assertEqual "an effect" (Just ("rooms/office.hnd", start office "effect writer")) (at "writer")
+        assertEqual "an operation" (Just ("rooms/office.hnd", start office "shout:")) (at "shout)")
+        assertEqual "a type the file passes on goes to its start" (Just ("rooms/office.hnd", 0)) (at "Thing")
+        assertEqual "the path from there" (Just ("engine.hnd", 0)) (definitionAt files "rooms/office.hnd" 10)
+        assertEqual "a file that is not there" Nothing (at "nowhere")
+        assertEqual "not on an import" Nothing (at "office_room\n"),
+      testCase "hover on a type, a case or a field shows its declaration and its docs, from another file" $ do
+        let engine =
+              T.unlines
+                [ "-- What the player does.",
+                  "type Verb =",
+                  "  -- Look at it.",
+                  "  < Look",
+                  "  , Use: Int",
+                  "  >",
+                  "",
+                  "-- A thing in the story.",
+                  "type Thing =",
+                  "  -- Its id.",
+                  "  { id: Int",
+                  "  , look: String = \"\"",
+                  "  }",
+                  "",
+                  "let nothing = 0;"
+                ]
+            office =
+              T.unlines
+                [ "import \"../engine.hnd\" (Verb, Look, Use, Thing);",
+                  "",
+                  "let desk = Thing { id: 1, look: \"A desk.\" };",
+                  "",
+                  "let seen = desk.look;",
+                  "",
+                  "let more = { ...desk, look: \"x\" };",
+                  "",
+                  "let verb v = match v with { Look -> 1, Use n -> n };",
+                  "",
+                  "desk.id"
+                ]
+            files = M.fromList [("engine.hnd", engine), ("rooms/office.hnd", office)]
+            analysis = fst (analyse emptyTypeCache files "rooms/office.hnd")
+            at prefix = hoverAt analysis (T.length (fst (T.breakOn prefix office)) + 1)
+            thing = "A thing in the story.\n\n```\ntype Thing =\n  -- Its id.\n  { id: Int\n  , look: String = \"\"\n  }\n```"
+            verb = "```\ntype Verb =\n  -- Look at it.\n  < Look\n  , Use: Int\n  >\n```"
+            look = "```\nThing { look: String = \"\" }\n```"
+        assertEqual "the type, where a record is built" (Just thing) (at "Thing {")
+        assertEqual "the type, in the import list" (Just thing) (at "Thing)")
+        assertEqual "a field with a doc" (Just "Its id.\n\n```\nThing { id: Int }\n```") (at "id: 1")
+        assertEqual "a field with a default" (Just look) (at "look: \"A")
+        assertEqual "a field read" (Just look) (at "look;")
+        assertEqual "a field a spread sets" (Just look) (at "look: \"x")
+        assertEqual "a case with a doc" (Just ("Look at it.\n\n```\nLook: Verb\n```\n\n" <> verb)) (at "Look ->")
+        assertEqual "a case with none" (Just ("```\nUse: Int -> Verb\n```\n\n" <> verb)) (at "Use n")
+        assertEqual "the variant, with its doc" (Just ("What the player does.\n\n" <> verb)) (at "Verb,")
+        assertEqual "anything else, its type" (Just "```\nseen: String\n```") (at "seen"),
       testCase "a type next to an error, and none for what did not check" $ do
         let at = typeIn ("let broken = 1 + true;\n" <> "let fine = 2;\n" <> "0\n")
         assertEqual "the binding that checked" (Just "fine: Int") (at "let broken = 1 + true;\nlet fi")

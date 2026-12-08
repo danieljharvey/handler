@@ -4,18 +4,23 @@
 -- it, and one with a way through that never resumes throws the rest away.
 -- Neither of those two can run in place.
 effect reader { read: Unit -> Int }
+
 effect choose { flip: Unit -> Bool }
 
 let rec sum n = if n == 0 then 0 else perform read () + sum (n - 1);
+
 let a = handle sum 10 with reader { read u k -> let x = 2 * 3; k (x + 1) };
+
 let b =
   handle
     (handle perform read () with reader { read u k -> k (perform read () + 1) })
   with reader {
     read u k -> k 10
   };
+
 let c =
   handle (if perform flip () then 5 else 6) with choose {
     flip u k -> if a > 0 then 100 else k true
   };
+
 a + b + c

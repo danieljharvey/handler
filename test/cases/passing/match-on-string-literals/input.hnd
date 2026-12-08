@@ -2,4 +2,5 @@
 -- of any one type.
 let weight day =
   match day with { "mon" -> 1, "sat" -> 5, "sun" -> 5, other -> 2 };
+
 weight "sun" + weight "wed"

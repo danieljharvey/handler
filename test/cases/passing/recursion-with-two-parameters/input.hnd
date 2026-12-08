@@ -1,4 +1,5 @@
 -- let rec f x y = e is f x = \y -> e.
 let rec power base exponent =
   if exponent == 0 then 1 else base * power base (exponent - 1);
+
 power 2 10

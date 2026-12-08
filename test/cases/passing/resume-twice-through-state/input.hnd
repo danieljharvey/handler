@@ -1,6 +1,7 @@
 -- Two resumes of one flip, each threading state through a handler that
 -- answers a function. Neither resume is the last thing its clause does.
 effect state { get: Unit -> Int, put: Int -> Unit }
+
 effect choose { flip: Unit -> Bool }
 
 let body u =
@@ -10,6 +11,7 @@ let body u =
     let v = perform put (if b then s + 1 else s + 10);
     perform get ()
   );
+
 (
   handle (handle body () with choose { flip x k -> k true + k false }) with state {
     return x -> \s -> x,

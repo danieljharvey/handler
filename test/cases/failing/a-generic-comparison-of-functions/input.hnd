@@ -3,4 +3,5 @@
 let same x y = x == y;
 
 let inc x = x + 1;
+
 same inc inc

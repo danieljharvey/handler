@@ -1,0 +1,6 @@
+[error]: this arm can never run: the arms above take every value it could
+     ╭──▶ input@3:61-3:67
+     │
+   3 │ let f v: Verb -> Int = match v with { Look -> 1, Walk -> 2, _ -> 3 };
+     •                                                             ┬─────
+─────╯

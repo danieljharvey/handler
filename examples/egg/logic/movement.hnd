@@ -159,9 +159,13 @@ let move_players board i players: Grid<Tile> -> Int -> List<Player> -> List<Play
 
 -- The spec's fixtures.
 let bg_tile: Tile = { ...default_tile, background: true, breakable: false };
+
 let breakable: Tile = { ...default_tile, background: false, breakable: true };
+
 let teleport: Tile = { ...default_tile, action: Teleport };
+
 let empty: Tile = { ...default_tile, background: false, breakable: false };
+
 let flying_player: Player =
   {
     ...default_player,

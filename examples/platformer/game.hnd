@@ -185,6 +185,7 @@ let from_layers day night: Board -> Board -> Game =
       spray: calm
     }
   );
+
 -- The camera opens on the first egg, rather than panning in.
 
 let from_level level: LevelData -> Game =
@@ -1302,6 +1303,7 @@ let parked dx dy t: Int -> Int -> Tile -> Game =
 let wins dx dy: Int -> Int -> Bool = (parked dx dy Goal).won;
 
 let picks dx dy: Int -> Int -> Bool = (parked dx dy Plant).score > 0;
+
 test "the goal and a plant want the egg on them, not near them" =
   (
     perform check { title: "square on it", ok: wins 0 0 && picks 0 0 };
@@ -1323,6 +1325,7 @@ test "the goal and a plant want the egg on them, not near them" =
       ok: not (wins 30 0) && not (picks 30 0)
     }
   );
+
 -- From a_switch_latches_and_fires_once_per_arrival in game.rs.
 test "a switch latches, and fires once an arrival" =
   (
@@ -1352,6 +1355,7 @@ test "a switch latches, and fires once an arrival" =
       ok: solid_at again.board 20 12
     }
   );
+
 -- From a_switch_inverts_rather_than_opens and colours_are_separate_circuits
 -- in game.rs.
 test "a switch inverts its colour, and only its colour" =
@@ -1389,6 +1393,7 @@ test "a switch inverts its colour, and only its colour" =
       ok: solid_at on.board 24 12
     }
   );
+
 test "a plate holds a door open while an egg is on it" =
   (
     let g =
@@ -1412,6 +1417,7 @@ test "a plate holds a door open while an egg is on it" =
       ok: solid_at off.board 20 12
     }
   );
+
 test "a teleporter sends an egg to the other of its colour" =
   (
     let g =
@@ -1433,6 +1439,7 @@ test "a teleporter sends an egg to the other of its colour" =
       want: 20
     }
   );
+
 test "cacti send the eggs back, and the world stays as it was" =
   (
     let g =
@@ -1463,6 +1470,7 @@ test "cacti send the eggs back, and the world stays as it was" =
       ok: (cell_at hurt.board 5 12).tile == sky.tile
     }
   );
+
 test "a night door swaps the world" =
   (
     let day =
@@ -1497,6 +1505,7 @@ test "a night door swaps the world" =
   );
 
 let heavy_at x y = at x y (PlayerStart Heavy);
+
 test "a heavy egg smashes a crate it walks into, and another egg does not" =
   (
     let crates = Cons { head: at 8 12 Crate, tail: Nil };
@@ -1521,6 +1530,7 @@ test "a heavy egg smashes a crate it walks into, and another egg does not" =
       ok: normal.active.x < 8 * cell_size
     }
   );
+
 test "a heavy egg sinks through a stack of crates" =
   (
     let stack =
@@ -1558,6 +1568,7 @@ let egg_no g n: Game -> Int -> Egg =
 let tab = { ...nothing, switch: true };
 
 let column e: Egg -> Int = cell_of e.x;
+
 -- From a_split_block_unpacks_a_nested_egg in game.rs.
 test "a splitter unpacks a nested egg" =
   (
@@ -1599,6 +1610,7 @@ test "a splitter unpacks a nested egg" =
       want: 0
     }
   );
+
 -- From a_split_block_spreads_the_freed_eggs_out in game.rs.
 test "a splitter spreads the freed eggs out" =
   (
@@ -1643,6 +1655,7 @@ test "a splitter spreads the freed eggs out" =
       Nil -> perform check { title: "two freed eggs", ok: false }
     }
   );
+
 -- From a_split_block_holds_off_until_you_step_off_it in game.rs.
 test "a splitter holds off until you step off it" =
   (
@@ -1680,6 +1693,7 @@ test "a splitter holds off until you step off it" =
       want: 2
     }
   );
+
 -- From an_inactive_egg_falls_when_the_door_under_it_opens in game.rs.
 test "a waiting egg falls when the door under it opens" =
   (
@@ -1724,6 +1738,7 @@ test "a waiting egg falls when the door under it opens" =
     perform equal { title: "nothing was lost", got: egg_count fallen, want: 2 };
     perform check { title: "it stands again", ok: (egg_no fallen 1).on_ground }
   );
+
 -- From an_egg_that_lands_on_another_nests_into_it in game.rs.
 test "an egg that lands on another nests it" =
   (
@@ -1752,6 +1767,7 @@ test "an egg that lands on another nests it" =
       want: 13 * cell_size - egg_size
     }
   );
+
 -- From a_death_sends_every_egg_back_to_its_start in game.rs.
 test "a death sends every egg back to its start" =
   (
@@ -1816,6 +1832,7 @@ test "a death sends every egg back to its start" =
       want: 0
     }
   );
+
 test "a won level throws confetti once, and it falls under the banner" =
   (
     let won = parked 0 0 Goal;
@@ -1841,6 +1858,7 @@ test "a won level throws confetti once, and it falls under the banner" =
       want: 0
     }
   );
+
 -- From a_parked_egg_holds_a_plate_down in game.rs.
 test "a parked egg holds a plate down" =
   (
@@ -1874,6 +1892,7 @@ test "a parked egg holds a plate down" =
       ok: solid_at off.board 20 12
     }
   );
+
 -- From a_door_will_not_shut_on_an_egg_standing_in_it in game.rs.
 test "a door will not shut on an egg standing in it" =
   (
@@ -1928,6 +1947,7 @@ test "a door will not shut on an egg standing in it" =
       ok: solid_at clear.board 12 12
     }
   );
+
 -- From taking_an_egg_freezes_the_one_you_leave in game.rs.
 test "the egg you leave stops dead" =
   (
@@ -1949,6 +1969,7 @@ test "the egg you leave stops dead" =
       want: 0
     }
   );
+
 -- From a_night_egg_is_out_of_reach_until_night_has_been_seen in game.rs.
 test "a night egg is out of reach until the night has been seen" =
   (
@@ -1964,6 +1985,7 @@ test "a night egg is out of reach until the night has been seen" =
     };
     perform check { title: "and its layer comes up", ok: seen.night }
   );
+
 -- From the_letterbox_demo_opens_with_a_jump_into_a_slot in game.rs. Walk off
 -- the left edge, round the back of the board, into a shaft one cell wide.
 -- The only way on is up two and across one, into a gap one cell high. Without
@@ -2080,6 +2102,7 @@ let rec seam_walk n g worst wrapped: Int -> Game -> Int -> Bool -> { worst: Int,
             < g.cam_x
         )
     );
+
 -- From the_camera_follows_over_a_seam_rather_than_across_the_board in
 -- game.rs.
 test "the camera follows over a seam, not across the board" =
@@ -2090,6 +2113,7 @@ test "the camera follows over a seam, not across the board" =
     perform check { title: "it stayed on the board", ok: walked.inside };
     perform check { title: "no step jumps", ok: walked.worst < 811 + 4 * unit }
   );
+
 -- From an_egg_in_view_is_its_own_button in game.rs.
 test "an egg in view is its own button" =
   (
@@ -2125,6 +2149,7 @@ test "an egg in view is its own button" =
       Nil -> perform check { title: "a target", ok: false }
     }
   );
+
 -- From an_egg_off_the_side_becomes_a_badge_on_that_edge in game.rs.
 test "an egg off the side is a badge on that edge" =
   (
@@ -2150,6 +2175,7 @@ test "an egg off the side is a badge on that edge" =
       Nil -> perform check { title: "a target", ok: false }
     }
   );
+
 test "a press on an egg takes it, and a press on nothing does not" =
   (
     let g =
@@ -2175,6 +2201,7 @@ test "a press on an egg takes it, and a press on nothing does not" =
       want: 1
     }
   );
+
 -- The badge half of a_night_egg_is_out_of_reach_until_night_has_been_seen
 -- in game.rs: a night egg is no target until the night has been seen, and
 -- then it is a badge, because nothing of the other layer is drawn.
@@ -2201,6 +2228,7 @@ let turned cells: List<{ x: Int, y: Int, tile: Tile, turn: Int }> -> Board =
     cells;
 
 let right_wall = map (\y -> { x: 20, y: y, tile: Ground, turn: 0 }) (range 0 15);
+
 -- From a_rotated_egg_falls_through_the_door_its_switch_opens in game.rs: an
 -- egg whose start tile's three turns pull it right falls sideways onto a
 -- switch, through the door it opens, and on to a wall.
@@ -2237,6 +2265,7 @@ test "a sideways egg falls through the door its switch opens" =
       want: 20 * cell_size - egg_size
     }
   );
+
 test "an upside-down egg stands on a ceiling, and jumps down from it" =
   (
     let b =
@@ -2259,6 +2288,7 @@ test "an upside-down egg stands on a ceiling, and jumps down from it" =
       ok: jumped.active.y > g.active.y + cell_size
     }
   );
+
 test "the board starts turned to the first egg, and turns to the next" =
   (
     let b =
@@ -2290,6 +2320,7 @@ test "the board starts turned to the first egg, and turns to the next" =
       want: 9000
     }
   );
+
 test "an egg comes out of a turned teleporter the way it faces" =
   (
     let b =
@@ -2319,6 +2350,7 @@ test "an egg comes out of a turned teleporter the way it faces" =
     perform equal { title: "it arrived", got: cell_of there.active.x, want: 20 };
     perform check { title: "upside down", ok: there.active.grav.y == -1 }
   );
+
 test "on an upside-down board, an egg to the right is to the left" =
   (
     let b =
@@ -2499,6 +2531,7 @@ let room =
         )
         (range 5 11)
     );
+
 -- From sticky-egg.md: holding right alone takes a sticky egg all the way
 -- round the inside of a hollow square, round every corner, and never into a
 -- wall.
@@ -2519,6 +2552,7 @@ test "a sticky egg crawls all the way round the inside of a room" =
     };
     perform check { title: "and never in one", ok: result.clean }
   );
+
 -- From sticky-egg.md: round the outside of a block too, so a surface that
 -- ends is a corner and not a cliff.
 test "a sticky egg crawls round the outside of a block, and never falls" =
@@ -2546,6 +2580,7 @@ test "a sticky egg crawls round the outside of a block, and never falls" =
     };
     perform check { title: "and never in the block", ok: result.clean }
   );
+
 -- From sticky-egg.md: two blocks that touch only at a corner are a barrier.
 test "a sticky egg cannot pass between two blocks that touch at a corner" =
   (
@@ -2570,6 +2605,7 @@ test "a sticky egg cannot pass between two blocks that touch at a corner" =
       ok: not (inside_solid walked)
     }
   );
+
 -- What confinement keeps a sticky egg to: the empty cells it can reach,
 -- across the board's seams, and no further.
 test "a sticky egg's region stops at a wall and goes over a seam" =
@@ -2778,6 +2814,7 @@ let rec doorway n g ok shut_once: Int -> Game -> Bool -> Bool -> { ok: Bool, shu
           cell_size;
       doorway (n - 1) next (ok && not (shut && inside)) (shut_once || shut)
     );
+
 -- From a_door_will_not_shut_on_a_blade_in_the_doorway in game.rs: a pocket
 -- two cells wide, walled at both ends, one cell of it an open door. The
 -- drifter paces in and out of the doorway, and the egg's switch is outside.
@@ -2809,6 +2846,7 @@ test "a door will not shut on a blade in the doorway" =
       ok: result.shut_once
     }
   );
+
 test "a blade sends every egg back to its start" =
   (
     let g =

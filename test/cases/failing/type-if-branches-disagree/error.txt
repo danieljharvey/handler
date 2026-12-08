@@ -1,6 +1,6 @@
-[error]: cannot match Int with Unit
-     ╭──▶ input@1:21-1:23
+[error]: cannot match Int with String
+     ╭──▶ input@1:21-1:26
      │
-   1 │ if true then 1 else ()
-     •                     ┬─
+   1 │ if true then 1 else "one"
+     •                     ┬────
 ─────╯

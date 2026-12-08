@@ -1,0 +1,5 @@
+-- A default is a value. It is copied to every record that leaves the field
+-- out, so it may not run anything.
+type Thing = { id: Int, weight: Int = 1 + 2 }
+
+Thing { id: 1 }

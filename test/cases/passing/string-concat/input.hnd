@@ -2,4 +2,5 @@
 effect writer { print_string: String -> Unit }
 
 let greet who = "hello, " ++ who ++ "!";
+
 perform print_string (greet "strings")

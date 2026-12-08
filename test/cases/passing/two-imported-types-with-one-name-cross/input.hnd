@@ -7,4 +7,5 @@ import "./deep.hnd" (Point as Solid);
 effect sink { discard: { near: Point, far: Solid } -> Unit }
 
 perform discard { near: Point { x: 1, y: 2 }, far: Solid { x: 3, y: 4, z: 5 } };
+
 6

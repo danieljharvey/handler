@@ -423,6 +423,7 @@ test "the first frame" =
       None -> perform check { title: "a first egg", ok: false }
     }
   );
+
 test "the editor's frame" =
   match opening () with {
     Some a ->

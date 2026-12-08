@@ -219,8 +219,11 @@ let rec last xs =
 
 -- A list written out, for the tests.
 let one x = Cons { head: x, tail: Nil };
+
 let two x y = Cons { head: x, tail: one y };
+
 let three x y z = Cons { head: x, tail: two y z };
+
 test "map, filter and the folds" =
   (
     let xs = range 1 4;
@@ -245,6 +248,7 @@ test "map, filter and the folds" =
       want: 4321
     }
   );
+
 test "putting lists together" =
   (
     perform equal {
@@ -268,6 +272,7 @@ test "putting lists together" =
       want: three 3 2 1
     }
   );
+
 test "looking in a list" =
   (
     perform equal { title: "size", got: size (three 7 8 9), want: 3 };
@@ -291,6 +296,7 @@ test "looking in a list" =
     perform check { title: "any_of", ok: any_of (three 1 2 3) (\x -> x == 2) };
     perform check { title: "all_of", ok: all_of (three 1 2 3) (\x -> x > 0) }
   );
+
 test "ranges, zips and sorting" =
   (
     perform equal { title: "range", got: range 2 4, want: three 2 3 4 };
@@ -322,6 +328,7 @@ test "ranges, zips and sorting" =
       want: three { k: 0, v: "b" } { k: 1, v: "a" } { k: 1, v: "c" }
     }
   );
+
 let same_k a b: { k: Int, v: String } -> { k: Int, v: String } -> Bool =
   a.k == b.k;
 test "split_at and merge" =

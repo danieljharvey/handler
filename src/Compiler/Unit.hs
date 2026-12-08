@@ -119,7 +119,7 @@ splitUnits program = Units (reverse built) entry entryUses
         [held | i <- pInstances program, held <- inDictionary i : map snd (inMethods i)]
     typeGroups = map flattenSCC (stronglyConnComp (map typeNode (pTypes program)))
     typeNode decl =
-      (decl, tdName decl, S.toList (tyNames (tdType decl)))
+      (decl, tdName decl, S.toList (tyNames (tdType decl) <> defaultTypes caseTypes decl))
     declUnits =
       [UnitTypes group | group <- typeGroups]
         <> [UnitEffect decl | decl <- pDecls program]
@@ -165,7 +165,7 @@ data Lookups = Lookups
 usesOf :: Lookups -> M.Map Ref UnitId -> UnitBody a -> M.Map Ref UnitId
 usesOf caseTypes scope = \case
   -- A group's own names are not in scope yet, so they resolve to nothing.
-  UnitTypes decls -> resolve scope (S.map RefType (foldMap (tyNames . tdType) decls))
+  UnitTypes decls -> resolve scope (S.map RefType (foldMap (\decl -> tyNames (tdType decl) <> defaultTypes caseTypes decl) decls))
   UnitEffect decl ->
     let params = S.fromList (map paramName (edParams decl))
      in resolve
@@ -203,6 +203,18 @@ usesOf caseTypes scope = \case
           group
   where
     paramName (TyVar name) = TyName name
+
+-- | The declared types a type's defaults name: the ones their cases belong
+-- to, and the ones their signatures write. So a type comes after what its
+-- defaults build, and a change there changes it.
+defaultTypes :: Lookups -> TypeDecl -> S.Set TyName
+defaultTypes caseTypes decl =
+  foldMap
+    ( \(_, e) ->
+        let (_, cases, types) = mentions e
+         in types <> S.fromList (M.elems (M.restrictKeys (lookupCases caseTypes) cases))
+    )
+    (tdDefaults decl)
 
 usesOfExpr :: Lookups -> M.Map Ref UnitId -> Expr a -> M.Map Ref UnitId
 usesOfExpr caseTypes scope expr = usesOfParts caseTypes scope (freeVars expr) (mentions expr)
@@ -401,7 +413,7 @@ testHash test =
 -- | The body with no spans: none on the tree, and none on a declaration.
 stripBody :: UnitBody a -> UnitBody ()
 stripBody body = case () <$ body of
-  UnitTypes decls -> UnitTypes [decl {tdSpan = noSpan} | decl <- decls]
+  UnitTypes decls -> UnitTypes [decl {tdSpan = noSpan, tdDocs = noDocs, tdDefaults = [(f, (noSpan <$ e)) | (f, e) <- tdDefaults decl]} | decl <- decls]
   UnitEffect decl ->
     UnitEffect decl {edSpan = noSpan, edOps = [op {opSpan = noSpan} | op <- edOps decl]}
   UnitClass decl ->
@@ -534,7 +546,11 @@ encodeBody ann = \case
   UnitValue name said bound -> B.char7 'V' <> encIdent name <> encOptional encTy said <> encodeExpr ann bound
   UnitGroup group -> B.char7 'G' <> encList (encBinding ann) group
   where
-    typeDecl decl = tyName (tdName decl) <> encList encTyVar (tdParams decl) <> encTy (tdType decl)
+    typeDecl decl =
+      tyName (tdName decl)
+        <> encList encTyVar (tdParams decl)
+        <> encTy (tdType decl)
+        <> encList (\(f, e) -> encLabel f <> encodeExpr (const mempty) (renameExpr (numbered (exprIds e)) e)) (tdDefaults decl)
     effectDecl decl =
       encEffect (edName decl)
         <> encList encTyVar (edParams decl)

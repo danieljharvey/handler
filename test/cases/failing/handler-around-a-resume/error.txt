@@ -1,6 +1,6 @@
 [error]: cannot build an infinite effect row
-     ╭──▶ input@15:15-15:59
+     ╭──▶ input@16:15-16:59
      │
-  15 │   read x k -> handle k 1 with reader { read y k2 -> k2 2 }
+  16 │   read x k -> handle k 1 with reader { read y k2 -> k2 2 }
      •               ┬───────────────────────────────────────────
 ─────╯

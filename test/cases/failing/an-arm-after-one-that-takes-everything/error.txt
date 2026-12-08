@@ -1,6 +1,6 @@
-[error]: this arm takes every value of its case, so nothing after it can run
-     ╭──▶ input@4:18-4:19
+[error]: this arm can never run: the arms above take every value it could
+     ╭──▶ input@4:28-4:36
      │
    4 │ match A 1 with { A n -> n, A 0 -> 1, B n -> n }
-     •                  ┬
+     •                            ┬───────
 ─────╯

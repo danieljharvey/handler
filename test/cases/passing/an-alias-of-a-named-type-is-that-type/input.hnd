@@ -2,13 +2,20 @@
 -- record and for a variant. Two names were once two types, and intbox was
 -- refused where box<int> was wanted.
 type Box<a> = { held: a }
+
 type Intbox = Box<Int>
+
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
 type Ints = List<Int>
 
 let get b: Box<Int> -> Int = b.held;
+
 let get_again b: Intbox -> Int = get b;
+
 let make n: Int -> Intbox = Box { held: n };
+
 let rec total xs: Ints -> Int =
   match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+
 get_again (make 1) + total (Cons { head: 2, tail: Nil })

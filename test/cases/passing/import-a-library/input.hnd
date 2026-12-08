@@ -3,4 +3,5 @@
 import "./list.hnd" (List, Cons, Nil, size as count);
 
 let helper x = x + 100;
+
 count (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }) + helper 0

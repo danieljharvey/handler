@@ -3,6 +3,7 @@
 -- Dot and show of a Coord are three functions. An instance may use the
 -- method for another type, and its own: show of a Shape shows its Coord.
 type Coord = { x: Int, y: Int }
+
 type Shape = < Dot, Box: Coord >
 
 class Show a { show: a -> String }

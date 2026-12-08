@@ -1,0 +1,18 @@
+-- The cases a match names may come from another file, and so may the cases
+-- its patterns hold. Mop is not imported, and the arms still take every
+-- value: Use (Some t) takes it.
+import "./verbs.hnd" (type Verb, Look, Use, Broom, Bucket);
+
+let f v: Verb -> Int =
+  match v with {
+    Use (Some Broom) -> 1,
+    Use (Some Bucket) -> 2,
+    Use None -> 3,
+    Use (Some t) -> 4,
+    Look -> 5
+  };
+
+f (Use (Some Broom))
+  + f (Use (Some Bucket)) * 10
+  + f (Use None) * 100
+  + f Look * 1000

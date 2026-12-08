@@ -3,4 +3,5 @@
 effect writer { print_string: String -> Unit }
 
 let rec repeat n s = if n == 0 then "" else s ++ repeat (n - 1) s;
+
 perform print_string (repeat 4 "ab")

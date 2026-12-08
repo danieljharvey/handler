@@ -12,4 +12,5 @@ effect abort { fail: Unit -> a }
 
 let rec find n =
   if n > 100 then perform fail () else if n * n > 50 then n else find (n + 1);
+
 handle find 1 with abort { return x -> x, fail u k -> 0 }

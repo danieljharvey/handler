@@ -1,0 +1,11 @@
+-- A case the file does not import can still be the one no arm takes.
+import "./verbs.hnd" (type Verb, Look, Use, Broom, Bucket);
+
+let f v: Verb -> Int =
+  match v with {
+    Use (Some Broom) -> 1,
+    Use (Some Bucket) -> 2,
+    Use None -> 3,
+    Look -> 5
+  };
+f Look

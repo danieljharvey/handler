@@ -2,5 +2,7 @@
 -- word at runtime, and the typechecker keeps them apart, so each comparison
 -- here is on one type.
 let yes = (true == true) == (() == ());
+
 let no = true == false;
+
 if yes then if no then 0 else 1 else 0

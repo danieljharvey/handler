@@ -23,6 +23,7 @@ module Compiler.Load
     linkAnyCached,
     parseFile,
     readFiles,
+    importPath,
     renderLoadError,
     importMessage,
     importSpan,
@@ -59,7 +60,7 @@ import Data.Text.IO qualified as TIO
 import Data.Text.Encoding qualified as TE
 import Data.ByteString qualified as BS
 import Crypto.Hash.SHA256 qualified as SHA256
-import Parser (ParseError (..), builtinClasses, builtinInstances, parseImports, parseSyntax, renderParseError, resolve)
+import Parser (Known (..), ParseError (..), builtinClasses, builtinInstances, parseImports, parseSyntax, renderParseError, resolve)
 import System.FilePath (joinPath, makeRelative, splitDirectories, takeDirectory, (</>))
 
 -- | Every file a build may read, by its path. A path is relative to where
@@ -198,7 +199,7 @@ fileBase path = (1 + fromIntegral word `mod` 2 ^ (30 :: Int)) * 2 ^ (32 :: Int)
 moveProgram :: Int -> Program Span -> Program Span
 moveProgram by program =
   (move <$> program)
-    { pTypes = [t {tdSpan = move (tdSpan t)} | t <- pTypes program],
+    { pTypes = [t {tdSpan = move (tdSpan t), tdDefaults = [(f, move <$> e) | (f, e) <- tdDefaults t]} | t <- pTypes program],
       pDecls =
         [ d {edSpan = move (edSpan d), edOps = [o {opSpan = move (opSpan o)} | o <- edOps d]}
         | d <- pDecls program
@@ -339,7 +340,7 @@ visitAs role files path stack done = do
       importFailed = ImportFailed (labelOf isEntry path) source
   imports <- either (Left . parseFailed) Right (parseImports source)
   (scope, done') <- importScope files path (labelOf isEntry path) source imports (path : stack) done
-  program <- either (Left . parseFailed) Right (parseSyntax (nullaryIn scope) source)
+  program <- either (Left . parseFailed) Right (parseSyntax (knownIn scope (doneModules done')) source)
   -- A library binds and runs nothing, and the file a build starts from
   -- ends in what it runs.
   let units = splitUnits program
@@ -510,6 +511,31 @@ importScope files path label source imports stack done =
 nullaryIn :: M.Map (Space, Text) (Export, FilePath) -> S.Set Label
 nullaryIn scope = S.fromList [Label alias | ((CaseSpace, alias), (ExCase _ True, _)) <- M.toList scope]
 
+-- | What the parser knows of the cases a file imports: which carry a unit,
+-- and every case of each one's variant, so a match can be checked for an
+-- arm for every value. A case of the variant the file does not import is
+-- known by its name in the whole program.
+knownIn :: M.Map (Space, Text) (Export, FilePath) -> M.Map FilePath Module -> Known
+knownIn scope modules =
+  Known
+    (nullaryIn scope)
+    ( M.fromList
+        [ (Label alias, (held, map fst cases))
+        | ((CaseSpace, alias), (ExCase held _, path)) <- M.toList scope,
+          Just m <- [M.lookup path modules],
+          TypeDecl {tdType = TVariant cases} <- modTypes m,
+          held `elem` map fst cases
+        ]
+    )
+    ( S.fromList
+        [ held
+        | ((CaseSpace, _), (ExCase _ _, path)) <- M.toList scope,
+          Just m <- [M.lookup path modules],
+          TypeDecl {tdType = TVariant cases} <- modTypes m,
+          (held, TUnit) <- cases
+        ]
+    )
+
 -- | Nothing the file defines may have a name it also imports, in the same
 -- namespace.
 checkScope ::
@@ -549,7 +575,7 @@ checkCases ::
   Either LoadError ()
 checkCases failed program scope reachable done =
   case [ (at, c, t, file)
-       | (Label c, at) <- sortOn (spanStart . snd) (concatMap casesUsed (pBody program : map testBody (pTests program))),
+       | (Label c, at) <- sortOn (spanStart . snd) (concatMap casesUsed (pBody program : map testBody (pTests program) <> defaults)),
          not (S.member c known),
          Just (Label renamed, t) <- [M.lookup c reachableCases],
          file <- take 1 [path | (path, m) <- M.toList done, definesCase renamed m]
@@ -557,6 +583,7 @@ checkCases failed program scope reachable done =
     [] -> pure ()
     ((at, c, t, file) : _) -> Left (failed (CaseNotImported at c t file))
   where
+    defaults = [e | decl <- pTypes program, (_, e) <- tdDefaults decl]
     known =
       S.fromList
         ( [c | decl <- pTypes program, (Label c, _) <- constructors decl]
@@ -925,7 +952,11 @@ renameTypeDecl :: Renames -> TypeDecl -> TypeDecl
 renameTypeDecl r decl =
   decl
     { tdName = look (rTypes r) (tdName decl),
-      tdType = renameTy r (S.fromList (tdParams decl)) (tdType decl)
+      tdType = renameTy r (S.fromList (tdParams decl)) (tdType decl),
+      -- A default is renamed with the file that declares it, so a file
+      -- that builds the record without importing a case the default names
+      -- still gets that case.
+      tdDefaults = [(f, renameExpr r e) | (f, e) <- tdDefaults decl]
     }
 
 -- | A class, its methods and the types they mention.

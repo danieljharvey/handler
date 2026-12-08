@@ -3,6 +3,7 @@
 -- the file is read again knowing every type's cases, so Green does not take
 -- the atom after it.
 let start = 1;
+
 let pick f = f Green start;
 
 type Light = < Red, Green >
@@ -11,6 +12,9 @@ type Light = < Red, Green >
 effect beep { beep: Unit -> Unit }
 
 let flip l = match l with { Red -> Green, Green -> Red };
+
 let none = Red;
+
 test "flips" = perform equal { title: "red", got: flip Green, want: Red };
+
 pick (\l -> \n -> match flip l with { Red -> n, Green -> 2 })

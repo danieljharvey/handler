@@ -32,8 +32,11 @@ let rec size e =
 
 let e =
   Add { left: Lit 0, right: Add { left: Neg (Neg (Lit 5)), right: Lit 0 } };
+
 let f = Add { left: Neg (Lit 3), right: Lit 10 };
+
 let g = Add { left: Neg (Lit 3), right: Neg (Lit 10) };
+
 size (simplify e) * 10000
   + value (simplify e) * 1000
   + value (simplify f) * 100

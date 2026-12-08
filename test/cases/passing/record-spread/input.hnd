@@ -8,7 +8,9 @@ type Point = { x: Int, y: Int, label: String }
 effect writer { print: Int -> Unit }
 
 let moved p: Point -> Point = { ...p, x: p.x + 1 };
+
 let origin = { x: 0, y: 0, label: "o" };
+
 -- A test runs what the typechecker built, so a spread in one works too.
 test "a spread in a test" =
   perform equal {
@@ -16,12 +18,14 @@ test "a spread in a test" =
     got: { ...origin, x: 3 },
     want: { x: 3, y: 0, label: "o" }
   };
+
 let ordered =
   {
     ...(perform print 1; origin),
     y: (perform print 2; 9),
     x: (perform print 3; 8)
   };
+
 {
   moved: moved (Point { x: 0, y: 0, label: "o" }),
   relabelled: { ...origin, label: "start" },

@@ -205,7 +205,14 @@ module.exports = grammar({
 
     record_type: $ => seq('{', sepEnd(',', $.field_type), '}'),
 
-    field_type: $ => seq(field('label', alias($.name, $.label)), ':', field('type', $._type)),
+    // A field of the record a type declaration names may have a default.
+    // The compiler says where one may go, so this reads one anywhere.
+    field_type: $ => seq(
+      field('label', alias($.name, $.label)),
+      ':',
+      field('type', $._type),
+      optional(seq('=', field('default', $._expression))),
+    ),
 
     variant_type: $ => seq('<', sepEnd(',', $.case_type), '>'),
 
@@ -333,14 +340,14 @@ module.exports = grammar({
 
     lambda: $ => seq('\\', field('parameter', $.name), '->', $._expression),
 
-    if_expression: $ => seq(
+    // The else may be left out, and then goes with the nearest if.
+    if_expression: $ => prec.right(seq(
       'if',
       field('condition', $._expression),
       'then',
       field('then', $._expression),
-      'else',
-      field('else', $._expression),
-    ),
+      optional(seq('else', field('else', $._expression))),
+    )),
 
     // A comparison does not chain, so neither side may be one.
     _comparison: $ => choice(
@@ -471,10 +478,12 @@ module.exports = grammar({
     _arm_pattern: $ => choice($.case_pattern, $._pattern),
 
     // A case may be in a pattern too: Add { left: Lit 0 }. A case after a
-    // case name needs brackets, Neg (Lit n), so the payload is a _pattern.
+    // case name needs brackets, Neg (Lit n), so the payload is a _pattern,
+    // unless its type declares it with no payload: Use None. The compiler
+    // knows which those are, so this reads any case name there.
     case_pattern: $ => seq(
       field('case', $.constructor),
-      optional(field('payload', $._pattern)),
+      optional(field('payload', choice($._pattern, alias($.constructor, $.case_pattern)))),
     ),
 
     // Where a case may stand without brackets: a field's pattern, and what
@@ -486,8 +495,7 @@ module.exports = grammar({
     _literal_pattern: $ => choice($.integer, $.string, $.boolean, $.unit),
 
     // A literal in a pattern is a test, which is what lets several arms name
-    // one case. The last arm for a case tests nothing, so it takes every
-    // value the case holds.
+    // one case. Between them the arms for a case take every value it holds.
     _pattern: $ => choice(
       $.name,
       $.record_pattern,

@@ -2,6 +2,7 @@
 -- resume runs with the state the clause started with, because the first
 -- one's puts went to a continuation of its own.
 effect state { get: Unit -> Int, put: Int -> Unit }
+
 effect choose { flip: Unit -> Bool }
 
 let body u =
@@ -11,6 +12,7 @@ let body u =
     let v = perform put (if b then s + 1 else s + 10);
     perform get ()
   );
+
 handle
   (handle body () with choose { flip x k -> k true + k false })
 with state(s = 1) {

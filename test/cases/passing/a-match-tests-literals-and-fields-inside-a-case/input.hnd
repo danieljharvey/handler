@@ -1,0 +1,24 @@
+-- Literals and record fields inside a case are tested arm by arm. An Int
+-- needs an arm that takes any Int, and true and false are every Bool.
+type Verb = < Look, Use: Option<Int>, Press: { hard: Bool, times: Int } >
+
+let f v: Verb -> Int =
+  match v with {
+    Use (Some 3) -> 30,
+    Use (Some n) -> n,
+    Use None -> 0,
+    Press { hard: true } -> 100,
+    Press { hard: false, times: 2 } -> 200,
+    Press { hard: false } -> 300,
+    Look -> 1
+  };
+
+[
+  f (Use (Some 3)),
+  f (Use (Some 5)),
+  f (Use None),
+  f (Press { hard: true, times: 1 }),
+  f (Press { hard: false, times: 2 }),
+  f (Press { hard: false, times: 7 }),
+  f Look
+]

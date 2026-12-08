@@ -12,4 +12,5 @@ instance Sized List {
 
 let three =
   Cons { head: 1, tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } } };
+
 if empty Nil && not (empty three) then size_of three else 0

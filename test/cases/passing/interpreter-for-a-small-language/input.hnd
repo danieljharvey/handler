@@ -17,7 +17,9 @@ type Scope = < Top, Push: { key: String, held: Int, under: Scope } >
 type Answer = < Ok: { value: Int, steps: Int }, Missing: String >
 
 effect broken { unbound: String -> a }
+
 effect tick { step: Unit -> Unit }
+
 effect writer { print_string: String -> Unit }
 
 -- A number as a string. / truncates, so n / 10 is every digit but the last

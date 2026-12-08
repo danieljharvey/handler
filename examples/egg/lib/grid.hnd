@@ -111,6 +111,7 @@ test "a grid" =
     perform equal { title: "below zero", got: get g (-1) 0, want: None };
     perform equal { title: "past the end of a row", got: get g 3 0, want: None }
   );
+
 test "set and indexed" =
   (
     let g = set (repeat 2 2 0) 1 0 7;
@@ -143,6 +144,7 @@ test "set and indexed" =
       }
     }
   );
+
 let map_option_width o = match o with { Some g -> g.width, None -> -1 };
 test "from_rows" =
   (

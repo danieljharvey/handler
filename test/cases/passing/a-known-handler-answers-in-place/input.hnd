@@ -4,15 +4,20 @@
 -- wins, and a continuation handed out of an inner handler reaches the
 -- handler where it is resumed, not the one it was made under.
 effect reader { read: Unit -> Int }
+
 effect choose { flip: Unit -> Bool }
 
 let rec sum n = if n == 0 then 0 else perform read () + sum (n - 1);
+
 let a = handle sum 3 with reader { read u k -> k 1 };
+
 let b = handle sum 3 with reader { read u k -> k 10 };
+
 let c =
   handle (handle perform read () with reader { read u k -> k 100 }) with reader {
     read u k -> k 1000
   };
+
 let later =
   handle
     (
@@ -24,5 +29,7 @@ let later =
   with reader {
     read u k -> k 5
   };
+
 let d = handle later () with reader { read u k -> k 7 };
+
 a + b + c + d

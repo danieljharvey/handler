@@ -1,4 +1,4 @@
--- The last arm for a case has to take every value of it. Without that rule
--- a match could have a value no arm answers for.
+-- The arms for a case have to take every value of it between them, and A 0
+-- leaves every other Int.
 type T = < A: Int, B: Int >
 match A 1 with { A 0 -> 1, B n -> n }

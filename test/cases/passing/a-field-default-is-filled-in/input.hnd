@@ -1,0 +1,29 @@
+-- A field of a record type's declaration may say what it holds when a
+-- record leaves it out. The default is filled in where the record is built,
+-- after the fields that are written.
+type Look = < Plain, Fancy: String >
+
+type Thing =
+  { id: Int
+  , name: String
+  , look: Look = Plain
+  , to: Option<Int> = None
+  , takeable: Bool = false
+  , rules: Array<Int> = []
+  , heavy: Int -> Bool = \weight -> weight > 10
+  }
+
+let lamp = Thing { id: 1, name: "lamp" };
+
+let plain = match lamp.look with { Plain -> 1, Fancy -> 2 };
+
+let nowhere = match lamp.to with { Some -> 0, None -> 1 };
+
+{
+  plain: plain,
+  nowhere: nowhere,
+  takeable: lamp.takeable,
+  rules: size lamp.rules,
+  heavy: lamp.heavy 20,
+  name: lamp.name
+}
