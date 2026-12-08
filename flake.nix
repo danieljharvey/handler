@@ -36,8 +36,34 @@
           '';
         };
 
+        # The compiler, built by Nix from the cabal file with this nixpkgs' GHC 9.10
+        # packages. Only the files the build reads are its source, so an edit to a
+        # test or an example does not build it again. The tests need the dev shell's
+        # tools, so `cabal test` runs them, not this build.
+        hsLib = pkgs.haskell.lib.compose;
+        # nixpkgs marks diagnose broken for its version bounds, but it builds with GHC 9.10.
+        haskellPackages = pkgs.haskell.packages.ghc910.override {
+          overrides = self: super: {
+            diagnose = hsLib.markUnbroken (hsLib.doJailbreak super.diagnose);
+          };
+        };
+        compiler = pkgs.lib.pipe
+          (haskellPackages.callCabal2nix "compiler"
+            (pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./compiler.cabal ./CHANGELOG.md ./LICENSE ./src ./app ./cbits
+              ];
+            })
+            { })
+          [ hsLib.dontCheck hsLib.dontHaddock hsLib.justStaticExecutables ];
+
       in
       {
+        packages.default = compiler;
+        packages.compiler = compiler;
+        packages.jco = jco;
+
         devShells.default = pkgs.mkShell {
           packages = [
             ghc910
