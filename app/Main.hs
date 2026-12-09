@@ -27,7 +27,7 @@ import Compiler.Bench (benchPassed, renderBenches, runBenches)
 import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Diagnose (Analysis (..), Diagnostic (..), analyse)
-import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, parseFile, readFiles, relabel, renderLoadError, tidy)
+import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, linkWritten, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
@@ -76,7 +76,7 @@ import Control.Monad (foldM, forM, forM_, unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (sort)
+import Data.List (mapAccumL, sort)
 import Data.Map qualified as M
 import Data.Maybe (isJust)
 import Data.Set qualified as S
@@ -519,18 +519,29 @@ compile input program use = do
     orDie report = either (die . report) pure
 
 -- | The files of a build, and them linked into one program. Each warning
--- for the file goes to standard error, and with @--strict@ one stops the
--- build.
+-- for any file of the build, the entry and every library it imports, goes
+-- to standard error, and with @--strict@ one stops the build.
 linkedFor :: Bool -> FilePath -> IO (Input, Program Span)
 linkedFor strict path = do
   input <- inputFor path
-  case linkEntryWritten emptyTypeCache (inputFiles input) (inputEntry input) of
+  let files = inputFiles input
+      entry = inputEntry input
+  case linkEntryWritten emptyTypeCache files entry of
     Left err -> die (renderLoadError (entrySource input) err)
-    Right (Linked program written imports, _) -> do
-      let source = M.findWithDefault mempty (inputEntry input) (inputFiles input)
-          warned = warnings source written imports
-      forM_ warned $ \(Warning at message) ->
-        hPutStrLn stderr (renderPositionIn path source at <> ": warning: " <> message)
+    Right (Linked program written imports, cache) -> do
+      let source = M.findWithDefault mempty entry files
+          -- A library is read as the printer reads it, for what it wrote
+          -- and imports. It linked as part of the entry, so it links again,
+          -- and the cache has its units already.
+          libraryWarnings done file = case linkWritten done files file of
+            Right (Linked _ own items, done') ->
+              let text = M.findWithDefault mempty file files
+               in (done', [(file, text, w) | w <- warnings text own items])
+            Left _ -> (done, [])
+          (_, fromLibraries) = mapAccumL libraryWarnings cache (sort (filter (/= entry) (M.keys files)))
+          warned = [(path, source, w) | w <- warnings source written imports] <> concat fromLibraries
+      forM_ warned $ \(file, text, Warning at message) ->
+        hPutStrLn stderr (renderPositionIn file text at <> ": warning: " <> message)
       if strict && not (null warned)
         then die ("--strict: " <> show (length warned) <> (if length warned == 1 then " warning" else " warnings") <> ", so nothing is built")
         else pure (input, program)
