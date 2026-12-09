@@ -1,1 +1,1 @@
-type Coord = { x: Int, y: Int }
+export type Coord = { x: Int, y: Int }

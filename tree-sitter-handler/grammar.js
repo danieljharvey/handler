@@ -52,8 +52,10 @@ module.exports = grammar({
     // statement here, so the grammar takes any.
     library: $ => repeat1($._item),
 
-    // @import "./list.hnd" (list, Cons, size as count);@
+    // @import "./list.hnd" (list, Cons, size as count);@, and with
+    // @export@ in front it passes them on.
     import_declaration: $ => seq(
+      optional('export'),
       'import',
       field('path', $.string),
       '(',
@@ -234,6 +236,7 @@ module.exports = grammar({
     // anywhere else, so the grammar takes it in any block.
     _item: $ => choice(
       seq($._statement, ';'),
+      $.export,
       $.type_declaration,
       $.effect_declaration,
       $.class_declaration,
@@ -275,6 +278,18 @@ module.exports = grammar({
 
     // A binding may say what it binds. The signature is the type of the
     // name, so the parameters it writes do not change what it says.
+    // What a library gives the files that import it: a binding, a type,
+    // an effect or a class, with @export@ in front.
+    export: $ => seq(
+      'export',
+      choice(
+        seq(choice($.binding, $.recursive_binding), ';'),
+        $.type_declaration,
+        $.effect_declaration,
+        $.class_declaration,
+      ),
+    ),
+
     binding: $ => seq(
       'let',
       field('name', $.name),

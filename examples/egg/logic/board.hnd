@@ -5,14 +5,14 @@ import "../lib/list.hnd" (List, Cons, Nil);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, get, set, from_rows);
 import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (BoardSize, GenericRenderItem);
+import "../types/board.hnd" (BoardSize);
 import "../types/coord.hnd" (Coord, create_coord);
 import "../types/tile.hnd" (Tile, empty_tile);
 
 let create_board_size i: Int -> BoardSize = BoardSize { width: i, height: i };
 
 -- A coord off the board wraps round to the other side.
-let get_tile_by_coord board c: Grid<Tile> -> Coord -> Tile =
+export let get_tile_by_coord board c: Grid<Tile> -> Coord -> Tile =
   with_default empty_tile (
     get board (modulo c.x board.width) (
       modulo
@@ -22,17 +22,14 @@ let get_tile_by_coord board c: Grid<Tile> -> Coord -> Tile =
   );
 
 -- A coord off the board changes nothing, the way Matrix.set says.
-let replace_tile board c t: Grid<Tile> -> Coord -> Tile -> Grid<Tile> =
+export let replace_tile board c t: Grid<Tile> -> Coord -> Tile -> Grid<Tile> =
   set board c.x c.y t;
 
 -- Ragged rows make an empty board, the way Matrix.fromArray says.
-let board_from_array tiles: List<List<Tile>> -> Grid<Tile> =
+export let board_from_array tiles: List<List<Tile>> -> Grid<Tile> =
   with_default (Grid { width: 0, height: 0, cells: [] }) (from_rows tiles);
 
-let render_item_to_coord item: GenericRenderItem<Tile> -> Coord =
-  create_coord item.x item.y;
-
-let board_size_from_board b: Grid<a> -> BoardSize =
+export let board_size_from_board b: Grid<a> -> BoardSize =
   BoardSize { width: b.width, height: b.height };
 -- Not in the original's specs.
 test "a board" =

@@ -8,6 +8,12 @@
 -- > compiler --test <file.hnd>          run the tests written in it
 -- > compiler --bench <file.hnd>         time the benches written in it
 -- > compiler --component <dir> <file>   write the pieces a component needs
+-- > compiler --check <file.hnd>         every error and warning in it
+--
+-- A build, @--component@ and @--check@ print a warning, such as a binding
+-- nothing reads, on standard error, and go on. With @--strict@ anywhere in
+-- the arguments a warning fails them, the way an error does. See
+-- "Compiler.Warn".
 --
 -- The second form writes @\<dir>/core.wat@ and @\<dir>/wit/program.wit@. Turn
 -- them into a component with:
@@ -20,8 +26,8 @@ module Main (main) where
 import Compiler.Bench (benchPassed, renderBenches, runBenches)
 import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
-import Compiler.Diagnose (Diagnostic (..), diagnose)
-import Compiler.Load (LoadError (..), link, parseFile, readFiles, relabel, renderLoadError, tidy)
+import Compiler.Diagnose (Analysis (..), Diagnostic (..), analyse)
+import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
@@ -61,6 +67,7 @@ import Compiler.Unit
     unitDefines,
     unitHashes,
   )
+import Compiler.Warn (Warning (..), warnings)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
@@ -87,12 +94,12 @@ import Text.Read (readMaybe)
 
 main :: IO ()
 main = do
-  (cases, args) <- casesFrom <$> getArgs
+  (strict, (cases, args)) <- fmap casesFrom . strictFrom <$> getArgs
   case args of
     -- The language server, over standard input and output. See "Server".
     ["--lsp"] -> serve >>= \code -> unless (code == 0) exitFailure
     [path] -> do
-      (input, program) <- linkedFor path
+      (input, program) <- linkedFor strict path
       key <- keyFor "wasi" program
       cache <- openCache
       module' <- cached cache key $
@@ -168,13 +175,20 @@ main = do
     -- Every error in the file, not only the first: what an editor shows.
     -- A syntax error skips its statement, and a type error does not stop
     -- the units after it. See "Compiler.Diagnose".
+    --
+    -- A warning comes after the errors, and fails the command only with
+    -- @--strict@.
     ["--check", path] -> do
       files <- readFiles path
       let source = M.findWithDefault T.empty (tidy path) files
-          (found, _) = diagnose emptyTypeCache files path
-      forM_ found $ \(Diagnostic at message) ->
+          (found, _) = analyse emptyTypeCache files path
+          errors = analysisDiagnostics found
+          warned = analysisWarnings found
+      forM_ errors $ \(Diagnostic at message) ->
         putStrLn (renderPositionIn path source at <> ": " <> message)
-      unless (null found) exitFailure
+      forM_ warned $ \(Diagnostic at message) ->
+        putStrLn (renderPositionIn path source at <> ": warning: " <> message)
+      unless (null errors && (not strict || null warned)) exitFailure
     ["--format", path] -> do
       input <- inputFor path
       let source = entrySource input
@@ -190,7 +204,7 @@ main = do
         Left err -> die (renderLoadError (entrySource input) err)
         Right program -> putStr (showUnits program)
     ["--component", dir, path] -> do
-      (input, program) <- linkedFor path
+      (input, program) <- linkedFor strict path
       cache <- openCache
       coreKey <- keyFor "component core" program
       worldKey <- keyFor "component world" program
@@ -203,7 +217,7 @@ main = do
       L.writeFile (dir </> "core.wat") core
     _ ->
       die
-        "usage: compiler [--run | --watch | --test | --bench | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
+        "usage: compiler [--strict] [--run | --watch | --test | --bench | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
 
 -- | Test every file under a folder, each on its own, and say whether all of
 -- it passed.
@@ -356,6 +370,11 @@ passed tested =
       Finished -> True
       _ -> False
 
+-- | @--strict@, anywhere in the arguments: a warning fails the command. It
+-- is taken out, and the rest are the command.
+strictFrom :: [String] -> (Bool, [String])
+strictFrom args = ("--strict" `elem` args, filter (/= "--strict") args)
+
 -- | @--cases n@, anywhere in the arguments: how many new cases a property
 -- runs each time, and how many it may list every one of. It is taken out,
 -- and the rest are the command.
@@ -499,14 +518,22 @@ compile input program use = do
   where
     orDie report = either (die . report) pure
 
--- | The files of a build, and them linked into one program.
-linkedFor :: FilePath -> IO (Input, Program Span)
-linkedFor path = do
+-- | The files of a build, and them linked into one program. Each warning
+-- for the file goes to standard error, and with @--strict@ one stops the
+-- build.
+linkedFor :: Bool -> FilePath -> IO (Input, Program Span)
+linkedFor strict path = do
   input <- inputFor path
-  either
-    (die . renderLoadError (entrySource input))
-    (pure . (,) input)
-    (link (inputFiles input) (inputEntry input))
+  case linkEntryWritten emptyTypeCache (inputFiles input) (inputEntry input) of
+    Left err -> die (renderLoadError (entrySource input) err)
+    Right (Linked program written imports, _) -> do
+      let source = M.findWithDefault mempty (inputEntry input) (inputFiles input)
+          warned = warnings source written imports
+      forM_ warned $ \(Warning at message) ->
+        hPutStrLn stderr (renderPositionIn path source at <> ": warning: " <> message)
+      if strict && not (null warned)
+        then die ("--strict: " <> show (length warned) <> (if length warned == 1 then " warning" else " warnings") <> ", so nothing is built")
+        else pure (input, program)
 
 -- | The key a build of this program is kept under. Linking is all it needs,
 -- so a build found under it skips the typechecker and everything after.

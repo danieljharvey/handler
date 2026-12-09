@@ -4,7 +4,7 @@
 -- "Compiler.Diagnose".
 module DiagnoseSpec (diagnoseTests) where
 
-import Compiler.Diagnose (Diagnostic (..), analyse, definitionAt, diagnose, hoverAt, typeAt)
+import Compiler.Diagnose (Analysis (..), Diagnostic (..), analyse, definitionAt, diagnose, hoverAt, typeAt)
 import Compiler.Typecheck (emptyTypeCache)
 import Compiler.Types (renderPositionIn)
 import Data.List (isInfixOf)
@@ -85,11 +85,11 @@ diagnoseTests =
                 <> "import \"./nowhere.hnd\" (gone);\n"
                 <> "office_room\n"
             office =
-              "import \"../engine.hnd\" (type Thing);\n\n"
-                <> "type Furniture = < Desk, Chair >\n\n"
-                <> "effect writer { shout: String -> Unit }\n\n"
-                <> "let office_room = 1;\n"
-            engine = "type Thing = { id: Int }\n"
+              "export import \"../engine.hnd\" (type Thing);\n\n"
+                <> "export type Furniture = < Desk, Chair >\n\n"
+                <> "export effect writer { shout: String -> Unit }\n\n"
+                <> "export let office_room = 1;\n"
+            engine = "export type Thing = { id: Int }\n"
             files = M.fromList [("main.hnd", entry), ("rooms/office.hnd", office), ("engine.hnd", engine)]
             at prefix = definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix entry)) + 1)
             start text prefix = T.length (fst (T.breakOn prefix text))
@@ -99,21 +99,21 @@ diagnoseTests =
         assertEqual "an effect" (Just ("rooms/office.hnd", start office "effect writer")) (at "writer")
         assertEqual "an operation" (Just ("rooms/office.hnd", start office "shout:")) (at "shout)")
         assertEqual "a type the file passes on goes to its start" (Just ("rooms/office.hnd", 0)) (at "Thing")
-        assertEqual "the path from there" (Just ("engine.hnd", 0)) (definitionAt files "rooms/office.hnd" 10)
+        assertEqual "the path from there" (Just ("engine.hnd", 0)) (definitionAt files "rooms/office.hnd" 17)
         assertEqual "a file that is not there" Nothing (at "nowhere")
         assertEqual "not on an import" Nothing (at "office_room\n"),
       testCase "hover on a type, a case or a field shows its declaration and its docs, from another file" $ do
         let engine =
               T.unlines
                 [ "-- What the player does.",
-                  "type Verb =",
+                  "export type Verb =",
                   "  -- Look at it.",
                   "  < Look",
                   "  , Use: Int",
                   "  >",
                   "",
                   "-- A thing in the story.",
-                  "type Thing =",
+                  "export type Thing =",
                   "  -- Its id.",
                   "  { id: Int",
                   "  , look: String = \"\"",
@@ -154,8 +154,92 @@ diagnoseTests =
       testCase "a type next to an error, and none for what did not check" $ do
         let at = typeIn ("let broken = 1 + true;\n" <> "let fine = 2;\n" <> "0\n")
         assertEqual "the binding that checked" (Just "fine: Int") (at "let broken = 1 + true;\nlet fi")
-        assertEqual "the one that did not" Nothing (at "let bro")
+        assertEqual "the one that did not" Nothing (at "let bro"),
+      testCase "a binding nothing reads is a warning, at its name" $ do
+        let source =
+              T.unlines
+                [ "effect console { print: String -> Unit }",
+                  "let helper x = x + 1;",
+                  "let used y = (",
+                  "  let tmp = y * 2;",
+                  "  let _quiet = 3;",
+                  "  let rec go n = if n == 0 then 0 else go (n - 1)",
+                  "  and stop n = n;",
+                  "  y + go 3",
+                  ");",
+                  "let rec self n = if n == 0 then 0 else self (n - 1);",
+                  "let tested = 1;",
+                  "test \"t\" = tested == 1;",
+                  "perform print \"x\";",
+                  "used 1"
+                ]
+        assertEqual
+          "where, and nothing for _quiet, what a test reads, or a statement"
+          [ ("input.hnd:2:5", "helper is bound and never used. Call it _helper if that is on purpose"),
+            ("input.hnd:4:7", "tmp is bound and never used. Call it _tmp if that is on purpose"),
+            ("input.hnd:7:7", "stop is bound and never used. Call it _stop if that is on purpose"),
+            ("input.hnd:10:9", "self is bound and never used. Call it _self if that is on purpose")
+          ]
+          (warningsIn (M.singleton "input.hnd" source) "input.hnd")
+        assertEqual "a warning is not an error" [] (places source),
+      testCase "a library's exported bindings are what it gives, but a private or a local one is not" $ do
+        let library = "export let given x = (let spare = 1; x);\nlet hidden = 2;\nlet tested = 3;\ntest \"t\" = tested == 3;\n"
+        assertEqual
+          "the local one and the private one"
+          ["input.hnd:1:27", "input.hnd:2:5"]
+          (map fst (warningsIn (M.singleton "input.hnd" library) "input.hnd")),
+      testCase "an import item that brings nothing the file names is a warning" $ do
+        let lib =
+              T.unlines
+                [ "export type Shape = < Circle: Int, Square: Int >",
+                  "export effect log { say: String -> Unit }",
+                  "export class Describe a { describe: a -> String }",
+                  "export let area s = match s with { Circle r -> r * r, Square w -> w * w };",
+                  "export let spare = 5;"
+                ]
+            main' =
+              T.unlines
+                [ "import \"./lib.hnd\" (type Shape, Circle, Square, area, effect log, Describe, spare as other);",
+                  "let say_it s = perform say s;",
+                  "let size: Shape -> Int = area;",
+                  "say_it \"x\"; size (Circle 2)"
+                ]
+            files = M.fromList [("lib.hnd", lib), ("main.hnd", main')]
+        assertEqual
+          "Square, Describe and other, and log is used by its operation"
+          [ ("main.hnd:1:41", "Square is imported and never used"),
+            ("main.hnd:1:67", "Describe is imported and never used"),
+            ("main.hnd:1:77", "other is imported and never used")
+          ]
+          (warningsIn files "main.hnd"),
+      testCase "a type nothing names is a warning, and one a case, a signature or a test names is not" $ do
+        let source =
+              T.unlines
+                [ "export type Shape = < Circle: Int, Square: Int >",
+                  "type Hidden = < H >",
+                  "type Self = < Node: Self, End >",
+                  "type Uses = { s: Shape }",
+                  "type ForTest = < T >",
+                  "type Alias = Int",
+                  "export let make: Alias -> Hidden = \\x -> H;",
+                  "test \"t\" = (let _x = T; true);"
+                ]
+        assertEqual
+          "Self names only itself, and nothing names Uses"
+          [ ("input.hnd:3:6", "the type Self is declared and never used"),
+            ("input.hnd:4:6", "the type Uses is declared and never used")
+          ]
+          (warningsIn (M.singleton "input.hnd" source) "input.hnd"),
+      testCase "no warning while a syntax error skips a statement" $
+        assertEqual "none" [] (warningsIn (M.singleton "input.hnd" threeBroken) "input.hnd")
     ]
+
+-- | Each warning as the CLI's --check writes its place, with its message.
+warningsIn :: M.Map FilePath Text -> FilePath -> [(String, String)]
+warningsIn files path =
+  [ (renderPositionIn path (files M.! path) at, message)
+  | Diagnostic at message <- analysisWarnings (fst (analyse emptyTypeCache files path))
+  ]
 
 -- | The type at the end of a prefix of the source: the cursor goes where
 -- the prefix stops.

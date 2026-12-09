@@ -1,3 +1,3 @@
 -- Egg.Types.Score. PureScript's newtype over Int, with Show, Eq, Ord and
 -- Semiring derived, is the int itself here: + adds two scores.
-type Score = Int
+export type Score = Int

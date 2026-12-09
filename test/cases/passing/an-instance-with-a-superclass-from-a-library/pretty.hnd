@@ -3,6 +3,6 @@
 -- got the field for the class above a second time.
 import "./show.hnd" (Show);
 
-class Pretty a where Show a { pretty: a -> String }
+export class Pretty a where Show a { pretty: a -> String }
 
 instance Pretty Int { pretty n = show n }

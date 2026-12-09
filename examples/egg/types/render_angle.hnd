@@ -4,15 +4,15 @@
 -- canvas, and only the browser draws with one.
 import "../lib/number.hnd" (modulo);
 
-type RenderAngle = Int
+export type RenderAngle = Int
 
 let invert_angle angle: RenderAngle -> RenderAngle = -1 * angle;
 
 -- RenderAngle's Semigroup.
-let increase a b: RenderAngle -> RenderAngle -> RenderAngle =
+export let increase a b: RenderAngle -> RenderAngle -> RenderAngle =
   (let total = a + b; if total > 359 then total - 360 else total);
 
-let decrease a b: RenderAngle -> RenderAngle -> RenderAngle =
+export let decrease a b: RenderAngle -> RenderAngle -> RenderAngle =
   (let total = a - b; if total < 0 then total + 360 else total);
 test "angles" =
   (

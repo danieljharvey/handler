@@ -1,0 +1,4 @@
+-- helper is in numbers.hnd, but only what a file exports can be imported.
+import "./numbers.hnd" (double, helper);
+
+helper (double 1)

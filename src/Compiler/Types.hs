@@ -93,8 +93,8 @@ where
 
 import Data.Char (ord)
 import Data.List (sortOn)
-import Data.Maybe (fromMaybe)
 import Data.Map qualified as M
+import Data.Maybe (fromMaybe)
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
@@ -508,6 +508,11 @@ data Program a = Program
     -- instance is written. See 'InstanceDecl'.
     pInstances :: [InstanceDecl],
     pBody :: Expr a,
+    -- | Where each statement of the file's block written with @export@
+    -- starts, after the word: a type, an effect, a class or a binding. A
+    -- library gives the files that import it these and nothing else of its
+    -- own. See "Compiler.Load".
+    pExports :: [Int],
     -- | The tests the file's block holds, in order. They are not in the
     -- tree: a test runs nothing when the program runs, so nothing that
     -- compiles the program needs to step round one. Each sees the bindings
@@ -805,12 +810,18 @@ builtinNullary = [held | decl <- [optionType, orderingType], TVariant cases <- [
 -- The path is relative to the file the import is written in. Each item
 -- names something the other file declares or binds, in whichever namespace
 -- has it, and may give it another name here.
+--
+-- @export import "./list.hnd" (list);@ passes what it imports on as well:
+-- a file that imports this one may import it from here, under the name it
+-- has here. A plain import is the file's own, and only the file sees it.
 data ImportDecl = ImportDecl
   { idSpan :: Span,
     idPath :: String,
     -- | Where the path is written, for a message about the file.
     idPathSpan :: Span,
-    idItems :: [ImportItem]
+    idItems :: [ImportItem],
+    -- | Whether it is written @export import@.
+    idExport :: Bool
   }
   deriving (Eq, Ord, Show)
 

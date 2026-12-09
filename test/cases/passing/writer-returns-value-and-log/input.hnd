@@ -5,7 +5,7 @@
 -- out, and what it said on the way.
 effect log { tell: Int -> Unit }
 
-handle (let a = perform tell 1; let b = perform tell 2; 99) with log {
+handle (let _a = perform tell 1; let _b = perform tell 2; 99) with log {
   return x -> { value: x, total: 0 },
   tell v k -> let rest = k (); { value: rest.value, total: v + rest.total }
 }

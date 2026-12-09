@@ -10,16 +10,16 @@
 -- Eggs are solid to each other, so an egg stops flush against another, and
 -- that touch nests it. A waiting egg is a weight on a plate, and a door will
 -- not shut on it.
-import "../egg/lib/list.hnd" (List, Cons, Nil, filter, any_of, append, range, concat_map, map_with_index, reverse, size, nth);
+import "../egg/lib/list.hnd" (List, Cons, Nil, filter, any_of, append, range, concat_map, map_with_index, reverse, size);
 import "../egg/lib/grid.hnd" (to_indexed, repeat, indexed_map);
 import "../egg/lib/number.hnd" (modulo, min);
 import "./levels/levels.hnd" (LevelData, level1);
 import "./sine.hnd" (sine, cosine);
 import "./bits.hnd" (Spray, calm, shatter, celebrate, step_bits);
-import "./board.hnd" (Board, Spawn, spawns, cell_at, set_cell, solid_at, layer, day_layer, night_layer, without_starts);
-import "./physics.hnd" (Egg, Input, Spot, Direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, Fall, fall, crush, nearest, overlap, cell_size, egg_size, cell_of, floor_row, unit, insets, solid_column);
+import "./board.hnd" (Board, spawns, cell_at, set_cell, solid_at, day_layer, night_layer, without_starts);
+import "./physics.hnd" (Egg, Input, Spot, Direction, nothing, down, gravity_of, sticky_turn, sticky_aim, egg_at, aim, travel, fall, crush, cell_size, egg_size, cell_of, floor_row, unit, insets, solid_column);
 import "./enemies.hnd" (Blade, blade_size, blades_of, move_blade, works_switches);
-import "./tiles.hnd" (Cell, Tile, Colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Enemy, Saw, Drifter, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky, is_solid);
+import "./tiles.hnd" (Cell, Tile, Colour, sky, Plant, Goal, Cacti, Switch, Plate, Door, Teleport, NightDoor, PlayerStart, Crate, Splitter, Ground, Enemy, Saw, Drifter, Pink, Green, Blue, Open, Closed, Normal, Heavy, Bouncy, Sticky);
 
 -- A board with every cell a sticky egg cannot reach made solid, and which
 -- cells it can, from the board it was made from.
@@ -48,7 +48,7 @@ type DoorCell = { x: Int, y: Int, night: Bool, colour: Colour, open: Bool }
 -- render_x and render_y, slides from where it was to where it is. Every other
 -- time an egg is drawn where it is. confined is the board as the sticky egg
 -- the player moves sees it, kept until the board or its region changes.
-type Game =
+export type Game =
   { board: Board
   , other: Board
   , night: Bool
@@ -127,7 +127,7 @@ let doors_of night b: Bool -> Board -> List<DoorCell> =
 
 -- How far the board turns so an egg's gravity points down the screen, in
 -- hundredths of a degree clockwise.
-let goal_angle g: Direction -> Int =
+export let goal_angle g: Direction -> Int =
   if g.x > 0 then
     9000
   else if g.x < 0 then
@@ -140,7 +140,7 @@ let goal_angle g: Direction -> Int =
 -- A game from its two layers, start tiles and all. The day's eggs come first,
 -- so the egg play starts with is a day egg whenever the level has one, and
 -- the live layer is the first egg's.
-let from_layers day night: Board -> Board -> Game =
+export let from_layers day night: Board -> Board -> Game =
   (
     let eggs =
       map_with_index (\i -> \e -> { ...e, id: i }) (
@@ -188,7 +188,7 @@ let from_layers day night: Board -> Board -> Game =
 
 -- The camera opens on the first egg, rather than panning in.
 
-let from_level level: LevelData -> Game =
+export let from_level level: LevelData -> Game =
   from_layers (day_layer level) (night_layer level);
 
 -------------------------------------------------------------------------------
@@ -263,11 +263,11 @@ let boxes_touch g ax ay asize bx by bsize: Game -> Int -> Int -> Int -> Int -> I
     (g.board.height * cell_size);
 
 -- The blades in the live layer.
-let live_blades g: Game -> List<Blade> =
+export let live_blades g: Game -> List<Blade> =
   filter (\b -> b.night == g.night) g.blades;
 
 -- The eggs in the live layer.
-let live_eggs g: Game -> List<Egg> =
+export let live_eggs g: Game -> List<Egg> =
   filter (\e -> e.night == g.night) (Cons { head: g.active, tail: g.waiting });
 
 -------------------------------------------------------------------------------
@@ -697,7 +697,7 @@ let take_where wanted g: (Egg -> Bool) -> Game -> Game =
 let switch_egg g: Game -> Game = take_where (\e -> true) g;
 
 -- The egg with this id, if it may be taken.
-let take_egg id g: Int -> Game -> Game = take_where (\e -> e.id == id) g;
+export let take_egg id g: Int -> Game -> Game = take_where (\e -> e.id == id) g;
 
 -- Every waiting egg of the live layer falls, in turn, if nothing holds it
 -- up. Every other egg of the live layer is solid to it, the egg the player
@@ -805,7 +805,7 @@ let tap_radius = 24;
 
 -- An egg to press: where it is in the view, and whether it is a badge
 -- standing in for an egg the view cannot show.
-type Target = { id: Int, x: Int, y: Int, badge: Bool }
+export type Target = { id: Int, x: Int, y: Int, badge: Bool }
 
 -- Where a point of the board lands in the view, the short way round.
 -- The board turns about the camera by the view's angle.
@@ -853,7 +853,7 @@ let pin_to_border x y x0 y0 x1 y1: Int -> Int -> Int -> Int -> Int -> Int -> { x
 -- Every egg the player may take, as a point in a view w by h to press. An
 -- egg in view is its own button. One the view cannot show, off the side or
 -- in the layer that is not live, is a badge pinned to the edge nearest it.
-let egg_targets g w h: Game -> Int -> Int -> List<Target> =
+export let egg_targets g w h: Game -> Int -> Int -> List<Target> =
   (
     let inset = badge_r + badge_pad;
     let x1 = if w - inset > inset then w - inset else inset;
@@ -878,7 +878,7 @@ let egg_targets g w h: Game -> Int -> Int -> List<Target> =
 -- A press takes the nearest egg or badge within reach of it.
 -- The egg nearest a point of a view w by h, if any is within a fingertip of
 -- it, by its id.
-let egg_near g w h x y: Game -> Int -> Int -> Int -> Int -> Option<Int> =
+export let egg_near g w h x y: Game -> Int -> Int -> Int -> Int -> Option<Int> =
   (
     let reach = tap_radius * tap_radius;
     let away t = (t.x - x) * (t.x - x) + (t.y - y) * (t.y - y);
@@ -1200,7 +1200,7 @@ let step_play held g: Input -> Game -> Game =
 -- One step. The camera follows where the eggs were drawn last, so a new egg
 -- shows on the step after it is taken. A game that is won stands still, but
 -- for the camera, the flash and the confetti, which go on under the banner.
-let step held g0: Input -> Game -> Game =
+export let step held g0: Input -> Game -> Game =
   (
     let eased = follow (ease_view g0);
     let g =
@@ -1554,7 +1554,8 @@ test "a heavy egg sinks through a stack of crates" =
   );
 
 -- Every egg, the one the player moves first.
-let all_eggs g: Game -> List<Egg> = Cons { head: g.active, tail: g.waiting };
+export let all_eggs g: Game -> List<Egg> =
+  Cons { head: g.active, tail: g.waiting };
 
 let egg_count g: Game -> Int = 1 + size g.waiting;
 

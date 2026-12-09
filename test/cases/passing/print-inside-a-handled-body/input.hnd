@@ -5,7 +5,7 @@ effect reader { read: Unit -> Int }
 effect writer { print: Int -> Unit }
 
 handle
-  (let a = perform read (); let b = perform read (); perform print b)
+  (let _a = perform read (); let b = perform read (); perform print b)
 with reader {
   read x k -> k 1
 }

@@ -1,19 +1,19 @@
 -- A list, and what the game does with one. There is no standard library, so
 -- the game brings its own.
-type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+export type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let rec size xs =
   match xs with { Nil -> 0, Cons { head, tail } -> 1 + size tail };
 
 -- Whether anything in the list is kept by the test.
-let rec any_of xs keep =
+export let rec any_of xs keep =
   match xs with {
     Nil -> false,
     Cons { head, tail } -> keep head || any_of tail keep
   };
 
 -- Every element but the last. A snake that moves loses its tail.
-let rec drop_last xs =
+export let rec drop_last xs =
   match xs with {
     Nil -> Nil,
     Cons { head, tail } ->

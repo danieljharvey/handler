@@ -90,6 +90,7 @@ library
                     , Compiler.Bench
                     , Compiler.TestReport
                     , Compiler.Diagnose
+                    , Compiler.Warn
                     , Compiler.Typecheck.Types
                     , Compiler.Typecheck.Unify
                     , Compiler.Run

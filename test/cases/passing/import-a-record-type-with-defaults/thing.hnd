@@ -1,8 +1,8 @@
 type Look = < Plain, Fancy: String >
 
-type Thing = { id: Int, look: Look = Fancy "brass", weight: Int = 2 }
+export type Thing = { id: Int, look: Look = Fancy "brass", weight: Int = 2 }
 
-let describe thing =
+export let describe thing =
   match thing.look with {
     Plain -> thing.id,
     Fancy -> thing.id * 100 + thing.weight

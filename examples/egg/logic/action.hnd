@@ -1,9 +1,9 @@
 -- Egg.Logic.Action: what the tiles do to the players on them, and what the
 -- players do to the tiles below them.
-import "../lib/list.hnd" (List, Cons, Nil, any_of, one, two);
+import "../lib/list.hnd" (any_of, one, two);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, to_indexed);
-import "../lib/map.hnd" (Table, lookup);
+import "../lib/map.hnd" (lookup);
 import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, is_centered);
 import "../types/game_state.hnd" (GameState);
 import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup);
@@ -102,7 +102,7 @@ let check_all_tiles_below_player gs: GameState -> GameState =
 
 -- checkAllPlayerTileActions <<< checkAllTilesBelowPlayer: the tiles below
 -- first.
-let check_all_actions gs: GameState -> GameState =
+export let check_all_actions gs: GameState -> GameState =
   check_all_player_tile_actions (check_all_tiles_below_player gs);
 
 -- The spec's fixtures.

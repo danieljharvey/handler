@@ -1,12 +1,12 @@
 -- Egg.Types.PlayerType: the kinds of egg and blade, and what each one is.
-import "./resource_url.hnd" (ResourceUrl, TileResource, SpriteResource, LevelResource, RemoteLevelResource);
+import "./resource_url.hnd" (ResourceUrl, SpriteResource);
 import "../lib/text.hnd" (Show);
 
-type PlayerKind =
+export type PlayerKind =
   < Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade >
 
 -- type_ in the original. A kind is what the type says the player is.
-type PlayerType =
+export type PlayerType =
   { frames: Int
   , img: ResourceUrl
   , multiplier: Int
@@ -34,10 +34,10 @@ instance Show PlayerKind {
 }
 
 -- What an egg is worth when two merge. Only the plain coloured eggs are.
-let player_value k: PlayerKind -> Int =
+export let player_value k: PlayerKind -> Int =
   match k with { Egg -> 1, RedEgg -> 2, BlueEgg -> 3, YellowEgg -> 4, _ -> 0 };
 
-let value_to_player n: Int -> Option<PlayerKind> =
+export let value_to_player n: Int -> Option<PlayerKind> =
   match n with {
     1 -> Some Egg,
     2 -> Some RedEgg,
@@ -46,7 +46,7 @@ let value_to_player n: Int -> Option<PlayerKind> =
     other -> None
   };
 
-let default_player_type =
+export let default_player_type =
   PlayerType {
     frames: 18,
     img: SpriteResource "egg-sprite",

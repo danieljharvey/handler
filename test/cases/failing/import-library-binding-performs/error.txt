@@ -1,6 +1,6 @@
 [error]: a file that is imported performs nothing, and a binding here calls something that performs log
-     ╭──▶ noisy.hnd@5:12-5:25
+     ╭──▶ noisy.hnd@5:19-5:32
      │
-   5 │ let done = shout "hello";
-     •            ┬────────────
+   5 │ export let done = shout "hello";
+     •                   ┬────────────
 ─────╯

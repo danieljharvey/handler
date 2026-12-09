@@ -8,7 +8,7 @@ import "../types/resource_url.hnd" (ResourceUrl, SpriteResource);
 let same_kind a b: PlayerKind -> PlayerKind -> Bool = a == b;
 
 -- A table written out.
-let player_types: Table<PlayerKind, PlayerType> =
+export let player_types: Table<PlayerKind, PlayerType> =
   Table {
     same: same_kind,
     entries: [
@@ -109,7 +109,7 @@ let player_types: Table<PlayerKind, PlayerType> =
 let sprite_resources: List<ResourceUrl> =
   map (\t -> t.img) (values player_types);
 
-let get_player_type k: PlayerKind -> PlayerType =
+export let get_player_type k: PlayerKind -> PlayerType =
   with_default default_player_type (lookup player_types k);
 test "player types" =
   (

@@ -1,12 +1,12 @@
 -- Egg.Logic.PathFinder: the way a seeking blade finds its way to an egg.
 -- The JavaScript left in a comment at the end of the original is not ported.
-import "../lib/list.hnd" (List, Cons, Nil, filter, concat, any_of, present, sort, sort_by, first, size as list_size, reverse, nth, last, two);
+import "../lib/list.hnd" (List, Cons, Nil, filter, concat, present, sort, sort_by, first, size as list_size, reverse, nth, last, two);
 import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, get, at);
+import "../lib/grid.hnd" (Grid, at);
 import "../lib/array.hnd" (from_list);
 import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (BoardSize);
-import "../types/coord.hnd" (Coord, SmallCoord, add_small_coord, same_small_coord, from_coord, to_coord, direction_coord, create_coord);
+import "../types/coord.hnd" (Coord, SmallCoord, add_small_coord, from_coord, to_coord, direction_coord, create_coord);
 import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
 import "../types/path_list.hnd" (PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
 
@@ -46,10 +46,6 @@ let find_adjacent_by path_map found c: Grid<Bool> -> (SmallCoord -> Bool) -> Sma
       }
     )
   );
-
--- findAdjacent as the original has it, with the squares found as a list.
-let find_adjacent path_map previous c: Grid<Bool> -> List<SmallCoord> -> SmallCoord -> List<SmallCoord> =
-  find_adjacent_by path_map (\at -> any_of previous (same_small_coord at)) c;
 
 -- What the original's iteratePathList asks of getPreviouslyFound is only
 -- whether a square is in it, and asking a list of every square of every path
@@ -101,13 +97,6 @@ let item_list_to_new_list_by path_map found items: Grid<Bool> -> (SmallCoord -> 
           (find_adjacent_by path_map found head)
       )
   };
-
--- itemListToNewList as the original has it.
-let item_list_to_new_list path_map previous items: Grid<Bool> -> List<SmallCoord> -> List<SmallCoord> -> List<PathEntry> =
-  item_list_to_new_list_by
-    path_map
-    (\at -> any_of previous (same_small_coord at))
-    items;
 
 let iterate_path_list path_map items: Grid<Bool> -> List<PathEntry> -> List<PathEntry> =
   (

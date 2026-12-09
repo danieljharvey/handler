@@ -1,1 +1,1 @@
-let broken x = x + "one";
+export let broken x = x + "one";

@@ -11,7 +11,6 @@ import "./types/input_event.hnd" (InputEvent, LeftArrow, RightArrow);
 import "./lib/list.hnd" (List, Cons, Nil, all_of);
 import "./lib/number.hnd" (modulo, min);
 import "./logic/board.hnd" (board_size_from_board);
-import "./lib/text.hnd" (Show);
 
 -- How long a tick is. The rules move a player by the time passed, so this is
 -- also the time each tick says has passed. A turn and an egg's roll move one
@@ -20,7 +19,7 @@ import "./lib/text.hnd" (Show);
 let tick = 16;
 
 -- A level ready to play, when there is one with that number.
-let start n: Int -> Option<GameState> =
+export let start n: Int -> Option<GameState> =
   match numbered n with {
     None -> None,
     Some l ->
@@ -44,7 +43,7 @@ let is_quit key: Int -> Bool = key == 5;
 -- show draws level n, wait lets a tick go by, and read is the last key.
 -- None from the rules is a level finished, and then the next one starts with
 -- the score so far. After the last level, or on quit, the answer is the score.
-let rec play show wait read n gs =
+export let rec play show wait read n gs =
   (
     show n gs;
     wait tick;

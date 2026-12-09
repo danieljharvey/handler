@@ -1,6 +1,6 @@
 -- Numbers as text, for the Show instances the game has. The language has no
 -- conversion, so it is written here, a digit at a time.
-class Show a { show: a -> String }
+export class Show a { show: a -> String }
 
 let digit n = take (drop "0123456789" n) 1;
 

@@ -15,8 +15,8 @@ handle
         handle
           (
             let b = perform flip ();
-            let u = perform tick ();
-            let v = perform tick ();
+            let _u = perform tick ();
+            let _v = perform tick ();
             if b then 1 else 2
           )
         with count(n = 0) {

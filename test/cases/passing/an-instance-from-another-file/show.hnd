@@ -1,4 +1,4 @@
-class Show a { show: a -> String }
+export class Show a { show: a -> String }
 
 let rec digits n = if n < 10 then digit n else digits (n / 10) ++ digit (n % 10)
 and digit d = take (drop "0123456789" d) 1;

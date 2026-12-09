@@ -1,9 +1,9 @@
 -- Egg.Types.TileAction: what a tile does to a player that reaches it.
 import "../lib/text.hnd" (Show);
 
-type SwitchColour = < Pink, Green >
+export type SwitchColour = < Pink, Green >
 
-type TileAction =
+export type TileAction =
   < NoOp
   , Collectable: Int
   , CompleteLevel

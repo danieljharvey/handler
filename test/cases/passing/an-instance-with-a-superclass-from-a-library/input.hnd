@@ -1,5 +1,4 @@
 -- Pretty Int is in pretty.hnd, and Show, the class above it, in show.hnd.
-import "./show.hnd" (Show);
 import "./pretty.hnd" (Pretty);
 
 pretty 1

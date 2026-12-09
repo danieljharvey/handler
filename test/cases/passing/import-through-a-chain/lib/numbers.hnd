@@ -1,1 +1,1 @@
-let double x = x * 2;
+export let double x = x * 2;

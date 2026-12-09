@@ -26,6 +26,7 @@
   "property"
   "bench"
   "import"
+  "export"
   "as"
   "type"
   "class"

@@ -11,7 +11,7 @@ effect state { get: Unit -> Int, put: Int -> Unit }
   handle
     (
       let a = perform get ();
-      let b = perform put (a + 1);
+      let _b = perform put (a + 1);
       let c = perform get ();
       c + a
     )

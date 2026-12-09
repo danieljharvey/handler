@@ -12,8 +12,8 @@ let apply f x = f x;
 let body u =
   (
     let a = perform get ();
-    let v = perform put (a + 1);
-    let w = perform bump ();
+    let _v = perform put (a + 1);
+    let _w = perform bump ();
     let b = perform get ();
     a * 10 + b
   );
@@ -24,7 +24,7 @@ let run first =
       return x -> \s -> x * 1000 + s,
       get u k -> \s -> k s s,
       put v k -> \s -> (let r = k () v; r + s),
-      bump u k -> \s -> (let w = perform say s; apply (k ()) (s + 5))
+      bump u k -> \s -> (let _w = perform say s; apply (k ()) (s + 5))
     }
   )
     first;

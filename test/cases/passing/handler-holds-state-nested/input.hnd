@@ -6,9 +6,11 @@ effect log { note: Int -> Unit }
 
 handle
   (
-    handle (let u = perform note 3; let v = perform note 4; 0) with log(total = 0) {
+    handle
+      (let _u = perform note 3; let _v = perform note 4; 0)
+    with log(total = 0) {
       return x -> total,
-      note n k -> let w = perform note n; k () (total + n)
+      note n k -> let _w = perform note n; k () (total + n)
     }
   )
 with log(seen = 0) {

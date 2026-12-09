@@ -1,2 +1,2 @@
 -- A point in space.
-type Point = { x: Int, y: Int, z: Int }
+export type Point = { x: Int, y: Int, z: Int }

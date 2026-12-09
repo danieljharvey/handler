@@ -1,1 +1,1 @@
-type Answer = < Yes, No >
+export type Answer = < Yes, No >

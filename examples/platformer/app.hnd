@@ -19,13 +19,13 @@ import "../egg/lib/array.hnd" (to_list);
 import "../egg/lib/grid.hnd" (repeat, to_indexed);
 import "./game.hnd" (Game, from_level, from_layers, step, take_egg, egg_targets);
 import "./touch.hnd" (Finger, read_fingers, with_gestures);
-import "./board.hnd" (Board, layer, cell_at, set_cell, day_layer, night_layer);
+import "./board.hnd" (Board, cell_at, set_cell, day_layer, night_layer);
 import "./levels/levels.hnd" (levels, LevelData);
 import "./physics.hnd" (Input, Touch, nothing);
-import "./tiles.hnd" (Cell, Tile, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground);
+import "./tiles.hnd" (Cell, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground);
 import "../egg/lib/text.hnd" (Show);
 
-type Mode = < Menu, Play, Edit >
+export type Mode = < Menu, Play, Edit >
 
 -- level is the one on the board, or in the menu the one the board had, and
 -- campaign says whether the board is still that level: the editor takes it
@@ -35,7 +35,7 @@ type Mode = < Menu, Play, Edit >
 -- day and night are the layers play starts from, and the layers the editor
 -- paints. tool is the palette's tile the editor paints with, and edit_night
 -- says which layer it paints.
-type App =
+export type App =
   { mode: Mode
   , level: Int
   , campaign: Bool
@@ -52,11 +52,11 @@ type App =
 
 -- What the app asks of the host in a step: nothing, to keep the board, or a
 -- level file to load.
-type Order = < Stay, Save: LevelData, Pick >
+export type Order = < Stay, Save: LevelData, Pick >
 
 -- The names the menu lists the levels by, from levels.rs. They label the
 -- rows and nothing else: the game itself talks in numbers.
-let names =
+export let names =
   [
     "Letterbox",
     "Crate Escape",
@@ -114,7 +114,7 @@ let start n a: Int -> App -> App =
 let edit a: App -> App = { ...a, mode: Edit, campaign: false, fingers: Nil };
 
 -- The app as it opens: on level one, with ground in the editor's hand.
-let opening u: Unit -> Option<App> =
+export let opening u: Unit -> Option<App> =
   match get levels 0 with {
     Some level ->
       Some (
@@ -139,7 +139,7 @@ let opening u: Unit -> Option<App> =
 -- The line under the win banner, which says what comes next. The level's
 -- number and not its name: the names belong to the menu. A board from the
 -- editor has nothing to go on to, so the line points at the ways out.
-let win_hint level: Option<Int> -> String =
+export let win_hint level: Option<Int> -> String =
   match level with {
     Some n ->
       match level_after n with {
@@ -151,7 +151,7 @@ let win_hint level: Option<Int> -> String =
   };
 
 -- The level the board is, if it is still one.
-let campaign_level a: App -> Option<Int> =
+export let campaign_level a: App -> Option<Int> =
   if a.campaign then Some a.level else None;
 
 -------------------------------------------------------------------------------
@@ -185,9 +185,9 @@ let on_button held: Input -> Bool = on_button_in held.view_w held;
 -- are the levels and the editor.
 let row_count = level_count + 1;
 
-type Layout = { top: Int, row_h: Int, box_h: Int, box_w: Int, left: Int }
+export type Layout = { top: Int, row_h: Int, box_h: Int, box_w: Int, left: Int }
 
-let layout w h: Int -> Int -> Layout =
+export let layout w h: Int -> Int -> Layout =
   (
     let available = h - 56 - 34;
     let row_h = if 42 * row_count > available then available / row_count else 42;
@@ -222,24 +222,24 @@ let row_at held: Input -> Option<Int> =
 -- to a row with 4 between them, a line of text under it, and the board
 -- below that, a cell to every 32 pixels. The canvas is as wide as the board,
 -- or the palette if that is wider.
-let palette_cols = 11;
+export let palette_cols = 11;
 
-let palette_tile = 40;
+export let palette_tile = 40;
 
-let palette_pad = 4;
+export let palette_pad = 4;
 
 let palette_rows = (size palette + palette_cols - 1) / palette_cols;
 
-let editor_header =
+export let editor_header =
   palette_pad + palette_rows * (palette_tile + palette_pad) + 22;
 
-let editor_width b: Board -> Int =
+export let editor_width b: Board -> Int =
   (
     let palette_w = palette_cols * (palette_tile + palette_pad) + palette_pad;
     if b.width * 32 > palette_w then b.width * 32 else palette_w
   );
 
-let editor_height b: Board -> Int = editor_header + b.height * 32;
+export let editor_height b: Board -> Int = editor_header + b.height * 32;
 
 -- Which palette tile a press is on, if any. The gaps between tiles are
 -- nobody's.
@@ -279,7 +279,7 @@ let board_at b x y: Board -> Int -> Int -> Option<{ x: Int, y: Int }> =
 -------------------------------------------------------------------------------
 
 -- The layer the editor paints, and the other one.
-let painted a: App -> Board = if a.edit_night then a.night else a.day;
+export let painted a: App -> Board = if a.edit_night then a.night else a.day;
 
 let other a: App -> Board = if a.edit_night then a.day else a.night;
 
@@ -399,7 +399,7 @@ let level_of a: App -> LevelData =
 
 -- What a step asks of the host: in the editor, S keeps the board, in the
 -- browser and as a file, and L asks for a level file.
-let order_of held a: Input -> App -> Order =
+export let order_of held a: Input -> App -> Order =
   if a.mode != Edit then
     Stay
   else if held.letter == "s" then
@@ -410,7 +410,7 @@ let order_of held a: Input -> App -> Order =
     Stay;
 
 -- A level file the host has read: the editor opens on it.
-let loaded level a: LevelData -> App -> App =
+export let loaded level a: LevelData -> App -> App =
   edit {
     ...a,
     day: day_layer level,
@@ -496,7 +496,7 @@ let play_step held a: Input -> App -> App =
       )
   );
 
-let step_app held a: Input -> App -> App =
+export let step_app held a: Input -> App -> App =
   match a.mode with {
     Menu -> menu_step held a,
     Play -> play_step held a,
@@ -505,7 +505,7 @@ let step_app held a: Input -> App -> App =
 
 -- How strongly the title card shows, in hundredths: full until its fade,
 -- then less each step, and gone after it.
-let title_strength a: App -> Int =
+export let title_strength a: App -> Int =
   if a.mode != Play || not a.campaign || a.age >= title_steps then
     0
   else if a.age < title_steps - title_fade then

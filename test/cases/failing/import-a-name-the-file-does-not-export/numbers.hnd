@@ -1,0 +1,3 @@
+let helper x = x;
+
+export let double x = helper x * 2;

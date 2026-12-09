@@ -8,7 +8,7 @@ let rec go n =
   if n == 0 then
     0
   else
-    (let a = perform read (); let u = perform print a; a + go (n - 1));
+    (let a = perform read (); let _u = perform print a; a + go (n - 1));
 
 handle (handle go 5 with writer { print v k -> 10 + k () }) with reader {
   read x k -> 2 * k 3

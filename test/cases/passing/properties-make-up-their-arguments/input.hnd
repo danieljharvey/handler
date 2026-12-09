@@ -2,7 +2,7 @@
 -- types: a hundred cases, from a seed that is the hash of the title. The
 -- first case that fails is made smaller until no smaller one fails, and its
 -- arguments are reported.
-import "./list.hnd" (List, Cons, Nil, reverse);
+import "./list.hnd" (List, reverse);
 
 type Point = { x: Int, y: Int }
 

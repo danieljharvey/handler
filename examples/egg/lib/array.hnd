@@ -22,7 +22,8 @@ let rec take_array xs n =
       { values: append left.values right.values, rest: right.rest }
     );
 
-let from_list xs: List<a> -> Array<a> = (take_array xs (list_size xs)).values;
+export let from_list xs: List<a> -> Array<a> =
+  (take_array xs (list_size xs)).values;
 
 -- The values from i down to 0, put in front of done.
 let rec to_list_from xs i done: Array<a> -> Int -> List<a> -> List<a> =
@@ -31,7 +32,7 @@ let rec to_list_from xs i done: Array<a> -> Int -> List<a> -> List<a> =
     None -> done
   };
 
-let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil;
+export let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil;
 
 -- The values one gives for each index from low up to high. one gives an
 -- array of one value, or none to leave the index out.
@@ -47,14 +48,14 @@ let rec build_range one low high: (Int -> Array<a>) -> Int -> Int -> Array<a> =
     );
 
 -- f of each value with where it is.
-let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
+export let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
   build_range (\i -> match get xs i with { Some v -> [f i v], None -> [] }) 0 (
     size
       xs
   );
 
 -- f of the values at each place both arrays have.
-let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
+export let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
   build_range
     (
       \i -> match get xs i with {

@@ -17,7 +17,7 @@ import "./sine.hnd" (sine, cosine);
 
 -- colour is a CSS colour. id is the same bit from one frame to the next, so
 -- the host can draw between them.
-type Bit =
+export type Bit =
   { x: Int
   , y: Int
   , vx: Int
@@ -31,9 +31,9 @@ type Bit =
 
 -- The bits in the air, the generator's state, and the id the next bit
 -- gets.
-type Spray = { bits: List<Bit>, seed: Int, next: Int }
+export type Spray = { bits: List<Bit>, seed: Int, next: Int }
 
-let calm = Spray { bits: Nil, seed: 20240917, next: 0 };
+export let calm = Spray { bits: Nil, seed: 20240917, next: 0 };
 
 -- The shell, white and buff, and the yolk.
 let shell = ["#f5f0e6", "#e0d6c4", "#ffcd46"];
@@ -102,16 +102,16 @@ let burst cx cy count speed colours s0: Int -> Int -> Int -> Int -> Array<String
   );
 
 -- The shell of an egg whose centre is there.
-let shatter cx cy s: Int -> Int -> Spray -> Spray =
+export let shatter cx cy s: Int -> Int -> Spray -> Spray =
   burst cx cy 12 shell_speed shell s;
 
 -- The confetti for an egg whose centre is there.
-let celebrate cx cy s: Int -> Int -> Spray -> Spray =
+export let celebrate cx cy s: Int -> Int -> Spray -> Spray =
   burst cx cy 44 confetti_speed confetti s;
 
 -- One step: each bit falls, moves, and ages, and a bit whose time is up is
 -- gone.
-let step_bits s: Spray -> Spray =
+export let step_bits s: Spray -> Spray =
   {
     ...s,
     bits: filter (\b -> b.life > 0) (

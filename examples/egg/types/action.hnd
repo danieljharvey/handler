@@ -1,9 +1,9 @@
 -- Egg.Types.Action: what the game is doing between frames. PureScript's
 -- constructors with several fields carry a record here.
 import "../lib/text.hnd" (Show);
-import "./clockwise.hnd" (Clockwise, AntiClockwise);
+import "./clockwise.hnd" (Clockwise);
 
-type Action =
+export type Action =
   < Paused
   , Playing
   , Turning: { clockwise: Clockwise, angle: Int }

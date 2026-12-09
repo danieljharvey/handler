@@ -3,9 +3,9 @@
 --
 -- A level is its board as a string, one character for each tile id, 0 to 9
 -- and then a to z, row after row. decode in level.hnd reads it back.
-type Level = { id: Int, width: Int, height: Int, tiles: String }
+export type Level = { id: Int, width: Int, height: Int, tiles: String }
 
-let level1 =
+export let level1 =
   Level {
     id: 1,
     width: 14,
@@ -26,7 +26,7 @@ let level1 =
       ++ "23222222222232"
   };
 
-let level2 =
+export let level2 =
   Level {
     id: 2,
     width: 14,
@@ -47,7 +47,7 @@ let level2 =
       ++ "242121893818c8"
   };
 
-let level3 =
+export let level3 =
   Level {
     id: 3,
     width: 12,
@@ -66,7 +66,7 @@ let level3 =
       ++ "113912183211"
   };
 
-let level4 =
+export let level4 =
   Level {
     id: 4,
     width: 14,
@@ -87,7 +87,7 @@ let level4 =
       ++ "23232323232323"
   };
 
-let level5 =
+export let level5 =
   Level {
     id: 5,
     width: 14,
@@ -108,7 +108,7 @@ let level5 =
       ++ "888113bb111888"
   };
 
-let level6 =
+export let level6 =
   Level {
     id: 6,
     width: 14,
@@ -129,7 +129,7 @@ let level6 =
       ++ "1e88111111kbb1"
   };
 
-let level7 =
+export let level7 =
   Level {
     id: 7,
     width: 13,
@@ -149,7 +149,7 @@ let level7 =
       ++ "aka1afa4aja1a"
   };
 
-let level8 =
+export let level8 =
   Level {
     id: 8,
     width: 12,
@@ -168,7 +168,7 @@ let level8 =
       ++ "113a1111111g"
   };
 
-let level9 =
+export let level9 =
   Level {
     id: 0,
     width: 13,
@@ -188,7 +188,7 @@ let level9 =
       ++ "8982111111189"
   };
 
-let level10 =
+export let level10 =
   Level {
     id: 10,
     width: 10,
@@ -205,7 +205,7 @@ let level10 =
       ++ "a88888888a"
   };
 
-let level11 =
+export let level11 =
   Level {
     id: 0,
     width: 16,
@@ -228,7 +228,7 @@ let level11 =
       ++ "8888888888888888"
   };
 
-let level12 =
+export let level12 =
   Level {
     id: 12,
     width: 12,
@@ -247,7 +247,7 @@ let level12 =
       ++ "919999999918"
   };
 
-let level13 =
+export let level13 =
   Level {
     id: 13,
     width: 12,
@@ -266,7 +266,7 @@ let level13 =
       ++ "b4bbbbbbbb4b"
   };
 
-let level14 =
+export let level14 =
   Level {
     id: 14,
     width: 13,
@@ -286,7 +286,7 @@ let level14 =
       ++ "3232112121212"
   };
 
-let level15 =
+export let level15 =
   Level {
     id: 0,
     width: 11,
@@ -304,7 +304,7 @@ let level15 =
       ++ "88888888888"
   };
 
-let level16 =
+export let level16 =
   Level {
     id: 16,
     width: 12,
@@ -323,7 +323,7 @@ let level16 =
       ++ "222222222222"
   };
 
-let level17 =
+export let level17 =
   Level {
     id: 17,
     width: 20,
@@ -350,7 +350,7 @@ let level17 =
       ++ "11111111111111111111"
   };
 
-let level18 =
+export let level18 =
   Level {
     id: 18,
     width: 20,
@@ -377,7 +377,7 @@ let level18 =
       ++ "m1113a111a111111111a"
   };
 
-let level19 =
+export let level19 =
   Level {
     id: 19,
     width: 20,
@@ -404,7 +404,7 @@ let level19 =
       ++ "21a4a222222222222a42"
   };
 
-let level20 =
+export let level20 =
   Level {
     id: 0,
     width: 13,
@@ -424,7 +424,7 @@ let level20 =
       ++ "2h21211111111"
   };
 
-let level21 =
+export let level21 =
   Level {
     id: 4,
     width: 10,
@@ -441,7 +441,7 @@ let level21 =
       ++ "0000a00422"
   };
 
-let level22 =
+export let level22 =
   Level {
     id: 2,
     width: 11,

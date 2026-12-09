@@ -13,7 +13,7 @@ effect beep { beep: Unit -> Unit }
 
 let flip l = match l with { Red -> Green, Green -> Red };
 
-let none = Red;
+let _none = Red;
 
 test "flips" = perform equal { title: "red", got: flip Green, want: Red };
 

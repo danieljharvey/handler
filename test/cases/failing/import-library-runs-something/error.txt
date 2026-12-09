@@ -1,8 +1,8 @@
 [error]: a file that is imported binds values and runs nothing, so it ends with its last binding
-     ╭──▶ noisy.hnd@5:1-7:13
+     ╭──▶ noisy.hnd@5:1-7:20
      │
    5 │ ╭┤ perform print one;
    6 │ │
-   7 │ ├┤ let two = 2;
+   7 │ ├┤ export let two = 2;
      • │
 ─────╯

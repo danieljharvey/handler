@@ -8,7 +8,7 @@ type Point = { x: Int, y: Int }
 type Heading = < North, South, East, West >
 
 -- grew says the last step reached the food, so the loop knows to place more.
-type Game =
+export type Game =
   { snake: List<Point>
   , heading: Heading
   , food: Point
@@ -17,9 +17,9 @@ type Game =
   , grew: Bool
   }
 
-let width = 20;
+export let width = 20;
 
-let height = 12;
+export let height = 12;
 
 -- One step past an edge comes back in at the other side.
 let wrap n edge = if n < 0 then edge - 1 else if n >= edge then 0 else n;
@@ -55,7 +55,7 @@ let opposite a b =
 
 -- A key turns the snake, but never straight back into itself. A spread has
 -- to know which record it copies, so the rules that copy one say.
-let turn g key: Game -> Int -> Game =
+export let turn g key: Game -> Int -> Game =
   (
     let wanted = heading_of key g.heading;
     { ...g, heading: if opposite wanted g.heading then g.heading else wanted }
@@ -63,7 +63,7 @@ let turn g key: Game -> Int -> Game =
 
 -- The snake moves one step. It grows when the step reaches the food, and the
 -- game is over when it reaches the snake.
-let advance g: Game -> Game =
+export let advance g: Game -> Game =
   match g.snake with {
     Nil -> g,
     Cons { head, tail } ->
@@ -95,9 +95,9 @@ let rec free_from snake n tries =
         c
     );
 
-let place snake n = free_from snake n (width * height);
+export let place snake n = free_from snake n (width * height);
 
-let start =
+export let start =
   Game {
     snake: Cons {
       head: Point { x: 5, y: 5 },
@@ -134,7 +134,7 @@ let rec row g y x =
 let rec rows g y =
   if y == height then "" else row g y 0 ++ "\n" ++ rows g (y + 1);
 
-let render g = rows g 0 ++ "score " ++ show g.score;
+export let render g = rows g 0 ++ "score " ++ show g.score;
 test "a step east" =
   perform equal {
     title: "x goes up",

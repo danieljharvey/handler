@@ -519,21 +519,22 @@ parseSyntax imported input = do
         Left err -> Left (syntaxError err)
         Right program -> Right program {pTypes = [t {tdDocs = (tdDocs t) {docsOwn = docAbove (spanStart (tdSpan t))}} | t <- pTypes program]}
     -- The @--@ lines right above a type, with nothing else on the line
-    -- @type@ is on, and no blank line between.
+    -- @type@ is on but @export@, and no blank line between.
     docAbove at = case reverse (T.splitOn "\n" (T.take at input)) of
       (partial : above)
-        | T.all (== ' ') partial -> reverse (map T.strip (takeWhile (("--" `T.isPrefixOf`) . T.stripStart) above))
+        | T.strip partial `elem` ["", "export"] -> reverse (map T.strip (takeWhile (("--" `T.isPrefixOf`) . T.stripStart) above))
       _ -> []
     ahead =
       knownOf
         [ t
         | line <- T.splitOn "\n" input,
-          "type " `T.isPrefixOf` line,
-          Right t <- [evalState (runParserT (typeDeclParser <* many anySingle) "input" (lineAndAfter line)) (builtin <> imported)]
+          Just declared <- [T.stripPrefix "type " line *> Just line <|> (T.stripPrefix "export " line >>= \rest -> T.stripPrefix "type " rest *> Just rest)],
+          Right t <- [evalState (runParserT (typeDeclParser <* many anySingle) "input" (lineAndAfter line declared)) (builtin <> imported)]
         ]
     -- The declaration may go over several lines, so it is read from where
-    -- its line starts to the end of the file.
-    lineAndAfter line = snd (T.breakOn line input)
+    -- its line starts to the end of the file. A type written with @export@
+    -- is read from its @type@.
+    lineAndAfter line declared = T.drop (T.length line - T.length declared) (snd (T.breakOn line input))
 
 -- | The imports at the top of a file, and nothing after them.
 parseImports :: Text -> Either ParseError [ImportDecl]
@@ -686,6 +687,7 @@ keywords :: [Text]
 keywords =
   [ "let",
     "import",
+    "export",
     "test",
     "property",
     "bench",
@@ -894,8 +896,9 @@ fieldSeparator = () <$ symbol ":"
 programParser :: Parser (Program Span)
 programParser = do
   imports <- many importParser
-  declared <- many (Left <$> typeDeclParser <|> Right . Left <$> effectDeclParser <|> Right . Right <$> classDeclParser)
-  let types = lefts declared
+  marked <- many (exportable (Left <$> typeDeclParser <|> Right . Left <$> effectDeclParser <|> Right . Right <$> classDeclParser))
+  let declared = map fst marked
+      types = lefts declared
   imported <- get
   put (imported <> knownOf types)
   (body, items) <- topBlockParser
@@ -907,10 +910,19 @@ programParser = do
         pClasses = rights (rights declared) <> [c | TopClass c <- items],
         pInstances = [i | TopInstance i <- items],
         pBody = body,
+        pExports = [at | (_, Just at) <- marked] <> [at | TopExport at <- items],
         pTests = [t | TopTest t <- items],
         pEntry = not (endsEmpty body)
       }
   where
+    -- A declaration before the block, with @export@ in front or not. The
+    -- word is read only when a declaration follows it, so @export let@
+    -- is left for the block.
+    exportable p = do
+      exported <- option False (True <$ try (keyword "export" <* lookAhead (keyword "type" <|> keyword "effect" <|> keyword "class")))
+      at <- getOffset
+      x <- p
+      pure (x, if exported then Just at else Nothing)
     -- The @()@ 'topBlockParser' puts where a library has no expression is
     -- the only one with nothing written under it.
     endsEmpty (Expr at body) = case body of
@@ -931,6 +943,7 @@ programParser = do
 importParser :: Parser ImportDecl
 importParser = do
   start <- getOffset
+  exported <- option False (True <$ try (keyword "export" <* lookAhead (keyword "import")))
   keyword "import"
   pathStart <- getOffset
   path <- stringLiteral
@@ -938,7 +951,7 @@ importParser = do
   items <- parensList itemParser
   _ <- symbol ";"
   end <- getOffset
-  pure (ImportDecl (Span start end) path (Span pathStart pathEnd) items)
+  pure (ImportDecl (Span start end) path (Span pathStart pathEnd) items exported)
   where
     parensList item = between (symbol "(") (symbol ")") (item `sepEndBy` symbol ",")
     itemParser = do
@@ -2041,6 +2054,8 @@ data TopItem
   | TopEffect EffectDecl
   | TopClass ClassDecl
   | TopInstance InstanceDecl
+  | -- | A statement written with @export@ starts here, after the word.
+    TopExport Int
 
 libraryEnd :: Parser (Expr Span)
 libraryEnd = do
@@ -2051,7 +2066,7 @@ libraryEnd = do
 blockParserWith :: Bool -> Parser (Expr Span, [TopItem])
 blockParserWith top = do
   start <- getOffset
-  choice ((if top then [test, declared, instance' start] else [testNotHere, declaredNotHere]) <> [binding start, plain start])
+  choice ((if top then [test, declared, instance' start, exported] else [testNotHere, declaredNotHere, exportNotHere]) <> [binding start, plain start])
   where
     rest
       | top = ((,[]) <$> libraryEnd) <|> blockParserWith top
@@ -2079,6 +2094,19 @@ blockParserWith top = do
       (decl, build) <- instanceParser
       (body, items) <- rest
       pure (wrap start build body, TopInstance decl : items)
+
+    -- @export@ goes in front of what a file gives the files that import
+    -- it: a binding, a type, an effect or a class.
+    exported = do
+      keyword "export"
+      at <- getOffset
+      (body, items) <- declared <|> binding at <|> failAt at "export goes in front of a let, a type, an effect or a class"
+      pure (body, TopExport at : items)
+
+    exportNotHere = do
+      at <- getOffset
+      keyword "export"
+      failAt at "export goes in front of a statement of the block a file is, not inside an expression"
 
     declaredNotHere = do
       at <- getOffset

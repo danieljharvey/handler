@@ -5,8 +5,8 @@ module CacheSpec (cacheTests) where
 
 import Compiler.Cache (buildKey, cached, openCache)
 import Compiler.Load (link)
-import Compiler.Test (Check (..), TestRun (..), Verdict (..), prepareTests, resultKey, runTest, runTestCached)
 import Compiler.Run (Input (..), runCached)
+import Compiler.Test (Check (..), TestRun (..), Verdict (..), prepareTests, resultKey, runTest, runTestCached)
 import Compiler.Typecheck (CacheStats (..), emptyTypeCache)
 import Compiler.Types (Program, Span)
 import Compiler.Unit (UnitHash)
@@ -132,7 +132,7 @@ importer =
     <> "eight\n"
 
 library :: Text
-library = "let twice x = x * 2;\n"
+library = "export let twice x = x * 2;\n"
 
 -- | A property that fails only for a big number.
 rare :: Text

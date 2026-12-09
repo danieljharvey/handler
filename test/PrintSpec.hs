@@ -101,7 +101,7 @@ examples =
     ]
   where
     printsAs source expected = do
-      let files = M.fromList [("input.hnd", T.pack source), ("a.hnd", T.pack "let x = 1;\n"), ("b.hnd", T.pack "let y = 2;\n")]
+      let files = M.fromList [("input.hnd", T.pack source), ("a.hnd", T.pack "export let x = 1;\n"), ("b.hnd", T.pack "export let y = 2;\n")]
       case parseFile files "input.hnd" of
         Left _ -> assertFailure "does not parse"
         Right program -> do

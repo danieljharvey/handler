@@ -100,7 +100,7 @@ let sines =
 
 -- The sine of an angle in hundredths of a degree, in ten thousandths, from
 -- the table and a straight line between its degrees.
-let sine a: Int -> Int =
+export let sine a: Int -> Int =
   (
     let turn = modulo a 36000;
     let quarter = turn % 9000;
@@ -113,7 +113,7 @@ let sine a: Int -> Int =
     if turn >= 18000 then 0 - value else value
   );
 
-let cosine a: Int -> Int = sine (a + 9000);
+export let cosine a: Int -> Int = sine (a + 9000);
 test "the sine table" =
   (
     perform equal { title: "nothing", got: sine 0, want: 0 };

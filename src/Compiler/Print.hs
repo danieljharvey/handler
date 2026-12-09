@@ -84,7 +84,9 @@ data Env = Env
     envInstances :: M.Map Identifier (InstanceDecl, Identifier),
     -- | The instances' dictionaries, which the parser made and nothing
     -- wrote.
-    envDictionaries :: S.Set Identifier
+    envDictionaries :: S.Set Identifier,
+    -- | Where each binding written with @export@ starts: see 'pExports'.
+    envExports :: S.Set Int
   }
 
 -------------------------------------------------------------------------------
@@ -152,6 +154,7 @@ printProgram source program =
         (M.unions (nameTable body : map (nameTable . testBody) (pTests program)))
         (M.fromList [(held, (i, method)) | i <- pInstances program, (method, held) <- inMethods i])
         (S.fromList (map inDictionary (pInstances program)))
+        exports
     -- The parser takes a type and an effect in any order, and keeps each in
     -- its own list. Sorting by offset gives the order the source had. One
     -- written after the block started goes back among its statements, the
@@ -159,9 +162,11 @@ printProgram source program =
     declared = sortOn fst [(at, text) | (at, text) <- declaredAll, at <= blockStart]
     declaredAll =
       [(spanStart (idSpan d), importDecl d) | d <- pImports program]
-        <> [(spanStart (tdSpan d), typeDecl d) | d <- pTypes program]
-        <> [(spanStart (edSpan d), effectSignature d) | d <- pDecls program, d /= testEffect]
-        <> [(spanStart (cdSpan d), classDecl d) | d <- pClasses program]
+        <> [(spanStart (tdSpan d), exported (tdSpan d) <> typeDecl d) | d <- pTypes program]
+        <> [(spanStart (edSpan d), exported (edSpan d) <> effectSignature d) | d <- pDecls program, d /= testEffect]
+        <> [(spanStart (cdSpan d), exported (cdSpan d) <> classDecl d) | d <- pClasses program]
+    exports = S.fromList (pExports program)
+    exported at = if S.member (spanStart at) exports then "export " else ""
     blockStart = spanStart (exprAnn body)
     declaration (at, text) = lead env at <> text <> "\n"
 
@@ -216,10 +221,12 @@ testDecl env t = case testKind t of
       Lambda param inner -> let (params, core) = takeLambdas (n - 1 :: Int) inner in (param : params, core)
       _ -> ([], e)
 
--- | @import "./list.hnd" (list, Cons, length as size);@
+-- | @import "./list.hnd" (list, Cons, length as size);@, with @export@ in
+-- front when it passes them on.
 importDecl :: ImportDecl -> String
 importDecl decl =
-  "import "
+  (if idExport decl then "export " else "")
+    <> "import "
     <> show (idPath decl)
     <> " ("
     <> intercalate ", " (map item (idItems decl))
@@ -230,7 +237,7 @@ importDecl decl =
 
 -- | One expression, with no comments. For a message or a test.
 printExpr :: Expr Span -> String
-printExpr e = block (Env mempty (nameTable e) mempty mempty) False 0 e
+printExpr e = block (Env mempty (nameTable e) mempty mempty mempty) False 0 e
 
 -- | What a name is called in the output. A name the parser invented and
 -- nothing reads prints as @_@, which no arm and no binding has to say.
@@ -313,7 +320,7 @@ fieldWithDefault decl inner at field@(label, _) = case lookup label (tdDefaults 
   Nothing -> fieldText at field
   Just e ->
     let opening = fieldText at field <> " = "
-        env = Env mempty (nameTable e) mempty mempty
+        env = Env mempty (nameTable e) mempty mempty mempty
      in opening <> expr env inner at (at + length opening) 0 e
 
 -- | The field of a declared record with this name, the way the declaration
@@ -471,13 +478,15 @@ blockAfterSaid env flat home e = laidOut
       _ | Just (subject, arms) <- asValueMatch env e -> valueMatch env flat home subject arms
       Let (Identifier "_") Nothing bound rest
         | not (occurs "_" rest) -> statement (expr env flat home home 0 bound) rest
-      Let held said bound rest -> statement (binding env flat home held said bound) rest
+      Let held said bound rest -> statement (binding env flat home (exportedHere <> "let") held said bound) rest
       LetRec bindings@(first : _) rest
         | Just (decl, _) <- M.lookup (rbName first) (envInstances env) ->
             declaration (instanceDecl env home decl bindings) rest
       LetRec bindings rest ->
-        statement (recursiveBinding env flat home bindings) rest
+        statement (recursiveBinding env flat home (exportedHere <> "let rec") bindings) rest
       _ -> expr env flat home home 0 e
+
+    exportedHere = if S.member (offsetOf e) (envExports env) then "export " else ""
 
     -- An instance ends with its brace, the way a type does, so nothing
     -- separates it from what comes after.
@@ -505,10 +514,11 @@ saidHere home said
 offsetOf :: Expr Span -> Int
 offsetOf = spanStart . exprAnn
 
--- | @let f x y = e@. The lambdas the parser made are parameters again.
-binding :: Env -> Bool -> Int -> Identifier -> Maybe Ty -> Expr Span -> String
-binding env flat home held said bound =
-  header env "let" (unwords (spell env held : map (spell env) params)) said flat home core
+-- | @let f x y = e@, or @export let f x y = e@: the opening word is
+-- given. The lambdas the parser made are parameters again.
+binding :: Env -> Bool -> Int -> String -> Identifier -> Maybe Ty -> Expr Span -> String
+binding env flat home opening held said bound =
+  header env opening (unwords (spell env held : map (spell env) params)) said flat home core
   where
     (params, core) = lambdas bound
 
@@ -542,16 +552,17 @@ instanceDecl env home decl bindings = group home shape
           Identifier name = maybe (rbName b) snd (M.lookup (rbName b) (envInstances env))
        in header env (T.unpack name) (unwords (spell env (rbParam b) : map (spell env) params)) Nothing flat col core
 
--- | @let rec f x y = e@, or a group joined by @and@. A recursive binding
+-- | @let rec f x y = e@, or a group joined by @and@, with the opening word
+-- given, which may start with @export@. A recursive binding
 -- always has one parameter.
 --
 -- @and@ starts a line of its own when the group does not fit, because a
 -- reader looks for the name of each binding at the left.
-recursiveBinding :: Env -> Bool -> Int -> [RecBinding (Expr Span)] -> String
-recursiveBinding env flat home bindings = case bindings of
+recursiveBinding :: Env -> Bool -> Int -> String -> [RecBinding (Expr Span)] -> String
+recursiveBinding env flat home word bindings = case bindings of
   [] -> ""
   (first : rest) ->
-    one "let rec" first
+    one word first
       <> concatMap (\b -> joiner <> one "and" b) rest
   where
     joiner
@@ -1463,18 +1474,25 @@ attach source said offsets = (M.fromList entries, orphans)
 -- | Every offset the source has a blank line right before: the whitespace
 -- that ends there holds more than one newline.
 --
+-- A statement written with @export@ starts after the word, so the blank
+-- line before the word is before the statement too.
+--
 -- One walk over the whole source. Asking at each offset meant taking the
 -- source up to it, every time, which grew with the square of the file.
 blankStarts :: Text -> S.Set Int
 blankStarts source = S.fromList (go 0 0 (T.unpack source))
   where
     go at newlines rest =
-      [at | at > 0, newlines > (1 :: Int)] <> case rest of
+      (if at > 0 && newlines > (1 :: Int) then at : afterExport at rest else []) <> case rest of
         [] -> []
         c : more
           | c == '\n' -> go (at + 1) (newlines + 1) more
           | isSpace c -> go (at + 1) newlines more
           | otherwise -> go (at + 1) 0 more
+    afterExport at rest = case splitAt 6 rest of
+      ("export", gap@(c : _))
+        | isSpace c -> [at + 6 + length (takeWhile isSpace gap)]
+      _ -> []
 
 -- | Where a comment may go: in front of a declaration, or in front of a
 -- statement of any block.

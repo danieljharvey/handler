@@ -6,11 +6,11 @@ effect writer { print: Int -> Unit }
 
 let big = 1073741823 + 1;
 
-let u = perform print big;
+let _u = perform print big;
 
-let v = perform print (0 - big - 1);
+let _v = perform print (0 - big - 1);
 
-let w = perform print (big - 1);
+let _w = perform print (big - 1);
 
 if big == 1073741824 then
   if big - 1 == 1073741823 then

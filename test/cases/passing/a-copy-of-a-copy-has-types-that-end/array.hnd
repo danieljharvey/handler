@@ -31,7 +31,7 @@ let rec to_list_from xs i done: Array<a> -> Int -> List<a> -> List<a> =
     None -> done
   };
 
-let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil;
+export let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil;
 
 -- The values one gives for each index from low up to high. one gives an
 -- array of one value, or none to leave the index out.
@@ -53,7 +53,7 @@ let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
       xs
   );
 
-let map f xs: (a -> b) -> Array<a> -> Array<b> =
+export let map f xs: (a -> b) -> Array<a> -> Array<b> =
   indexed_map (\i -> \v -> f v) xs;
 
 -- f of the values at each place both arrays have.

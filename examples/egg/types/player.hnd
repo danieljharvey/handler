@@ -5,7 +5,7 @@ import "./current_frame.hnd" (CurrentFrame, create_current_frame);
 import "./last_action.hnd" (LastAction);
 import "./player_type.hnd" (PlayerType, default_player_type);
 
-type Player =
+export type Player =
   { coords: Coord
   , direction: Coord
   , old_direction: Coord
@@ -18,7 +18,7 @@ type Player =
   , player_type: PlayerType
   }
 
-let default_player: Player =
+export let default_player: Player =
   Player {
     coords: create_coord 0 0,
     current_frame: create_current_frame 1,

@@ -1,3 +1,3 @@
 import "./b.hnd" (two);
 
-let one x = two x;
+export let one x = two x;

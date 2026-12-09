@@ -1,20 +1,19 @@
 -- Egg.Logic.TakeTurn: one frame of the game. resizeBoard keeps only the
 -- action to go back to: the screen size it also set is the browser's, and
 -- the game state here has none.
-import "../lib/list.hnd" (List, Cons, Nil, filter, size, first);
-import "../lib/option.hnd" (with_default);
+import "../lib/list.hnd" (List, filter, size, first);
 import "../lib/grid.hnd" (Grid, set, to_indexed);
-import "../lib/map.hnd" (Table, lookup);
+import "../lib/map.hnd" (lookup);
 import "../types/action.hnd" (Action, Paused, Playing, Turning, Resize);
 import "../types/board.hnd" (empty_board);
 import "../types/clockwise.hnd" (Clockwise, AntiClockwise);
 import "../types/game_state.hnd" (GameState);
 import "../types/input_event.hnd" (InputEvent, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause);
-import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup);
+import "../types/outcome.hnd" (KeepPlaying, BackAtTheEggCup);
 import "../types/player.hnd" (Player);
-import "../types/player_type.hnd" (PlayerKind, RainbowEgg, player_value);
+import "../types/player_type.hnd" (RainbowEgg, player_value);
 import "../types/tile.hnd" (Tile);
-import "../types/tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
+import "../types/tile_action.hnd" (NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
 import "../data/tile_set.hnd" (tiles);
 import "./action.hnd" (check_all_actions);
 import "./board.hnd" (board_size_from_board);
@@ -171,7 +170,7 @@ let do_action old a i: GameState -> Action -> Int -> Option<GameState> =
       Some (resize_board width height action old)
   };
 
-let go i input gs: Int -> Option<InputEvent> -> GameState -> Option<GameState> =
+export let go i input gs: Int -> Option<InputEvent> -> GameState -> Option<GameState> =
   (
     let next_action = calc_next_action gs.current input;
     do_action (set_action next_action gs) next_action i

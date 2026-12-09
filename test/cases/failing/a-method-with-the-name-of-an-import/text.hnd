@@ -1,1 +1,1 @@
-let describe n = "a number";
+export let describe n = "a number";
