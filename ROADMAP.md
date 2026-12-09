@@ -51,7 +51,7 @@ imports.
 | Printing | `compiler --format` writes the tree back out, comments and all. Every case file is in that layout. |
 | Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
 | Files | `import "./list.hnd" (list, Cons, size as count);`. A library binds and runs nothing. What it defines is renamed after its hash. |
-| Warnings | A `let` binding, a type or an import item that nothing the file runs, tests or exports reaches, however far down. `--check`, a build and the editor show them. `--strict` makes them fail. See `Compiler.Warn`. |
+| Warnings | A `let` binding, a type or an import item that nothing the file runs, tests or exports reaches, however far down. `--check` shows them for a file, a build for every file it reads, and the editor as you type. `--strict` makes them fail. See `Compiler.Warn`. |
 | Exports | A library gives only what it writes `export` in front of, and passes on an import only with `export import`. |
 
 ## How the work is checked
