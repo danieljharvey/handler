@@ -3,6 +3,6 @@
 effect writer { print: Int -> Unit }
 
 let rec countdown n =
-  if n == 0 then () else (let x = perform print n; countdown (n - 1));
+  if n == 0 then () else (let _x = perform print n; countdown (n - 1));
 
 countdown 3

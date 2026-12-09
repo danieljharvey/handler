@@ -3,9 +3,9 @@
 import "../lib/list.hnd" (List, Cons, Nil, filter, concat_map, append, any_of, map_with_index, one, two, three);
 import "../lib/number.hnd" (max, negate);
 import "../types/coord.hnd" (Coord, difference, total_x, total_y, create_coord, create_full_coord);
-import "../types/last_action.hnd" (LastAction, Split, Teleported);
+import "../types/last_action.hnd" (Split);
 import "../types/player.hnd" (Player, default_player);
-import "../types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade, player_value, value_to_player, default_player_type);
+import "../types/player_type.hnd" (PlayerKind, Egg, RedEgg, YellowEgg, SilverEgg, player_value, value_to_player, default_player_type);
 import "../data/player_types.hnd" (get_player_type);
 
 type Pair<a> = { first: a, second: a }
@@ -73,7 +73,7 @@ let combine_players p: Pair<Player> -> List<Player> =
     None -> two p.first p.second
   };
 
-let check_all_collisions players: List<Player> -> List<Player> =
+export let check_all_collisions players: List<Player> -> List<Player> =
   (
     let pairs = collided_pairs players;
     append (remove_collided pairs players) (concat_map combine_players pairs)

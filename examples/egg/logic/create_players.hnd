@@ -1,9 +1,8 @@
 -- Egg.Logic.CreatePlayers: the players a board starts with, one for each
 -- tile that makes one.
-import "../lib/list.hnd" (List, Cons, Nil, present, map_with_index, size, first);
-import "../lib/option.hnd" (with_default);
+import "../lib/list.hnd" (List, present, map_with_index, size, first);
 import "../lib/grid.hnd" (Grid, to_indexed, set, repeat);
-import "../lib/map.hnd" (Table, lookup);
+import "../lib/map.hnd" (lookup);
 import "../types/board.hnd" (GenericRenderItem);
 import "../types/coord.hnd" (Coord, create_coord);
 import "../types/current_frame.hnd" (create_current_frame);
@@ -40,10 +39,10 @@ let create_player_from_tile i item: Int -> GenericRenderItem<Tile> -> Option<Pla
   };
 
 -- A player's id is where its tile is in the board, counting every tile.
-let get_players_from_board board: Grid<Tile> -> List<Player> =
+export let get_players_from_board board: Grid<Tile> -> List<Player> =
   present (map_with_index create_player_from_tile (to_indexed board));
 
-let change_player_kind p kind: Player -> PlayerKind -> Player =
+export let change_player_kind p kind: Player -> PlayerKind -> Player =
   match get_player_type_by_kind kind with {
     Some t -> { ...p, player_type: t },
     None -> p

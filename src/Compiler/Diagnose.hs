@@ -10,7 +10,7 @@
 -- fails on a syntax error in this file, the error is kept, the statement it
 -- is in is replaced with spaces, and the file is linked again. A statement
 -- is everything from one line that starts with @let@, @type@, @effect@,
--- @test@, @property@, @bench@ or @import@ to the next. Spaces keep every offset after
+-- @test@, @property@, @bench@, @import@ or @export@ to the next. Spaces keep every offset after
 -- it where it was, so the errors still point at the file the editor has.
 --
 -- __A type error does not stop the others.__ See
@@ -31,12 +31,13 @@ module Compiler.Diagnose
   )
 where
 
-import Compiler.Load (Files, LoadError (..), importMessage, importPath, importSpan, linkAnyCached, parseFile, renderLoadError, tidy)
+import Compiler.Load (Files, Linked (..), LoadError (..), importMessage, importPath, importSpan, linkWritten, parseFile, renderLoadError, tidy)
 import Compiler.Print (declaredField, effectSignature, printType, typeDecl)
 import Compiler.Test (prepareEachTest, testErrorMessage, testErrorSpan)
 import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnit)
 import Compiler.Typecheck.Types (Scheme (..), Type (..), TypeError (..), Typed (..))
 import Compiler.Types (ClassDecl (..), Effect (..), EffectDecl (..), Expr (..), ExprF (..), Identifier (..), ImportDecl (..), ImportItem (..), ImportKind (..), Label (..), OpSig (..), Operation (..), Program (..), RecBinding (..), Span (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..), TypeDocs (..), constructors, docLines, memberDoc)
+import Compiler.Warn (Warning (..), warnings)
 import Data.Char (isAlphaNum, isUpper)
 import Data.Foldable (toList)
 import Data.List (nub, sortOn)
@@ -317,6 +318,10 @@ skipLimit = 50
 -- own that checked, typed, for what an editor asks about a place.
 data Analysis = Analysis
   { analysisDiagnostics :: [Diagnostic],
+    -- | What is most likely a mistake, and stops nothing: see
+    -- "Compiler.Warn". There are none while a syntax error skips a
+    -- statement, because what the statement read would look unread.
+    analysisWarnings :: [Diagnostic],
     analysisUnits :: [TypedUnit],
     -- | Each type and effect the file declares, where it is, written out.
     analysisDeclarations :: [(Span, String)],
@@ -354,14 +359,14 @@ analyse cache files path = go skipLimit text [] []
     text = M.findWithDefault T.empty entry files
 
     go left current found skipped =
-      case linkAnyCached cache (M.insert entry current files) entry of
+      case linkWritten cache (M.insert entry current files) entry of
         Left (EntryFailed err)
           | left > 0,
             Just (current', name) <- skip current (spanStart (parseSpan err)),
             current' /= current ->
               go (left - 1) current' (parseDiagnostic err : found) (name <> skipped)
-        Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] text M.empty M.empty M.empty M.empty M.empty, cache)
-        Right (program, cache') ->
+        Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] [] text M.empty M.empty M.empty M.empty M.empty, cache)
+        Right (Linked program asWritten imports, cache') ->
           let (typeErrors, typedUnits, cache'') = typecheckEveryUnit cache' program
               testErrors = [e | Left e <- prepareEachTest cache'' program]
               typed =
@@ -411,7 +416,10 @@ analyse cache files path = go skipLimit text [] []
                     TVariant variant <- [tdType d],
                     (Label c, _) <- variant
                   ]
-           in (Analysis (nub (reverse found <> typed <> tested)) own declared text variants types cases typeDecls caseTypes, cache'')
+              warned
+                | null found = [Diagnostic at message | Warning at message <- warnings current asWritten imports]
+                | otherwise = []
+           in (Analysis (nub (reverse found <> typed <> tested)) warned own declared text variants types cases typeDecls caseTypes, cache'')
 
     aboutSkipped skipped = \case
       UnboundVariable _ (Identifier name) -> name `elem` skipped
@@ -461,7 +469,7 @@ skip text at = case [s | s <- starts, s <= at] of
 statementStarts :: Text -> [Int]
 statementStarts text = [offset | (offset, line) <- lineStarts, any (`startsWord` line) keywords]
   where
-    keywords = ["let", "type", "effect", "test", "property", "bench", "import"]
+    keywords = ["let", "type", "effect", "test", "property", "bench", "import", "export"]
     lineStarts = zip (scanl (\n line -> n + T.length line + 1) 0 ls) ls
     ls = T.splitOn "\n" text
     startsWord word line =
@@ -471,9 +479,12 @@ statementStarts text = [offset | (offset, line) <- lineStarts, any (`startsWord`
 
 -- | The name a statement binds, when it is a binding: @let x@, @let rec f@.
 boundBy :: Text -> [Text]
-boundBy statement = case T.words (T.takeWhile (/= '\n') statement) of
+boundBy statement = case dropExport (T.words (T.takeWhile (/= '\n') statement)) of
   ("let" : "rec" : name : _) -> [cleaned name]
   ("let" : name : _) -> [cleaned name]
   _ -> []
   where
+    dropExport = \case
+      ("export" : rest) -> rest
+      other -> other
     cleaned = T.takeWhile (\c -> isAlphaNum c || c == '_' || c == '\'')

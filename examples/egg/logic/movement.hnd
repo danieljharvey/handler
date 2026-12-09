@@ -1,14 +1,14 @@
 -- Egg.Logic.Movement: how a player moves across the board in one frame.
-import "../lib/list.hnd" (List, Cons, Nil, filter, first, one, two, three);
+import "../lib/list.hnd" (List, filter, first, one, two, three);
 import "../lib/grid.hnd" (Grid, to_indexed);
 import "../lib/number.hnd" (modulo, floor_div);
 import "../types/board.hnd" (BoardSize, GenericRenderItem);
 import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, create_move_coord, eq_ints, invert);
-import "../types/current_frame.hnd" (CurrentFrame, create_current_frame, inc, dec, get_current_frame);
-import "../types/last_action.hnd" (LastAction, Split, Teleported);
+import "../types/current_frame.hnd" (create_current_frame, inc, dec, get_current_frame);
+import "../types/last_action.hnd" (Teleported);
 import "../types/player.hnd" (Player, default_player);
 import "../types/tile.hnd" (Tile, default_tile);
-import "../types/tile_action.hnd" (TileAction, NoOp, Teleport);
+import "../types/tile_action.hnd" (Teleport);
 import "./board.hnd" (board_size_from_board, get_tile_by_coord, board_from_array);
 
 let move_division = 64;
@@ -27,7 +27,7 @@ let change_frame_if_moving p: Player -> Player =
   else
     p;
 
-let is_stationary c: Coord -> Bool =
+export let is_stationary c: Coord -> Bool =
   c.x == 0 && c.y == 0 && c.offset_x == 0 && c.offset_y == 0;
 
 let reset_direction_when_stationary p: Player -> Player =
@@ -154,7 +154,7 @@ let move_player board time_passed p: Grid<Tile> -> Int -> Player -> Player =
     )
   );
 
-let move_players board i players: Grid<Tile> -> Int -> List<Player> -> List<Player> =
+export let move_players board i players: Grid<Tile> -> Int -> List<Player> -> List<Player> =
   map (move_player board i) players;
 
 -- The spec's fixtures.

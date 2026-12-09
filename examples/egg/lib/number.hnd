@@ -2,14 +2,14 @@
 -- remainder, which keeps the sign of what is divided, and PureScript's mod
 -- never goes below zero.
 -- PureScript's mod: Euclidean, never below zero, and zero for a zero divisor.
-let modulo a b =
+export let modulo a b =
   if b == 0 then
     0
   else
     (let r = a % b; if r < 0 then if b < 0 then r - b else r + b else r);
 
 -- Division rounded down, which is what floor of a quotient gives.
-let floor_div a b =
+export let floor_div a b =
   if b == 0 then
     0
   else if a % b != 0 && (a < 0) != (b < 0) then
@@ -17,11 +17,11 @@ let floor_div a b =
   else
     a / b;
 
-let max a b = if a > b then a else b;
+export let max a b = if a > b then a else b;
 
-let min a b = if a < b then a else b;
+export let min a b = if a < b then a else b;
 
-let negate a = 0 - a;
+export let negate a = 0 - a;
 test "modulo" =
   (
     perform equal { title: "inside", got: modulo 3 10, want: 3 };

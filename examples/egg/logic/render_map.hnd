@@ -2,11 +2,10 @@
 -- the copies of a player half off one edge that are drawn at the other. It
 -- serves drawing, but nothing in it is the browser's, so a terminal can use
 -- it too.
-import "../lib/list.hnd" (List, Cons, Nil, filter, concat_map, append, range, one, two);
-import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, get, set, repeat, to_indexed, zip_cells);
+import "../lib/list.hnd" (List, Cons, Nil, concat_map, append, range, one, two);
+import "../lib/grid.hnd" (Grid, set, repeat, zip_cells);
 import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (BoardSize, GenericRenderItem, empty_board);
+import "../types/board.hnd" (BoardSize, empty_board);
 import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y);
 import "../types/game_state.hnd" (GameState, create_game_state);
 import "../types/player.hnd" (Player, default_player);
@@ -61,26 +60,6 @@ let game_states_to_render_map old new: GameState -> GameState -> Grid<Bool> =
         (create_render_map old.board new.board)
     );
 
-let get_render_list rmap: Grid<Bool> -> List<Coord> =
-  map (\item -> create_coord item.x item.y) (
-    filter (\item -> item.value) (
-      to_indexed
-        rmap
-    )
-  );
-
-let should_draw rmap c: Grid<Bool> -> Coord -> Bool =
-  with_default false (get rmap c.x c.y);
-
-let should_draw_item rmap item: Grid<Bool> -> GenericRenderItem<Tile> -> Bool =
-  should_draw rmap (create_coord item.x item.y) && item.value.draw_me;
-
-let build_render_array rmap board: Grid<Bool> -> Grid<Tile> -> List<GenericRenderItem<Tile>> =
-  filter (\item -> should_draw rmap (create_coord item.x item.y)) (
-    to_indexed
-      board
-  );
-
 let add_players size p: BoardSize -> Player -> List<Player> =
   (
     let height = size.height - 1;
@@ -115,7 +94,7 @@ let add_players size p: BoardSize -> Player -> List<Player> =
   );
 
 -- when a player is on the edge of the map, add a duplicate on other side for rendering
-let add_edge_players board players: Grid<Tile> -> List<Player> -> List<Player> =
+export let add_edge_players board players: Grid<Tile> -> List<Player> -> List<Player> =
   concat_map (add_players (board_size_from_board board)) players;
 test "RenderMap" =
   (

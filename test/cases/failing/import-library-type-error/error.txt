@@ -1,6 +1,6 @@
 [error]: cannot match Int with String
-     ╭──▶ broken.hnd@1:20-1:25
+     ╭──▶ broken.hnd@1:27-1:32
      │
-   1 │ let broken x = x + "one";
-     •                    ┬────
+   1 │ export let broken x = x + "one";
+     •                           ┬────
 ─────╯

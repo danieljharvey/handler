@@ -4,6 +4,6 @@ effect writer { print: Int -> Unit }
 
 let p x = perform print x;
 
-let a = p 1;
+let _a = p 1;
 
 p 2

@@ -1,7 +1,7 @@
 -- Egg.Types.Clockwise: which way the board turns.
 import "../lib/text.hnd" (Show);
 
-type Clockwise = < Clockwise, AntiClockwise >
+export type Clockwise = < Clockwise, AntiClockwise >
 
 -- Clockwise's Show.
 instance Show Clockwise {

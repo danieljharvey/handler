@@ -5,7 +5,7 @@ import "../lib/grid.hnd" (Grid);
 import "./board.hnd" (BoardSize);
 import "./tile.hnd" (Tile, JsonTile);
 
-type JsonLevel =
+export type JsonLevel =
   { board: List<List<JsonTile>>, board_size: BoardSize, level_id: Int }
 
-type Level = { board: Grid<Tile>, board_size: BoardSize, level_id: Int }
+export type Level = { board: Grid<Tile>, board_size: BoardSize, level_id: Int }

@@ -1,7 +1,7 @@
 -- Egg.Types.Outcome: whether the level goes on.
 import "../lib/text.hnd" (Show);
 
-type Outcome = < KeepPlaying, BackAtTheEggCup >
+export type Outcome = < KeepPlaying, BackAtTheEggCup >
 
 -- Outcome's Show.
 instance Show Outcome {

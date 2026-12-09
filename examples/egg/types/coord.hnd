@@ -3,12 +3,12 @@
 -- PureScript's newtype and data wrappers are plain records here.
 import "../lib/text.hnd" (Show);
 
-type Coord = { x: Int, y: Int, offset_x: Int, offset_y: Int }
+export type Coord = { x: Int, y: Int, offset_x: Int, offset_y: Int }
 
-type SmallCoord = { x: Int, y: Int }
+export type SmallCoord = { x: Int, y: Int }
 
 -- increments between tiles, as such
-let subparts = 64;
+export let subparts = 64;
 
 -- Coord's Show.
 instance Show Coord {
@@ -25,7 +25,7 @@ instance Show Coord {
 }
 
 -- Coord's Semigroup, PureScript's <>.
-let add_coord a b: Coord -> Coord -> Coord =
+export let add_coord a b: Coord -> Coord -> Coord =
   Coord {
     x: a.x + b.x,
     y: a.y + b.y,
@@ -33,7 +33,7 @@ let add_coord a b: Coord -> Coord -> Coord =
     offset_y: a.offset_y + b.offset_y
   };
 
-let invert c: Coord -> Coord =
+export let invert c: Coord -> Coord =
   Coord {
     x: -1 * c.x,
     y: -1 * c.y,
@@ -41,51 +41,51 @@ let invert c: Coord -> Coord =
     offset_y: -1 * c.offset_y
   };
 
-let create_coord x y: Int -> Int -> Coord =
+export let create_coord x y: Int -> Int -> Coord =
   Coord { x: x, y: y, offset_x: 0, offset_y: 0 };
 
-let create_full_coord x y offset_x offset_y: Int -> Int -> Int -> Int -> Coord =
+export let create_full_coord x y offset_x offset_y: Int -> Int -> Int -> Int -> Coord =
   Coord { x: x, y: y, offset_x: offset_x, offset_y: offset_y };
 
-let create_move_coord speed c: Int -> Coord -> Coord =
+export let create_move_coord speed c: Int -> Coord -> Coord =
   create_full_coord 0 0 (speed * c.x) (speed * c.y);
 
 let just_offset c: Coord -> Coord = { ...c, x: 0, y: 0 };
 
-let total_x c: Coord -> Int = c.x * subparts + c.offset_x;
+export let total_x c: Coord -> Int = c.x * subparts + c.offset_x;
 
-let total_y c: Coord -> Int = c.y * subparts + c.offset_y;
+export let total_y c: Coord -> Int = c.y * subparts + c.offset_y;
 
-let difference a b: Coord -> Coord -> Coord = add_coord a (invert b);
+export let difference a b: Coord -> Coord -> Coord = add_coord a (invert b);
 
-let is_centered c: Coord -> Bool = c.offset_x == 0 && c.offset_y == 0;
+export let is_centered c: Coord -> Bool = c.offset_x == 0 && c.offset_y == 0;
 
-let center c: Coord -> Coord = { ...c, offset_x: 0, offset_y: 0 };
+export let center c: Coord -> Coord = { ...c, offset_x: 0, offset_y: 0 };
 
-let eq_ints c x y: Coord -> Int -> Int -> Bool = c.x == x && c.y == y;
+export let eq_ints c x y: Coord -> Int -> Int -> Bool = c.x == x && c.y == y;
 
 let compare aim current: Int -> Int -> Int =
   if aim < current then -1 else if aim > current then 1 else 0;
 
-let direction_coord current aim: Coord -> Coord -> Coord =
+export let direction_coord current aim: Coord -> Coord -> Coord =
   create_coord (compare aim.x current.x) (compare aim.y current.y);
 
 -- SmallCoord's Show.
 instance Show SmallCoord { show c = "(" ++ show c.x ++ ", " ++ show c.y ++ ")" }
 
 -- SmallCoord's Semigroup.
-let add_small_coord a b: SmallCoord -> SmallCoord -> SmallCoord =
+export let add_small_coord a b: SmallCoord -> SmallCoord -> SmallCoord =
   SmallCoord { x: a.x + b.x, y: a.y + b.y };
 
 -- SmallCoord's derived Ord: by x, then by y.
-let small_coord_before a b: SmallCoord -> SmallCoord -> Bool =
+export let small_coord_before a b: SmallCoord -> SmallCoord -> Bool =
   a.x < b.x || a.x == b.x && a.y < b.y;
 
-let same_small_coord a b: SmallCoord -> SmallCoord -> Bool = a == b;
+export let same_small_coord a b: SmallCoord -> SmallCoord -> Bool = a == b;
 
-let from_coord c: Coord -> SmallCoord = SmallCoord { x: c.x, y: c.y };
+export let from_coord c: Coord -> SmallCoord = SmallCoord { x: c.x, y: c.y };
 
-let to_coord c: SmallCoord -> Coord =
+export let to_coord c: SmallCoord -> Coord =
   Coord { x: c.x, y: c.y, offset_x: 0, offset_y: 0 };
 test "coord" =
   (

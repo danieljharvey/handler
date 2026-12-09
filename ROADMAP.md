@@ -51,6 +51,8 @@ imports.
 | Printing | `compiler --format` writes the tree back out, comments and all. Every case file is in that layout. |
 | Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
 | Files | `import "./list.hnd" (list, Cons, size as count);`. A library binds and runs nothing. What it defines is renamed after its hash. |
+| Warnings | A `let` binding, a type or an import item that nothing the file runs, tests or exports reaches, however far down. `--check`, a build and the editor show them. `--strict` makes them fail. See `Compiler.Warn`. |
+| Exports | A library gives only what it writes `export` in front of, and passes on an import only with `export import`. |
 
 ## How the work is checked
 
@@ -3825,6 +3827,13 @@ imported value is renamed only where it is free, and a binder in the
 importing file can never be called `size#49d627da`. That is why values are
 renamed always and not only on a clash.
 
+**A library gives only what it exports.** `export let`, `export type`,
+`export effect` and `export class` say what the files that import it may
+name. A type brings its cases, an effect its operations and a class its
+methods. Everything else is private, and importing it says so:
+`failing/import-a-name-the-file-does-not-export`. Instances have no name,
+so every instance below a file is in scope in it, as before.
+
 **Only what a file imports is in its scope.** A library's own `helper` is in
 the program, because `double` needs it, but the file that imported `double`
 cannot name it. See `test/cases/failing/import-private-name-not-visible`. A
@@ -3857,11 +3866,12 @@ all.
   item with none still means every namespace that has the name, so no file
   changed. `import-a-name-in-one-namespace`, and
   `failing/import-a-kind-the-file-does-not-have`.
-- **A file passes on what it imports.** A file may import from another
-  anything that file imports, under the name it imports it as, so one file
-  can gather what others define. A name means one thing in a file, so this
-  adds no clash. The hint for a case or a type a file forgot still names the
-  file that defines it. `import-what-a-file-imports`.
+- **A file passes on what it imports with `export import`.** A file may
+  import from another anything that file imports with `export import`, under
+  the name it imports it as, so one file can gather what others define. A
+  plain `import` is the file's own. A name means one thing in a file, so
+  this adds no clash. The hint for a case or a type a file forgot still
+  names the file that defines it. `import-what-a-file-imports`.
 - **Two types with one name at the boundary.** A world names a type after
   its file as well when another type of the program has its name, the way
   it names every imported effect: `flat-point` and `deep-point`. Before, it

@@ -1,0 +1,6 @@
+[error]: numbers.hnd does not export helper. Write export in front of it there to give it to the files that import it
+     ╭──▶ input@2:33-2:39
+     │
+   2 │ import "./numbers.hnd" (double, helper);
+     •                                 ┬─────
+─────╯

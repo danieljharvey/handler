@@ -5,13 +5,13 @@ import "../lib/grid.hnd" (Grid, get, repeat);
 import "./board.hnd" (BoardSize);
 import "./coord.hnd" (SmallCoord);
 
-let get_map_size path_map: Grid<Bool> -> BoardSize =
+export let get_map_size path_map: Grid<Bool> -> BoardSize =
   BoardSize { width: path_map.width, height: path_map.height };
 
-let check_square path_map c: Grid<Bool> -> SmallCoord -> Bool =
+export let check_square path_map c: Grid<Bool> -> SmallCoord -> Bool =
   with_default false (get path_map c.x c.y);
 
-let create_empty i: Int -> Grid<Bool> = repeat i i true;
+export let create_empty i: Int -> Grid<Bool> = repeat i i true;
 test "a path map" =
   (
     let m = create_empty 2;

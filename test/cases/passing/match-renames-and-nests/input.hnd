@@ -10,7 +10,7 @@ let crate = { label: "crate", inner: { width: 3, height: 4 } };
 
 (
   let p = crate;
-  let what = p.label;
+  let _what = p.label;
   let p1 = p.inner;
   let width = p1.width;
   let height = p1.height;

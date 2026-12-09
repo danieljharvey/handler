@@ -21,6 +21,9 @@ module Compiler.Load
     linkAny,
     linkCached,
     linkAnyCached,
+    linkWritten,
+    linkEntryWritten,
+    Linked (..),
     parseFile,
     readFiles,
     importPath,
@@ -51,15 +54,15 @@ import Compiler.Unit
   )
 import Control.Exception (IOException, try)
 import Control.Monad (foldM, unless, when)
+import Crypto.Hash.SHA256 qualified as SHA256
+import Data.ByteString qualified as BS
 import Data.List (isPrefixOf, nub, sortOn)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Text.IO qualified as TIO
 import Data.Text.Encoding qualified as TE
-import Data.ByteString qualified as BS
-import Crypto.Hash.SHA256 qualified as SHA256
+import Data.Text.IO qualified as TIO
 import Parser (Known (..), ParseError (..), builtinClasses, builtinInstances, parseImports, parseSyntax, renderParseError, resolve)
 import System.FilePath (joinPath, makeRelative, splitDirectories, takeDirectory, (</>))
 
@@ -85,6 +88,8 @@ data ImportError
     ImportCycle Span [FilePath]
   | -- | The file has nothing by that name.
     NotDefined Span (Maybe ImportKind) Text FilePath
+  | -- | The file has something by that name, and does not export it.
+    NotExported Span Text FilePath
   | -- | Two things in one file's scope have one name.
     NamedTwice Span Text
   | -- | A library runs something, where it should only bind.
@@ -248,7 +253,12 @@ data Module = Module
     -- imports from this one may import these too, so a file can gather what
     -- others define and pass it on. A name means one thing in a file, so
     -- these never clash with what it defines.
+    --
+    -- Only what it imports with @export import@ is here.
     modReexports :: M.Map Text [Export],
+    -- | What it defines and does not export, in each namespace, by the
+    -- names it wrote, for the message when a file imports one.
+    modPrivate :: S.Set (Space, Text),
     -- | Its declarations and those of everything it imports, renamed.
     modTypes :: [TypeDecl],
     modEffects :: [EffectDecl],
@@ -278,8 +288,8 @@ link files entry = fst <$> linkCached emptyTypeCache files entry
 -- build start from it.
 linkCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkCached cache files entry = do
-  (done, program) <- visit files (tidy entry) [] (Done mempty cache)
-  pure (prune program, doneCache done)
+  (Linked program _ _, cache') <- linkEntryWritten cache files entry
+  pure (program, cache')
 
 -- | The same for a file that may be a library, with no expression to run.
 -- Testing one needs everything 'link' gives except that.
@@ -288,8 +298,35 @@ linkAny files entry = fst <$> linkAnyCached emptyTypeCache files entry
 
 linkAnyCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkAnyCached cache files entry = do
-  (done, program, _) <- visitAs Printed files (tidy entry) [] (Done mempty cache)
+  (done, program, _, _) <- visitAs Printed files (tidy entry) [] (Done mempty cache)
   pure (prune program, doneCache done)
+
+-- | A file linked the way 'linkAnyCached' links it, with what an editor
+-- also wants to know of it.
+data Linked = Linked
+  { -- | The program, every file it imports made part of it.
+    linkedProgram :: Program Span,
+    -- | The file's own tree, as it was written: see 'parseFile'.
+    linkedWritten :: Program Span,
+    -- | Each import item, whether it is written @export import@, and the
+    -- name of each thing it brings, as the file writes it. See
+    -- "Compiler.Warn", which asks which of them the file uses.
+    linkedImports :: [(ImportItem, Bool, [Text])]
+  }
+
+-- | 'linkAnyCached', and the file as it was written, and what each of its
+-- import items brings.
+linkWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
+linkWritten cache files entry = do
+  (done, program, written, items) <- visitAs Printed files (tidy entry) [] (Done mempty cache)
+  pure (Linked (prune program) written items, doneCache done)
+
+-- | The same for the file a build starts from: 'linkCached', and what
+-- 'linkWritten' adds.
+linkEntryWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
+linkEntryWritten cache files entry = do
+  (done, program, written, items) <- visitAs Entry files (tidy entry) [] (Done mempty cache)
+  pure (Linked (prune program) written items, doneCache done)
 
 -- | A file's own tree, as it was written: the imports still imports, and
 -- nothing renamed. This is what the printer wants, and the parser has to
@@ -300,7 +337,7 @@ parseFile :: Files -> FilePath -> Either LoadError (Program Span)
 -- with no imports had to before it could be printed. A case laid out on
 -- purpose to fail is then left as it is.
 parseFile files path = do
-  (_, _, written) <- visitAs Printed files (tidy path) [] (Done mempty emptyTypeCache)
+  (_, _, written, _) <- visitAs Printed files (tidy path) [] (Done mempty emptyTypeCache)
   pure written
 
 -- | What a file is being read for.
@@ -326,11 +363,12 @@ data Done = Done
 -- defines. The entry gives back its program instead.
 visit :: Files -> FilePath -> [FilePath] -> Done -> Either LoadError (Done, Program Span)
 visit files path stack done = do
-  (done', resolved, _) <- visitAs (if null stack then Entry else Library) files path stack done
+  (done', resolved, _, _) <- visitAs (if null stack then Entry else Library) files path stack done
   pure (done', resolved)
 
--- | The same, and the file as it was written as well.
-visitAs :: Role -> Files -> FilePath -> [FilePath] -> Done -> Either LoadError (Done, Program Span, Program Span)
+-- | The same, and the file as it was written as well, and each of its
+-- import items with what it brings: see 'linkedImports'.
+visitAs :: Role -> Files -> FilePath -> [FilePath] -> Done -> Either LoadError (Done, Program Span, Program Span, [(ImportItem, Bool, [Text])])
 visitAs role files path stack done = do
   let source = M.findWithDefault mempty path files
       isEntry = role /= Library
@@ -339,7 +377,7 @@ visitAs role files path stack done = do
         | otherwise = LibraryParse path source
       importFailed = ImportFailed (labelOf isEntry path) source
   imports <- either (Left . parseFailed) Right (parseImports source)
-  (scope, done') <- importScope files path (labelOf isEntry path) source imports (path : stack) done
+  (scope, brought, done') <- importScope files path (labelOf isEntry path) source imports (path : stack) done
   program <- either (Left . parseFailed) Right (parseSyntax (knownIn scope (doneModules done')) source)
   -- A library binds and runs nothing, and the file a build starts from
   -- ends in what it runs.
@@ -369,6 +407,7 @@ visitAs role files path stack done = do
       -- imports it. What it imported is there already.
       base = if isEntry then 0 else fileBase path
       renamed = moveProgram base (renameImported scope program)
+      items = [(it, exported, map fst pairs) | (it, exported, pairs) <- brought]
       -- An error found after the move is shown against the file at its
       -- base.
       atBase = joinSources mempty [(path, base, source)]
@@ -383,13 +422,21 @@ visitAs role files path stack done = do
           }
   resolved <- either (Left . (if isEntry then parseFailed else LibraryParse path atBase) . Resolve) Right (resolve flat)
   if isEntry
-    then pure (done', resolved, program)
+    then pure (done', resolved, program, items)
     else do
       -- The stack ends at the file the build starts from, and a world names
       -- an imported effect by where its file is from there.
       let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
-          reexports = M.fromListWith (<>) [(alias, [export]) | ((_, alias), (export, _)) <- M.toList scope]
-          made = ownModule fromEntry resolved (length depValues) depTypes depEffects depClasses depInstances depValues
+          reexports = M.fromListWith (<>) [(alias, [export]) | (_, True, pairs) <- brought, (alias, export) <- pairs]
+          -- Each name the file defines, and what it gives the files that
+          -- import it: what it wrote @export@ in front of.
+          public = publicNames program
+          whole = ownModule fromEntry resolved (length depValues) depTypes depEffects depClasses depInstances depValues
+          made =
+            whole
+              { modExports = M.filter (not . null) (M.mapWithKey (\n -> filter (\e -> S.member (spaceOf e, n) public)) (modExports whole)),
+                modPrivate = S.fromList [(spaceOf e, n) | (n, es) <- M.toList (modExports whole), e <- es, not (S.member (spaceOf e, n) public)]
+              }
       -- A library is checked as a file that imports it sees it: renamed,
       -- each binding wrapped round the next. So every unit of it is the
       -- unit an importer checks, and the cache has it for them.
@@ -418,7 +465,7 @@ visitAs role files path stack done = do
       -- own units next time, and watch mode checked all of it on every
       -- edit. So both are kept, and the check of the file itself, which
       -- comes last, gives back what a build used.
-      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) (unionTypeCache cache' (doneCache done')), resolved, program)
+      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) (unionTypeCache cache' (doneCache done')), resolved, program, items)
 
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.
@@ -437,12 +484,13 @@ importScope ::
   [ImportDecl] ->
   [FilePath] ->
   Done ->
-  Either LoadError (M.Map (Space, Text) (Export, FilePath), Done)
-importScope files path label source imports stack done =
-  foldM one (mempty, done) imports
+  Either LoadError (M.Map (Space, Text) (Export, FilePath), [(ImportItem, Bool, [(Text, Export)])], Done)
+importScope files path label source imports stack done = do
+  (scope, brought, done') <- foldM one (mempty, [], done) imports
+  pure (scope, reverse brought, done')
   where
     failed = ImportFailed label source
-    one (scope, seen) decl = do
+    one (scope, brought, seen) decl = do
       let target = importPath path (idPath decl)
       when (target `elem` stack) $
         Left (failed (ImportCycle (idPathSpan decl) (target : reverse (takeWhile (/= target) stack) <> [target])))
@@ -454,14 +502,24 @@ importScope files path label source imports stack done =
           (after, _) <- visit files target stack seen
           pure (after, doneModules after M.! target)
       scope' <- foldM (item target imported) scope (idItems decl)
-      pure (scope', seen')
-    item target imported scope it = do
+      let items = [(it, idExport decl, bringing imported it) | it <- idItems decl]
+      pure (scope', reverse items <> brought, seen')
+    -- Every name an item brings, under the name it has here.
+    bringing imported it =
       let named =
             M.findWithDefault [] (iiName it) (modExports imported)
               <> M.findWithDefault [] (iiName it) (modReexports imported)
           exports = maybe named (\kind -> filter ((== kindSpace kind) . spaceOf) named) (iiKind it)
-      when (null exports) $
-        Left (failed (NotDefined (iiSpan it) (iiKind it) (iiName it) target))
+       in [(importedAs it, export) | export <- exports]
+            <> concatMap (operationsOf imported) exports
+            <> concatMap (constructorOf imported (importedAs it)) exports
+            <> concatMap (methodsOf imported) exports
+    item target imported scope it = do
+      when (null (bringing imported it)) $
+        Left . failed $
+          if any (\(space, n) -> n == iiName it && maybe True ((== space) . kindSpace) (iiKind it)) (S.toList (modPrivate imported))
+            then NotExported (iiSpan it) (iiName it) target
+            else NotDefined (iiSpan it) (iiKind it) (iiName it) target
       foldM
         ( \acc (name, export) -> do
             let key = (spaceOf export, name)
@@ -470,11 +528,7 @@ importScope files path label source imports stack done =
               _ -> pure (M.insert key (export, target) acc)
         )
         scope
-        ( [(importedAs it, export) | export <- exports]
-            <> concatMap (operationsOf imported) exports
-            <> concatMap (constructorOf imported (importedAs it)) exports
-            <> concatMap (methodsOf imported) exports
-        )
+        (bringing imported it)
     -- A record type brings its constructor, under the name the type is
     -- imported as, because the constructor is the type's own name. So
     -- @import "./coord.hnd" (type Coord as Point)@ builds with @Point { .. }@.
@@ -697,6 +751,7 @@ ownModule file resolved depCount depTypes depEffects depClasses depInstances dep
   Module
     { modExports = M.fromListWith (<>) [(n, [export]) | (n, export) <- exports],
       modReexports = mempty,
+      modPrivate = mempty,
       modTypes = depTypes <> ownTypes,
       modEffects = depEffects <> ownEffects,
       modClasses = depClasses <> ownClasses,
@@ -1038,6 +1093,41 @@ renameFree env e@(Expr at body)
       other -> fmap (renameFree env) other
 
 -------------------------------------------------------------------------------
+-- what a file names
+-------------------------------------------------------------------------------
+
+-- | What a file gives the files that import it, in each namespace, by the
+-- names it wrote: each declaration and top-level binding it wrote @export@
+-- in front of. A type brings its cases, or its constructor, an effect its
+-- operations, and a class its methods.
+publicNames :: Program Span -> S.Set (Space, Text)
+publicNames program =
+  S.fromList $
+    concat
+      [ (TypeSpace, n) : [(CaseSpace, c) | (Label c, _) <- constructors d]
+      | d@TypeDecl {tdName = TyName n} <- pTypes program,
+        marked (tdSpan d)
+      ]
+      <> concat
+        [ (EffectSpace, e) : [(OperationSpace, o) | OpSig {opName = Operation o} <- edOps d]
+        | d@EffectDecl {edName = Effect e} <- pDecls program,
+          marked (edSpan d)
+        ]
+      <> concat
+        [ (TypeSpace, n) : [(ValueSpace, m) | MethodSig {msName = Identifier m} <- cdMethods d]
+        | d@ClassDecl {cdName = TyName n} <- pClasses program,
+          marked (cdSpan d)
+        ]
+      <> [(ValueSpace, n) | (at, Identifier n) <- tops (pBody program), S.member at starts]
+  where
+    starts = S.fromList (pExports program)
+    marked at = S.member (spanStart at) starts
+    tops (Expr at body) = case body of
+      Let n _ _ rest -> (spanStart at, n) : tops rest
+      LetRec group rest -> [(spanStart at, rbName b) | b <- group] <> tops rest
+      _ -> []
+
+-------------------------------------------------------------------------------
 -- what the entry point reaches
 -------------------------------------------------------------------------------
 
@@ -1099,6 +1189,7 @@ importSpan = \case
   NoSuchFile s _ -> s
   ImportCycle s _ -> s
   NotDefined s _ _ _ -> s
+  NotExported s _ _ -> s
   NamedTwice s _ -> s
   LibraryRuns s -> s
   LibraryPerforms s _ -> s
@@ -1111,6 +1202,7 @@ importMessage = \case
   NoSuchFile _ path -> "there is no file " <> path <> " to import"
   ImportCycle _ paths -> "these files import each other: " <> unwords (zipWith (<>) paths (replicate (length paths - 1) " ->" <> [""]))
   NotDefined _ Nothing n path -> path <> " has nothing called " <> T.unpack n
+  NotExported _ n path -> path <> " does not export " <> T.unpack n <> ". Write export in front of it there to give it to the files that import it"
   NotDefined _ (Just kind) n path ->
     path <> " has no " <> kindNoun kind <> " called " <> T.unpack n
   NamedTwice _ n -> "two things here are called " <> T.unpack n

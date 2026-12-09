@@ -1,1 +1,1 @@
-effect counter { next: Unit -> Int }
+export effect counter { next: Unit -> Int }

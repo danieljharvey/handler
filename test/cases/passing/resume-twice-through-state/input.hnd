@@ -8,7 +8,7 @@ let body u =
   (
     let s = perform get ();
     let b = perform flip ();
-    let v = perform put (if b then s + 1 else s + 10);
+    let _v = perform put (if b then s + 1 else s + 10);
     perform get ()
   );
 

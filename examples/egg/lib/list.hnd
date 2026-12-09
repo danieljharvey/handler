@@ -4,7 +4,7 @@
 -- Nothing here compares two elements, because == has to know what it
 -- compares where it is written. A function that would, takes a test instead.
 
-type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+export type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 instance Functor List {
   map f xs =
@@ -14,7 +14,7 @@ instance Functor List {
     }
 }
 
-let rec filter keep xs =
+export let rec filter keep xs =
   match xs with {
     Nil -> Nil,
     Cons { head, tail } ->
@@ -50,34 +50,36 @@ instance Traversable List {
     }
 }
 
-let append xs ys =
+export let append xs ys =
   fold_right (\x -> \rest -> Cons { head: x, tail: rest }) ys xs;
 
-let concat xss = fold_right append Nil xss;
+export let concat xss = fold_right append Nil xss;
 
-let concat_map f xs = concat (map f xs);
+export let concat_map f xs = concat (map f xs);
 
-let size xs = fold_left (\n -> \x -> n + 1) 0 xs;
+export let size xs = fold_left (\n -> \x -> n + 1) 0 xs;
 
-let reverse xs = fold_left (\done -> \x -> Cons { head: x, tail: done }) Nil xs;
+export let reverse xs =
+  fold_left (\done -> \x -> Cons { head: x, tail: done }) Nil xs;
 
-let first xs = match xs with { Nil -> None, Cons { head, tail } -> Some head };
+export let first xs =
+  match xs with { Nil -> None, Cons { head, tail } -> Some head };
 
-let rec find keep xs =
+export let rec find keep xs =
   match xs with {
     Nil -> None,
     Cons { head, tail } -> if keep head then Some head else find keep tail
   };
 
-let rec any_of xs keep =
+export let rec any_of xs keep =
   match xs with {
     Nil -> false,
     Cons { head, tail } -> keep head || any_of tail keep
   };
 
-let all_of xs keep = not (any_of xs (\x -> not (keep x)));
+export let all_of xs keep = not (any_of xs (\x -> not (keep x)));
 
-let rec nth xs n =
+export let rec nth xs n =
   match xs with {
     Nil -> None,
     Cons { head, tail } -> if n == 0 then Some head else nth tail (n - 1)
@@ -85,7 +87,7 @@ let rec nth xs n =
 
 -- Every number from low to high, both included, the way Data.Array.range
 -- counts.
-let rec range low high =
+export let rec range low high =
   if low > high then Nil else Cons { head: low, tail: range (low + 1) high };
 
 let rec zip_with f xs ys =
@@ -106,10 +108,10 @@ let rec map_from f n xs =
   };
 
 -- f is given each element's place, counting from zero.
-let map_with_index f xs = map_from f 0 xs;
+export let map_with_index f xs = map_from f 0 xs;
 
 -- The values the options hold, in order. PureScript calls it catMaybes.
-let present xs =
+export let present xs =
   fold_right
     (
       \o -> \rest -> match o with {
@@ -119,16 +121,6 @@ let present xs =
     )
     Nil
     xs;
-
-let rec insert_by before x xs =
-  match xs with {
-    Nil -> Cons { head: x, tail: Nil },
-    Cons { head, tail } ->
-      if before x head then
-        Cons { head: x, tail: xs }
-      else
-        Cons { head: head, tail: insert_by before x tail }
-  };
 
 -- The first n elements and the rest.
 let rec split_at n xs =
@@ -188,15 +180,15 @@ let rec merge_all order xss =
 -- is a merge sort, bottom up, so it takes n log n comparisons; putting each
 -- element in place one at a time would take n squared, which a test's step
 -- budget notices.
-let sort_by order xs =
+export let sort_by order xs =
   merge_all order (map (\x -> Cons { head: x, tail: Nil }) xs);
 
 -- The same, by what compare says.
-let sort xs: List<a> -> List<a> where Ord a = sort_by compare xs;
+export let sort xs: List<a> -> List<a> where Ord a = sort_by compare xs;
 
 -- Every element once, the first time it comes, by the test given. PureScript
 -- calls it nubEq.
-let nub_by same xs =
+export let nub_by same xs =
   reverse (
     fold_left
       (
@@ -210,7 +202,7 @@ let nub_by same xs =
   );
 
 -- The last element. PureScript's NonEmptyArray.last.
-let rec last xs =
+export let rec last xs =
   match xs with {
     Nil -> None,
     Cons { head, tail } ->
@@ -218,11 +210,11 @@ let rec last xs =
   };
 
 -- A list written out, for the tests.
-let one x = Cons { head: x, tail: Nil };
+export let one x = Cons { head: x, tail: Nil };
 
-let two x y = Cons { head: x, tail: one y };
+export let two x y = Cons { head: x, tail: one y };
 
-let three x y z = Cons { head: x, tail: two y z };
+export let three x y z = Cons { head: x, tail: two y z };
 
 test "map, filter and the folds" =
   (

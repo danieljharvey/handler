@@ -2,7 +2,7 @@
 -- a level's JSON with Data.Argonaut, which is not ported: the levels are
 -- written out as source in ../levels, and what is left here is turning a
 -- board of tile ids into a level.
-import "../lib/list.hnd" (List, Cons, Nil, all_of, filter, size);
+import "../lib/list.hnd" (List, Cons, Nil);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, indexed_map, from_rows, get);
 import "../lib/map.hnd" (Table, lookup);
@@ -29,7 +29,7 @@ let create_board tile_map json: Table<Int, Tile> -> List<List<JsonTile>> -> Opti
 let check_width_and_height board bs: Grid<Tile> -> BoardSize -> Option<BoardSize> =
   if bs.width == board.width && bs.height == board.height then Some bs else None;
 
-let convert tile_map json: Table<Int, Tile> -> JsonLevel -> Option<Level> =
+export let convert tile_map json: Table<Int, Tile> -> JsonLevel -> Option<Level> =
   match create_board tile_map json.board with {
     None -> None,
     Some board ->
@@ -61,7 +61,7 @@ let rec trim_end s: String -> String =
 let clean_string s: String -> String = trim_end (trim_start s);
 
 -- A level as ../levels has it, as the JSON level it was written from.
-let to_json_level l: LevelText -> JsonLevel =
+export let to_json_level l: LevelText -> JsonLevel =
   JsonLevel {
     board: map
       (\row -> map (\i -> JsonTile { id: i }) row)

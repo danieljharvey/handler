@@ -10,7 +10,7 @@ import "./player.hnd" (Player);
 import "./render_angle.hnd" (RenderAngle);
 import "./score.hnd" (Score);
 
-type GameState =
+export type GameState =
   { players: List<Player>
   , board: Grid<Tile>
   , score: Score
@@ -22,7 +22,7 @@ type GameState =
   , current: Action
   }
 
-let create_game_state board: Grid<Tile> -> GameState =
+export let create_game_state board: Grid<Tile> -> GameState =
   GameState {
     players: Nil,
     board: board,

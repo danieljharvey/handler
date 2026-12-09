@@ -57,17 +57,17 @@ let rec typecheck expr maybeTy =
     IntLit -> unifyMaybe TyInt maybeTy,
     BoolLit -> unifyMaybe TyBool maybeTy,
     Add { l, r } ->
-      let tyL = typecheck l (Some TyInt);
-      let tyR = typecheck r (Some TyInt);
+      let _tyL = typecheck l (Some TyInt);
+      let _tyR = typecheck r (Some TyInt);
       unifyMaybe TyInt maybeTy,
     If { p, then_expr, else_expr } ->
-      let tyP = typecheck p (Some TyBool);
+      let _tyP = typecheck p (Some TyBool);
       let tyL = typecheck then_expr None;
       let tyR = typecheck else_expr (Some tyL);
       tyR,
     Let { var, body_expr, rest_expr } ->
       let ty_body = typecheck body_expr None;
-      let bound = store_var var ty_body;
+      let _bound = store_var var ty_body;
       typecheck rest_expr maybeTy
   };
 

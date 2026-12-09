@@ -21,7 +21,7 @@ let c =
 let later =
   handle
     (
-      handle (let x = perform flip (); perform read ()) with choose {
+      handle (let _x = perform flip (); perform read ()) with choose {
         return v -> \u -> v,
         flip u k -> \u -> k true u
       }

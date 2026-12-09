@@ -1,4 +1,4 @@
 -- What numbers can do.
-let double n = n * 2;
+export let double n = n * 2;
 
-let triple n = n * 3;
+export let triple n = n * 3;

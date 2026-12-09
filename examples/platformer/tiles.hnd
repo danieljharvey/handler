@@ -7,15 +7,15 @@
 --
 -- A teleporter and a door are both coloured, and a case name belongs to one
 -- variant, so one colour type serves both. A door only uses Pink and Green.
-type Colour = < Blue, Orange, Green, Pink >
+export type Colour = < Blue, Orange, Green, Pink >
 
-type EggKind = < Normal, Heavy, Sticky, Bouncy, Float >
+export type EggKind = < Normal, Heavy, Sticky, Bouncy, Float >
 
-type EnemyKind = < Saw, Drifter, SawVertical >
+export type EnemyKind = < Saw, Drifter, SawVertical >
 
-type DoorState = < Closed, Open >
+export type DoorState = < Closed, Open >
 
-type Tile =
+export type Tile =
   < Sky
   , Ground
   , Mud
@@ -38,12 +38,12 @@ type Tile =
 
 -- One square of a board: its tile, and how many quarter turns clockwise it
 -- was painted at.
-type Cell = { tile: Tile, turn: Int }
+export type Cell = { tile: Tile, turn: Int }
 
-let sky = Cell { tile: Sky, turn: 0 };
+export let sky = Cell { tile: Sky, turn: 0 };
 
 -- A tile from its character in levels.hnd. convert.mjs has the same table.
-let decode_tile c: String -> Tile =
+export let decode_tile c: String -> Tile =
   match c with {
     "#" -> Ground,
     "m" -> Mud,
@@ -80,7 +80,7 @@ let decode_tile c: String -> Tile =
   };
 
 -- A tile's character in levels.hnd, the other way from decode_tile.
-let encode_tile t: Tile -> String =
+export let encode_tile t: Tile -> String =
   match t with {
     Sky -> ".",
     Ground -> "#",
@@ -118,7 +118,7 @@ let encode_tile t: Tile -> String =
 
 -- What the editor paints with, in the original's order: see PALETTE in
 -- tiles.rs.
-let palette =
+export let palette =
   [
     Sky,
     Ground,
@@ -155,7 +155,7 @@ let palette =
   ];
 
 -- The name the editor shows under its palette.
-let title_of t: Tile -> String =
+export let title_of t: Tile -> String =
   match t with {
     Sky -> "Sky (erase)",
     Ground -> "Ground",
@@ -193,7 +193,7 @@ let title_of t: Tile -> String =
 
 -- Solid on every side. A crate stops everyone until a heavy egg smashes it,
 -- and a closed door stops everyone until it opens.
-let is_solid t: Tile -> Bool =
+export let is_solid t: Tile -> Bool =
   match t with {
     Ground -> true,
     Mud -> true,
@@ -206,11 +206,11 @@ let is_solid t: Tile -> Bool =
 
 let tile_image name = "img/tiles/" ++ name ++ ".png";
 
-let sprite_image name = "img/sprites/" ++ name ++ ".png";
+export let sprite_image name = "img/sprites/" ++ name ++ ".png";
 
 -- The picture a tile is drawn with. Several tiles share one, and 'tint'
 -- tells them apart.
-let image t: Tile -> String =
+export let image t: Tile -> String =
   match t with {
     Sky -> tile_image "sky",
     Ground -> tile_image "tile",
@@ -248,7 +248,7 @@ let colour_tint c: Colour -> String =
   };
 
 -- How an egg's kind recolours the egg sprite, as a CSS filter.
-let egg_tint k: EggKind -> String =
+export let egg_tint k: EggKind -> String =
   match k with {
     Normal -> "",
     Heavy -> "grayscale(1) brightness(1.15) contrast(1.35)",
@@ -259,7 +259,7 @@ let egg_tint k: EggKind -> String =
 
 -- The recolour a tile is drawn with, from draw_filter in tiles.rs. Empty is
 -- none.
-let tint t: Tile -> String =
+export let tint t: Tile -> String =
   match t with {
     Enemy SawVertical -> "sepia(1) saturate(6) hue-rotate(-40deg)",
     Teleport c -> colour_tint c,

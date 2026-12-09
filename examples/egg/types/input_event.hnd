@@ -1,7 +1,7 @@
 -- Egg.Types.InputEvent: what the player pressed.
 import "../lib/text.hnd" (Show);
 
-type InputEvent =
+export type InputEvent =
   < ResizeWindow: { width: Int, height: Int }
   , KeyPress: String
   , LeftArrow

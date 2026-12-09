@@ -4,7 +4,7 @@
 -- Each layer is a string with one character for each cell, row after row,
 -- and its turns another, 0 to 3 quarter turns clockwise. A level with no
 -- night layer has empty strings for it.
-type LevelData =
+export type LevelData =
   { name: String
   , width: Int
   , height: Int
@@ -14,7 +14,7 @@ type LevelData =
   , night_turns: String
   }
 
-let level1 =
+export let level1 =
   LevelData {
     name: "letterbox",
     width: 30,
@@ -55,7 +55,7 @@ let level1 =
     night_turns: ""
   };
 
-let level2 =
+export let level2 =
   LevelData {
     name: "crate-escape",
     width: 30,
@@ -126,7 +126,7 @@ let level2 =
       ++ "000000000000000000000000000000"
   };
 
-let level3 =
+export let level3 =
   LevelData {
     name: "doorman",
     width: 30,
@@ -208,7 +208,7 @@ let level4 =
     night_turns: ""
   };
 
-let level5 =
+export let level5 =
   LevelData {
     name: "washing-line",
     width: 30,
@@ -249,7 +249,7 @@ let level5 =
     night_turns: ""
   };
 
-let level6 =
+export let level6 =
   LevelData {
     name: "zigzag",
     width: 30,
@@ -290,7 +290,7 @@ let level6 =
     night_turns: ""
   };
 
-let level7 =
+export let level7 =
   LevelData {
     name: "ceiling",
     width: 30,
@@ -403,4 +403,5 @@ let level8 =
   };
 
 -- In the order the game plays them.
-let levels = [level1, level2, level3, level4, level5, level6, level7, level8];
+export let levels =
+  [level1, level2, level3, level4, level5, level6, level7, level8];

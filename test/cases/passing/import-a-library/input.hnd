@@ -1,6 +1,6 @@
 -- A file imports what it names, and may call it something else here. Its own
 -- helper is not the library's helper, though both have the name.
-import "./list.hnd" (List, Cons, Nil, size as count);
+import "./list.hnd" (Cons, Nil, size as count);
 
 let helper x = x + 100;
 

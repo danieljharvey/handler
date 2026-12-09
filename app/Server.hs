@@ -4,7 +4,8 @@
 -- | The language server: @compiler --lsp@, over standard input and output.
 --
 -- It checks a file when the editor opens it, changes it or saves it, and
--- publishes every error in it: see "Compiler.Diagnose". What a check found
+-- publishes every error and warning in it: see "Compiler.Diagnose" and
+-- "Compiler.Warn". What a check found
 -- is kept for each open file, so a hover, which asks what is under the
 -- cursor, is answered from it with no new work: a type's declaration and
 -- docs, a field's or a case's, or the type of what is there. See
@@ -78,8 +79,7 @@ handlers cache =
       notificationHandler SMethod_TextDocumentDidSave $ \message ->
         check cache (message ^. L.params . L.textDocument . L.uri),
       notificationHandler SMethod_TextDocumentDidClose $ \message ->
-        liftIO (modifyIORef' (worldFiles cache) (M.delete (toNormalizedUri (message ^. L.params . L.textDocument . L.uri))))
-      ,
+        liftIO (modifyIORef' (worldFiles cache) (M.delete (toNormalizedUri (message ^. L.params . L.textDocument . L.uri)))),
       requestHandler SMethod_TextDocumentHover $ \request respond -> do
         let uri = request ^. L.params . L.textDocument . L.uri
             at = request ^. L.params . L.position
@@ -108,8 +108,8 @@ handlers cache =
       notificationHandler SMethod_SetTrace (\_ -> pure ())
     ]
 
--- | Check one open file, and publish what is wrong with it: every error, or
--- none, which clears what an earlier check said.
+-- | Check one open file, and publish what is wrong with it: every error and
+-- warning, or none, which clears what an earlier check said.
 check :: World -> Uri -> LspM () ()
 check cache uri = do
   let normal = toNormalizedUri uri
@@ -124,22 +124,23 @@ check cache uri = do
         let (analysis, after) = D.analyse before files path
         writeIORef (worldCache cache) after
         modifyIORef' (worldFiles cache) (M.insert normal (text, analysis))
-        pure (D.analysisDiagnostics analysis)
-      publishDiagnostics 100 normal (Just (virtualFileVersion file)) (partitionBySource (map (toLsp text) found))
+        pure (map (toLsp text DiagnosticSeverity_Error Nothing) (D.analysisDiagnostics analysis) <> map (toLsp text DiagnosticSeverity_Warning (Just [DiagnosticTag_Unnecessary])) (D.analysisWarnings analysis))
+      publishDiagnostics 100 normal (Just (virtualFileVersion file)) (partitionBySource found)
     _ -> pure ()
 
--- | An error the way the protocol has it: a range of lines and columns, and
--- a message.
-toLsp :: Text -> D.Diagnostic -> Diagnostic
-toLsp text (D.Diagnostic (Span from to) message) =
+-- | An error or a warning the way the protocol has it: a range of lines
+-- and columns, how bad it is, and a message. A warning is about something
+-- nothing uses, which the tag lets an editor show faded.
+toLsp :: Text -> DiagnosticSeverity -> Maybe [DiagnosticTag] -> D.Diagnostic -> Diagnostic
+toLsp text severity tags (D.Diagnostic (Span from to) message) =
   Diagnostic
     { _range = Range (position text from) (position text (max from to)),
-      _severity = Just DiagnosticSeverity_Error,
+      _severity = Just severity,
       _code = Nothing,
       _codeDescription = Nothing,
       _source = Just "handler",
       _message = T.pack message,
-      _tags = Nothing,
+      _tags = tags,
       _relatedInformation = Nothing,
       _data_ = Nothing
     }

@@ -10,7 +10,7 @@
 import "../lib/list.hnd" (List, Cons, Nil, find, any_of, concat, size, nub_by);
 import "./coord.hnd" (SmallCoord, small_coord_before, same_small_coord);
 
-type PathEntry = { key: SmallCoord, value: List<SmallCoord> }
+export type PathEntry = { key: SmallCoord, value: List<SmallCoord> }
 
 -- The shorter of two paths, the left one when they are the same length.
 let shorter a b: List<SmallCoord> -> List<SmallCoord> -> List<SmallCoord> =
@@ -39,37 +39,34 @@ let rec append_path_list a b: List<PathEntry> -> List<PathEntry> -> List<PathEnt
       }
   };
 
--- PathList's Monoid.
-let empty_path_list: List<PathEntry> = Nil;
-
 -- foldMap for a PathList: f on each item, and the answers joined.
-let fold_map_path_list f xs =
+export let fold_map_path_list f xs =
   fold_right (\x -> \acc -> append_path_list (f x) acc) Nil xs;
 
 -- A path is filed under where it ends, which is its head.
-let item_to_list arr: List<SmallCoord> -> List<PathEntry> =
+export let item_to_list arr: List<SmallCoord> -> List<PathEntry> =
   match arr with {
     Nil -> Nil,
     Cons { head, tail } ->
       Cons { head: PathEntry { key: head, value: arr }, tail: Nil }
   };
 
-let list_to_items p: List<PathEntry> -> List<List<SmallCoord>> =
+export let list_to_items p: List<PathEntry> -> List<List<SmallCoord>> =
   map (\e -> e.value) p;
 
-let list_length p: List<PathEntry> -> Int = size p;
+export let list_length p: List<PathEntry> -> Int = size p;
 
-let is_key c p: SmallCoord -> List<PathEntry> -> Bool =
+export let is_key c p: SmallCoord -> List<PathEntry> -> Bool =
   any_of p (\e -> same_small_coord e.key c);
 
-let lookup c p: SmallCoord -> List<PathEntry> -> Option<List<SmallCoord>> =
+export let lookup c p: SmallCoord -> List<PathEntry> -> Option<List<SmallCoord>> =
   map (\e -> e.value) (find (\e -> same_small_coord e.key c) p);
 
 let get_previously_found p: List<PathEntry> -> List<SmallCoord> =
   nub_by same_small_coord (concat (list_to_items p));
 
 -- starting point for any path finding
-let singleton c: SmallCoord -> List<PathEntry> =
+export let singleton c: SmallCoord -> List<PathEntry> =
   Cons {
     head: PathEntry { key: c, value: Cons { head: c, tail: Nil } },
     tail: Nil

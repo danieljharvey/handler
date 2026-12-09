@@ -19,7 +19,7 @@ type Role = < Fresh, Walk, Took >
 
 -- target is the egg it landed on, if any, and since how many steps ago it
 -- landed.
-type Finger =
+export type Finger =
   { id: Int
   , ox: Int
   , oy: Int
@@ -114,7 +114,7 @@ let walk_of fingers: List<Finger> -> Int =
 -- A step of the fingers. Those that landed join, on the egg under them if
 -- any, then every finger moves, those that came off go, and a resting one
 -- may take its egg.
-let read_fingers held g fingers: Input -> Game -> List<Finger> -> Gestures =
+export let read_fingers held g fingers: Input -> Game -> List<Finger> -> Gestures =
   (
     let landed =
       map
@@ -144,7 +144,7 @@ let read_fingers held g fingers: Input -> Game -> List<Finger> -> Gestures =
 
 -- The keys with what the fingers add: a finger and the arrow keys never
 -- overwrite each other.
-let with_gestures held m: Input -> Gestures -> Input =
+export let with_gestures held m: Input -> Gestures -> Input =
   {
     ...held,
     left: held.left || m.walk < 0,
@@ -156,9 +156,9 @@ let with_gestures held m: Input -> Gestures -> Input =
 -- on, in hundredths, and the stick under a walking finger.
 type Ring = { target: Int, progress: Int }
 
-type Stick = { ox: Int, oy: Int, x: Int, y: Int }
+export type Stick = { ox: Int, oy: Int, x: Int, y: Int }
 
-let ring_of fingers: List<Finger> -> Option<Ring> =
+export let ring_of fingers: List<Finger> -> Option<Ring> =
   match find on_egg fingers with {
     Some f ->
       match f.target with {
@@ -169,7 +169,7 @@ let ring_of fingers: List<Finger> -> Option<Ring> =
     None -> None
   };
 
-let stick_of fingers: List<Finger> -> Option<Stick> =
+export let stick_of fingers: List<Finger> -> Option<Stick> =
   match find (\f -> f.role == Walk) fingers with {
     Some f -> Some (Stick { ox: f.ox, oy: f.oy, x: f.x, y: f.y }),
     None -> None

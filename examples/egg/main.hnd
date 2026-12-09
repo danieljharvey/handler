@@ -1,12 +1,11 @@
 -- It Is The Egg, in a terminal. The rules are the original's, in logic/; this
 -- draws the board as text and plays the levels one after another. Left and
 -- right turn the board; q quits. What it answers is the score.
-import "./lib/list.hnd" (List, Cons, Nil, find);
-import "./lib/grid.hnd" (Grid, get, set, to_indexed, indexed_map, to_rows);
+import "./lib/list.hnd" (List, Cons, Nil);
+import "./lib/grid.hnd" (set, indexed_map, to_rows);
 import "./lib/text.hnd" (Show);
 import "./game.hnd" (start, play);
 import "./types/game_state.hnd" (GameState);
-import "./types/player.hnd" (Player);
 import "./types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
 import "./types/coord.hnd" (subparts, total_x, total_y);
 import "./types/tile.hnd" (Tile);

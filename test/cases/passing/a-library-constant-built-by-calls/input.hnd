@@ -1,5 +1,5 @@
 -- What a library computed is a value the file that imports it can use.
-import "./table.hnd" (List, Cons, Nil, colours, count);
+import "./table.hnd" (Cons, Nil, colours, count);
 
 {
   count: count,

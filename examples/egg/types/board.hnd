@@ -8,11 +8,11 @@
 import "../lib/grid.hnd" (Grid, Indexed, repeat);
 import "./tile.hnd" (Tile, empty_tile);
 
-type BoardSize = { width: Int, height: Int }
+export type BoardSize = { width: Int, height: Int }
 
-type GenericRenderItem<a> = Indexed<a>
+export type GenericRenderItem<a> = Indexed<a>
 
-let empty_board size: Int -> Grid<Tile> = repeat size size empty_tile;
+export let empty_board size: Int -> Grid<Tile> = repeat size size empty_tile;
 test "an empty board" =
   (
     let b = empty_board 3;

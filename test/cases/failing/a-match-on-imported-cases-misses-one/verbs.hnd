@@ -1,3 +1,3 @@
-type Item = < Broom, Mop, Bucket >
+export type Item = < Broom, Mop, Bucket >
 
-type Verb = < Look, Use: Option<Item> >
+export type Verb = < Look, Use: Option<Item> >

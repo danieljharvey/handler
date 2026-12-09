@@ -1,1 +1,1 @@
-class Describe a { describe: a -> String }
+export class Describe a { describe: a -> String }

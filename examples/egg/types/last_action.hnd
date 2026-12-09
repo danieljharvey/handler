@@ -2,7 +2,7 @@
 -- straight away.
 import "../lib/text.hnd" (Show);
 
-type LastAction = < Split, Teleported >
+export type LastAction = < Split, Teleported >
 
 -- LastAction's Show.
 instance Show LastAction {

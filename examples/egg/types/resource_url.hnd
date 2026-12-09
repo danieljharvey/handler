@@ -3,7 +3,7 @@
 import "../lib/text.hnd" (Show);
 import "./game_play_type.hnd" (show_level_url);
 
-type ResourceUrl =
+export type ResourceUrl =
   < TileResource: String
   , SpriteResource: String
   , LevelResource: Int

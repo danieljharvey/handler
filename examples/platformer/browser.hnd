@@ -13,10 +13,10 @@ import "../egg/lib/list.hnd" (List, Cons, Nil, filter, find, concat_map, map_wit
 import "../egg/lib/number.hnd" (min);
 import "../egg/lib/array.hnd" (from_list, indexed_map);
 import "../egg/lib/grid.hnd" (Indexed, to_indexed);
-import "./levels/levels.hnd" (levels, LevelData);
-import "./game.hnd" (Game, Target, from_level, step, live_eggs, live_blades, egg_targets, all_eggs, goal_angle);
+import "./levels/levels.hnd" (LevelData);
+import "./game.hnd" (Game, Target, live_eggs, live_blades, egg_targets, all_eggs, goal_angle);
 import "./touch.hnd" (Stick, ring_of, stick_of);
-import "./app.hnd" (App, Layout, layout, opening, step_app, title_strength, win_hint, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, palette_tile, palette_pad, Play, Edit, Save, Pick, Stay);
+import "./app.hnd" (App, Layout, layout, opening, step_app, title_strength, win_hint, names, campaign_level, order_of, loaded, painted, editor_header, editor_width, editor_height, palette_cols, Play, Edit, Save, Pick, Stay);
 import "./enemies.hnd" (Blade, blade_size);
 import "./bits.hnd" (Bit);
 import "./physics.hnd" (Egg, Input, nothing, unit, egg_size);

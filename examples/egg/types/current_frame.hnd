@@ -2,29 +2,29 @@
 -- round from zero to one below the maximum.
 import "../lib/text.hnd" (Show);
 
-type CurrentFrame = { maximum: Int, current: Int }
+export type CurrentFrame = { maximum: Int, current: Int }
 
 -- CurrentFrame's Show, typo and all.
 instance Show CurrentFrame {
   show f = "Frame " ++ show f.current ++ ", maxiumum " ++ show f.maximum
 }
 
-let create_current_frame maximum: Int -> CurrentFrame =
+export let create_current_frame maximum: Int -> CurrentFrame =
   CurrentFrame { maximum: maximum, current: 0 };
 
-let inc f: CurrentFrame -> CurrentFrame =
+export let inc f: CurrentFrame -> CurrentFrame =
   if f.current + 1 >= f.maximum then
     CurrentFrame { maximum: f.maximum, current: 0 }
   else
     CurrentFrame { maximum: f.maximum, current: f.current + 1 };
 
-let dec f: CurrentFrame -> CurrentFrame =
+export let dec f: CurrentFrame -> CurrentFrame =
   if f.current - 1 < 0 then
     CurrentFrame { maximum: f.maximum, current: f.maximum - 1 }
   else
     CurrentFrame { maximum: f.maximum, current: f.current - 1 };
 
-let get_current_frame f: CurrentFrame -> Int = f.current;
+export let get_current_frame f: CurrentFrame -> Int = f.current;
 test "current frame" =
   (
     perform equal {

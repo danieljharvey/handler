@@ -62,25 +62,25 @@ let rec infer e: Expr -> Ty =
       },
     IntLit -> TyInt,
     BoolLit -> TyBool,
-    Add { l, r } -> let tyL = check l TyInt; let tyR = check r TyInt; TyInt,
+    Add { l, r } -> let _tyL = check l TyInt; let _tyR = check r TyInt; TyInt,
     If { p, then_expr, else_expr } ->
-      let tyP = check p TyBool;
+      let _tyP = check p TyBool;
       let tyT = infer then_expr;
       check else_expr tyT,
     Let { var, body_expr, rest_expr } ->
       let ty_body = infer body_expr;
-      let bound = store_var var ty_body;
+      let _bound = store_var var ty_body;
       infer rest_expr
   }
 and check e want: Expr -> Ty -> Ty =
   match e with {
     If { p, then_expr, else_expr } ->
-      let tyP = check p TyBool;
-      let tyT = check then_expr want;
+      let _tyP = check p TyBool;
+      let _tyT = check then_expr want;
       check else_expr want,
     Let { var, body_expr, rest_expr } ->
       let ty_body = infer body_expr;
-      let bound = store_var var ty_body;
+      let _bound = store_var var ty_body;
       check rest_expr want,
     Var -> unify want (infer e),
     IntLit -> unify want (infer e),

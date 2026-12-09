@@ -1,1 +1,1 @@
-type Look = < Plain, Fancy: String >
+export type Look = < Plain, Fancy: String >

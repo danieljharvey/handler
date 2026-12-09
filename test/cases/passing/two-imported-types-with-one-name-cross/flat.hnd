@@ -1,2 +1,2 @@
 -- A point on a plane.
-type Point = { x: Int, y: Int }
+export type Point = { x: Int, y: Int }

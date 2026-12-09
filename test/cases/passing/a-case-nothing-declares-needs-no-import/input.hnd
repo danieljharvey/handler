@@ -1,6 +1,6 @@
 -- A case that no file declares is a variant of its own, and needs no
 -- import, even in a file that imports other cases.
-import "./shapes.hnd" (Shape, Circle, area);
+import "./shapes.hnd" (Circle, area);
 
 let size v = match v with { Small n -> n, Large n -> n * 10 };
 

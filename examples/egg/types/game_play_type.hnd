@@ -1,6 +1,5 @@
--- Egg.Types.GamePlayType: the game proper, or one level loaded to test it.
+-- Egg.Types.GamePlayType, of which only the part the game uses is left.
 -- LevelUrl, a newtype over String, is the string.
-type GamePlayType = < RegularGame, LevelTest: String >
 
 -- LevelUrl's Show.
-let show_level_url url: String -> String = url;
+export let show_level_url url: String -> String = url;
