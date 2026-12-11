@@ -236,7 +236,7 @@ primStep env op atoms k =
     compared (CVArray values) = ComparedArray <$> traverse compared (toList values)
     compared other = Left other
     arrayStep values = case applyValuePrim asInt asString asArray op values of
-      Just answer -> CoreMore (CoreApply (answerWith (CVLit . LInt) CVArray CVVariant (CVLit LUnit) answer) k)
+      Just answer -> CoreMore (CoreApply (answerWith CVLit CVArray CVVariant (CVLit LUnit) answer) k)
       Nothing -> CoreStuck (show op <> " cannot take " <> show (length values) <> " operands")
     asInt = \case
       CVLit (LInt n) -> Just n

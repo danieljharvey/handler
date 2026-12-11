@@ -69,6 +69,7 @@ unify ann left right = do
     go TypeInt TypeInt = pure ()
     go TypeBool TypeBool = pure ()
     go TypeString TypeString = pure ()
+    go TypeChar TypeChar = pure ()
     go (TypeVariant leftCases leftTail) (TypeVariant rightCases rightTail) =
       unifyRowed ann TypeVariant (leftCases, leftTail) (rightCases, rightTail)
     go (TypeRecord leftFields leftTail) (TypeRecord rightFields rightTail) =
@@ -292,6 +293,7 @@ occursType var = go
     go TypeInt = False
     go TypeBool = False
     go TypeString = False
+    go TypeChar = False
     -- An argument may hold the variable, so @a := list<a>@ is caught here
     -- the way it is inside a record.
     go (TypeNamed _ args) = any go args

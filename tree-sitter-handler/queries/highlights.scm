@@ -18,6 +18,7 @@
 (integer) @number
 (boolean) @boolean
 (string) @string
+(character) @character
 (escape) @string.escape
 (comment) @comment
 

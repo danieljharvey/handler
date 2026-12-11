@@ -2972,6 +2972,169 @@ and scanned every comment for every statement. Printing 400 functions took
 106 ms and 800 took 420 ms. It now finds each comment's statement once and
 the blank lines in one walk: 7 ms and 16 ms, and every case prints the same.
 
+## What a JSON parser needs
+
+`examples/json` is a JSON parser written the plain way the language allows,
+with its tests and benches beside it. Its README has the times. Against
+`JSON.parse` in Node it is 100x slower on a long string, and 180x to 3000x
+slower on the other inputs, because four of its five benches are quadratic.
+
+Each cost has a bench of its own, so each number belongs to one cause. Most
+needed first:
+
+| Gap | What it costs today | Measured |
+| --- | --- | --- |
+| An array is built in quadratic time | Done. See "An array has room to grow". | `push` 16384 times: 145 ms before. 16777216 times now takes 247 ms, linear. The parser: objects 772 ms to 176 ms, numbers 326 ms to 20.5 ms, at 16384. |
+| A character index on a non-ASCII string is a scan | Done. See "A string remembers where it was". | A 32 KB string with one `é`: 510 ms before, 0.6 ms after. |
+| A string is built in quadratic time | Done for a string built on its right. See "A string has room to grow". | 65536 appends took 144 ms. 16777216 now take 306 ms. Escapes in the parser: 1.51 s to 25 ms at 65536. |
+| A character is a string | Done. See "A character is a `Char`". | 40 ns a character before. 7.1 ns now, in the parser's long string. |
+| No `Float`, no 64-bit `Int` | `1.5` is an error, and a long number wraps. | Correct answers, not speed. |
+| No character from its code | Done: `from_code`. The parser does not read `\uXXXX` yet. | Correct answers, not speed. |
+
+The int loop at 4.8 ns a step is the compiler's to fix, not the language's.
+A self tail call is a `return_call` and not a loop, and `%` is a call to
+`$remainder`.
+
+### An array built in one copy
+
+1. `flatten`: make the node array in O(n). One way is a `concat` builtin
+   that joins an array of arrays in one copy. `flatten` can then build each
+   subtree's nodes and join them once. Without a compiler change, a
+   divide-and-conquer append in `lib/ui.hnd` gives O(n log n).
+
+   Since "An array has room to grow", `append acc xs` onto one array
+   that is passed along is O(n) for the whole run, with no new builtin.
+   `append (flatten left) (flatten right)` still copies at each level when
+   the left side has no room, so it is O(n log n) for a balanced tree.
+
+### An array has room to grow
+
+Done. An array is a struct now: `$items`, the slots, `$len`, how many of
+them it holds, and `$room`, a struct that the arrays sharing those slots
+share, which says how many of them some array holds. A literal, `repeat`,
+`set`, `slice` and an array from a host fill their slots exactly, as before.
+
+**`push` and `append` write in place when they can.** That is when the
+array ends where the used slots end, and there are free slots after it. No
+array can see those slots, because each sees only its own `$len`. Otherwise
+they copy into twice the slots needed, so the next ones have room. A run of
+pushes or appends onto one array is linear, where it was quadratic.
+
+**An array still never changes.** No slot that an array can see is written.
+Two pushes onto one array give two arrays: the first goes in place, and the
+second finds the slots used and copies. A continuation resumed twice sees
+the same array twice. See
+`test/cases/passing/an-array-grows-in-place-and-stays-the-same`.
+
+**What it cost.** A free slot holds a value nothing reads, until the array
+is dropped, and an array that grew has up to twice the slots it needs.
+`just bench-against HEAD` on `grid`, `search` and `interpreter`: 0.94x to
+1.02x under V8, and 1.02x to 1.04x under wasmtime, on a busy machine.
+
+**Still a copy.** `set` copies the whole array, so a loop of `set`s, as in
+`grid`, is quadratic. `slice` copies the part it keeps. Either could share
+slots the way strings do, with a start as well as a length.
+
+### A character is a `Char`
+
+Done. `Char` is one Unicode code point, written `'a'`, `'\n'` or `'é'`,
+with the escapes a string has. See `test/cases/passing/a-char-is-a-code-point`.
+
+| | |
+| --- | --- |
+| `char_at s i` | `Option<Char>`: character `i`, counting characters the way `take` does, or `None` |
+| `code c` | `Int`: its number |
+| `from_code n` | `Option<Char>`: `None` below 0, above 0x10FFFF, or for a surrogate |
+| `show_char c` | `String`: the one character |
+| `==`, `<`, `<=`, `>`, `>=` | by number. `<` takes two ints or two characters, and has to know which where it is written, the way `==` has to know its type |
+| `Ord Char` | `compare`, by number |
+
+**Held as its number.** After the typechecker a `Char` is an `Int`: `RInt`, an
+`i32`, boxed as an int is. `code` is no instruction at all. At a component
+boundary it crosses as WIT `char`. The reference machines keep it as
+`LChar`, so an answer is written `'a'`.
+
+**No option when a match takes it apart.** `match char_at s i with { .. }`
+would build `Some c` and take it apart at once. When everything that reads
+the answer is a match, the emitter calls `$charCode`, which answers the
+number or -1, and the arms test that. See `HCharCode` and `onlyMatched` in
+`Compiler.Wasm.Emit`. In the JSON parser this took the long string from
+125 ms to 60 ms at 8 MB.
+
+**Escapes the printer writes.** A control character with no name is written
+by its number, `'\0'`, and a digit after a number in a string is kept apart
+with `\&`: `"\1\&2"`. The printer wrote a NUL raw before, which made a file
+binary.
+
+### A string has room to grow
+
+Done. A string has a fifth field, `$room`, the same `$Room` an array has.
+`++` writes in place when the string on its left ends where the used bytes
+end and the right one fits after it. A slice keeps the room of the string it
+came from, so a `drop` that ends at the end can grow in place too. No string
+can see a byte past its own end, so none changes. See
+`test/cases/passing/a-string-grows-in-place-and-stays-the-same`.
+
+**Twice the bytes only after a `++`.** A copy gets twice the bytes it needs
+when the left string came from `++` itself, and exactly as many otherwise.
+Twice the bytes every time made `string-drop`, which adds on the left and so
+copies every time anyway, 1.6x slower under both engines. With the rule it
+is 1.00x. A run of `acc ++ piece` still grows by doubling after its second
+step. Adding on the left, `piece ++ acc`, still copies every time.
+
+### What it did to memory
+
+No bench measured memory, only time. The peak resident size of a Node
+process that runs one program, against `HEAD`, above the 45.6 MB that Node
+takes for a program that does nothing:
+
+| Program | `HEAD` | Now |
+| --- | --- | --- |
+| An array of 32768 numbers, parsed | 93.5 MB | 16.0 MB |
+| A string with 16384 escapes, parsed | 37.0 MB | 9.8 MB |
+| An array of 8192 objects, parsed | 45.3 MB | 49.9 MB |
+| A 2 MB ASCII string, parsed | 28.2 MB | 32.9 MB |
+| A string with one `é`, 4096 copies, parsed | 6.1 MB | 7.1 MB |
+
+A peak is mostly garbage that is not yet collected, so a copy that is no
+longer made is memory no longer used. Where the peak grew, the input string
+was built by `++`, so it holds up to twice its bytes, and a non-ASCII slice
+has a cursor. A bench of memory, beside the bench of time, is still to do.
+
+Under V8 in that run, the 2 MB ASCII string took 46 ms against 37 ms. Under
+wasmtime, `--bench` puts it at 3% slower. A fifth field on every string may
+cost V8 that much. Measure it on a quiet machine before deciding.
+
+### A string remembers where it was
+
+Done. A string that is not all ASCII has a cursor: the last character number
+`$charOffset` found in it, and the byte where that character starts. The
+next search starts from there, or walks back from there when that is nearer
+than the start. So `take (drop s i) 1` for i = 0, 1, 2 and so on costs a step
+each, not a scan from the start each. See `$scanTo` in
+`Compiler.Wasm.Runtime`, and `test/cases/passing/a-string-remembers-where-it-was`.
+
+**The cursor is a cache.** Every position it holds is a true one, so no
+answer depends on it. The reference machines have no cursor and agree with
+Wasm on every case.
+
+**An ASCII string has none.** The field that said a string was all ASCII is
+now `$cursor`, a `(ref null $Cursor)`, and null says the same thing. So an
+ASCII string is the size it was, and its path through `take` and `drop` is
+the one it had. A slice of a non-ASCII string gets a new cursor at its start.
+
+**Each string has its own.** One cursor for the whole program, in globals,
+was tried too. It made the same benches linear, but a program that reads two
+non-ASCII strings in turn moves it every time, and is quadratic again.
+
+**What it cost.** `just bench-against HEAD` on `strings`, `string-drop` and
+`interpreter`: 0.98x to 1.15x under V8, where 1.15x is a run of 0.6 ms, and 0.98x to 1.08x under wasmtime.
+The machine was busy with other work during those runs, and two runs of one
+build differed by up to 40%, so that is all the precision these numbers have.
+Run them again on a quiet machine before you trust a few percent either way.
+Under V8, code that never ran moved one program by up to 1.4x, which is the
+effect `bench/run.mjs` warns about.
+
 ## The code we generate
 
 `just bench` runs `bench/programs` at three sizes each and checks every

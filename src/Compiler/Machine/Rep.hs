@@ -41,6 +41,7 @@ repOf table = \case
   TypeInt -> RInt
   TypeBool -> RBool
   TypeString -> RString
+  TypeChar -> RInt
   TypeUnit -> RUnit
   TypeRecord {} -> RRef
   TypeVariant {} -> RRef
@@ -59,6 +60,7 @@ surfaceRep table assign = \case
   TInt -> RInt
   TBool -> RBool
   TString -> RString
+  TChar -> RInt
   TUnit -> RUnit
   TRecord _ -> RRef
   TVariant _ -> RRef

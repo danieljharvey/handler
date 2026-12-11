@@ -1,0 +1,34 @@
+-- A Char is one code point. char_at counts characters the way take does,
+-- and answers None past the end. from_code answers None for a number no
+-- character has. A Char compares and orders by its number.
+let s = "aé€b𝄞";
+
+let at i = match char_at s i with { Some c -> c, None -> '?' };
+
+let rec codes i =
+  match char_at s i with { Some c -> code c + codes (i + 1), None -> 0 };
+
+let back n = match from_code n with { Some c -> show_char c, None -> "none" };
+
+{
+  first: at 0,
+  wide: at 1,
+  widest: at 4,
+  past: char_at s 5 == None,
+  below: char_at s (-1) == None,
+  codes: codes 0,
+  less: 'a' < 'b' && not ('é' < 'a'),
+  same: at 1 == 'é',
+  order: compare 'b' 'a' == Greater,
+  euro: back 8364 == "€",
+  clef: back 119070 == "𝄞",
+  surrogate: from_code 55296 == None,
+  too_big: from_code 1114112 == None,
+  negative: from_code (-1) == None,
+  escapes: code '\n' + code '\'' + code '\\',
+  shown: show_char 'z' ++ show_char (at 2) == "z€",
+  kept: (
+    let o = char_at s 1;
+    match o with { Some c -> o == Some 'é' && c == 'é', None -> false }
+  )
+}

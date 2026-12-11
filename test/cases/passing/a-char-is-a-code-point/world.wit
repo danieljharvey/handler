@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-below-clef-codes-escapes-euro-first-kept-less-negative-order-past-same-shown-surrogate-too-big-wide-widest { below: bool, clef: bool, codes: s32, escapes: s32, euro: bool, first: char, kept: bool, less: bool, negative: bool, order: bool, past: bool, same: bool, shown: bool, surrogate: bool, too-big: bool, wide: char, widest: char }
+  export run: func() -> rec-below-clef-codes-escapes-euro-first-kept-less-negative-order-past-same-shown-surrogate-too-big-wide-widest;
+}

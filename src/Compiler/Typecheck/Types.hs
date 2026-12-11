@@ -103,6 +103,7 @@ data Type
   | TypeInt
   | TypeBool
   | TypeString
+  | TypeChar
   | -- | A record. The fields are kept in label order, so two records with
     -- the same fields are the same type however they were written.
     --
@@ -238,6 +239,7 @@ applyType subst = go
     go TypeInt = TypeInt
     go TypeBool = TypeBool
     go TypeString = TypeString
+    go TypeChar = TypeChar
     go (TypeRecord fields tailVar) =
       let applied = [(name, go ty) | (name, ty) <- fields]
        in case tailVar >>= solvedTail of
@@ -698,6 +700,7 @@ fromSurfaceWith arrowRow assign = \case
   TInt -> pure TypeInt
   TBool -> pure TypeBool
   TString -> pure TypeString
+  TChar -> pure TypeChar
   TRecord fields ->
     -- A written record type names every field it has, so it is closed.
     (\built -> TypeRecord (sortFields built) Nothing)

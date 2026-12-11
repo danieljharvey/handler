@@ -48,6 +48,7 @@ data Shape
   = SInt
   | SBool
   | SString
+  | SChar
   | SUnit
   | -- | Fields in label order, the order a record value keeps them in.
     SRecord [(Label, Shape)]
@@ -74,6 +75,7 @@ shapeOf table ty = do
       TypeInt -> Right SInt
       TypeBool -> Right SBool
       TypeString -> Right SString
+      TypeChar -> Right SChar
       TypeUnit -> Right SUnit
       TypeRecord fields Nothing -> SRecord . sortFields <$> traverse (traverse go) fields
       TypeRecord _ (Just _) -> Left "an open record, which does not say which fields it has"
@@ -97,6 +99,7 @@ unfold table name args = case M.lookup name table of
       TInt -> Right SInt
       TBool -> Right SBool
       TString -> Right SString
+      TChar -> Right SChar
       TUnit -> Right SUnit
       TRecord fields -> SRecord . sortFields <$> traverse (traverse (fromTy env)) fields
       TVariant cases -> SVariant <$> traverse (traverse (fromTy env)) cases
@@ -155,6 +158,7 @@ countOf table = go S.empty
       SUnit -> Just 1
       SInt -> Nothing
       SString -> Nothing
+      SChar -> Nothing
       SArray _ -> Nothing
       SRecord fields -> product <$> traverse (go seen . snd) fields
       SVariant cases -> sum <$> traverse (go seen . snd) cases
@@ -236,6 +240,7 @@ arbitrary table size = \case
   SBool -> VLit . LBool <$> oneOf [False, True]
   SUnit -> pure (VLit LUnit)
   SString -> VLit . LString . T.pack <$> string
+  SChar -> VLit . LChar <$> character
   SRecord fields -> VRecord <$> traverse (traverse (arbitrary table size)) fields
   SVariant cases -> do
     (label, payload) <- oneOf cases
@@ -266,11 +271,13 @@ arbitrary table size = \case
           between (negate bound) bound
     string = do
       n <- between 0 (size `div` 4)
-      replicateM n $ do
-        wide <- between 0 3
-        if size >= 50 && wide == 0
-          then oneOf "éλß中😀"
-          else toEnum <$> between 32 126
+      replicateM n character
+    -- Printable ASCII, and from size 50 one in four is not ASCII.
+    character = do
+      wide <- between 0 3
+      if size >= 50 && wide == 0
+        then oneOf "éλß中😀"
+        else toEnum <$> between 32 126
 
 -------------------------------------------------------------------------------
 -- making a failing value smaller
@@ -287,6 +294,7 @@ shrinks table shape value = case (shape, value) of
   -- a few runs for each bit, not one run for each number.
   (SInt, VLit (LInt n)) -> map (VLit . LInt) (nub (filter (/= n) ([0 | n /= 0] <> [negate n | n < 0] <> [n - i | i <- takeWhile (/= 0) (iterate (`quot` 2) n)])))
   (SBool, VLit (LBool True)) -> [VLit (LBool False)]
+  (SChar, VLit (LChar c)) -> [VLit (LChar 'a') | c /= 'a']
   (SString, VLit (LString s)) -> map (VLit . LString . T.pack) (shorter (T.unpack s) <> plainer (T.unpack s))
   (SRecord fields, VRecord held) ->
     [ VRecord (replaceAt i (label, smaller) held)

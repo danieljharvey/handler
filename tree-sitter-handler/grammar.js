@@ -426,6 +426,7 @@ module.exports = grammar({
       $.string_prim,
       $.integer,
       $.string,
+      $.character,
       $.boolean,
       $.name,
     ),
@@ -507,7 +508,7 @@ module.exports = grammar({
 
     parenthesized_pattern: $ => seq('(', $._inner_pattern, ')'),
 
-    _literal_pattern: $ => choice($.integer, $.string, $.boolean, $.unit),
+    _literal_pattern: $ => choice($.integer, $.string, $.character, $.boolean, $.unit),
 
     // A literal in a pattern is a test, which is what lets several arms name
     // one case. Between them the arms for a case take every value it holds.
@@ -590,5 +591,8 @@ module.exports = grammar({
       token.immediate('"'),
     ),
     escape: _ => token.immediate(prec(1, /\\./)),
+    // One character in single quotes, or an escape: 'a', '\n', '\''. A
+    // name may hold ' only after its first letter, so nothing else starts so.
+    character: _ => token(seq("'", choice(/[^'\\\n]/, /\\[^\n]/, /\\[0-9]+/), "'")),
   },
 });

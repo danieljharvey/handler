@@ -53,6 +53,8 @@ import Compiler.Types
     TypeDecl (..),
     TypeDocs (..),
     builtinFunctions,
+    charLiteral,
+    escapeString,
     kindKeyword,
     testEffect,
     wildcardCase,
@@ -395,6 +397,7 @@ printType col level ty = case ty of
   TInt -> "Int"
   TBool -> "Bool"
   TString -> "String"
+  TChar -> "Char"
   TUnit -> "Unit"
   TVar (TyVar name) -> T.unpack name
   TApply (TyVar name) args ->
@@ -1368,6 +1371,10 @@ precedenceOf = \case
   PAppend -> Nothing
   PRepeat -> Nothing
   PToInt -> Nothing
+  PCharAt -> Nothing
+  PCode -> Nothing
+  PFromCode -> Nothing
+  PShowChar -> Nothing
 
 -- | The keyword a prefix operator is written with.
 keywordText :: PrimOp -> String
@@ -1404,13 +1411,8 @@ literalText = \case
   LBool True -> "true"
   LBool False -> "false"
   LUnit -> "()"
-  LString text -> "\"" <> concatMap escape (T.unpack text) <> "\""
-  where
-    escape '"' = "\\\""
-    escape '\\' = "\\\\"
-    escape '\n' = "\\n"
-    escape '\t' = "\\t"
-    escape character = [character]
+  LString text -> "\"" <> escapeString (T.unpack text) <> "\""
+  LChar c -> charLiteral c
 
 -------------------------------------------------------------------------------
 -- comments

@@ -1,0 +1,22 @@
+-- A string that is not all ASCII keeps the last place it found a character,
+-- and the next search starts there. Reading in any order must give the same
+-- characters as reading from the start each time.
+let s = "aé€b𝄞cdé";
+
+let at i = take (drop s i) 1;
+
+let rec forward i = if i == length s then "" else at i ++ forward (i + 1);
+
+let rec backward i = if i < 0 then "" else at i ++ backward (i - 1);
+
+-- Near the end, then near the start, then back near the end, then one past.
+let jumps = at 7 ++ at 1 ++ at 6 ++ at 5 ++ at 0 ++ at 4 ++ at 9 ++ at 3;
+
+-- The answer is ASCII, because a string answer that is not is written
+-- differently by the reference machine and by a component.
+{
+  forward: forward 0 == s,
+  backward: backward 7 == "édc𝄞b€éa",
+  jumps: jumps == "éédca𝄞b",
+  middle: take (drop s 2) 3 == "€b𝄞"
+}

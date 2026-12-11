@@ -273,12 +273,14 @@ typeFaults program =
       LInt _ -> TypeInt
       LBool _ -> TypeBool
       LString _ -> TypeString
+      LChar _ -> TypeChar
       LUnit -> TypeUnit
 
     surfaceRep = \case
       TInt -> Just RInt
       TBool -> Just RBool
       TString -> Just RString
+      TChar -> Just RInt
       TUnit -> Just RUnit
       TVar _ -> Nothing
       _ -> Just RRef

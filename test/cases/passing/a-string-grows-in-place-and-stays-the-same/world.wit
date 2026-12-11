@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-base-front-grown-left-long-right-tail-tried-twice-wide { base: string, front: string, grown: string, left: string, long: s32, right: string, tail: string, tried: string, twice: string, wide: bool }
+  export run: func() -> rec-base-front-grown-left-long-right-tail-tried-twice-wide;
+}

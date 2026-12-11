@@ -35,12 +35,34 @@ types =
       -- to a host means copying it byte by byte.
       "    (type $Bytes (array (mut i8)))",
       -- A string is a view of bytes: where it starts in them, how many it
-      -- has, and whether every one is ASCII. Nothing writes to the bytes
-      -- once they are made, so take and drop share them and copy nothing.
-      -- In an ASCII string a character is a byte, so length, take and drop
-      -- need no scan for where characters start.
+      -- has, and a cursor when they are not all ASCII. Nothing writes to the
+      -- bytes once they are made, so take and drop share them and copy
+      -- nothing. In an ASCII string a character is a byte, so length, take
+      -- and drop need no scan for where characters start, and a null cursor
+      -- says so.
+      --
+      -- In any other string, finding character number n is a scan. The
+      -- cursor holds the last character number $charOffset found, and where
+      -- that character starts. The next scan starts from it, so reading the
+      -- characters of a string in order costs a step each, not a scan from
+      -- the start each. The cursor is a cache and nothing else: every
+      -- position it holds is a true one, so no answer depends on it.
+      --
+      -- The cursor is a struct of its own, so an ASCII string, which needs
+      -- none, is the size it always was. Each string has its own, so a
+      -- program that reads two strings in turn keeps both linear, which one
+      -- cursor for the whole program would not.
+      "    (type $Cursor (struct (field $atChar (mut i32)) (field $atByte (mut i32))))",
+      --
+      -- Bytes may run on past the strings that use them, as room to grow
+      -- into, the way an array's slots do. Then $room says how many of the
+      -- bytes some string holds, for every string that shares them, and ++
+      -- writes in place when the string on its left ends there. No string
+      -- can see a byte past its own end, so none changes. A null $room says
+      -- the bytes have no room: a literal's, and a host's.
       "    (type $Str (sub $Value (struct (field $bytes (ref $Bytes)) (field $start i32)",
-      "                                   (field $len i32) (field $ascii i32))))",
+      "                                   (field $len i32) (field $cursor (ref null $Cursor))",
+      "                                   (field $room (ref null $Room)))))",
       -- A record is one array: its labels first, as small integers, then
       -- its values in label order. A field of a closed record is read by
       -- position; one of a record whose type is still open is found by
@@ -56,10 +78,21 @@ types =
       -- Neither is an $Env, though all three hold the same kind of element:
       -- types declared apart in one group are different types.
       "    (type $Variant (array (ref eq)))",
-      -- An array is what it holds, in order, and nothing else. Its slots
-      -- are mutable only because array.copy writes into a new one. Nothing
-      -- writes to an array after the instruction that makes it.
-      "    (type $Array (array (mut (ref eq))))",
+      -- An array is a view of slots: the first $len of $items. The slots may
+      -- run on past $len, as room to grow into, and arrays may share them.
+      -- Its $room says how many of the slots some array holds, for every
+      -- array that shares them.
+      --
+      -- So push writes in place when the array ends where the used slots
+      -- end and there is a free slot after it: no array can see that slot,
+      -- because each sees only its own $len. Otherwise it copies into slots
+      -- twice as many as it needs. A run of pushes is then linear, where a
+      -- copy every time made it quadratic. append does the same. Nothing
+      -- writes a slot that an array can see, so an array still never
+      -- changes, and a continuation resumed twice sees the same one twice.
+      "    (type $Items (array (mut (ref eq))))",
+      "    (type $Room (struct (field $used (mut i32))))",
+      "    (type $Array (struct (field $items (ref $Items)) (field $len i32) (field $room (ref $Room))))",
       "    (type $Labels (array i32))",
       "    (type $Record (array (ref eq)))",
       "    (type $Env (array (ref eq)))",
@@ -201,10 +234,17 @@ helpers =
       -- other byte starts one character. Counting bytes instead would let
       -- @take@ cut a character in half, and half a character is not a
       -- string a component may hand across the boundary.
+      -- A cursor for a new string: none when its bytes are all ASCII, and
+      -- one at its start when they are not.
+      "  (func $cursorFor (param $ascii i32) (result (ref null $Cursor))",
+      "    (if (result (ref null $Cursor)) (local.get $ascii)",
+      "      (then (ref.null $Cursor))",
+      "      (else (struct.new $Cursor (i32.const 0) (i32.const 0)))))",
+      "",
       "  (func $charLength (param $s (ref eq)) (result i32)",
       "    (local $str (ref $Str)) (local $b (ref $Bytes)) (local $i i32) (local $end i32) (local $n i32)",
       "    (local.set $str (ref.cast (ref $Str) (local.get $s)))",
-      "    (if (struct.get $Str $ascii (local.get $str))",
+      "    (if (ref.is_null (struct.get $Str $cursor (local.get $str)))",
       "      (then (return (struct.get $Str $len (local.get $str)))))",
       "    (local.set $b (struct.get $Str $bytes (local.get $str)))",
       "    (local.set $i (struct.get $Str $start (local.get $str)))",
@@ -223,17 +263,49 @@ helpers =
       -- Where character number @$n@ starts. A count past the end answers the
       -- length and a count below zero answers zero, which is how @take@ and
       -- @drop@ clamp instead of failing.
+      --
+      -- The scan starts at the string's cursor, or at its start when that is
+      -- nearer. A character before the cursor is found by walking back from
+      -- it: one byte back, then back over continuation bytes, is one
+      -- character. The answer becomes the cursor.
       "  (func $charOffset (param $str (ref $Str)) (param $n i32) (result i32)",
-      "    (local $b (ref $Bytes)) (local $i i32) (local $end i32) (local $seen i32) (local $from i32)",
       "    (if (i32.lt_s (local.get $n) (i32.const 0))",
       "      (then (return (i32.const 0))))",
-      "    (if (struct.get $Str $ascii (local.get $str))",
+      "    (if (ref.is_null (struct.get $Str $cursor (local.get $str)))",
       "      (then (return (select (local.get $n) (struct.get $Str $len (local.get $str))",
       "        (i32.lt_s (local.get $n) (struct.get $Str $len (local.get $str)))))))",
+      "    (call $scanTo (local.get $str) (local.get $n)))",
+      "",
+      -- The scan for a string that is not all ASCII, from its cursor.
+      "  (func $scanTo (param $str (ref $Str)) (param $n i32) (result i32)",
+      "    (local $b (ref $Bytes)) (local $i i32) (local $end i32) (local $seen i32) (local $from i32)",
+      "    (local $cursor (ref $Cursor))",
       "    (local.set $b (struct.get $Str $bytes (local.get $str)))",
       "    (local.set $from (struct.get $Str $start (local.get $str)))",
-      "    (local.set $i (local.get $from))",
       "    (local.set $end (i32.add (local.get $from) (struct.get $Str $len (local.get $str))))",
+      "    (local.set $cursor (ref.as_non_null (struct.get $Str $cursor (local.get $str))))",
+      "    (local.set $seen (struct.get $Cursor $atChar (local.get $cursor)))",
+      "    (local.set $i (i32.add (local.get $from) (struct.get $Cursor $atByte (local.get $cursor))))",
+      "    (if (i32.lt_s (local.get $n) (local.get $seen))",
+      "      (then",
+      "        (if (i32.lt_s (local.get $n) (i32.sub (local.get $seen) (local.get $n)))",
+      "          (then",
+      "            (local.set $seen (i32.const 0))",
+      "            (local.set $i (local.get $from)))",
+      "          (else",
+      "            (block $back (loop $character",
+      "              (br_if $back (i32.le_s (local.get $seen) (local.get $n)))",
+      "              (local.set $i (i32.sub (local.get $i) (i32.const 1)))",
+      "              (block $stepped (loop $continuation",
+      "                (br_if $stepped (i32.le_u (local.get $i) (local.get $from)))",
+      "                (br_if $stepped (i32.ne",
+      "                  (i32.and (array.get_u $Bytes (local.get $b) (local.get $i))",
+      "                    (i32.const 192))",
+      "                  (i32.const 128)))",
+      "                (local.set $i (i32.sub (local.get $i) (i32.const 1)))",
+      "                (br $continuation)))",
+      "              (local.set $seen (i32.sub (local.get $seen) (i32.const 1)))",
+      "              (br $character)))))))",
       "    (block $done (loop $character",
       "      (br_if $done (i32.ge_s (local.get $seen) (local.get $n)))",
       "      (br_if $done (i32.ge_u (local.get $i) (local.get $end)))",
@@ -248,6 +320,8 @@ helpers =
       "        (br $continuation)))",
       "      (local.set $seen (i32.add (local.get $seen) (i32.const 1)))",
       "      (br $character)))",
+      "    (struct.set $Cursor $atChar (local.get $cursor) (local.get $seen))",
+      "    (struct.set $Cursor $atByte (local.get $cursor) (i32.sub (local.get $i) (local.get $from)))",
       "    (i32.sub (local.get $i) (local.get $from)))",
       "",
       -- The bytes from @$from@ up to @$to@, as a new string.
@@ -260,7 +334,10 @@ helpers =
       "    (struct.new $Str (struct.get $Str $bytes (local.get $str))",
       "      (struct.get $Str $start (local.get $str))",
       "      (call $charOffset (local.get $str) (local.get $n))",
-      "      (struct.get $Str $ascii (local.get $str))))",
+      "      (if (result (ref null $Cursor)) (ref.is_null (struct.get $Str $cursor (local.get $str)))",
+      "        (then (ref.null $Cursor))",
+      "        (else (struct.new $Cursor (i32.const 0) (i32.const 0))))",
+      "      (struct.get $Str $room (local.get $str))))",
       "",
       "  (func $dropChars (param $s (ref eq)) (param $n i32)",
       "        (result (ref eq))",
@@ -270,7 +347,103 @@ helpers =
       "    (struct.new $Str (struct.get $Str $bytes (local.get $str))",
       "      (i32.add (struct.get $Str $start (local.get $str)) (local.get $off))",
       "      (i32.sub (struct.get $Str $len (local.get $str)) (local.get $off))",
-      "      (struct.get $Str $ascii (local.get $str))))",
+      "      (if (result (ref null $Cursor)) (ref.is_null (struct.get $Str $cursor (local.get $str)))",
+      "        (then (ref.null $Cursor))",
+      "        (else (struct.new $Cursor (i32.const 0) (i32.const 0))))",
+      "      (struct.get $Str $room (local.get $str))))",
+      "",
+      -- @char_at@. Some of character $i, as its number, or None. In an ASCII
+      -- string the character is the byte. In any other, $charOffset finds
+      -- where it starts, from the string's cursor, and its bytes are read as
+      -- UTF-8. Nothing here makes a string.
+      "  (func $charAt (param $s (ref eq)) (param $i i32) (param $some i32) (param $none i32)",
+      "        (result (ref eq))",
+      "    (local $str (ref $Str)) (local $off i32)",
+      "    (local.set $str (ref.cast (ref $Str) (local.get $s)))",
+      "    (if (i32.ge_u (local.get $i) (struct.get $Str $len (local.get $str)))",
+      "      (then (return (array.new_fixed $Variant 2 (ref.i31 (local.get $none)) (ref.i31 (i32.const 0))))))",
+      "    (if (ref.is_null (struct.get $Str $cursor (local.get $str)))",
+      "      (then (return (array.new_fixed $Variant 2 (ref.i31 (local.get $some))",
+      "        (ref.i31 (array.get_u $Bytes (struct.get $Str $bytes (local.get $str))",
+      "          (i32.add (struct.get $Str $start (local.get $str)) (local.get $i))))))))",
+      "    (local.set $off (call $charOffset (local.get $str) (local.get $i)))",
+      "    (if (i32.ge_u (local.get $off) (struct.get $Str $len (local.get $str)))",
+      "      (then (return (array.new_fixed $Variant 2 (ref.i31 (local.get $none)) (ref.i31 (i32.const 0))))))",
+      "    (array.new_fixed $Variant 2 (ref.i31 (local.get $some))",
+      "      (ref.i31 (call $decodeAt (struct.get $Str $bytes (local.get $str))",
+      "        (i32.add (struct.get $Str $start (local.get $str)) (local.get $off))))))",
+      "",
+      -- What @char_at@ answers, as a number: the character's, or -1 when
+      -- there is none. The emitter uses this when a match takes the option
+      -- apart at once, so no option is built.
+      "  (func $charCode (param $s (ref eq)) (param $i i32) (result i32)",
+      "    (local $str (ref $Str)) (local $off i32)",
+      "    (local.set $str (ref.cast (ref $Str) (local.get $s)))",
+      "    (if (i32.ge_u (local.get $i) (struct.get $Str $len (local.get $str)))",
+      "      (then (return (i32.const -1))))",
+      "    (if (ref.is_null (struct.get $Str $cursor (local.get $str)))",
+      "      (then (return (array.get_u $Bytes (struct.get $Str $bytes (local.get $str))",
+      "        (i32.add (struct.get $Str $start (local.get $str)) (local.get $i))))))",
+      "    (local.set $off (call $charOffset (local.get $str) (local.get $i)))",
+      "    (if (i32.ge_u (local.get $off) (struct.get $Str $len (local.get $str)))",
+      "      (then (return (i32.const -1))))",
+      "    (call $decodeAt (struct.get $Str $bytes (local.get $str))",
+      "      (i32.add (struct.get $Str $start (local.get $str)) (local.get $off))))",
+      "",
+      -- The number of the UTF-8 character that starts at byte $at. Its first
+      -- byte says how many follow: none below 0x80, one below 0xE0, two
+      -- below 0xF0, and three otherwise. Each one that follows holds six bits.
+      "  (func $decodeAt (param $b (ref $Bytes)) (param $at i32) (result i32)",
+      "    (local $first i32) (local $n i32) (local $more i32)",
+      "    (local.set $first (array.get_u $Bytes (local.get $b) (local.get $at)))",
+      "    (if (i32.lt_u (local.get $first) (i32.const 0x80)) (then (return (local.get $first))))",
+      "    (if (i32.lt_u (local.get $first) (i32.const 0xE0))",
+      "      (then (local.set $n (i32.and (local.get $first) (i32.const 0x1F))) (local.set $more (i32.const 1)))",
+      "      (else (if (i32.lt_u (local.get $first) (i32.const 0xF0))",
+      "        (then (local.set $n (i32.and (local.get $first) (i32.const 0x0F))) (local.set $more (i32.const 2)))",
+      "        (else (local.set $n (i32.and (local.get $first) (i32.const 0x07))) (local.set $more (i32.const 3))))))",
+      "    (block $done (loop $next",
+      "      (br_if $done (i32.eqz (local.get $more)))",
+      "      (local.set $at (i32.add (local.get $at) (i32.const 1)))",
+      "      (local.set $n (i32.or (i32.shl (local.get $n) (i32.const 6))",
+      "        (i32.and (array.get_u $Bytes (local.get $b) (local.get $at)) (i32.const 0x3F))))",
+      "      (local.set $more (i32.sub (local.get $more) (i32.const 1)))",
+      "      (br $next)))",
+      "    (local.get $n))",
+      "",
+      -- @from_code@. Some of the character with number $n, or None when no
+      -- character has it. 'Compiler.Types.isCharCode' is the same rule.
+      "  (func $fromCode (param $n i32) (param $some i32) (param $none i32) (result (ref eq))",
+      "    (if (i32.or (i32.gt_u (local.get $n) (i32.const 0x10FFFF))",
+      "          (i32.eq (i32.and (local.get $n) (i32.const 0xFFFFF800)) (i32.const 0xD800)))",
+      "      (then (return (array.new_fixed $Variant 2 (ref.i31 (local.get $none)) (ref.i31 (i32.const 0))))))",
+      "    (array.new_fixed $Variant 2 (ref.i31 (local.get $some)) (ref.i31 (local.get $n))))",
+      "",
+      -- @show_char@. The one character as UTF-8: one byte below 0x80, two
+      -- below 0x800, three below 0x10000, and four otherwise.
+      "  (func $showChar (param $c i32) (result (ref eq))",
+      -- Nullable, because Wasm counts a local as set only in the branch that
+      -- sets it.
+      "    (local $b (ref null $Bytes))",
+      "    (if (i32.lt_u (local.get $c) (i32.const 0x80))",
+      "      (then (return (struct.new $Str (array.new_fixed $Bytes 1 (local.get $c)) (i32.const 0) (i32.const 1)",
+      "        (ref.null $Cursor) (ref.null $Room)))))",
+      "    (if (i32.lt_u (local.get $c) (i32.const 0x800))",
+      "      (then (local.set $b (array.new_fixed $Bytes 2",
+      "        (i32.or (i32.const 0xC0) (i32.shr_u (local.get $c) (i32.const 6)))",
+      "        (i32.or (i32.const 0x80) (i32.and (local.get $c) (i32.const 0x3F))))))",
+      "      (else (if (i32.lt_u (local.get $c) (i32.const 0x10000))",
+      "        (then (local.set $b (array.new_fixed $Bytes 3",
+      "          (i32.or (i32.const 0xE0) (i32.shr_u (local.get $c) (i32.const 12)))",
+      "          (i32.or (i32.const 0x80) (i32.and (i32.shr_u (local.get $c) (i32.const 6)) (i32.const 0x3F)))",
+      "          (i32.or (i32.const 0x80) (i32.and (local.get $c) (i32.const 0x3F))))))",
+      "        (else (local.set $b (array.new_fixed $Bytes 4",
+      "          (i32.or (i32.const 0xF0) (i32.shr_u (local.get $c) (i32.const 18)))",
+      "          (i32.or (i32.const 0x80) (i32.and (i32.shr_u (local.get $c) (i32.const 12)) (i32.const 0x3F)))",
+      "          (i32.or (i32.const 0x80) (i32.and (i32.shr_u (local.get $c) (i32.const 6)) (i32.const 0x3F)))",
+      "          (i32.or (i32.const 0x80) (i32.and (local.get $c) (i32.const 0x3F)))))))))",
+      "    (struct.new $Str (ref.as_non_null (local.get $b)) (i32.const 0) (array.len (local.get $b))",
+      "      (struct.new $Cursor (i32.const 0) (i32.const 0)) (ref.null $Room)))",
       "",
       -- Read a string back out of linear memory. The other half of
       -- @$copyToMemory@: a host answers in bytes, and a value has to be a GC
@@ -286,7 +459,8 @@ helpers =
       "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
       "      (br $byte)))",
       "    (struct.new $Str (local.get $b) (i32.const 0) (local.get $len)",
-      "      (i32.lt_u (local.get $high) (i32.const 128))))",
+      "      (call $cursorFor (i32.lt_u (local.get $high) (i32.const 128)))",
+      "      (ref.null $Room)))",
       "",
       -- Find one field. The label list is short, so a scan is honest.
       "  (func $field (param $r (ref eq)) (param $label i32)",
@@ -305,23 +479,54 @@ helpers =
       "    (unreachable))",
       "",
       -- @++@. A fresh array, then both halves copied into it.
+      -- @++@. In place when the left string ends where the used bytes end
+      -- and the right one fits after it. Otherwise into new bytes. Those
+      -- are twice as many as the two need when the left string came from
+      -- ++ itself, so that the next ++ onto the answer has room, and exactly
+      -- as many otherwise. A run of ++ onto one string is then linear, where
+      -- a copy every time made it quadratic, and a ++ done once costs what
+      -- it did. Twice the bytes every time made a run of ++ on the left,
+      -- which copies every time anyway, 1.6x slower. That still copies
+      -- every time.
       "  (func $concat (param $a (ref eq)) (param $b (ref eq))",
       "        (result (ref eq))",
       "    (local $x (ref $Str)) (local $y (ref $Str)) (local $out (ref $Bytes))",
+      "    (local $room (ref null $Room)) (local $end i32) (local $total i32) (local $ascii i32)",
       "    (local.set $x (ref.cast (ref $Str) (local.get $a)))",
       "    (local.set $y (ref.cast (ref $Str) (local.get $b)))",
       "    (if (i32.eqz (struct.get $Str $len (local.get $x))) (then (return (local.get $y))))",
       "    (if (i32.eqz (struct.get $Str $len (local.get $y))) (then (return (local.get $x))))",
+      "    (local.set $total (i32.add (struct.get $Str $len (local.get $x)) (struct.get $Str $len (local.get $y))))",
+      "    (local.set $ascii (i32.and (ref.is_null (struct.get $Str $cursor (local.get $x)))",
+      "      (ref.is_null (struct.get $Str $cursor (local.get $y)))))",
+      "    (local.set $room (struct.get $Str $room (local.get $x)))",
+      "    (local.set $end (i32.add (struct.get $Str $start (local.get $x)) (struct.get $Str $len (local.get $x))))",
+      "    (if (i32.eqz (ref.is_null (local.get $room)))",
+      "      (then",
+      "        (if (i32.and",
+      "              (i32.eq (local.get $end) (struct.get $Room $used (ref.as_non_null (local.get $room))))",
+      "              (i32.le_u (i32.add (local.get $end) (struct.get $Str $len (local.get $y)))",
+      "                (array.len (struct.get $Str $bytes (local.get $x)))))",
+      "          (then",
+      "            (local.set $out (struct.get $Str $bytes (local.get $x)))",
+      "            (array.copy $Bytes $Bytes (local.get $out) (local.get $end)",
+      "              (struct.get $Str $bytes (local.get $y)) (struct.get $Str $start (local.get $y))",
+      "              (struct.get $Str $len (local.get $y)))",
+      "            (struct.set $Room $used (ref.as_non_null (local.get $room))",
+      "              (i32.add (local.get $end) (struct.get $Str $len (local.get $y))))",
+      "            (return (struct.new $Str (local.get $out) (struct.get $Str $start (local.get $x))",
+      "              (local.get $total) (call $cursorFor (local.get $ascii)) (local.get $room)))))))",
       "    (local.set $out (array.new_default $Bytes",
-      "      (i32.add (struct.get $Str $len (local.get $x)) (struct.get $Str $len (local.get $y)))))",
+      "      (select (i32.shl (local.get $total) (i32.const 1)) (local.get $total)",
+      "        (i32.eqz (ref.is_null (local.get $room))))))",
       "    (array.copy $Bytes $Bytes (local.get $out) (i32.const 0)",
       "      (struct.get $Str $bytes (local.get $x)) (struct.get $Str $start (local.get $x))",
       "      (struct.get $Str $len (local.get $x)))",
       "    (array.copy $Bytes $Bytes (local.get $out) (struct.get $Str $len (local.get $x))",
       "      (struct.get $Str $bytes (local.get $y)) (struct.get $Str $start (local.get $y))",
       "      (struct.get $Str $len (local.get $y)))",
-      "    (struct.new $Str (local.get $out) (i32.const 0) (array.len (local.get $out))",
-      "      (i32.and (struct.get $Str $ascii (local.get $x)) (struct.get $Str $ascii (local.get $y)))))",
+      "    (struct.new $Str (local.get $out) (i32.const 0) (local.get $total)",
+      "      (call $cursorFor (local.get $ascii)) (struct.new $Room (local.get $total))))",
       "",
       -- @to_int@. Some of the number a string spells, or None. An optional
       -- minus, then one or more digits and nothing else, and the number has
@@ -361,6 +566,31 @@ helpers =
       "        (call $boxInt (i32.wrap_i64 (local.get $n))))))",
       "    (array.new_fixed $Variant 2 (ref.i31 (local.get $none)) (ref.i31 (i32.const 0))))",
       "",
+      -- An array that holds every slot of $items.
+      "  (func $newArray (param $items (ref $Items)) (param $len i32) (result (ref eq))",
+      "    (struct.new $Array (local.get $items) (local.get $len) (struct.new $Room (local.get $len))))",
+      "",
+      -- The first $n slots of an array, copied into $cap new ones. The rest
+      -- hold $fill, which no array sees.
+      "  (func $grown (param $a (ref $Array)) (param $n i32) (param $cap i32) (param $fill (ref eq))",
+      "        (result (ref $Items))",
+      "    (local $out (ref $Items))",
+      "    (local.set $out (array.new $Items (local.get $fill) (local.get $cap)))",
+      "    (array.copy $Items $Items (local.get $out) (i32.const 0)",
+      "      (struct.get $Array $items (local.get $a)) (i32.const 0) (local.get $n))",
+      "    (local.get $out))",
+      "",
+      -- Whether $n more values can go in place after the array: it ends
+      -- where the used slots end, and there are $n free slots after it.
+      "  (func $roomFor (param $a (ref $Array)) (param $n i32) (result i32)",
+      "    (local $len i32)",
+      "    (local.set $len (struct.get $Array $len (local.get $a)))",
+      "    (i32.and",
+      "      (i32.eq (local.get $len)",
+      "        (struct.get $Room $used (struct.get $Array $room (local.get $a))))",
+      "      (i32.le_u (i32.add (local.get $len) (local.get $n))",
+      "        (array.len (struct.get $Array $items (local.get $a))))))",
+      "",
       -- @get@. Some of the value at the index, or None. The tags are the
       -- program's numbers for the two cases.
       "  (func $arrayGet (param $xs (ref eq)) (param $i i32) (param $some i32) (param $none i32)",
@@ -368,81 +598,101 @@ helpers =
       "    (local $a (ref $Array))",
       "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
       -- One unsigned test covers both ends: a negative index is a big one.
-      "    (if (i32.ge_u (local.get $i) (array.len (local.get $a)))",
+      "    (if (i32.ge_u (local.get $i) (struct.get $Array $len (local.get $a)))",
       "      (then (return (array.new_fixed $Variant 2 (ref.i31 (local.get $none)) (ref.i31 (i32.const 0))))))",
       "    (array.new_fixed $Variant 2 (ref.i31 (local.get $some))",
-      "      (array.get $Array (local.get $a) (local.get $i))))",
+      "      (array.get $Items (struct.get $Array $items (local.get $a)) (local.get $i))))",
       "",
       -- @set@. A copy with one value changed, or the array itself when the
       -- index is not in it. Nothing changes an array, so that is safe.
       "  (func $arraySet (param $xs (ref eq)) (param $i i32) (param $v (ref eq))",
       "        (result (ref eq))",
-      "    (local $a (ref $Array)) (local $out (ref $Array))",
+      "    (local $a (ref $Array)) (local $out (ref $Items)) (local $len i32)",
       "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
-      "    (if (i32.ge_u (local.get $i) (array.len (local.get $a)))",
+      "    (local.set $len (struct.get $Array $len (local.get $a)))",
+      "    (if (i32.ge_u (local.get $i) (local.get $len))",
       "      (then (return (local.get $a))))",
-      "    (local.set $out (array.new $Array (local.get $v) (array.len (local.get $a))))",
-      "    (array.copy $Array $Array (local.get $out) (i32.const 0)",
-      "      (local.get $a) (i32.const 0) (local.get $i))",
-      "    (array.copy $Array $Array (local.get $out) (i32.add (local.get $i) (i32.const 1))",
-      "      (local.get $a) (i32.add (local.get $i) (i32.const 1))",
-      "      (i32.sub (array.len (local.get $a)) (i32.add (local.get $i) (i32.const 1))))",
-      "    (local.get $out))",
+      "    (local.set $out (call $grown (local.get $a) (local.get $len) (local.get $len) (local.get $v)))",
+      "    (array.set $Items (local.get $out) (local.get $i) (local.get $v))",
+      "    (call $newArray (local.get $out) (local.get $len)))",
       "",
-      -- @push@. A copy one longer, with the value at the end.
+      -- @push@. In place when there is room, and otherwise into twice the
+      -- slots, so that the next pushes have room.
       "  (func $arrayPush (param $xs (ref eq)) (param $v (ref eq))",
       "        (result (ref eq))",
-      "    (local $a (ref $Array)) (local $out (ref $Array))",
+      "    (local $a (ref $Array)) (local $len i32) (local $items (ref $Items))",
       "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
-      "    (local.set $out (array.new $Array (local.get $v)",
-      "      (i32.add (array.len (local.get $a)) (i32.const 1))))",
-      "    (array.copy $Array $Array (local.get $out) (i32.const 0)",
-      "      (local.get $a) (i32.const 0) (array.len (local.get $a)))",
-      "    (local.get $out))",
+      "    (local.set $len (struct.get $Array $len (local.get $a)))",
+      "    (if (call $roomFor (local.get $a) (i32.const 1))",
+      "      (then",
+      "        (local.set $items (struct.get $Array $items (local.get $a)))",
+      "        (array.set $Items (local.get $items) (local.get $len) (local.get $v))",
+      "        (struct.set $Room $used (struct.get $Array $room (local.get $a))",
+      "          (i32.add (local.get $len) (i32.const 1)))",
+      "        (return (struct.new $Array (local.get $items) (i32.add (local.get $len) (i32.const 1))",
+      "          (struct.get $Array $room (local.get $a))))))",
+      "    (local.set $items (call $grown (local.get $a) (local.get $len)",
+      "      (i32.add (i32.shl (local.get $len) (i32.const 1)) (i32.const 4)) (local.get $v)))",
+      "    (struct.new $Array (local.get $items) (i32.add (local.get $len) (i32.const 1))",
+      "      (struct.new $Room (i32.add (local.get $len) (i32.const 1)))))",
       "",
       -- @slice@. Each end is clamped to the array first, so the copy is
       -- never out of bounds.
       "  (func $arraySlice (param $xs (ref eq)) (param $from i32) (param $to i32)",
       "        (result (ref eq))",
-      "    (local $a (ref $Array)) (local $out (ref $Array)) (local $n i32)",
+      "    (local $a (ref $Array)) (local $out (ref $Items)) (local $n i32) (local $len i32)",
       "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
-      "    (local.set $from (call $clamp (local.get $from) (array.len (local.get $a))))",
-      "    (local.set $to (call $clamp (local.get $to) (array.len (local.get $a))))",
+      "    (local.set $len (struct.get $Array $len (local.get $a)))",
+      "    (local.set $from (call $clamp (local.get $from) (local.get $len)))",
+      "    (local.set $to (call $clamp (local.get $to) (local.get $len)))",
       "    (local.set $n (select (i32.sub (local.get $to) (local.get $from)) (i32.const 0)",
       "      (i32.gt_s (local.get $to) (local.get $from))))",
-      "    (local.set $out (array.new_fixed $Array 0))",
-      "    (if (i32.eqz (local.get $n)) (then (return (local.get $out))))",
-      "    (local.set $out (array.new $Array",
-      "      (array.get $Array (local.get $a) (local.get $from)) (local.get $n)))",
-      "    (array.copy $Array $Array (local.get $out) (i32.const 0)",
-      "      (local.get $a) (local.get $from) (local.get $n))",
-      "    (local.get $out))",
+      "    (if (i32.eqz (local.get $n))",
+      "      (then (return (call $newArray (array.new_fixed $Items 0) (i32.const 0)))))",
+      "    (local.set $out (array.new $Items",
+      "      (array.get $Items (struct.get $Array $items (local.get $a)) (local.get $from)) (local.get $n)))",
+      "    (array.copy $Items $Items (local.get $out) (i32.const 0)",
+      "      (struct.get $Array $items (local.get $a)) (local.get $from) (local.get $n))",
+      "    (call $newArray (local.get $out) (local.get $n)))",
       "",
       "  (func $clamp (param $i i32) (param $length i32) (result i32)",
       "    (if (i32.lt_s (local.get $i) (i32.const 0)) (then (return (i32.const 0))))",
       "    (if (i32.gt_s (local.get $i) (local.get $length)) (then (return (local.get $length))))",
       "    (local.get $i))",
       "",
-      -- @append@. A fresh array, then both halves copied into it.
+      -- @append@. The second array's values go after the first's: in place
+      -- when there is room, the way push does, and otherwise into twice the
+      -- slots. So a run of appends onto one array is linear too.
       "  (func $arrayAppend (param $xs (ref eq)) (param $ys (ref eq))",
       "        (result (ref eq))",
-      "    (local $a (ref $Array)) (local $b (ref $Array)) (local $out (ref $Array))",
+      "    (local $a (ref $Array)) (local $b (ref $Array)) (local $items (ref $Items))",
+      "    (local $la i32) (local $lb i32) (local $total i32)",
       "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
       "    (local.set $b (ref.cast (ref $Array) (local.get $ys)))",
-      "    (if (i32.eqz (array.len (local.get $a))) (then (return (local.get $b))))",
-      "    (if (i32.eqz (array.len (local.get $b))) (then (return (local.get $a))))",
-      "    (local.set $out (array.new $Array (array.get $Array (local.get $a) (i32.const 0))",
-      "      (i32.add (array.len (local.get $a)) (array.len (local.get $b)))))",
-      "    (array.copy $Array $Array (local.get $out) (array.len (local.get $a))",
-      "      (local.get $b) (i32.const 0) (array.len (local.get $b)))",
-      "    (array.copy $Array $Array (local.get $out) (i32.const 0)",
-      "      (local.get $a) (i32.const 0) (array.len (local.get $a)))",
-      "    (local.get $out))",
+      "    (local.set $la (struct.get $Array $len (local.get $a)))",
+      "    (local.set $lb (struct.get $Array $len (local.get $b)))",
+      "    (if (i32.eqz (local.get $la)) (then (return (local.get $b))))",
+      "    (if (i32.eqz (local.get $lb)) (then (return (local.get $a))))",
+      "    (local.set $total (i32.add (local.get $la) (local.get $lb)))",
+      "    (if (call $roomFor (local.get $a) (local.get $lb))",
+      "      (then",
+      "        (local.set $items (struct.get $Array $items (local.get $a)))",
+      "        (array.copy $Items $Items (local.get $items) (local.get $la)",
+      "          (struct.get $Array $items (local.get $b)) (i32.const 0) (local.get $lb))",
+      "        (struct.set $Room $used (struct.get $Array $room (local.get $a)) (local.get $total))",
+      "        (return (struct.new $Array (local.get $items) (local.get $total)",
+      "          (struct.get $Array $room (local.get $a))))))",
+      "    (local.set $items (call $grown (local.get $a) (local.get $la)",
+      "      (i32.shl (local.get $total) (i32.const 1))",
+      "      (array.get $Items (struct.get $Array $items (local.get $a)) (i32.const 0))))",
+      "    (array.copy $Items $Items (local.get $items) (local.get $la)",
+      "      (struct.get $Array $items (local.get $b)) (i32.const 0) (local.get $lb))",
+      "    (struct.new $Array (local.get $items) (local.get $total) (struct.new $Room (local.get $total))))",
       "",
       -- @repeat@. None at all for a count below one.
       "  (func $arrayRepeat (param $n i32) (param $v (ref eq)) (result (ref eq))",
-      "    (array.new $Array (local.get $v)",
-      "      (select (local.get $n) (i32.const 0) (i32.gt_s (local.get $n) (i32.const 0)))))",
+      "    (local.set $n (select (local.get $n) (i32.const 0) (i32.gt_s (local.get $n) (i32.const 0))))",
+      "    (call $newArray (array.new $Items (local.get $v) (local.get $n)) (local.get $n)))",
       "",
       -- @==@ on two strings. The length first, then the bytes.
       "  (func $bytesEqual (param $a (ref eq)) (param $b (ref eq))",
@@ -501,13 +751,13 @@ helpers =
       "      (then",
       "        (local.set $xa (ref.cast (ref $Array) (local.get $a)))",
       "        (local.set $xb (ref.cast (ref $Array) (local.get $b)))",
-      "        (if (i32.ne (array.len (local.get $xa)) (array.len (local.get $xb)))",
+      "        (if (i32.ne (struct.get $Array $len (local.get $xa)) (struct.get $Array $len (local.get $xb)))",
       "          (then (return (i32.const 0))))",
       "        (block $done (loop $values",
-      "          (br_if $done (i32.ge_u (local.get $i) (array.len (local.get $xa))))",
+      "          (br_if $done (i32.ge_u (local.get $i) (struct.get $Array $len (local.get $xa))))",
       "          (if (i32.eqz (call $same",
-      "                (array.get $Array (local.get $xa) (local.get $i))",
-      "                (array.get $Array (local.get $xb) (local.get $i))))",
+      "                (array.get $Items (struct.get $Array $items (local.get $xa)) (local.get $i))",
+      "                (array.get $Items (struct.get $Array $items (local.get $xb)) (local.get $i))))",
       "            (then (return (i32.const 0))))",
       "          (local.set $i (i32.add (local.get $i) (i32.const 1)))",
       "          (br $values)))",

@@ -1,0 +1,44 @@
+-- ++ writes in place when the string on its left ends where its shared
+-- bytes end. No string may see a byte written after it was made, so each
+-- answer here is what a copy every time would give.
+effect pick { flip: Unit -> Bool }
+
+let base = "ab" ++ "cd";
+
+-- The first goes in place, and the second has to copy.
+let left = base ++ "e";
+
+let right = base ++ "f";
+
+-- A slice that ends where the bytes end grows in place too.
+let tail = drop left 3;
+
+let grown = tail ++ "g";
+
+let front = take left 2 ++ "h";
+
+let twice = base ++ base;
+
+let rec build n s = if n == 0 then s else build (n - 1) (s ++ "xy");
+
+let tried =
+  handle
+    (let s = "m" ++ "n"; s ++ (if perform flip () then "1" else "2"))
+  with pick {
+    return v -> v,
+    flip u k -> k true ++ "," ++ k false
+  };
+
+{
+  base: base,
+  left: left,
+  right: right,
+  tail: tail,
+  grown: grown,
+  front: front,
+  twice: twice,
+  long: length (build 1000 "")
+    + (if take (drop (build 3 "") 2) 2 == "xy" then 1 else 0),
+  tried: tried,
+  wide: "é" ++ "a" ++ "€" == "éa€"
+}

@@ -85,6 +85,10 @@ module Compiler.Types
     applyValuePrim,
     answerWith,
     printedForm,
+    charLiteral,
+    escapeChar,
+    escapeString,
+    isCharCode,
     isHostPrint,
     hostReads,
     isHostDiscard,
@@ -624,6 +628,7 @@ instanceHead = \case
   TInt -> "Int"
   TBool -> "Bool"
   TString -> "String"
+  TChar -> "Char"
   TUnit -> "Unit"
   TArray _ -> "Array"
   _ -> "?"
@@ -747,7 +752,7 @@ ordClass =
       cdFile = Nothing
     }
 
--- | The instances every program has, @Ord Int@ and @Ord Bool@, each with the
+-- | The instances every program has, @Ord Int@, @Ord Bool@ and @Ord Char@, each with the
 -- bindings that are it, to go at the top of a block. A string has none:
 -- ordering one is a decision, not an operator.
 ordInstances :: [(InstanceDecl, Expr Span -> Expr Span)]
@@ -756,7 +761,11 @@ ordInstances =
       If (node (Prim PLess [x, y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater"))),
     -- false comes before true.
     ordInstance TBool $ \x y ->
-      If (node (Prim PEq [x, y])) (ordering "Equal") (node (If y (ordering "Less") (ordering "Greater")))
+      If (node (Prim PEq [x, y])) (ordering "Equal") (node (If y (ordering "Less") (ordering "Greater"))),
+    -- By number.
+    ordInstance TChar $ \x y ->
+      let code' e = node (Prim PCode [e])
+       in If (node (Prim PLess [code' x, code' y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater")))
   ]
   where
     node = Expr (Span 0 0)
@@ -875,6 +884,10 @@ data Ty
   = TInt
   | TBool
   | TString
+  | -- | @Char@. One Unicode code point: a number from 0 to 0x10FFFF that is
+    -- not a surrogate, 0xD800 to 0xDFFF. A machine may hold it the way it
+    -- holds an int, but the typechecker keeps the two apart.
+    TChar
   | -- | @{ x : int, y : string }@. Closed: there is no row variable yet, so
     -- a record type names every field it has.
     TRecord [(Label, Ty)]
@@ -976,6 +989,17 @@ data PrimOp
   | -- | @to_int s@. @Some@ of the number a string spells, or @None@ when it
     -- spells none. See 'readInt'.
     PToInt
+  | -- | @char_at s i@. @Some@ of character @i@, counting from 0, or @None@
+    -- when there is none there. Characters, not bytes, the way @take@ counts.
+    PCharAt
+  | -- | @code c@. The number of a character.
+    PCode
+  | -- | @from_code n@. @Some@ of the character whose number is @n@, or
+    -- @None@ when no character has it: below 0, above 0x10FFFF, or a
+    -- surrogate. See 'isCharCode'.
+    PFromCode
+  | -- | @show_char c@. The string that holds the one character.
+    PShowChar
   deriving (Eq, Ord, Show)
 
 -- | What an operator takes, one type for each operand. The length of the
@@ -1003,6 +1027,10 @@ primOperandTypes = \case
   PAppend -> Just [arrayOf, arrayOf]
   PRepeat -> Just [TInt, element]
   PToInt -> Just [TString]
+  PCharAt -> Just [TString, TInt]
+  PCode -> Just [TChar]
+  PFromCode -> Just [TInt]
+  PShowChar -> Just [TChar]
   PNot -> Just [TBool]
   -- A string is taken apart by a character count, so the two operands are
   -- not the same type. That is why this answers a list and not one type.
@@ -1040,6 +1068,10 @@ primResultType = \case
   PAppend -> arrayOf
   PRepeat -> arrayOf
   PToInt -> TNamed (tdName optionType) [TInt]
+  PCharAt -> TNamed (tdName optionType) [TChar]
+  PCode -> TInt
+  PFromCode -> TNamed (tdName optionType) [TChar]
+  PShowChar -> TString
 
 -- | What an array operator's @a@ is called in its signature.
 element :: Ty
@@ -1069,10 +1101,13 @@ isValue (Expr _ body) = case body of
 
 -- | Whether an operator is run by 'applyValuePrim' and not by 'applyPrim'.
 -- An array operator is one, because what an array holds may be anything, a
--- function too. @to_int@ is one, because it answers an option.
+-- function too. @to_int@, @char_at@ and @from_code@ are, because each
+-- answers an option.
 isValuePrim :: PrimOp -> Bool
 isValuePrim = \case
   PToInt -> True
+  PCharAt -> True
+  PFromCode -> True
   PArray -> True
   PSize -> True
   PGet -> True
@@ -1096,7 +1131,11 @@ builtinFunctions =
       (Identifier "slice", PSlice),
       (Identifier "append", PAppend),
       (Identifier "repeat", PRepeat),
-      (Identifier "to_int", PToInt)
+      (Identifier "to_int", PToInt),
+      (Identifier "char_at", PCharAt),
+      (Identifier "code", PCode),
+      (Identifier "from_code", PFromCode),
+      (Identifier "show_char", PShowChar)
     ]
 
 -- | The effect label. Handlers match on this.
@@ -1129,6 +1168,7 @@ data Lit
   = LInt Int
   | LBool Bool
   | LString Text
+  | LChar Char
   | LUnit
   deriving (Eq, Ord)
 
@@ -1137,7 +1177,48 @@ instance Show Lit where
   show (LBool True) = "true"
   show (LBool False) = "false"
   show (LString text) = show text
+  show (LChar c) = charLiteral c
   show LUnit = "()"
+
+-- | A character as it is written in the source: in single quotes, with the
+-- escapes a string literal has. "Compiler.Print" writes one this way too.
+charLiteral :: Char -> String
+charLiteral c = "'" <> escapeChar '\'' c <> "'"
+
+-- | One character inside a literal whose quote is @quote@. A control
+-- character with a name is written by its name, so none lands raw in a file.
+escapeChar :: Char -> Char -> String
+escapeChar quote = \case
+  '\\' -> "\\\\"
+  '\n' -> "\\n"
+  '\t' -> "\\t"
+  '\r' -> "\\r"
+  '\a' -> "\\a"
+  '\b' -> "\\b"
+  '\f' -> "\\f"
+  '\v' -> "\\v"
+  c
+    | c == quote -> ['\\', c]
+    -- Any other control character by its number.
+    | c < ' ' || c == '\DEL' -> '\\' : show (fromEnum c)
+    | otherwise -> [c]
+
+-- | A string's characters as they are written inside its quotes. A number
+-- escape followed by a digit gets @\\&@ between them, or the digit would be
+-- read as part of the number.
+escapeString :: String -> String
+escapeString = \case
+  [] -> []
+  c : rest@(next : _)
+    | numbered c && next >= '0' && next <= '9' -> escapeChar '"' c <> "\\&" <> escapeString rest
+  c : rest -> escapeChar '"' c <> escapeString rest
+  where
+    numbered c = (c < ' ' || c == '\DEL') && c `notElem` ("\n\t\r\a\b\f\v" :: String)
+
+-- | Whether a number is the number of a character: 0 to 0x10FFFF, and not a
+-- surrogate. Every machine asks this, so @from_code@ agrees on all of them.
+isCharCode :: Int -> Bool
+isCharCode n = n >= 0 && n <= 0x10FFFF && not (n >= 0xD800 && n <= 0xDFFF)
 
 -- | The operations the built-in host implements.
 --
@@ -1170,6 +1251,7 @@ hostReads (Operation name) = case baseName name of
 -- in the source, which is what 'Show' already gives.
 printedForm :: Lit -> String
 printedForm (LString text) = T.unpack text
+printedForm (LChar c) = [c]
 printedForm other = show other
 
 -- | The shape an operator's operand takes, whichever machine produced it.
@@ -1206,6 +1288,17 @@ applyPrim PNotEq [a, b] = Just (LBool (a /= b))
 applyPrim op operands = case operands of
   [ComparedLit (LBool a)]
     | PNot <- op -> Just (LBool (not a))
+  [ComparedLit (LChar c)] -> case op of
+    PCode -> Just (LInt (fromEnum c))
+    PShowChar -> Just (LString (T.singleton c))
+    _ -> Nothing
+  -- Characters are ordered by their numbers.
+  [ComparedLit (LChar a), ComparedLit (LChar b)] -> case op of
+    PLess -> Just (LBool (a < b))
+    PGreater -> Just (LBool (a > b))
+    PLessEq -> Just (LBool (a <= b))
+    PGreaterEq -> Just (LBool (a >= b))
+    _ -> Nothing
   [ComparedLit (LString a), ComparedLit (LString b)]
     | PConcat <- op -> Just (LString (a <> b))
   [ComparedLit (LString a)]
@@ -1237,6 +1330,8 @@ data ValueAnswer v
   | AnswerSome v
   | -- | @Some@ of an int, which the machine builds itself.
     AnswerSomeInt Int
+  | -- | @Some@ of a character, which the machine builds itself.
+    AnswerSomeChar Char
   | AnswerNone
   deriving (Eq, Show)
 
@@ -1259,6 +1354,11 @@ applyValuePrim ::
   Maybe (ValueAnswer v)
 applyValuePrim asInt asString asArray op operands = case (op, operands) of
   (PToInt, [s]) -> maybe AnswerNone AnswerSomeInt . readInt <$> asString s
+  (PCharAt, [s, i]) -> do
+    text <- asString s
+    at <- asInt i
+    pure (if at < 0 || at >= T.length text then AnswerNone else AnswerSomeChar (T.index text at))
+  (PFromCode, [n]) -> (\code -> if isCharCode code then AnswerSomeChar (toEnum code) else AnswerNone) <$> asInt n
   (PArray, _) -> Just (AnswerArray (Seq.fromList operands))
   (PSize, [xs]) -> AnswerInt . Seq.length <$> asArray xs
   (PGet, [xs, i]) -> do
@@ -1281,14 +1381,15 @@ applyValuePrim asInt asString asArray op operands = case (op, operands) of
   where
     clamp values = max 0 . min (Seq.length values)
 
--- | A machine's own value for an answer, given how it builds an int, an
+-- | A machine's own value for an answer, given how it builds a literal, an
 -- array and a variant, and what its unit is.
-answerWith :: (Int -> v) -> (Seq v -> v) -> (Label -> v -> v) -> v -> ValueAnswer v -> v
-answerWith int array variant unit = \case
-  AnswerInt n -> int n
+answerWith :: (Lit -> v) -> (Seq v -> v) -> (Label -> v -> v) -> v -> ValueAnswer v -> v
+answerWith lit array variant unit = \case
+  AnswerInt n -> lit (LInt n)
   AnswerArray values -> array values
   AnswerSome v -> variant (Label "Some") v
-  AnswerSomeInt n -> variant (Label "Some") (int n)
+  AnswerSomeInt n -> variant (Label "Some") (lit (LInt n))
+  AnswerSomeChar c -> variant (Label "Some") (lit (LChar c))
   AnswerNone -> variant (Label "None") unit
 
 -- | The number a string spells: an optional @-@, then one or more of the

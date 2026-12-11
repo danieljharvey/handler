@@ -1,0 +1,46 @@
+-- push and append write in place when an array ends where its shared slots
+-- end. No array may see a slot written after it was made, so each answer
+-- here is what a copy every time would give.
+effect pick { flip: Unit -> Bool }
+
+let base = push (push [] 1) 2;
+
+-- The first push goes in place, and the second has to copy.
+let left = push base 3;
+
+let right = push base 4;
+
+-- In place onto left, then a copy, because left no longer ends at the end.
+let longer = append left [5, 6];
+
+let other = append left [7];
+
+-- An array appended to itself, in place.
+let fresh = push (push [] 8) 9;
+
+let doubled = append fresh fresh;
+
+let rec build n xs = if n == 0 then xs else build (n - 1) (push xs n);
+
+let big = build 1000 [];
+
+-- Both resumes push onto the same array.
+let tried =
+  handle
+    (let xs = push (push [] 0) 1; push xs (if perform flip () then 10 else 20))
+  with pick {
+    return v -> [v],
+    flip u k -> append (k true) (k false)
+  };
+
+{
+  base: base,
+  left: left,
+  right: right,
+  longer: longer,
+  other: other,
+  fresh: fresh,
+  doubled: doubled,
+  big: size big + (match get big 999 with { Some n -> n, None -> 0 - 1 }),
+  tried: tried
+}

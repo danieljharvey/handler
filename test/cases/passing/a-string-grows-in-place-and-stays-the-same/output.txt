@@ -1,0 +1,1 @@
+{base: "abcd", front: "abh", grown: "deg", left: "abcde", long: 2001, right: "abcdf", tail: "de", tried: "mn1,mn2", twice: "abcdabcd", wide: true}

@@ -219,6 +219,8 @@ examples =
             , [RefValue (Identifier "dict@Ord@Int")]
             , [RefValue (Identifier "compare@Bool")]
             , [RefValue (Identifier "dict@Ord@Bool")]
+            , [RefValue (Identifier "compare@Char")]
+            , [RefValue (Identifier "dict@Ord@Char")]
             , [RefValue (Identifier "map@Option")]
             , [RefValue (Identifier "dict@Functor@Option")]
             , [RefValue (Identifier "fold_left@Option"), RefValue (Identifier "fold_right@Option")]
@@ -262,7 +264,7 @@ examples =
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "x * 2"))
             (_, _, stats) = typecheckCached cache (parsed (program "x + x"))
         -- And the eighteen units of the instances every program has.
-        assertEqual "double again, quad from the cache" (CacheStats 19 1) stats,
+        assertEqual "double again, quad from the cache" (CacheStats 21 1) stats,
       testCase "an edit that changes a scheme checks what names it" $ do
         let program body =
               "let first a b = "
@@ -270,7 +272,7 @@ examples =
                 <> ";\nlet pick x = first x 1;\npick 2"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "a"))
             (_, _, stats) = typecheckCached cache (parsed (program "b"))
-        assertEqual "both again, and the instances every program has from the cache" (CacheStats 18 2) stats
+        assertEqual "both again, and the instances every program has from the cache" (CacheStats 20 2) stats
     ]
 
 -- | What every program has: the built-in classes, Ordering, and their
