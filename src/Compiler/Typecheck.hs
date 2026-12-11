@@ -203,6 +203,7 @@ surfaceVars = \case
   TInt -> mempty
   TBool -> mempty
   TString -> mempty
+  TChar -> mempty
   TRecord fields -> foldMap (surfaceVars . snd) fields
   TVariant cases -> foldMap (surfaceVars . snd) cases
   TNamed _ args -> foldMap surfaceVars args
@@ -256,6 +257,7 @@ typeFree = \case
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
+  TypeChar -> mempty
   TypeRecord fields tailVar ->
     foldMap (typeFree . snd) fields <> maybe mempty S.singleton tailVar
   -- The tail is a variable, so it is free until something solves it.
@@ -282,6 +284,7 @@ rowFreeOfType = \case
   TypeInt -> mempty
   TypeBool -> mempty
   TypeString -> mempty
+  TypeChar -> mempty
   TypeRecord fields _ -> foldMap (rowFreeOfType . snd) fields
   TypeVariant cases _ -> foldMap (rowFreeOfType . snd) cases
   TypeNamed _ args -> foldMap rowFreeOfType args
@@ -343,6 +346,7 @@ toSurface = \case
   TypeInt -> Just TInt
   TypeBool -> Just TBool
   TypeString -> Just TString
+  TypeChar -> Just TChar
   TypeUnit -> Just TUnit
   -- An open record has no surface form, the same as an open variant.
   TypeRecord fields Nothing ->
@@ -1054,6 +1058,7 @@ infer ops env (Expr ann body) = case body of
   Lit lit@(LInt _) -> (,) (node ann TypeInt [] (Lit lit)) <$> freshRow
   Lit lit@(LBool _) -> (,) (node ann TypeBool [] (Lit lit)) <$> freshRow
   Lit lit@(LString _) -> (,) (node ann TypeString [] (Lit lit)) <$> freshRow
+  Lit lit@(LChar _) -> (,) (node ann TypeChar [] (Lit lit)) <$> freshRow
   Lit LUnit -> (,) (node ann TypeUnit [] (Lit LUnit)) <$> freshRow
   Var identifier@(Identifier spelled) -> case M.lookup identifier env of
     -- A superclass's dictionary, which the parser put in an instance's
@@ -1267,7 +1272,20 @@ infer ops env (Expr ann body) = case body of
     -- An array operator's a is one type wherever its signature says it.
     element <- freshType
     let assign = M.singleton (TyVar "a") element
+        ordering = op `elem` [PLess, PGreater, PLessEq, PGreaterEq]
     case primOperandTypes op of
+      -- @<@ and the rest order two ints or two characters. The two sides are
+      -- one type, and it has to be known to be a character here, the way
+      -- @==@ has to know its type. Anything else is an int, as before.
+      _
+        | ordering,
+          [_, right] <- operands,
+          [(left', _), (right', _)] <- inferred -> do
+            unify (exprAnn right) (typeOf left') (typeOf right')
+            known <- zonkType (typeOf left')
+            case known of
+              TypeChar -> pure ()
+              _ -> unify ann TypeInt known
       -- The operator names the type of each operand, in order.
       Just surfaces ->
         sequence_
@@ -1400,6 +1418,7 @@ comparableNeeds ann = go mempty
         TypeInt -> pure (Just [])
         TypeBool -> pure (Just [])
         TypeString -> pure (Just [])
+        TypeChar -> pure (Just [])
         TypeUnit -> pure (Just [])
         TypeVar v -> pure (Just [v])
         TypeRecord fields Nothing -> fmap concat . sequence <$> traverse (go seen . snd) fields
@@ -1750,6 +1769,7 @@ instanceFor ops p = do
         TypeInt -> pure (Just (TInt, []))
         TypeBool -> pure (Just (TBool, []))
         TypeString -> pure (Just (TString, []))
+        TypeChar -> pure (Just (TChar, []))
         TypeUnit -> pure (Just (TUnit, []))
         TypeArray held -> pure (Just (TArray TUnit, [held]))
         -- Array with its argument left off: Functor Array.
@@ -2299,6 +2319,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeInt -> mempty
       TypeBool -> mempty
       TypeString -> mempty
+      TypeChar -> mempty
       TypeUnit -> mempty
       TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
       TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
@@ -2556,6 +2577,7 @@ renderType names@(Names typeNames _) = \case
   TypeInt -> "Int"
   TypeBool -> "Bool"
   TypeString -> "String"
+  TypeChar -> "Char"
   TypeRecord fields tailVar ->
     "{"
       <> intercalate ", " [T.unpack name <> ": " <> renderType names ty | (Label name, ty) <- fields]
@@ -2613,6 +2635,7 @@ typeVarsInOrder = \case
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
+  TypeChar -> []
   TypeRecord fields tailVar ->
     concatMap (typeVarsInOrder . snd) fields <> maybe [] pure tailVar
   TypeVariant cases tailVar ->
@@ -2638,6 +2661,7 @@ rowVarsOfTypeInOrder = \case
   TypeInt -> []
   TypeBool -> []
   TypeString -> []
+  TypeChar -> []
   TypeRecord fields _ -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeVariant cases _ -> concatMap (rowVarsOfTypeInOrder . snd) cases
   TypeNamed _ args -> concatMap rowVarsOfTypeInOrder args

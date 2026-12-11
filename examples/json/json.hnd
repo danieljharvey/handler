@@ -1,0 +1,308 @@
+-- A JSON parser, written the plain way, with its tests and its benches
+-- beside it. `compiler --test examples/json/json.hnd` checks it and
+-- `compiler --bench examples/json/json.hnd` times it.
+--
+-- What it leaves out, and why, is in examples/json/README.md.
+export type Json =
+  < Null
+  , Boolean: Bool
+  , Number: Int
+  , Text: String
+  , Items: Array<Json>
+  , Fields: Array<{ key: String, value: Json }>
+  >
+
+export type Parsed = < Parsed: Json, Failed: { at: Int, why: String } >
+
+effect bad_json { fail: { at: Int, why: String } -> a }
+
+-- The character at i, or '\0' past the end. JSON text holds no raw NUL,
+-- so it cannot be mistaken for one that is there.
+let peek s i = match char_at s i with { Some c -> c, None -> '\0' };
+
+-- The characters from i up to j.
+let between s i j = take (drop s i) (j - i);
+
+let is_space c = c == ' ' || c == '\n' || c == '\t' || c == '\r';
+
+let rec skip s i = if is_space (peek s i) then skip s (i + 1) else i;
+
+let expected i what = perform fail { at: i, why: "expected " ++ what };
+
+-- What the character after a backslash stands for.
+let unescape c at =
+  if c == '"' then
+    "\""
+  else if c == '\\' then
+    "\\"
+  else if c == '/' then
+    "/"
+  else if c == 'n' then
+    "\n"
+  else if c == 't' then
+    "\t"
+  else if c == 'r' then
+    "\r"
+  else if c == 'b' then
+    "\b"
+  else if c == 'f' then
+    "\f"
+  else
+    perform fail { at: at, why: "an escape this parser does not know" };
+
+-- A string's characters, from just after its opening quote. A run with no
+-- escape in it is a slice of the input, so it is not copied.
+let rec text_from s start i acc =
+  match peek s i with {
+    '"' -> { text: acc ++ between s start i, next: i + 1 },
+    '\\' ->
+      let piece = acc ++ between s start i ++ unescape (peek s (i + 1)) i;
+      text_from s (i + 2) (i + 2) piece,
+    '\0' -> expected i "a closing quote",
+    _ -> text_from s start (i + 1) acc
+  };
+
+let rec digits s i n =
+  (
+    let c = peek s i;
+    if '0' <= c && c <= '9' then
+      digits s (i + 1) (n * 10 + code c - code '0')
+    else
+      { n: n, next: i }
+  );
+
+let number s i =
+  (
+    let minus = peek s i == '-';
+    let from = if minus then i + 1 else i;
+    let read = digits s from 0;
+    let c = peek s read.next;
+    if read.next == from then
+      expected from "a digit"
+    else if c == '.' || c == 'e' || c == 'E' then
+      perform fail { at: read.next, why: "a number here is a 32-bit int" }
+    else
+      { value: Number (if minus then 0 - read.n else read.n), next: read.next }
+  );
+
+let word s i w v =
+  if take (drop s i) (length w) == w then
+    { value: v, next: i + length w }
+  else
+    expected i w;
+
+let rec value s i =
+  match peek s i with {
+    '{' -> fields s (skip s (i + 1)) [],
+    '[' -> items s (skip s (i + 1)) [],
+    '"' ->
+      let t = text_from s (i + 1) (i + 1) "";
+      { value: Text t.text, next: t.next },
+    't' -> word s i "true" (Boolean true),
+    'f' -> word s i "false" (Boolean false),
+    'n' -> word s i "null" Null,
+    _ -> number s i
+  }
+and items s i acc =
+  if size acc == 0 && peek s i == ']' then
+    { value: Items acc, next: i + 1 }
+  else
+    (
+      let v = value s i;
+      let more = push acc v.value;
+      let j = skip s v.next;
+      match peek s j with {
+        ',' -> items s (skip s (j + 1)) more,
+        ']' -> { value: Items more, next: j + 1 },
+        _ -> expected j "a , or a ]"
+      }
+    )
+and fields s i acc =
+  if size acc == 0 && peek s i == '}' then
+    { value: Fields acc, next: i + 1 }
+  else if peek s i != '"' then
+    expected i "a key"
+  else
+    (
+      let key = text_from s (i + 1) (i + 1) "";
+      let colon = skip s key.next;
+      if peek s colon != ':' then
+        expected colon "a :"
+      else
+        (
+          let v = value s (skip s (colon + 1));
+          let more = push acc { key: key.text, value: v.value };
+          let j = skip s v.next;
+          match peek s j with {
+            ',' -> fields s (skip s (j + 1)) more,
+            '}' -> { value: Fields more, next: j + 1 },
+            _ -> expected j "a , or a }"
+          }
+        )
+    );
+
+export let parse s =
+  handle
+    (
+      let v = value s (skip s 0);
+      let stop = skip s v.next;
+      if stop == length s then Parsed v.value else expected stop "the end"
+    )
+  with bad_json {
+    return r -> r,
+    fail e k -> Failed e
+  };
+
+let rec nodes j =
+  match j with {
+    Null -> 1,
+    Boolean -> 1,
+    Number -> 1,
+    Text -> 1,
+    Items xs -> 1 + nodes_of xs 0 0,
+    Fields fs -> 1 + nodes_in fs 0 0
+  }
+and nodes_of xs i acc =
+  match get xs i with {
+    Some x -> nodes_of xs (i + 1) (acc + nodes x),
+    None -> acc
+  }
+and nodes_in fs i acc =
+  match get fs i with {
+    Some f -> nodes_in fs (i + 1) (acc + nodes f.value),
+    None -> acc
+  };
+
+let count s = match parse s with { Parsed j -> nodes j, Failed -> 0 - 1 };
+
+test "values" =
+  (
+    perform equal { title: "null", got: parse "null", want: Parsed Null };
+    perform equal {
+      title: "true",
+      got: parse " true ",
+      want: Parsed (Boolean true)
+    };
+    perform equal {
+      title: "a number",
+      got: parse "-42",
+      want: Parsed (Number (-42))
+    };
+    perform equal {
+      title: "a string",
+      got: parse "\"hi\"",
+      want: Parsed (Text "hi")
+    };
+    perform equal {
+      title: "escapes",
+      got: parse "\"a\\\"b\\\\c\\nd\"",
+      want: Parsed (Text "a\"b\\c\nd")
+    };
+    perform equal {
+      title: "control characters",
+      got: parse "\r\n\"\\r\\b\\f\\t\"\r\n",
+      want: Parsed (Text "\r\b\f\t")
+    };
+    perform equal {
+      title: "an empty array",
+      got: parse "[ ]",
+      want: Parsed (Items [])
+    };
+    perform equal {
+      title: "an empty object",
+      got: parse "{}",
+      want: Parsed (Fields [])
+    };
+    perform equal {
+      title: "nested",
+      got: parse "{\"a\": [1, {\"b\": null}], \"c\": \"d\"}",
+      want: Parsed (
+        Fields [
+          {
+            key: "a",
+            value: Items [Number 1, Fields [{ key: "b", value: Null }]]
+          },
+          { key: "c", value: Text "d" }
+        ]
+      )
+    }
+  );
+
+test "errors" =
+  (
+    perform equal {
+      title: "a trailing comma",
+      got: parse "[1,]",
+      want: Failed { at: 3, why: "expected a digit" }
+    };
+    perform equal {
+      title: "no closing quote",
+      got: parse "\"abc",
+      want: Failed { at: 4, why: "expected a closing quote" }
+    };
+    perform equal {
+      title: "something after",
+      got: parse "1 2",
+      want: Failed { at: 2, why: "expected the end" }
+    };
+    perform equal {
+      title: "a key that is not a string",
+      got: parse "{1: 2}",
+      want: Failed { at: 1, why: "expected a key" }
+    };
+    perform equal {
+      title: "a fraction",
+      got: parse "1.5",
+      want: Failed { at: 1, why: "a number here is a 32-bit int" }
+    }
+  );
+
+-- n copies of piece, with between in between. Halving keeps the copying to
+-- n log n, where adding one piece at a time would be quadratic.
+let rec copies n piece sep =
+  if n <= 1 then
+    piece
+  else
+    (
+      let half = copies (n / 2) piece sep;
+      let both = half ++ sep ++ half;
+      if n % 2 == 0 then both else both ++ sep ++ piece
+    );
+
+let record =
+  "{\"id\": 12345, \"name\": \"widget\", \"ok\": true, \"tags\": [\"a\", \"b\"], \"gone\": null}";
+-- Like an API response: an array of small objects.
+bench "an array of objects" n =
+  perform equal {
+    title: "every value",
+    got: count ("[" ++ copies n record ", " ++ "]"),
+    want: 1 + 8 * n
+  };
+-- One flat array of numbers.
+bench "an array of numbers" n =
+  perform equal {
+    title: "every number",
+    got: count ("[" ++ copies n "12345" ", " ++ "]"),
+    want: 1 + n
+  };
+-- One long string, with no escape in it.
+bench "a long string" n =
+  perform equal {
+    title: "one string",
+    got: count ("\"" ++ copies n "abcdefgh" "" ++ "\""),
+    want: 1
+  };
+-- One long string with an escape in every eight characters.
+bench "a long string with escapes" n =
+  perform equal {
+    title: "one string",
+    got: count ("\"" ++ copies n "abc\\ndef" "" ++ "\""),
+    want: 1
+  };
+-- One long string that is not all ASCII. One character is enough.
+bench "a long string with one é" n =
+  perform equal {
+    title: "one string",
+    got: count ("\"é" ++ copies n "abcdefgh" "" ++ "\""),
+    want: 1
+  };

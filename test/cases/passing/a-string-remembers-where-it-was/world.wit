@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-backward-forward-jumps-middle { backward: bool, forward: bool, jumps: bool, middle: bool }
+  export run: func() -> rec-backward-forward-jumps-middle;
+}

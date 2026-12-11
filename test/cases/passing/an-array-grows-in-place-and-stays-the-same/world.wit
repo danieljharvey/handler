@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-base-big-doubled-fresh-left-longer-other-right-tried { base: list<s32>, big: s32, doubled: list<s32>, fresh: list<s32>, left: list<s32>, longer: list<s32>, other: list<s32>, right: list<s32>, tried: list<list<s32>> }
+  export run: func() -> rec-base-big-doubled-fresh-left-longer-other-right-tried;
+}

@@ -479,6 +479,7 @@ spelled program = \case
   TInt -> "s32"
   TBool -> "bool"
   TString -> "string"
+  TChar -> "char"
   TArray held -> "list<" <> spelled program held <> ">"
   TRecord fields ->
     "rec<" <> concatMap (\(Label name, ty) -> T.unpack name <> ":" <> spelled program ty <> ".") fields <> ">"
@@ -510,7 +511,7 @@ listFunctions (Component imported) answer program =
        in [ "  (func " <> lowerList program ty <> " (param $xs (ref eq)) (result i32)",
             "    (local $a (ref $Array)) (local $i i32) (local $n i32) (local $at i32)",
             "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
-            "    (local.set $n (array.len (local.get $a)))",
+            "    (local.set $n (struct.get $Array $len (local.get $a)))",
             "    (local.set $at (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const "
               <> int (alignOf (mpTypes program) ty)
               <> ") (i32.mul (local.get $n) (i32.const "
@@ -518,23 +519,23 @@ listFunctions (Component imported) answer program =
               <> "))))",
             "    (block $done (loop $each",
             "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
-            "      " <> storeInto program ty "(array.get $Array (local.get $a) (local.get $i))" (at "(local.get $i)"),
+            "      " <> storeInto program ty "(array.get $Items (struct.get $Array $items (local.get $a)) (local.get $i))" (at "(local.get $i)"),
             "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
             "      (br $each)))",
             -- Last, because writing a string inside sets it too.
             "    (global.set $lastLen (local.get $n))",
             "    (local.get $at))",
             "  (func " <> liftList program ty <> " (param $at i32) (param $n i32) (result (ref eq))",
-            "    (local $out (ref $Array)) (local $i i32)",
-            "    (if (i32.eqz (local.get $n)) (then (return (array.new_fixed $Array 0))))",
-            "    (local.set $out (array.new $Array " <> loadFrom program ty "(local.get $at)" <> " (local.get $n)))",
+            "    (local $out (ref $Items)) (local $i i32)",
+            "    (if (i32.eqz (local.get $n)) (then (return (call $newArray (array.new_fixed $Items 0) (i32.const 0)))))",
+            "    (local.set $out (array.new $Items " <> loadFrom program ty "(local.get $at)" <> " (local.get $n)))",
             "    (local.set $i (i32.const 1))",
             "    (block $done (loop $each",
             "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
-            "      (array.set $Array (local.get $out) (local.get $i) " <> loadFrom program ty (at "(local.get $i)") <> ")",
+            "      (array.set $Items (local.get $out) (local.get $i) " <> loadFrom program ty (at "(local.get $i)") <> ")",
             "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
             "      (br $each)))",
-            "    (local.get $out))"
+            "    (call $newArray (local.get $out) (local.get $n)))"
           ]
 
 tagOf :: Wat -> Wat
@@ -955,11 +956,11 @@ stringTable program =
              <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
              <> ") (i32.const 0) (i32.const "
              <> int (BS.length bytes)
-             <> ") (i32.const "
-             <> (if BS.all (< 128) bytes then "1" else "0")
-             <> ")))"
+             <> (if ascii then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
+             <> " (ref.null $Room)))"
          | (index, text) <- zip [(0 :: Int) ..] literals,
-           let bytes = TE.encodeUtf8 text
+           let bytes = TE.encodeUtf8 text,
+           let ascii = BS.all (< 128) bytes
          ]
   where
     literals = stringLiterals program
@@ -1174,6 +1175,10 @@ data Held
   | -- | A record nothing has built, because all that reads it is the flat
     -- variant it goes into. These are its fields.
     HPending [(Label, Operand)]
+  | -- | What @char_at@ answered, never built as an option: in @$r@, the
+    -- character's number, or -1 for none. Only a match reads it. See
+    -- 'onlyMatched'.
+    HCharCode
 
 bindSlot :: Type -> Bool -> Scope -> Scope
 bindSlot ty raw = bindHeld ty (if raw then HRaw else HValue)
@@ -1203,6 +1208,7 @@ operandType scope = \case
       LInt _ -> TypeInt
       LBool _ -> TypeBool
       LString _ -> TypeString
+      LChar _ -> TypeChar
       LUnit -> TypeUnit
 
 operandRep :: Scope -> Operand -> Rep
@@ -1269,6 +1275,14 @@ localCount = go 0
 -- stays one.
 emitBody :: Scope -> Int -> Body -> Wat
 emitBody scope indent body = case body of
+  -- @match char_at s i with { Some c -> .., None -> .. }@ needs no option
+  -- when all that reads it are matches. @$charCode@ answers the character's
+  -- number, or -1 when there is none, and each match tests that. Nothing
+  -- else can see that the option was never built.
+  BPrim PCharAt [string, at] ty rest
+    | onlyMatched slot rest ->
+        line ("(local.set $r" <> int slot <> " (call $charCode " <> operand scope string <> " " <> intOperand scope at <> "))")
+          <> emitBody (bindHeld ty HCharCode scope) indent rest
   BPrim op operands ty rest
     | answersNumber op ->
         line ("(local.set $r" <> int slot <> " " <> numberPrim scope op operands <> ")")
@@ -1310,6 +1324,22 @@ emitBody scope indent body = case body of
         Nothing -> [operand scope payload]
   -- A flat case's payload is the variant itself, read past its tag. Any
   -- other case's is the one element after the tag.
+  BMatch (OLocal subject) arms
+    | Just HCharCode <- heldAt scope subject ->
+        foldMap charArm arms <> line "(unreachable)"
+    where
+      code = "(local.get $r" <> int subject <> ")"
+      charArm (name, ty, chosen)
+        | name == Label "Some" =
+            line ("(if (i32.ge_s " <> code <> " (i32.const 0)) (then")
+              <> line ("  (local.set $r" <> int slot <> " " <> code <> ")")
+              <> emitBody (bindSlot ty True scope) (indent + 2) chosen
+              <> line "  (unreachable)))"
+        | otherwise =
+            line ("(if (i32.lt_s " <> code <> " (i32.const 0)) (then")
+              <> line ("  " <> setLocal "(ref.i31 (i32.const 0))")
+              <> emitBody (bindSlot ty False scope) (indent + 2) chosen
+              <> line "  (unreachable)))"
   BMatch subject arms ->
     foldMap (arm (tagOf (operand scope subject))) arms
       <> line "(unreachable)"
@@ -1591,6 +1621,17 @@ onlyFlatPayload tables slot body =
         | index == slot, M.member name flat -> 1 + flatPayloads rest
       other -> sum (map flatPayloads (bodies other))
 
+-- | Whether a local is read only as what a match takes apart, and so need
+-- not be built. The arms of those matches may not read it either.
+onlyMatched :: Int -> Body -> Bool
+onlyMatched slot body =
+  length (filter (== OLocal slot) (bodyOperands body)) == matches body
+  where
+    matches = \case
+      BMatch (OLocal index) arms
+        | index == slot -> 1 + sum [matches chosen | (name, _, chosen) <- arms, name `elem` [Label "Some", Label "None"]]
+      other -> sum (map matches (bodies other))
+
 -- | Every operand a body reads, its handlers', frames' and joins' included.
 bodyOperands :: Body -> [Operand]
 bodyOperands body = here <> foldMap bodyOperands (bodies body)
@@ -1700,8 +1741,10 @@ labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)) <> d
     ofBody body = case body of
       -- get builds an option, so both of its cases need a number.
       BPrim PGet _ _ rest -> Label "Some" : Label "None" : ofBody rest
-      -- So does to_int.
+      -- So do to_int, char_at and from_code.
       BPrim PToInt _ _ rest -> Label "Some" : Label "None" : ofBody rest
+      BPrim PCharAt _ _ rest -> Label "Some" : Label "None" : ofBody rest
+      BPrim PFromCode _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim _ _ _ rest -> ofBody rest
       BClosure _ _ _ rest -> ofBody rest
       BRecord fields _ rest -> map fst fields <> ofBody rest
@@ -1721,6 +1764,7 @@ answersNumber = \case
   PConcat -> False
   PTake -> False
   PDrop -> False
+  PShowChar -> False
   PSize -> True
   op -> not (isValuePrim op)
 
@@ -1742,10 +1786,12 @@ numberPrim scope op given = case (op, given) of
     "(call $remainder " <> intOperand scope left <> " " <> intOperand scope right <> ")"
   -- not takes one operand, so it does not reach the pair below.
   (PNot, [only]) -> "(i32.eqz " <> boolOperand scope only <> ")"
+  -- A character is held as its number, so its number is itself.
+  (PCode, [c]) -> intOperand scope c
   -- A character count is not a byte count, so this is a scan and not
   -- @array.len@. See '$charLength'.
   (PLength, [string]) -> "(call $charLength " <> operand scope string <> ")"
-  (PSize, [xs]) -> "(array.len (ref.cast (ref $Array) " <> operand scope xs <> "))"
+  (PSize, [xs]) -> "(struct.get $Array $len (ref.cast (ref $Array) " <> operand scope xs <> "))"
   (_, [left, right]) ->
     "(" <> primInstruction op <> " " <> intOperand scope left <> " " <> intOperand scope right <> ")"
   _ -> "(unreachable)"
@@ -1765,9 +1811,15 @@ valuePrim scope op given = case (op, given) of
   (PConcat, [left, right]) -> "(call $concat " <> operand scope left <> " " <> operand scope right <> ")"
   (PTake, [string, n]) -> "(call $takeChars " <> operand scope string <> " " <> intOperand scope n <> ")"
   (PDrop, [string, n]) -> "(call $dropChars " <> operand scope string <> " " <> intOperand scope n <> ")"
-  -- An array is a GC array of values, and a literal is one instruction.
+  -- An array is a view of a GC array of values, and a literal holds every
+  -- one of its slots. See @$Array@.
   (PArray, values) ->
-    "(array.new_fixed $Array " <> int (length values) <> foldMap ((" " <>) . operand scope) values <> ")"
+    "(call $newArray (array.new_fixed $Items "
+      <> int (length values)
+      <> foldMap ((" " <>) . operand scope) values
+      <> ") (i32.const "
+      <> int (length values)
+      <> "))"
   -- @get@ answers an option, so it is given the two tags to build one with.
   (PGet, [xs, i]) ->
     "(call $arrayGet "
@@ -1779,6 +1831,26 @@ valuePrim scope op given = case (op, given) of
       <> ") (i32.const "
       <> int (labelNumber (scTables scope) (Label "None"))
       <> "))"
+  -- @char_at@ and @from_code@ answer an option too.
+  (PCharAt, [string, i]) ->
+    "(call $charAt "
+      <> operand scope string
+      <> " "
+      <> intOperand scope i
+      <> " (i32.const "
+      <> int (labelNumber (scTables scope) (Label "Some"))
+      <> ") (i32.const "
+      <> int (labelNumber (scTables scope) (Label "None"))
+      <> "))"
+  (PFromCode, [n]) ->
+    "(call $fromCode "
+      <> intOperand scope n
+      <> " (i32.const "
+      <> int (labelNumber (scTables scope) (Label "Some"))
+      <> ") (i32.const "
+      <> int (labelNumber (scTables scope) (Label "None"))
+      <> "))"
+  (PShowChar, [c]) -> "(call $showChar " <> intOperand scope c <> ")"
   -- @to_int@ answers an option too.
   (PToInt, [string]) ->
     "(call $toInt "
@@ -1843,6 +1915,7 @@ scalar = \case
   LBool True -> 1
   LBool False -> 0
   LString _ -> 0
+  LChar c -> fromEnum c
   LUnit -> 0
 
 -- | An int operand as the @i32@ inside it. A literal is never boxed, and a
@@ -1873,12 +1946,15 @@ unboxBool value = "(i31.get_u (ref.cast (ref i31) " <> value <> "))"
 unboxAs :: MachineProgram -> Ty -> Wat -> Wat
 unboxAs program ty value = case scalarOf program ty of
   TInt -> unboxInt value
+  -- A character is held as its number.
+  TChar -> unboxInt value
   _ -> unboxBool value
 
 -- | The other direction: an @i32@ of a known surface type, as a value.
 boxAs :: MachineProgram -> Ty -> Wat -> Wat
 boxAs program ty value = case scalarOf program ty of
   TInt -> "(call $boxInt " <> value <> ")"
+  TChar -> "(call $boxInt " <> value <> ")"
   _ -> "(ref.i31 " <> value <> ")"
 
 -- | Look under declared names until a type that is not one appears.
@@ -1899,6 +1975,10 @@ primInstruction = \case
   PGreaterEq -> "i32.ge_s"
   PNot -> "i32.eqz"
   -- Every one of these is a call, not an instruction. See 'prim'.
+  PCharAt -> "unreachable"
+  PCode -> "unreachable"
+  PFromCode -> "unreachable"
+  PShowChar -> "unreachable"
   PDiv -> "unreachable"
   PMod -> "unreachable"
   PEq -> "unreachable"

@@ -119,6 +119,7 @@ witType types = \case
   -- The ABI carries a bool as a number, but WIT has a name for it.
   TBool -> "bool"
   TString -> "string"
+  TChar -> "char"
   TUnit -> "unit"
   TRecord fields -> escaped (recordName types fields)
   -- The whole point of an alias: the world says what the program said.

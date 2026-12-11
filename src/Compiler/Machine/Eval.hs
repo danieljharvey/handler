@@ -152,7 +152,7 @@ machineStep program (MExec body act k) = case body of
     | isValuePrim op -> withAll act operands $ \values ->
         case applyValuePrim asInt asString asArray op values of
           Just answer ->
-            MMore (MExec rest (pushLocal (answerWith (MLit . LInt) MArray MVariant (MLit LUnit) answer) act) k)
+            MMore (MExec rest (pushLocal (answerWith MLit MArray MVariant (MLit LUnit) answer) act) k)
           Nothing -> MStuck (show op <> " cannot take " <> show (length values) <> " operands")
   BPrim op operands _ rest -> withAll act operands $ \values ->
     case traverse compared values of

@@ -1,0 +1,1 @@
+{below: true, clef: true, codes: 127862, escapes: 141, euro: true, first: 'a', kept: true, less: true, negative: true, order: true, past: true, same: true, shown: true, surrogate: true, too_big: true, wide: 'é', widest: '𝄞'}

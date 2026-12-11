@@ -213,6 +213,7 @@ crosses table = go mempty
       TInt -> True
       TBool -> True
       TString -> True
+      TChar -> True
       TRecord fields ->
         all (go seen . snd) fields
       -- A variant nothing declares has no name for WIT to give it, and an

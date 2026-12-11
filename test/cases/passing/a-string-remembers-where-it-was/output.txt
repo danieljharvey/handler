@@ -1,0 +1,1 @@
+{backward: true, forward: true, jumps: true, middle: true}

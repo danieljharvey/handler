@@ -437,6 +437,7 @@ spellTy = \case
   TInt -> "Int"
   TBool -> "Bool"
   TString -> "String"
+  TChar -> "Char"
   TUnit -> "Unit"
   TVar (TyVar v) -> T.unpack v
   TApply (TyVar v) args -> T.unpack v <> "<" <> intercalate ", " (map spellTy args) <> ">"
@@ -768,6 +769,11 @@ negativeInteger = negate <$> (try (char '-' <* lookAhead digitChar) *> integer)
 stringLiteral :: Parser String
 stringLiteral = lexeme (char '"' *> manyTill L.charLiteral (char '"'))
 
+-- | @'a'@: one character, with the escapes a string has. An identifier
+-- may hold @'@ only after its first character, so nothing else starts so.
+characterLiteral :: Parser Char
+characterLiteral = lexeme (char '\'' *> L.charLiteral <* char '\'')
+
 -------------------------------------------------------------------------------
 -- spans
 -------------------------------------------------------------------------------
@@ -833,6 +839,7 @@ atomTypeParser =
     toType "Int" [] = TInt
     toType "Bool" [] = TBool
     toType "String" [] = TString
+    toType "Char" [] = TChar
     toType "Unit" [] = TUnit
     toType "Array" [held] = TArray held
     toType other args = TNamed (TyName other) args
@@ -1746,6 +1753,7 @@ literalPatternParser =
     [ spanned (Lit . LInt <$> integer),
       spanned (Lit . LInt <$> negativeInteger),
       spanned (Lit . LString . T.pack <$> stringLiteral),
+      spanned (Lit . LChar <$> characterLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
       spanned (Lit (LBool False) <$ keyword "false"),
       try (spanned (Lit LUnit <$ (symbol "(" *> symbol ")")))
@@ -2424,6 +2432,7 @@ headParser =
       stringPrimParser,
       spanned (Lit . LInt <$> integer),
       spanned (Lit . LString . T.pack <$> stringLiteral),
+      spanned (Lit . LChar <$> characterLiteral),
       spanned (Lit (LBool True) <$ keyword "true"),
       spanned (Lit (LBool False) <$ keyword "false"),
       spanned (Var <$> identifier)
@@ -2708,6 +2717,7 @@ resolve program = do
         TInt -> pure ()
         TBool -> pure ()
         TString -> pure ()
+        TChar -> pure ()
         TUnit -> pure ()
         TArray (TVar _) -> pure ()
         -- Array with its argument left off, for a class like Functor.

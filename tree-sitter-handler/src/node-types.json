@@ -16,6 +16,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -71,6 +75,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -202,6 +210,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "integer",
             "named": true
           },
@@ -251,6 +263,10 @@
         },
         {
           "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "character",
           "named": true
         },
         {
@@ -334,6 +350,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -489,6 +509,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -610,6 +634,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -739,6 +767,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -838,6 +870,10 @@
         },
         {
           "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "character",
           "named": true
         },
         {
@@ -960,6 +996,10 @@
           },
           {
             "type": "case_pattern",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -1198,6 +1238,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -1268,6 +1312,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "integer",
             "named": true
           },
@@ -1317,6 +1365,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -1462,6 +1514,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -1581,6 +1637,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -1693,6 +1753,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -1787,6 +1851,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -1865,6 +1933,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -1940,6 +2012,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -2188,6 +2264,10 @@
           "named": true
         },
         {
+          "type": "character",
+          "named": true
+        },
+        {
           "type": "field_access",
           "named": true
         },
@@ -2276,6 +2356,10 @@
         },
         {
           "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "character",
           "named": true
         },
         {
@@ -2394,6 +2478,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -2505,6 +2593,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -2801,6 +2893,10 @@
           "named": true
         },
         {
+          "type": "character",
+          "named": true
+        },
+        {
           "type": "integer",
           "named": true
         },
@@ -2841,6 +2937,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -2919,6 +3019,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -3181,6 +3285,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -3325,6 +3433,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -3416,6 +3528,10 @@
             "named": true
           },
           {
+            "type": "character",
+            "named": true
+          },
+          {
             "type": "field_access",
             "named": true
           },
@@ -3467,6 +3583,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -3535,6 +3655,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -3715,6 +3839,10 @@
           },
           {
             "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "character",
             "named": true
           },
           {
@@ -3906,6 +4034,10 @@
   {
     "type": "bench",
     "named": false
+  },
+  {
+    "type": "character",
+    "named": true
   },
   {
     "type": "class",
