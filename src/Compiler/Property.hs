@@ -49,6 +49,7 @@ data Shape
   | SBool
   | SString
   | SChar
+  | SFloat
   | SUnit
   | -- | Fields in label order, the order a record value keeps them in.
     SRecord [(Label, Shape)]
@@ -76,6 +77,7 @@ shapeOf table ty = do
       TypeBool -> Right SBool
       TypeString -> Right SString
       TypeChar -> Right SChar
+      TypeFloat -> Right SFloat
       TypeUnit -> Right SUnit
       TypeRecord fields Nothing -> SRecord . sortFields <$> traverse (traverse go) fields
       TypeRecord _ (Just _) -> Left "an open record, which does not say which fields it has"
@@ -100,6 +102,7 @@ unfold table name args = case M.lookup name table of
       TBool -> Right SBool
       TString -> Right SString
       TChar -> Right SChar
+      TFloat -> Right SFloat
       TUnit -> Right SUnit
       TRecord fields -> SRecord . sortFields <$> traverse (traverse (fromTy env)) fields
       TVariant cases -> SVariant <$> traverse (traverse (fromTy env)) cases
@@ -159,6 +162,7 @@ countOf table = go S.empty
       SInt -> Nothing
       SString -> Nothing
       SChar -> Nothing
+      SFloat -> Nothing
       SArray _ -> Nothing
       SRecord fields -> product <$> traverse (go seen . snd) fields
       SVariant cases -> sum <$> traverse (go seen . snd) cases
@@ -241,6 +245,8 @@ arbitrary table size = \case
   SUnit -> pure (VLit LUnit)
   SString -> VLit . LString . T.pack <$> string
   SChar -> VLit . LChar <$> character
+  -- Quarters, so a sum of a few is exact and an answer reads plainly.
+  SFloat -> VLit . LFloat . (/ 4) . fromIntegral <$> int
   SRecord fields -> VRecord <$> traverse (traverse (arbitrary table size)) fields
   SVariant cases -> do
     (label, payload) <- oneOf cases
@@ -295,6 +301,7 @@ shrinks table shape value = case (shape, value) of
   (SInt, VLit (LInt n)) -> map (VLit . LInt) (nub (filter (/= n) ([0 | n /= 0] <> [negate n | n < 0] <> [n - i | i <- takeWhile (/= 0) (iterate (`quot` 2) n)])))
   (SBool, VLit (LBool True)) -> [VLit (LBool False)]
   (SChar, VLit (LChar c)) -> [VLit (LChar 'a') | c /= 'a']
+  (SFloat, VLit (LFloat x)) -> [VLit (LFloat 0) | x /= 0]
   (SString, VLit (LString s)) -> map (VLit . LString . T.pack) (shorter (T.unpack s) <> plainer (T.unpack s))
   (SRecord fields, VRecord held) ->
     [ VRecord (replaceAt i (label, smaller) held)
@@ -306,11 +313,12 @@ shrinks table shape value = case (shape, value) of
   (SArray inner, VArray held) ->
     let xs = toList held
      in map (VArray . Seq.fromList) (shorter xs <> [replaceAt i smaller xs | (i, x) <- zip [0 ..] xs, smaller <- shrinks table inner x])
-  (SNamed name args, VVariant label payload) | Right (SVariant cases) <- unfold table name args ->
-      let base = [(l, p) | (l, p) <- cases, not (mentions name p)]
-          simplest = [VVariant l (fst (runGen (arbitrary table 0 p) (Seed 0))) | (l, p) <- base]
-          inside = maybe [] (\p -> ownInside name args p payload) (lookup label cases)
-       in filter (not . same value) (nub' (simplest <> inside)) <> payloadShrinks cases label payload
+  (SNamed name args, VVariant label payload)
+    | Right (SVariant cases) <- unfold table name args ->
+        let base = [(l, p) | (l, p) <- cases, not (mentions name p)]
+            simplest = [VVariant l (fst (runGen (arbitrary table 0 p) (Seed 0))) | (l, p) <- base]
+            inside = maybe [] (\p -> ownInside name args p payload) (lookup label cases)
+         in filter (not . same value) (nub' (simplest <> inside)) <> payloadShrinks cases label payload
   (SNamed name args, _) -> either (const []) (\other -> shrinks table other value) (unfold table name args)
   _ -> []
   where
@@ -328,7 +336,7 @@ shrinks table shape value = case (shape, value) of
     same a b = renderArgument a == renderArgument b
     shorter xs
       | null xs = []
-      | otherwise = nub ([[]] <> concat [[take h xs, drop h xs] | let h = length xs `div` 2, h > 0] <> [deleteAt i xs | i <- [0 .. length xs - 1]])
+      | otherwise = nub ([[]] <> concat [[take h xs, drop h xs] | let { h = length xs `div` 2 }, h > 0] <> [deleteAt i xs | i <- [0 .. length xs - 1]])
     plainer s = [replaceAt i 'a' s | (i, c) <- zip [0 ..] s, c /= 'a']
     replaceAt :: Int -> b -> [b] -> [b]
     replaceAt i x xs = take i xs <> [x] <> drop (i + 1) xs

@@ -1,0 +1,13 @@
+package handler:program;
+
+interface host {
+  variant shape { circle(f64), square(s32) }
+  discard: func(v: shape);
+}
+
+world program {
+  variant shape { circle(f64), square(s32) }
+  record rec-a-b-big-c-d-e-s-t-tiny-z { a: f64, b: f64, big: f64, c: f64, d: list<f64>, e: option<f64>, s: shape, t: shape, tiny: f64, z: f64 }
+  import host;
+  export run: func() -> rec-a-b-big-c-d-e-s-t-tiny-z;
+}

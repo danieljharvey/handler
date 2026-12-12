@@ -215,6 +215,28 @@ one case that stops to either makes both fine.
 `type node-body depends on itself`. `crosses` walks the names it has seen and
 answers no, so the layout rules never meet a cycle.
 
+**To do: send a recursive structure across the boundary anyway.** A list,
+a tree or a `Json` value is the common case, and today none of them can be
+an import's argument or a program's answer. Three ways, best first:
+
+- **As an arena.** A recursive type `t` crosses as
+  `record t-tree { nodes: list<t-node>, root: u32 }`, where `t-node` is `t`
+  with each place that holds a `t` replaced by a `u32` index into `nodes`.
+  The compiler writes it with one walk and reads it back with one pass
+  from the end, so both are linear. WIT allows every part of it. The host
+  sees an arena, not a tree, so its bindings must rebuild the tree or walk
+  the indices. A value with shared parts is copied once for each place
+  that holds it, unless the walk keeps a table of what it wrote.
+- **As a resource.** The value stays in our heap, and the host gets a
+  handle with methods to look at one node at a time. Nothing is copied,
+  but each node costs a call, and the value must stay alive until the host
+  drops the handle.
+- **As text.** Send a `string` in a format both sides read, such as JSON.
+  This works now, by hand, and costs a print and a parse.
+
+The arena is the one to build first: it keeps the value a value, and only
+`crosses`, the WIT writer, and `flatten`/`storeInto`/`loadFrom` change.
+
 ## Blocks, and where a binding may go
 
 A program is a block: bindings separated by `;`, then the expression they
@@ -2988,7 +3010,7 @@ needed first:
 | A character index on a non-ASCII string is a scan | Done. See "A string remembers where it was". | A 32 KB string with one `é`: 510 ms before, 0.6 ms after. |
 | A string is built in quadratic time | Done for a string built on its right. See "A string has room to grow". | 65536 appends took 144 ms. 16777216 now take 306 ms. Escapes in the parser: 1.51 s to 25 ms at 65536. |
 | A character is a string | Done. See "A character is a `Char`". | 40 ns a character before. 7.1 ns now, in the parser's long string. |
-| No `Float`, no 64-bit `Int` | `1.5` is an error, and a long number wraps. | Correct answers, not speed. |
+| No `Float`, no 64-bit `Int` | `Float` is done: see "A float is a `Float`". An `Int64` is next, as a type of its own. | Correct answers, not speed. |
 | No character from its code | Done: `from_code`. The parser does not read `\uXXXX` yet. | Correct answers, not speed. |
 
 The int loop at 4.8 ns a step is the compiler's to fix, not the language's.
@@ -3034,6 +3056,96 @@ is dropped, and an array that grew has up to twice the slots it needs.
 **Still a copy.** `set` copies the whole array, so a loop of `set`s, as in
 `grid`, is quadratic. `slice` copies the part it keeps. Either could share
 slots the way strings do, with a start as well as a length.
+
+### A float is a `Float`
+
+Done. `Float` is a 64-bit IEEE 754 number, written `1.5`, `0.25`, `1e3` or
+`-2.5E-7`: digits alone are an `Int`. See
+`test/cases/passing/a-float-is-a-64-bit-number`.
+
+| | |
+| --- | --- |
+| `+`, `-`, `*`, `/` | two ints or two floats, and the same back. Never one of each: `to_float 1 + 1.5` |
+| `<`, `<=`, `>`, `>=`, `==` | two floats too. IEEE: a NaN equals nothing, and `0.0 == -0.0` |
+| `to_float n` | `Float`, exactly |
+| `truncate x` | `Int`, toward zero. Past the int range is its nearest end, and NaN is 0, as `i32.trunc_sat_f64_s` gives |
+| `parse_float s` | `Option<Float>`, rounded to the nearest, ties to even |
+| `show_float x` | `String`: the fewest digits that read back as `x` |
+| `Ord Float` | `compare`, by value |
+
+**When `+` is an int and when a float.** The two sides are one type. When
+it is not known where `+` is written, the use waits, and the binding around
+it settles it when it generalises: still unknown there, it is an `Int`. So
+`let twice x = x + x` is a function of ints, and a function of floats says
+so with a signature: `let rec sum xs i acc : Array<Float> -> Int -> Float -> Float = ...`.
+A use whose type belongs to an enclosing binding waits for that one. See
+`NumberUse` and `settleNumbers` in `Compiler.Typecheck`. A type that names
+an int or a float, `type Meters = Float`, is that number, and `+` on it
+answers the plain type.
+
+**Text.** `show_float` follows JavaScript's `Number.prototype.toString`,
+except that a whole number keeps `.0`: `0.30000000000000004`, `100.0`,
+`1e+21`, `1e-7`, `NaN`, `Infinity`. `parse_float` reads JSON's number with
+zeros in front allowed: `-`, digits, then `.digits`, then `e`, a sign and
+digits, and nothing else. The printer writes a literal the way Python does,
+with an exponent below `0.0001` and from `1e16` up and no `+`, so `1e20`
+stays `1e20`.
+
+**Every machine agrees on the text.** The digits are Burger and Dybvig's
+free-format algorithm, where an even mantissa may use the point halfway to
+its neighbour, since reading rounds a tie to even. So `1e23` is `1e+23`, and
+not `9.999999999999999e+22` as GHC's `floatToDigits` gives.
+`Compiler.Types.shortestDigits` and `$showFloat` in `Compiler.Wasm.Floats`
+are one algorithm, with big whole numbers in each. `readFloat` reads the
+exact rational. `$parseFloat` takes one multiply or divide when there are at
+most 15 digits and a power of ten up to 22, which rounds once and is right.
+Otherwise it estimates and steps one float at a time, comparing against the
+halfway points exactly. It keeps 800 digits and one for any after them, which
+cannot move the nearest float. A fuzz of about 25,000 random floats and
+decimal strings gave the same text on the reference machine and on Wasm, a
+value that Python reads back as the input's, and Python's shortest digits.
+
+**Held plain where its type is known.** A float as a value is a `$Flt`, one
+`f64` in a struct, and its rep is `RFloat`. Float arithmetic and `to_float`
+answer a plain `f64` in a local `$f<n>`, the way an int answers into `$r<n>`.
+A direct entry takes a float parameter as an `f64`, a worker returns one, and
+a join of a float hands one over. It is boxed only where a value is needed:
+a field, a payload, an array, a closure's argument, an effect. Only a block
+that makes a plain float declares `$f` locals, and only such a block counts
+them in its frame cost; counting them everywhere made `perform-deep` 1.2x to
+1.6x slower, because the stack budget ran out sooner. See
+`test/cases/passing/a-float-is-held-plain`.
+
+| Loop of float steps | Boxed | Plain | |
+| --- | --- | --- | --- |
+| a sum, 16.8M steps | 234 ms | 58.2 ms | 4.0x |
+| a polynomial, 4.2M steps | 162 ms | 14.5 ms | 11x |
+| Newton steps, 4.2M | 122 ms | 36.9 ms | 3.3x |
+
+Each is a self tail call on wasmtime, so a step is a `return_call`. The
+repo's 66 bench sizes under V8 moved by less than 8%, except two below 0.3 ms.
+
+**Across the boundary.** A float crosses a component as WIT `f64`. The ABI
+module now says what core type each flat word is (`Flat`, `flatTypes`): a
+float is one `f64` in a parameter and eight bytes at an eight-byte boundary
+in memory. Where two cases of a variant put an `f64` and an `i32` at one
+place, the place is an `i64`: the `f64`'s bits, or the `i32` zero-extended.
+A variant whose case holds another variant with such a place does not cross
+yet, because that inner variant's words come out of one block and one of
+them cannot be converted alone. See
+`test/cases/passing/a-float-crosses-the-boundary`, and the hand-written host
+in `ComponentSpec` that reads the `i64`. wasmtime writes an `f64` in plain
+decimal, `4` and `0.000…5`, so the test reads both answers' numbers as floats
+before it compares them.
+
+**Not yet.**
+- `parse_float` on JSON numbers: the numbers bench went from 80.6 ms with
+  the int reader to 129 ms at 262144, about 1.6x. Each number makes a slice,
+  an option and a box, and its digits are scanned twice. The option could go
+  the way `char_at`'s did when a match takes it apart.
+- A WASI module's string answer is copied into 64 KB of memory and nothing
+  grows it, so an answer past that traps. This was there before floats; the
+  fuzz found it.
 
 ### A character is a `Char`
 

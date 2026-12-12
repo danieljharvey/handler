@@ -30,7 +30,7 @@ import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
-import Compiler.Wasm.Abi (alignOf, crosses, discriminantSize, fieldOffsets, flatWidth, nameVariants, paramWords, payloadOffset, sizeOf, spills, witCases)
+import Compiler.Wasm.Abi (Flat (..), alignOf, crosses, discriminantSize, fieldOffsets, flatName, flatTypes, flatWidth, nameVariants, paramTypes, payloadOffset, sizeOf, spills, witCases)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
@@ -44,6 +44,7 @@ import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import GHC.Float (castDoubleToWord64)
 
 -- | A piece of the module's text.
 --
@@ -183,8 +184,11 @@ entry host answer program =
     -- number and prints a string instead of handing one over.
     result
       | host == Wasi = " (result i32)"
-      | answer == TUnit = ""
-      | otherwise = " (result i32)"
+      | otherwise = case flatTypes (mpTypes program) answer of
+          [] -> ""
+          -- One word comes straight back, whatever it is.
+          [one] | isNothing (witCases (mpTypes program) answer) -> " (result " <> B.string7 (flatName one) <> ")"
+          _ -> " (result i32)"
     body = case (host, answer) of
       (Wasi, TString) ->
         ["    (call $printString (local.get $answer))", "    (i32.const 0)"]
@@ -222,42 +226,63 @@ entry host answer program =
 -- A record becomes its fields, in order, and a string becomes a pointer and
 -- a length. Nothing here touches memory: this is the parameter side.
 flatten :: MachineProgram -> Ty -> Wat -> Wat
-flatten program ty value = case ty of
+flatten program ty value = foldMap ((" " <>) . snd) (flattenWords program ty value)
+
+-- | The same, each word with its core type.
+flattenWords :: MachineProgram -> Ty -> Wat -> [(Flat, Wat)]
+flattenWords program ty value = case ty of
   -- The discriminant, then the case's own words, then zeros up to the width
   -- of the widest case. Which case it is is only known when it runs, so
-  -- each case is a branch that gives every word.
+  -- each case is a branch that gives every word. A word whose type the
+  -- cases join is converted to the joined type.
   _
-    | Just cases <- witCases table ty ->
-        " "
-          <> byCase
-            program
-            cases
-            value
-            (" (result" <> mconcat (replicate (flatWidth table ty) " i32") <> ")")
-            ( \index label payload ->
-                " (i32.const "
-                  <> int index
-                  <> ")"
-                  <> case payloadIn program label payload value of
-                    PayloadFields fields -> mconcat [flatten program fieldType at | (_, fieldType, at) <- fields]
-                    PayloadValue inner -> flatten program payload inner
-                  <> mconcat (replicate (flatWidth table ty - 1 - flatWidth table payload) " (i32.const 0)")
-            )
+    | Just cases <- witCases table ty,
+      flats <- flatTypes table ty ->
+        [ ( FlatI32,
+            byCase
+              program
+              cases
+              value
+              (" (result" <> foldMap ((" " <>) . B.string7 . flatName) flats <> ")")
+              ( \index label payload ->
+                  let words' = case payloadIn program label payload value of
+                        PayloadFields fields -> concat [flattenWords program fieldType at | (_, fieldType, at) <- fields]
+                        PayloadValue inner -> flattenWords program payload inner
+                   in " (i32.const "
+                        <> int index
+                        <> ")"
+                        <> foldMap ((" " <>) . uncurry joinWord) (zip (drop 1 flats) (map Just words' <> repeat Nothing))
+              )
+          )
+        ]
+          -- The block leaves every word, so the first entry stands for all
+          -- and the rest only say their types. A variant that would need one
+          -- of these converted does not cross: see 'crosses'.
+          <> map (\flat -> (flat, "")) (drop 1 flats)
   TNamed name args ->
-    maybe "" (\inner -> flatten program inner value) (expand (mpTypes program) name args)
-  TUnit -> ""
-  TString -> " (call $lowerString " <> value <> ") (global.get $lastLen)"
+    maybe [] (\inner -> flattenWords program inner value) (expand (mpTypes program) name args)
+  TUnit -> []
+  TString -> [(FlatI32, "(call $lowerString " <> value <> ")"), (FlatI32, "(global.get $lastLen)")]
   -- A list's values are written into memory, and it flattens to where and
   -- how many, the way a string does.
-  TArray held -> " (call " <> lowerList program held <> " " <> value <> ") (global.get $lastLen)"
+  TArray held -> [(FlatI32, "(call " <> lowerList program held <> " " <> value <> ")"), (FlatI32, "(global.get $lastLen)")]
   TRecord fields ->
-    mconcat
-      [ flatten program fieldType (fieldOf program name value)
+    concat
+      [ flattenWords program fieldType (fieldOf program name value)
       | (name, fieldType) <- fields
       ]
-  _ -> " " <> unboxAs program ty value
+  _ -> [(if scalarOf program ty == TFloat then FlatF64 else FlatI32, unboxAs program ty value)]
   where
     table = mpTypes program
+    -- A case's word at a position the cases join, or a zero where the case
+    -- has none.
+    joinWord to = \case
+      Nothing -> "(" <> B.string7 (flatName to) <> ".const 0)"
+      Just (from, word)
+        | from == to -> word
+        | FlatI32 <- from -> "(i64.extend_i32_u " <> word <> ")"
+        | FlatF64 <- from -> "(i64.reinterpret_f64 " <> word <> ")"
+        | otherwise -> word
 
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: MachineProgram -> Ty -> Wat -> Wat -> Wat
@@ -294,6 +319,7 @@ storeInto program ty value at = case ty of
               )
   -- A bool is one byte in memory.
   _ | TBool <- scalarOf program ty -> "(i32.store8 " <> at <> " " <> unboxAs program ty value <> ")"
+  _ | TFloat <- scalarOf program ty -> "(f64.store " <> at <> " " <> unboxAs program ty value <> ")"
   TNamed name args ->
     maybe
       ""
@@ -376,6 +402,7 @@ loadFrom program ty at = case ty of
               _ -> "(array.new_fixed $Variant 2 " <> tag label <> " " <> loadFrom program payload payloadAt <> ")"
          in go (zip [0 :: Int ..] cases)
   _ | TBool <- scalarOf program ty -> boxAs program ty ("(i32.load8_u " <> at <> ")")
+  _ | TFloat <- scalarOf program ty -> boxAs program ty ("(f64.load " <> at <> ")")
   TNamed name args ->
     maybe
       "(unreachable)"
@@ -480,6 +507,7 @@ spelled program = \case
   TBool -> "bool"
   TString -> "string"
   TChar -> "char"
+  TFloat -> "f64"
   TArray held -> "list<" <> spelled program held <> ">"
   TRecord fields ->
     "rec<" <> concatMap (\(Label name, ty) -> T.unpack name <> ":" <> spelled program ty <> ".") fields <> ">"
@@ -633,10 +661,10 @@ hostSection (Component imported) program =
     -- parameter becomes two. A result too wide for one value comes back
     -- through a pointer the caller supplies, so it is a parameter as well.
     signature sig =
-      mconcat (replicate (paramWords (mpTypes program) (opParam sig)) " (param i32)")
-        <> case flatWidth (mpTypes program) (opResult sig) of
-          0 -> ""
-          1 -> " (result i32)"
+      foldMap (\flat -> " (param " <> B.string7 (flatName flat) <> ")") (paramTypes (mpTypes program) (opParam sig))
+        <> case flatTypes (mpTypes program) (opResult sig) of
+          [] -> ""
+          [one] -> " (result " <> B.string7 (flatName one) <> ")"
           _ -> " (param i32)"
 
 -- | Send an unhandled operation to the host, by its number.
@@ -1043,9 +1071,9 @@ emitBlock tables program (blockId, block) =
          | (index, ty) <- zip [0 :: Int ..] (bArgs block)
          ]
       <> ["    (result (ref eq))"]
-      -- Every slot has room for a value and for a plain number. Only one of
-      -- the two is used, and a local nothing uses costs nothing.
-      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)"
+      -- Every slot has room for a value and a plain number, and for a plain
+      -- float in a block that makes one. Only one is used.
+      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> floatLocal index
          | index <- [0 .. localCount (bBody block) - 1]
          ]
       <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
@@ -1068,7 +1096,7 @@ emitBlock tables program (blockId, block) =
            | (index, ty) <- zip [0 :: Int ..] (bArgs block)
            ]
         <> ["    (result " <> wasmType result <> ")", "    (local $saved i32)"]
-        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)"
+        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> floatLocal index
            | index <- [0 .. localCount (bBody block) - 1]
            ]
         <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
@@ -1082,9 +1110,10 @@ emitBlock tables program (blockId, block) =
       | otherwise = ""
     -- The worker half of worker/wrapper: an entry that takes every argument
     -- takes a number as a number. The closure's own entry is the wrapper.
-    paramType ty = case rawParam program block ty of
-      Just _ -> "i32"
-      Nothing -> "(ref eq)"
+    paramType ty = maybe "(ref eq)" wasmType (rawParam program block ty)
+    floatLocal index
+      | holdsFloats program (bBody block) = " (local $f" <> int index <> " f64)"
+      | otherwise = ""
 
 -- | What a body can see while it is written out.
 data Scope = Scope
@@ -1120,10 +1149,7 @@ nativeOf program blockId = do
     then Just (asReturned (repOf (mpTypes program) (dResult direct)))
     else Nothing
   where
-    asReturned = \case
-      RInt -> RInt
-      RBool -> RBool
-      _ -> RRef
+    asReturned = plainOrRef
     frameFree = \case
       BPrim _ _ _ rest -> frameFree rest
       BClosure _ _ _ rest -> frameFree rest
@@ -1150,13 +1176,27 @@ wasmType :: Rep -> Wat
 wasmType = \case
   RInt -> "i32"
   RBool -> "i32"
+  RFloat -> "f64"
   _ -> "(ref eq)"
+
+-- | A rep that can be held plain, or 'RRef' for one held as a value.
+plainOrRef :: Rep -> Rep
+plainOrRef = \case
+  RInt -> RInt
+  RBool -> RBool
+  RFloat -> RFloat
+  _ -> RRef
+
+-- | The local of a slot that holds a plain value of this rep.
+plainLocal :: Rep -> Int -> Wat
+plainLocal r slot = (if r == RFloat then "$f" else "$r") <> int slot
 
 -- | A value, as what a worker of this kind returns.
 fromValue :: Rep -> Wat -> Wat
 fromValue = \case
   RInt -> unboxInt
   RBool -> unboxBool
+  RFloat -> \value -> "(call $unboxFloat " <> value <> ")"
   _ -> id
 
 -- | The index the next local gets.
@@ -1209,6 +1249,7 @@ operandType scope = \case
       LBool _ -> TypeBool
       LString _ -> TypeString
       LChar _ -> TypeChar
+      LFloat _ -> TypeFloat
       LUnit -> TypeUnit
 
 operandRep :: Scope -> Operand -> Rep
@@ -1223,7 +1264,7 @@ operandRep scope =
 rawAt :: Scope -> Operand -> Maybe (Rep, Wat)
 rawAt scope = \case
   OLocal index -> case listToMaybe (drop index (scLocals scope)) of
-    Just (ty, HRaw) -> Just (repOf (mpTypes program) ty, "$r" <> int index)
+    Just (ty, HRaw) -> let r = repOf (mpTypes program) ty in Just (r, plainLocal r index)
     _ -> Nothing
   OParam -> (\r -> (r, "$param")) <$> rawParam program block (bParam block)
   OArg index ->
@@ -1240,10 +1281,9 @@ rawAt scope = \case
 rawParam :: MachineProgram -> Block -> Type -> Maybe Rep
 rawParam program block ty
   | isNothing (bDirect block) = Nothing
-  | otherwise = case repOf (mpTypes program) ty of
-      RInt -> Just RInt
-      RBool -> Just RBool
-      _ -> Nothing
+  | otherwise = case plainOrRef (repOf (mpTypes program) ty) of
+      RRef -> Nothing
+      r -> Just r
 
 -- | How many locals the block lays down. Both arms of a branch start from
 -- the same count, so the widest arm decides.
@@ -1283,6 +1323,11 @@ emitBody scope indent body = case body of
     | onlyMatched slot rest ->
         line ("(local.set $r" <> int slot <> " (call $charCode " <> operand scope string <> " " <> intOperand scope at <> "))")
           <> emitBody (bindHeld ty HCharCode scope) indent rest
+  -- A float answer is a plain f64, boxed only where a value is needed.
+  BPrim op operands ty rest
+    | Just wat <- floatArithmetic scope op operands ->
+        line ("(local.set $f" <> int slot <> " " <> wat <> ")")
+          <> emitBody (bindSlot ty True scope) indent rest
   BPrim op operands ty rest
     | answersNumber op ->
         line ("(local.set $r" <> int slot <> " " <> numberPrim scope op operands <> ")")
@@ -1421,12 +1466,9 @@ emitBody scope indent body = case body of
       <> emitBody (bindSlot ty raw scope) indent rest
     where
       label = "$j" <> int slot
-      joinRep = case repOf (mpTypes program) ty of
-        RInt -> RInt
-        RBool -> RBool
-        _ -> RRef
+      joinRep = plainOrRef (repOf (mpTypes program) ty)
       raw = joinRep /= RRef
-      target = (if raw then "$r" else "$l") <> int slot
+      target = if raw then plainLocal joinRep slot else "$l" <> int slot
   BHold effect value next ->
     line
       ( "(return_call $hold (i32.const "
@@ -1466,8 +1508,8 @@ emitBody scope indent body = case body of
     where
       calleeRep = fromMaybe RRef (nativeOf program blockId)
       raw = calleeRep /= RRef
-      target = (if raw then "$r" else "$l") <> int slot
-      cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
+      target = if raw then plainLocal calleeRep slot else "$l" <> int slot
+      cost = maybe 0 (frameCost program) (M.lookup blockId (mpBlocks program))
       deeper = "(i32.add (local.get $depth) (i32.const " <> int cost <> "))"
       withinBudget = "(i32.lt_u (local.get $depth) (i32.const " <> int (stackBudget - cost) <> "))"
       viaMachine =
@@ -1493,14 +1535,14 @@ emitBody scope indent body = case body of
       <> line ("    " <> directCall blockId fn args "(return_call" "(local.get $k)")
       <> line "    (unreachable)))"
     where
-      cost = maybe 0 frameCost (M.lookup blockId (mpBlocks program))
+      cost = maybe 0 (frameCost program) (M.lookup blockId (mpBlocks program))
       deeper = "(i32.add (global.get $depth) (i32.const " <> int cost <> "))"
       -- A callee with a worker hands back a plain number when it can, and
       -- is told its depth. The machine's entry reads the global, so that is
       -- counted around it.
       (callee, raw, target) = case nativeOf program blockId of
         Just r
-          | r /= RRef -> (nativeCall blockId fn args "(call" deeper, True, "$r" <> int slot)
+          | r /= RRef -> (nativeCall blockId fn args "(call" deeper, True, plainLocal r slot)
           | otherwise -> (nativeCall blockId fn args "(call" deeper, False, "$l" <> int slot)
         Nothing -> (directCall blockId fn args "(call" "(ref.null $Frame)", False, "$l" <> int slot)
       counted inner = case nativeOf program blockId of
@@ -1563,18 +1605,9 @@ emitBody scope indent body = case body of
       -- Every member of a group holds the environment this block holds.
       OCode _ -> "(local.get $env)"
       fn -> "(struct.get $Closure $env (ref.cast (ref $Closure) " <> operand scope fn <> "))"
-    asJoined r value = case r of
-      RInt -> intOperand scope value
-      RBool -> boolOperand scope value
-      _ -> operand scope value
-    asResult result value = case result of
-      RInt -> intOperand scope value
-      RBool -> boolOperand scope value
-      _ -> operand scope value
-    argument callee ty given = case rawParam program callee ty of
-      Just RInt -> intOperand scope given
-      Just _ -> boolOperand scope given
-      Nothing -> operand scope given
+    asJoined = plainOperand scope
+    asResult = plainOperand scope
+    argument callee ty given = plainOperand scope (fromMaybe RRef (rawParam program callee ty)) given
 
 -- | One field of a record value.
 --
@@ -1684,8 +1717,31 @@ stackBudget = 256 * 1024
 -- engine keeps every local and parameter in a slot of its own, and more
 -- than one slot when it spills, so this is generous on purpose: running out
 -- of stack ends the program, and taking the heap early only costs time.
-frameCost :: Block -> Int
-frameCost block = 64 + 16 * (2 * localCount (bBody block) + 5 + length (bArgs block))
+frameCost :: MachineProgram -> Block -> Int
+frameCost program block =
+  64 + 16 * (slots * localCount (bBody block) + 5 + length (bArgs block))
+  where
+    slots = if holdsFloats program (bBody block) then 3 else 2
+
+-- | Whether a body lays down a plain float: float arithmetic, or a join or
+-- a worker call that answers one. Only such a block has @$f@ locals.
+holdsFloats :: MachineProgram -> Body -> Bool
+holdsFloats program = go
+  where
+    float ty = repOf (mpTypes program) ty == RFloat
+    go = \case
+      BPrim _ _ ty rest -> float ty || go rest
+      BClosure _ _ _ rest -> go rest
+      BRecord _ _ rest -> go rest
+      BField _ _ _ rest -> go rest
+      BVariant _ _ _ rest -> go rest
+      BMatch _ arms -> any (\(_, _, chosen) -> go chosen) arms
+      BIf _ this that -> go this || go that
+      BPush _ _ rest -> go rest
+      BMark _ rest -> go rest
+      BPureCall _ _ _ ty _ rest -> float ty || go rest
+      BJoin ty bound _ rest -> float ty || go bound || go rest
+      _ -> False
 
 -- | The values an environment holds, as one fixed array.
 valueArray :: Scope -> [Operand] -> Wat
@@ -1745,6 +1801,7 @@ labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)) <> d
       BPrim PToInt _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim PCharAt _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim PFromCode _ _ rest -> Label "Some" : Label "None" : ofBody rest
+      BPrim PParseFloat _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim _ _ _ rest -> ofBody rest
       BClosure _ _ _ rest -> ofBody rest
       BRecord fields _ rest -> map fst fields <> ofBody rest
@@ -1758,9 +1815,41 @@ labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)) <> d
       BJoin _ bound _ rest -> ofBody bound <> ofBody rest
       _ -> []
 
+-- | @+@, @-@, @*@ or @/@ of two floats, and @to_float@, as a plain @f64@.
+floatArithmetic :: Scope -> PrimOp -> [Operand] -> Maybe Wat
+floatArithmetic scope op = \case
+  [left, right]
+    | RFloat <- operandRep scope left,
+      Just instruction <- lookup op [(PAdd, "f64.add"), (PSub, "f64.sub"), (PMul, "f64.mul"), (PDiv, "f64.div")] ->
+        Just ("(" <> instruction <> " " <> floatOperand scope left <> " " <> floatOperand scope right <> ")")
+  [n] | op == PToFloat -> Just ("(f64.convert_i32_s " <> intOperand scope n <> ")")
+  _ -> Nothing
+
+-- | A float operand as the @f64@ inside it. A literal is never boxed, and a
+-- local that is already a plain float is read as it is.
+floatOperand :: Scope -> Operand -> Wat
+floatOperand scope = \case
+  OLit (LFloat x) -> floatConst x
+  other | Just (RFloat, name) <- rawAt scope other -> "(local.get " <> name <> ")"
+  other -> "(call $unboxFloat " <> operand scope other <> ")"
+
+-- | An operand in the form a plain local of this rep holds.
+plainOperand :: Scope -> Rep -> Operand -> Wat
+plainOperand scope = \case
+  RInt -> intOperand scope
+  RBool -> boolOperand scope
+  RFloat -> floatOperand scope
+  _ -> operand scope
+
+-- | A float, bit for bit, so no decimal text has to round on the way.
+floatConst :: Double -> Wat
+floatConst x = "(f64.reinterpret_i64 (i64.const " <> int (fromIntegral (castDoubleToWord64 x)) <> "))"
+
 -- | Whether a primitive answers a plain number: an int or a bool.
 answersNumber :: PrimOp -> Bool
 answersNumber = \case
+  PToFloat -> False
+  PShowFloat -> False
   PConcat -> False
   PTake -> False
   PDrop -> False
@@ -1786,6 +1875,13 @@ numberPrim scope op given = case (op, given) of
     "(call $remainder " <> intOperand scope left <> " " <> intOperand scope right <> ")"
   -- not takes one operand, so it does not reach the pair below.
   (PNot, [only]) -> "(i32.eqz " <> boolOperand scope only <> ")"
+  -- Toward zero, and past the int range is its nearest end, NaN 0.
+  (PTruncate, [x]) -> "(i32.trunc_sat_f64_s " <> floatOperand scope x <> ")"
+  -- Two floats are compared as floats. A NaN is less than nothing.
+  (_, [left, right])
+    | RFloat <- operandRep scope left,
+      Just instruction <- lookup op [(PLess, "f64.lt"), (PGreater, "f64.gt"), (PLessEq, "f64.le"), (PGreaterEq, "f64.ge")] ->
+        "(" <> instruction <> " " <> floatOperand scope left <> " " <> floatOperand scope right <> ")"
   -- A character is held as its number, so its number is itself.
   (PCode, [c]) -> intOperand scope c
   -- A character count is not a byte count, so this is a scan and not
@@ -1802,6 +1898,7 @@ numberPrim scope op given = case (op, given) of
       -- There is one unit, so two of them are always equal.
       RUnit -> "(i32.const 1)"
       RString -> "(call $bytesEqual " <> operand scope left <> " " <> operand scope right <> ")"
+      RFloat -> "(f64.eq " <> floatOperand scope left <> " " <> floatOperand scope right <> ")"
       _ -> "(call $same " <> operand scope left <> " " <> operand scope right <> ")"
 
 -- | A primitive that answers a string. Each one is a call, because each one
@@ -1851,6 +1948,16 @@ valuePrim scope op given = case (op, given) of
       <> int (labelNumber (scTables scope) (Label "None"))
       <> "))"
   (PShowChar, [c]) -> "(call $showChar " <> intOperand scope c <> ")"
+  (PToFloat, [n]) -> "(struct.new $Flt (f64.convert_i32_s " <> intOperand scope n <> "))"
+  (PShowFloat, [x]) -> "(call $showFloat " <> floatOperand scope x <> ")"
+  (PParseFloat, [string]) ->
+    "(call $parseFloat "
+      <> operand scope string
+      <> " (i32.const "
+      <> int (labelNumber (scTables scope) (Label "Some"))
+      <> ") (i32.const "
+      <> int (labelNumber (scTables scope) (Label "None"))
+      <> "))"
   -- @to_int@ answers an option too.
   (PToInt, [string]) ->
     "(call $toInt "
@@ -1880,9 +1987,11 @@ operand scope = \case
       Just index ->
         "(ref.as_non_null (table.get $strings (i32.const " <> int index <> ")))"
       Nothing -> "(unreachable)"
+  OLit (LFloat x) -> "(struct.new $Flt " <> floatConst x <> ")"
   OLit lit -> boxed (scalar lit)
   other | Just (r, name) <- rawAt scope other -> case r of
     RInt -> "(call $boxInt (local.get " <> name <> "))"
+    RFloat -> "(struct.new $Flt (local.get " <> name <> "))"
     _ -> "(ref.i31 (local.get " <> name <> "))"
   -- A flat payload or a record nothing built, wanted as a value after all:
   -- it is built here.
@@ -1916,6 +2025,8 @@ scalar = \case
   LBool False -> 0
   LString _ -> 0
   LChar c -> fromEnum c
+  -- Never an i32: see 'floatOperand'.
+  LFloat _ -> 0
   LUnit -> 0
 
 -- | An int operand as the @i32@ inside it. A literal is never boxed, and a
@@ -1948,6 +2059,7 @@ unboxAs program ty value = case scalarOf program ty of
   TInt -> unboxInt value
   -- A character is held as its number.
   TChar -> unboxInt value
+  TFloat -> "(call $unboxFloat " <> value <> ")"
   _ -> unboxBool value
 
 -- | The other direction: an @i32@ of a known surface type, as a value.
@@ -1955,6 +2067,7 @@ boxAs :: MachineProgram -> Ty -> Wat -> Wat
 boxAs program ty value = case scalarOf program ty of
   TInt -> "(call $boxInt " <> value <> ")"
   TChar -> "(call $boxInt " <> value <> ")"
+  TFloat -> "(struct.new $Flt " <> value <> ")"
   _ -> "(ref.i31 " <> value <> ")"
 
 -- | Look under declared names until a type that is not one appears.
@@ -1979,6 +2092,10 @@ primInstruction = \case
   PCode -> "unreachable"
   PFromCode -> "unreachable"
   PShowChar -> "unreachable"
+  PToFloat -> "unreachable"
+  PTruncate -> "unreachable"
+  PParseFloat -> "unreachable"
+  PShowFloat -> "unreachable"
   PDiv -> "unreachable"
   PMod -> "unreachable"
   PEq -> "unreachable"

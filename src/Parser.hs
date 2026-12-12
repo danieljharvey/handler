@@ -70,6 +70,7 @@ import Compiler.Types
     ownConstraints,
     preludeOffset,
     primOperandTypes,
+    readFloat,
     substituteTy,
     superLabel,
     superName,
@@ -438,6 +439,7 @@ spellTy = \case
   TBool -> "Bool"
   TString -> "String"
   TChar -> "Char"
+  TFloat -> "Float"
   TUnit -> "Unit"
   TVar (TyVar v) -> T.unpack v
   TApply (TyVar v) args -> T.unpack v <> "<" <> intercalate ", " (map spellTy args) <> ">"
@@ -764,6 +766,30 @@ integer = lexeme L.decimal
 negativeInteger :: Parser Int
 negativeInteger = negate <$> (try (char '-' <* lookAhead digitChar) *> integer)
 
+-- | @1.5@, @0.25@, @1e3@ or @2.5E-7@: digits with a fraction, an exponent
+-- or both. Digits alone are an int. The text is read the way @parse_float@
+-- reads it, so a literal and a parsed float with the same digits are the
+-- same float.
+--
+-- Hidden from what an error says is expected: a float starts the way an int
+-- does, and the int's "integer" already says so.
+floatLiteral :: Parser Double
+floatLiteral = hidden . lexeme . try $ do
+  whole <- some digitChar
+  fraction <- optional (try ((:) <$> char '.' <*> some digitChar))
+  power <- optional . try $ do
+    e <- char 'e' <|> char 'E'
+    sign <- optional (char '+' <|> char '-')
+    digits <- some digitChar
+    pure (e : maybe "" pure sign <> digits)
+  case (fraction, power) of
+    (Nothing, Nothing) -> empty
+    _ -> maybe empty pure (readFloat (T.pack (whole <> fromMaybe "" fraction <> fromMaybe "" power)))
+
+-- | @-1.5@, the way 'negativeInteger' reads @-42@.
+negativeFloat :: Parser Double
+negativeFloat = negate <$> (try (char '-' <* lookAhead digitChar) *> floatLiteral)
+
 -- | @"text"@, with the usual escapes. 'L.charLiteral' reads one character of
 -- Haskell-style source, which is what @\n@ and @\"@ need.
 stringLiteral :: Parser String
@@ -840,6 +866,7 @@ atomTypeParser =
     toType "Bool" [] = TBool
     toType "String" [] = TString
     toType "Char" [] = TChar
+    toType "Float" [] = TFloat
     toType "Unit" [] = TUnit
     toType "Array" [held] = TArray held
     toType other args = TNamed (TyName other) args
@@ -2402,7 +2429,7 @@ operatorSymbol op =
 -- from the start of the function to the end of the argument.
 applicationParser :: Parser (Expr Span)
 applicationParser = do
-  first <- spanned (Lit . LInt <$> negativeInteger) <|> atomParser
+  first <- try (spanned (Lit . LFloat <$> negativeFloat)) <|> spanned (Lit . LInt <$> negativeInteger) <|> atomParser
   foldl apply first <$> many atomParser
   where
     apply fn arg =
@@ -2430,6 +2457,7 @@ headParser =
       spanned (variantParser),
       performParser,
       stringPrimParser,
+      spanned (Lit . LFloat <$> floatLiteral),
       spanned (Lit . LInt <$> integer),
       spanned (Lit . LString . T.pack <$> stringLiteral),
       spanned (Lit . LChar <$> characterLiteral),
@@ -2718,6 +2746,7 @@ resolve program = do
         TBool -> pure ()
         TString -> pure ()
         TChar -> pure ()
+        TFloat -> pure ()
         TUnit -> pure ()
         TArray (TVar _) -> pure ()
         -- Array with its argument left off, for a class like Functor.

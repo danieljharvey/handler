@@ -16,6 +16,7 @@
 (operation_name) @function.call
 
 (integer) @number
+(float) @number.float
 (boolean) @boolean
 (string) @string
 (character) @character

@@ -28,7 +28,7 @@ import Compiler.Machine.Types
 import Compiler.Run (Input (..))
 import Compiler.Typecheck (typecheckTyped)
 import Compiler.Typecheck.Types (Type (..))
-import Compiler.Types (Label (..), Lit (..), Ty (..), primOperandTypes, primResultType)
+import Compiler.Types (Label (..), Lit (..), PrimOp (..), Ty (..), primOperandTypes, primResultType)
 import Data.List (sort)
 import Data.Map qualified as M
 import Data.Maybe (catMaybes, listToMaybe)
@@ -231,6 +231,12 @@ typeFaults program =
               <> show found
           ]
 
+    -- + - * / and the comparisons take two floats as well as two ints.
+    primFaults block locals op operands ty
+      | op `elem` [PAdd, PSub, PMul, PDiv, PLess, PGreater, PLessEq, PGreaterEq],
+        Just RFloat <- repAt block locals =<< listToMaybe operands =
+          expect ("what " <> show op <> " answers") (if op `elem` [PAdd, PSub, PMul, PDiv] then RFloat else RBool) (Just (rep ty))
+            <> concat [expect ("an operand of " <> show op) RFloat (repAt block locals given) | given <- operands]
     primFaults block locals op operands ty =
       expectSome ("what " <> show op <> " answers") (surfaceRep (primResultType op)) (Just (rep ty))
         <> case primOperandTypes op of
@@ -274,6 +280,7 @@ typeFaults program =
       LBool _ -> TypeBool
       LString _ -> TypeString
       LChar _ -> TypeChar
+      LFloat _ -> TypeFloat
       LUnit -> TypeUnit
 
     surfaceRep = \case
@@ -281,6 +288,7 @@ typeFaults program =
       TBool -> Just RBool
       TString -> Just RString
       TChar -> Just RInt
+      TFloat -> Just RFloat
       TUnit -> Just RUnit
       TVar _ -> Nothing
       _ -> Just RRef

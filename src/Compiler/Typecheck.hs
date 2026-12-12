@@ -41,12 +41,12 @@ import Compiler.Unit
     Unit (..),
     UnitBody (..),
     UnitHash,
-    hashBytes,
     UnitId (..),
     Units (..),
     encodeBody,
     encodeRef,
     hashBuilder,
+    hashBytes,
     hashText,
     renameBinding,
     renameExpr,
@@ -60,8 +60,8 @@ import Control.Monad (foldM, foldM_, unless, when)
 import Data.ByteString.Builder qualified as B
 import Data.Foldable (foldrM, for_, traverse_)
 import Data.List (intercalate, nub, nubBy, sortOn)
-import Data.Maybe (isJust)
 import Data.Map qualified as M
+import Data.Maybe (isJust, maybeToList)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -204,6 +204,7 @@ surfaceVars = \case
   TBool -> mempty
   TString -> mempty
   TChar -> mempty
+  TFloat -> mempty
   TRecord fields -> foldMap (surfaceVars . snd) fields
   TVariant cases -> foldMap (surfaceVars . snd) cases
   TNamed _ args -> foldMap surfaceVars args
@@ -232,6 +233,10 @@ instantiateWith (Scheme typeVars rowVars ty constraints) = do
 -- | Quantify over what the environment does not already hold.
 generalise :: TypeEnv -> Type -> Infer Scheme
 generalise env ty = do
+  before <- currentSubst
+  let boundBefore = foldMap (schemeTypeFree . applyScheme before) (M.elems env)
+  -- A number use on a variable this would quantify is an int instead.
+  settleNumbers (`S.notMember` boundBefore)
   ty' <- zonkType ty
   subst <- currentSubst
   let bound = map (applyScheme subst) (M.elems env)
@@ -250,6 +255,52 @@ generalise env ty = do
     schemeRowFree scheme =
       rowFreeOfType (schemeType scheme) `S.difference` S.fromList (schemeRowVars scheme)
 
+-- | Settle every kept number use on a variable the test picks: it becomes
+-- an int. A use whose type is known by now is checked, and any other is
+-- kept.
+settleNumbers :: (TypeVarId -> Bool) -> Infer ()
+settleNumbers picks = do
+  kept <- takeNumberUses
+  rest <- concat <$> traverse (fmap maybeToList . settleNumber picks) kept
+  putNumberUses rest
+
+-- | One number use: checked when its type is known, made an int when it is
+-- a variable the test picks, and given back to keep otherwise.
+settleNumber :: (TypeVarId -> Bool) -> NumberUse -> Infer (Maybe NumberUse)
+settleNumber picks use = do
+  ty <- zonkType (numberType use)
+  kind <- numberKind (numberSpan use) ty
+  case ty of
+    TypeVar v
+      | picks v -> Nothing <$ unify (numberSpan use) TypeInt ty
+      | otherwise -> pure (Just use {numberType = ty})
+    _
+      | numberFits (numberOrders use) kind -> pure Nothing
+      | otherwise -> Nothing <$ unify (numberSpan use) TypeInt ty
+
+-- | What an operand of @+@ or @<@ is, looking under a declared name.
+data NumberKind = NumberInt | NumberFloat | NumberChar | NumberUnknown | NotANumber
+
+numberKind :: Span -> Type -> Infer NumberKind
+numberKind ann ty = do
+  ty' <- zonkType ty
+  case ty' of
+    TypeVar _ -> pure NumberUnknown
+    TypeInt -> pure NumberInt
+    TypeFloat -> pure NumberFloat
+    TypeChar -> pure NumberChar
+    TypeNamed {} -> do
+      let under target kind next = catchType (kind <$ unify ann target ty') (const next)
+      under TypeInt NumberInt (under TypeFloat NumberFloat (under TypeChar NumberChar (pure NotANumber)))
+    _ -> pure NotANumber
+
+-- | Whether @+@ takes it, or with @ordering@ whether @<@ does.
+numberFits :: Bool -> NumberKind -> Bool
+numberFits ordering = \case
+  NumberChar -> ordering
+  NotANumber -> False
+  _ -> True
+
 typeFree :: Type -> S.Set TypeVarId
 typeFree = \case
   TypeVar var -> S.singleton var
@@ -258,6 +309,7 @@ typeFree = \case
   TypeBool -> mempty
   TypeString -> mempty
   TypeChar -> mempty
+  TypeFloat -> mempty
   TypeRecord fields tailVar ->
     foldMap (typeFree . snd) fields <> maybe mempty S.singleton tailVar
   -- The tail is a variable, so it is free until something solves it.
@@ -285,6 +337,7 @@ rowFreeOfType = \case
   TypeBool -> mempty
   TypeString -> mempty
   TypeChar -> mempty
+  TypeFloat -> mempty
   TypeRecord fields _ -> foldMap (rowFreeOfType . snd) fields
   TypeVariant cases _ -> foldMap (rowFreeOfType . snd) cases
   TypeNamed _ args -> foldMap rowFreeOfType args
@@ -347,6 +400,7 @@ toSurface = \case
   TypeBool -> Just TBool
   TypeString -> Just TString
   TypeChar -> Just TChar
+  TypeFloat -> Just TFloat
   TypeUnit -> Just TUnit
   -- An open record has no surface form, the same as an open variant.
   TypeRecord fields Nothing ->
@@ -1059,6 +1113,7 @@ infer ops env (Expr ann body) = case body of
   Lit lit@(LBool _) -> (,) (node ann TypeBool [] (Lit lit)) <$> freshRow
   Lit lit@(LString _) -> (,) (node ann TypeString [] (Lit lit)) <$> freshRow
   Lit lit@(LChar _) -> (,) (node ann TypeChar [] (Lit lit)) <$> freshRow
+  Lit lit@(LFloat _) -> (,) (node ann TypeFloat [] (Lit lit)) <$> freshRow
   Lit LUnit -> (,) (node ann TypeUnit [] (Lit LUnit)) <$> freshRow
   Var identifier@(Identifier spelled) -> case M.lookup identifier env of
     -- A superclass's dictionary, which the parser put in an instance's
@@ -1273,34 +1328,56 @@ infer ops env (Expr ann body) = case body of
     element <- freshType
     let assign = M.singleton (TyVar "a") element
         ordering = op `elem` [PLess, PGreater, PLessEq, PGreaterEq]
-    case primOperandTypes op of
-      -- @<@ and the rest order two ints or two characters. The two sides are
-      -- one type, and it has to be known to be a character here, the way
-      -- @==@ has to know its type. Anything else is an int, as before.
+        arithmetic = op `elem` [PAdd, PSub, PMul, PDiv]
+    -- What @+@ answers is what it was given, so it is decided here.
+    overloaded <- case primOperandTypes op of
+      -- @<@ and the rest order two ints, two floats or two characters, and
+      -- @+@, @-@, @*@ and @/@ take two ints or two floats and give back the
+      -- same. The two sides are one type. When it is not known yet, the use
+      -- is kept, and a binding that would generalise it makes it an int.
+      -- See 'NumberUse'.
       _
-        | ordering,
-          [_, right] <- operands,
+        | ordering || arithmetic,
+          [left, right] <- operands,
           [(left', _), (right', _)] <- inferred -> do
+            -- A side that cannot be a number is the one that is wrong.
+            let refuse operand operand' = do
+                  kind <- numberKind (exprAnn operand) (typeOf operand')
+                  unless (numberFits ordering kind) $
+                    unify (exprAnn operand) TypeInt (typeOf operand')
+            refuse left left'
+            refuse right right'
             unify (exprAnn right) (typeOf left') (typeOf right')
+            -- An int or a float under a declared name answers the plain one.
+            kind <- numberKind ann (typeOf left')
             known <- zonkType (typeOf left')
-            case known of
-              TypeChar -> pure ()
-              _ -> unify ann TypeInt known
+            case kind of
+              NumberUnknown -> addNumberUse (NumberUse ann ordering known)
+              _ -> pure ()
+            pure $
+              if not arithmetic
+                then Nothing
+                else Just $ case kind of
+                  NumberFloat -> TypeFloat
+                  NumberUnknown -> known
+                  _ -> TypeInt
       -- The operator names the type of each operand, in order.
       Just surfaces ->
-        sequence_
-          [ do
-              wanted <- fromSurface assign surface
-              unify (exprAnn operand) wanted (typeOf operand')
-          | (surface, operand, (operand', _)) <- zip3 surfaces operands inferred
-          ]
+        Nothing
+          <$ sequence_
+            [ do
+                wanted <- fromSurface assign surface
+                unify (exprAnn operand) wanted (typeOf operand')
+            | (surface, operand, (operand', _)) <- zip3 surfaces operands inferred
+            ]
       -- Every value an array is written with is one type.
       Nothing
         | op == PArray ->
-            sequence_
-              [ unify (exprAnn operand) element (typeOf operand')
-              | (operand, (operand', _)) <- zip operands inferred
-              ]
+            Nothing
+              <$ sequence_
+                [ unify (exprAnn operand) element (typeOf operand')
+                | (operand, (operand', _)) <- zip operands inferred
+                ]
       -- @==@ takes the type it is given, so the operands match each other.
       -- Which type that is has to be known here, the way a field read has to
       -- know its record.
@@ -1310,11 +1387,11 @@ infer ops env (Expr ann body) = case body of
       Nothing -> case (operands, inferred) of
         ([_, right], [(left', _), (right', _)]) -> do
           unify (exprAnn right) (typeOf left') (typeOf right')
-          compareAt ann UseCompare (typeOf left')
-        _ -> pure ()
+          Nothing <$ compareAt ann UseCompare (typeOf left')
+        _ -> pure Nothing
     row <- freshRow
     traverse_ (\(_, operandRow) -> unifyRow ann operandRow row) inferred
-    result <- fromSurface assign (primResultType op)
+    result <- maybe (fromSurface assign (primResultType op)) pure overloaded
     pure (node ann result [] (Prim op (map fst inferred)), row)
   -- One branch runs, but either may, so both share a type and a row.
   If condition this that -> do
@@ -1419,6 +1496,7 @@ comparableNeeds ann = go mempty
         TypeBool -> pure (Just [])
         TypeString -> pure (Just [])
         TypeChar -> pure (Just [])
+        TypeFloat -> pure (Just [])
         TypeUnit -> pure (Just [])
         TypeVar v -> pure (Just [v])
         TypeRecord fields Nothing -> fmap concat . sequence <$> traverse (go seen . snd) fields
@@ -1770,6 +1848,7 @@ instanceFor ops p = do
         TypeBool -> pure (Just (TBool, []))
         TypeString -> pure (Just (TString, []))
         TypeChar -> pure (Just (TChar, []))
+        TypeFloat -> pure (Just (TFloat, []))
         TypeUnit -> pure (Just (TUnit, []))
         TypeArray held -> pure (Just (TArray TUnit, [held]))
         -- Array with its argument left off: Functor Array.
@@ -1855,6 +1934,8 @@ reduceFor ops vars = do
 -- instance in scope for it, and so does everything that instance needs.
 planDictionaries :: Decls -> Infer Plan
 planDictionaries ops = do
+  -- What no binding settled is an int.
+  settleNumbers (const True)
   pending <- takePending
   traverse_ settle pending
   claimed <- takeClaimed
@@ -2320,6 +2401,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeBool -> mempty
       TypeString -> mempty
       TypeChar -> mempty
+      TypeFloat -> mempty
       TypeUnit -> mempty
       TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
       TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
@@ -2578,6 +2660,7 @@ renderType names@(Names typeNames _) = \case
   TypeBool -> "Bool"
   TypeString -> "String"
   TypeChar -> "Char"
+  TypeFloat -> "Float"
   TypeRecord fields tailVar ->
     "{"
       <> intercalate ", " [T.unpack name <> ": " <> renderType names ty | (Label name, ty) <- fields]
@@ -2636,6 +2719,7 @@ typeVarsInOrder = \case
   TypeBool -> []
   TypeString -> []
   TypeChar -> []
+  TypeFloat -> []
   TypeRecord fields tailVar ->
     concatMap (typeVarsInOrder . snd) fields <> maybe [] pure tailVar
   TypeVariant cases tailVar ->
@@ -2662,6 +2746,7 @@ rowVarsOfTypeInOrder = \case
   TypeBool -> []
   TypeString -> []
   TypeChar -> []
+  TypeFloat -> []
   TypeRecord fields _ -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeVariant cases _ -> concatMap (rowVarsOfTypeInOrder . snd) cases
   TypeNamed _ args -> concatMap rowVarsOfTypeInOrder args
