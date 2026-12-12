@@ -43,6 +43,10 @@ module Compiler.Typecheck.Types
     recordVia,
     takeVia,
     pendingById,
+    NumberUse (..),
+    addNumberUse,
+    takeNumberUses,
+    putNumberUses,
     takeClaimed,
     recordTakes,
     takeTakes,
@@ -104,6 +108,7 @@ data Type
   | TypeBool
   | TypeString
   | TypeChar
+  | TypeFloat
   | -- | A record. The fields are kept in label order, so two records with
     -- the same fields are the same type however they were written.
     --
@@ -240,6 +245,7 @@ applyType subst = go
     go TypeBool = TypeBool
     go TypeString = TypeString
     go TypeChar = TypeChar
+    go TypeFloat = TypeFloat
     go (TypeRecord fields tailVar) =
       let applied = [(name, go ty) | (name, ty) <- fields]
        in case tailVar >>= solvedTail of
@@ -441,8 +447,38 @@ data InferState = InferState
     -- there to it, a field each.
     isVia :: M.Map Identifier (Identifier, TyName, [TyName]),
     -- | The dictionaries each binding with a constraint takes.
-    isTakes :: Takes
+    isTakes :: Takes,
+    -- | The uses of @+@, @<@ and the rest whose type was not known where
+    -- they were written: an int or a float, or for @<@ also a character.
+    -- See 'NumberUse'.
+    isNumbers :: [NumberUse]
   }
+
+-- | A use of an operator that takes two ints or two floats, kept until its
+-- type is known. A binding that would generalise the type makes it an int
+-- instead, so @let twice x = x + x@ is a function of ints, and @x + 0.5@
+-- anywhere in it would have made it one of floats.
+data NumberUse = NumberUse
+  { numberSpan :: Span,
+    -- | @<@ and the rest, which also order two characters.
+    numberOrders :: Bool,
+    numberType :: Type
+  }
+
+-- | Keep a number use.
+addNumberUse :: NumberUse -> Infer ()
+addNumberUse use = Infer (modify' (\state -> state {isNumbers = use : isNumbers state}))
+
+-- | The number uses kept so far, and none after.
+takeNumberUses :: Infer [NumberUse]
+takeNumberUses = Infer $ do
+  kept <- gets isNumbers
+  modify' (\state -> state {isNumbers = []})
+  pure (reverse kept)
+
+-- | Put back the number uses still kept.
+putNumberUses :: [NumberUse] -> Infer ()
+putNumberUses kept = Infer (modify' (\state -> state {isNumbers = reverse kept <> isNumbers state}))
 
 -- | The dictionaries each binding with a constraint takes, by its name and
 -- the span of what it binds: each parameter's name, and the class and the
@@ -609,7 +645,7 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty)
+  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty [])
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))
@@ -701,6 +737,7 @@ fromSurfaceWith arrowRow assign = \case
   TBool -> pure TypeBool
   TString -> pure TypeString
   TChar -> pure TypeChar
+  TFloat -> pure TypeFloat
   TRecord fields ->
     -- A written record type names every field it has, so it is closed.
     (\built -> TypeRecord (sortFields built) Nothing)

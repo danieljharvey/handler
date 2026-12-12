@@ -55,6 +55,7 @@ import Compiler.Types
     builtinFunctions,
     charLiteral,
     escapeString,
+    floatSource,
     kindKeyword,
     testEffect,
     wildcardCase,
@@ -398,6 +399,7 @@ printType col level ty = case ty of
   TBool -> "Bool"
   TString -> "String"
   TChar -> "Char"
+  TFloat -> "Float"
   TUnit -> "Unit"
   TVar (TyVar name) -> T.unpack name
   TApply (TyVar name) args ->
@@ -626,6 +628,7 @@ expr env flat home col level e = case exprBody e of
   -- A negative number is only read where an expression starts, so as an
   -- argument it is in brackets: f (-1), and not f -1, which takes one away.
   Lit literal@(LInt n) | n < 0 -> wrap (level > 6) home (literalText literal)
+  Lit literal@(LFloat x) | x < 0 || isNegativeZero x -> wrap (level > 6) home (literalText literal)
   Lit literal -> literalText literal
   Field record (Label name) -> expr env flat home col 7 record <> "." <> T.unpack name
   -- A case that carries a unit writes its name alone, the way it is
@@ -1357,6 +1360,10 @@ precedenceOf = \case
   PDiv -> Just 5
   PMod -> Just 5
   PNot -> Nothing
+  PToFloat -> Nothing
+  PTruncate -> Nothing
+  PParseFloat -> Nothing
+  PShowFloat -> Nothing
   PLength -> Nothing
   PTake -> Nothing
   PDrop -> Nothing
@@ -1413,6 +1420,7 @@ literalText = \case
   LUnit -> "()"
   LString text -> "\"" <> escapeString (T.unpack text) <> "\""
   LChar c -> charLiteral c
+  LFloat x -> floatSource x
 
 -------------------------------------------------------------------------------
 -- comments

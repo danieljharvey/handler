@@ -120,6 +120,7 @@ witType types = \case
   TBool -> "bool"
   TString -> "string"
   TChar -> "char"
+  TFloat -> "f64"
   TUnit -> "unit"
   TRecord fields -> escaped (recordName types fields)
   -- The whole point of an alias: the world says what the program said.

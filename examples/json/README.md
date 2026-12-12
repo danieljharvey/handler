@@ -15,9 +15,7 @@ effect `bad_json`, and `parse` handles it.
 
 | Left out | Why |
 | --- | --- |
-| Fractions and exponents | No float type. `1.5` is an error. |
-| Numbers past 32 bits | `Int` is 32 bits. A long number wraps without an error. |
-| `\uXXXX` | No way to make a character from its code. |
+| `\uXXXX` | `from_code` makes it possible now. The parser does not read it yet. |
 | Raw control characters in a string | Not refused, as the standard says they must be. |
 
 ## How fast it is
@@ -29,7 +27,7 @@ on the same text. One record is
 | Input | Size | First version | Growth | Now | Growth | `JSON.parse` | Now slower by |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | An array of objects | 16384 records, 1.3 MB | 737 ms | ×8.0 | 129 ms | ×4.5 | 4.0 ms | 32× |
-| An array of numbers | 65536 numbers, 0.46 MB | quadratic | ×12.6 | 20.6 ms | ×4.1 | 0.6 ms, from its rate | 34× |
+| An array of numbers | 65536 numbers, 0.46 MB | quadratic | ×12.6 | 29.0 ms, as floats | ×4.2 | 0.6 ms, from its rate | 48× |
 | A long string | 8.4 MB | 352 ms | ×3.9 | 59.8 ms | ×4.0 | 3.5 ms | 17× |
 | A long string with escapes | 0.52 MB | 1.49 s | ×15.3 | 6.6 ms | ×3.9 | 0.47 ms, from its rate | 14× |
 | A long string with one `é` | 8.4 MB | quadratic | ×15.9 | 224 ms | ×4.0 | | |
@@ -73,8 +71,9 @@ take 67 ms.
 | Done: a non-ASCII string keeps a cursor. See ROADMAP.md, "A string remembers where it was". | 3 | 32 KB with one `é`: 510 ms to 0.6 ms. |
 | Done: a string has room to grow, so `acc ++ piece` writes in place. See ROADMAP.md, "A string has room to grow". | 2 | Escapes: 1.51 s to 25 ms at 65536, linear. |
 | Done: `Char`, and `char_at` with no option when a match takes it apart. See ROADMAP.md, "A character is a `Char`". | 4 | The long string: 331 ms to 60 ms at 8 MB. |
-| `Float`, and an `Int` of 64 bits | Numbers | Correct answers, not speed. |
-| A character from its code | `\uXXXX` | Correct answers, not speed. |
+| Done: `Float`. A number is a `Float` read by `parse_float`, so `1.5` and `1e3` parse, as in `JSON.parse`. See ROADMAP.md, "A float is a `Float`". | Numbers | Correct answers. Numbers cost 1.6x the old int reader. |
+| Done: a character from its code, `from_code`. | `\uXXXX` | Correct answers, not speed. |
+| An `Int64` | IDs past 32 bits read exactly | Correct answers, not speed. |
 
 The int loop at 4.8 ns a step is a compiler matter, not a language one. A
 self tail call is a `return_call`, not a loop, and `%` is a call to

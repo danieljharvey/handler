@@ -76,6 +76,7 @@ library
                     , Compiler.Machine.Lower
                     , Compiler.Machine.Eval
                     , Compiler.Wasm.Runtime
+                    , Compiler.Wasm.Floats
                     , Compiler.Wasm.Host
                     , Compiler.Wasm.Wit
                     , Compiler.Wasm.Abi

@@ -70,6 +70,7 @@ unify ann left right = do
     go TypeBool TypeBool = pure ()
     go TypeString TypeString = pure ()
     go TypeChar TypeChar = pure ()
+    go TypeFloat TypeFloat = pure ()
     go (TypeVariant leftCases leftTail) (TypeVariant rightCases rightTail) =
       unifyRowed ann TypeVariant (leftCases, leftTail) (rightCases, rightTail)
     go (TypeRecord leftFields leftTail) (TypeRecord rightFields rightTail) =
@@ -294,6 +295,7 @@ occursType var = go
     go TypeBool = False
     go TypeString = False
     go TypeChar = False
+    go TypeFloat = False
     -- An argument may hold the variable, so @a := list<a>@ is caught here
     -- the way it is inside a record.
     go (TypeNamed _ args) = any go args

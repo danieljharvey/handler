@@ -30,9 +30,11 @@ import Compiler.Types
     pBody,
     pDecls,
     pTypes,
+    readFloat,
+    showFloat,
     typeTable,
   )
-import Compiler.Wasm.Abi (flatWidth, paramWords)
+import Compiler.Wasm.Abi (flatName, flatTypes, paramTypes)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit qualified as Wit
 import Compiler.Wasm.Wit
@@ -289,7 +291,7 @@ answerShape text = case [shape | (shape, "") <- P.readP_to_S (value <* P.skipSpa
   (shape : _) -> Right shape
   [] -> Left (witSpelling text)
   where
-    value = P.skipSpaces *> (P.choice [string, list, record, unit, written, wave, atom])
+    value = P.skipSpaces *> (P.choice [string, list, record, unit, written, wave, number, atom])
     string = do
       _ <- P.char '"'
       body <- P.many (escaped P.+++ (pure <$> P.satisfy (`notElem` ['"', '\\'])))
@@ -317,10 +319,20 @@ answerShape text = case [shape | (shape, "") <- P.readP_to_S (value <* P.skipSpa
     -- @box({width: 3})@, and @gone@.
     wave = do
       name <- P.munch1 (\c -> isAsciiLower c || isDigit c || c == '-')
-      if name `elem` ["true", "false"] || any isDigit (take 1 name) then P.pfail else pure ()
+      if name `elem` ["true", "false", "nan", "inf"] || any (\c -> isDigit c || c == '-') (take 1 name) then P.pfail else pure ()
       held <- P.option Nothing (Just <$> P.between (P.char '(') (P.char ')') value)
       pure (ShapeCase name held)
-    atom = ShapeAtom <$> P.munch1 (\c -> isDigit c || c == '-' || isAsciiLower c)
+    -- A number is read as a float on both sides, because wasmtime writes an
+    -- f64 in plain decimal, @4@ and @0.000...5@, where the reference machine
+    -- writes @4.0@ and @5e-324@. An int reads the same either way.
+    number = do
+      text <- P.munch1 (\c -> isDigit c || c `elem` ("-+.eE" :: String) || isAsciiLower c || isAsciiUpper c)
+      case text of
+        _ | text `elem` ["nan", "NaN"] -> pure (ShapeAtom "NaN")
+        _ | text `elem` ["inf", "Infinity"] -> pure (ShapeAtom "Infinity")
+        _ | text `elem` ["-inf", "-Infinity"] -> pure (ShapeAtom "-Infinity")
+        _ -> maybe P.pfail (pure . ShapeAtom . showFloat) (readFloat (T.pack text))
+    atom = ShapeAtom <$> P.munch1 isAsciiLower
 
 -- | What 'answerShape' reads.
 data Shape
@@ -359,6 +371,9 @@ fromTheHost =
     , testCase "a variant goes to the host flattened" $ do
         answer <- componentWith (Just [measure]) (single (T.pack measureProgram))
         answer @?= Right "384"
+    , testCase "a float and an int in one variant go to the host as an i64" $ do
+        answer <- componentWith (Just [scale]) (single (T.pack scaleProgram))
+        answer @?= Right "325"
     ]
   where
     eventProgram =
@@ -413,6 +428,18 @@ fromTheHost =
     measure =
       export "ruler" "measure" "(param i32 i32 i32) (result i32)"
         "(i32.add (i32.mul (local.get 0) (i32.const 100)) (i32.add (i32.mul (local.get 1) (i32.const 10)) (local.get 2)))"
+    scaleProgram =
+      unlines
+        [ "type Size = < Across: Float, Count: Int >",
+          "effect ruler { scale: Size -> Float }",
+          "truncate (perform scale (Across 2.5) + perform scale (Count 3))"
+        ]
+    -- size flattens to its discriminant and one i64: across(0) holds its
+    -- f64's bits, count(1) its s32 zero-extended. The host answers an f64:
+    -- across 2.5 is 25, count 3 is 300.
+    scale =
+      export "ruler" "scale" "(param i32 i64) (result f64)"
+        "(if (result f64) (i32.eqz (local.get 0)) (then (f64.mul (f64.reinterpret_i64 (local.get 1)) (f64.const 10))) (else (f64.mul (f64.convert_i64_u (local.get 1)) (f64.const 100))))"
     export interface operation signature body =
       "  (func (export \"" <> packageName <> "/" <> interface <> "#" <> operation <> "\") " <> signature <> " " <> body <> ")"
 
@@ -484,7 +511,7 @@ hostModule table needed =
              <> "#"
              <> functionName (opName sig)
              <> "\")"
-             <> concat (replicate (paramWords table (opParam sig)) " (param i32)")
+             <> concatMap (\flat -> " (param " <> flatName flat <> ")") (paramTypes table (opParam sig))
              <> answers table (opResult sig)
              <> ")"
          | (interface, ops) <- needed,
@@ -499,9 +526,9 @@ hostModule table needed =
 -- pointer to eight bytes it wrote itself. This is the export side, so the
 -- stub returns a pointer to an empty string.
 answers :: TypeTable -> Ty -> String
-answers table ty = case flatWidth table ty of
-  0 -> ""
-  1 -> " (result i32) (i32.const 0)"
+answers table ty = case flatTypes table ty of
+  [] -> ""
+  [one] -> " (result " <> flatName one <> ") (" <> flatName one <> ".const 0)"
   _ ->
     " (result i32)"
       <> " (i32.store (i32.const 256) (i32.const 0))"

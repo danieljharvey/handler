@@ -15,7 +15,12 @@
 -- Every number here was measured against @wasm-tools@ rather than read off a
 -- specification. See the roadmap.
 module Compiler.Wasm.Abi
-  ( flatWidth,
+  ( Flat (..),
+    flatTypes,
+    flatName,
+    joinFlat,
+    paramTypes,
+    flatWidth,
     sizeOf,
     alignOf,
     fieldOffsets,
@@ -34,18 +39,51 @@ import Compiler.Types
 import Data.Map qualified as M
 import Data.Set qualified as S
 
--- | How many @i32@ values a type flattens to.
+-- | One core value a flattened type is made of.
+data Flat = FlatI32 | FlatI64 | FlatF64
+  deriving (Eq, Show)
+
+flatName :: Flat -> String
+flatName = \case
+  FlatI32 -> "i32"
+  FlatI64 -> "i64"
+  FlatF64 -> "f64"
+
+-- | The core values a type flattens to, in order.
+--
+-- A variant is its discriminant, then one word for each position of its
+-- widest case. Two cases that put different types at one position share the
+-- ABI's join of them: an i32 and an f64 meet as an i64, which holds the
+-- i32 zero-extended and the f64's bits.
+flatTypes :: TypeTable -> Ty -> [Flat]
+flatTypes table = \case
+  TNamed name args -> maybe [] (flatTypes table) (expand table name args)
+  TVariant cases -> FlatI32 : foldr (joinAll . flatTypes table . snd) [] cases
+  TUnit -> []
+  TString -> [FlatI32, FlatI32]
+  TArray _ -> [FlatI32, FlatI32]
+  TRecord fields -> concatMap (flatTypes table . snd) fields
+  TFloat -> [FlatF64]
+  _ -> [FlatI32]
+  where
+    joinAll (a : as) (b : bs) = joinFlat a b : joinAll as bs
+    joinAll as [] = as
+    joinAll [] bs = bs
+
+-- | Where two cases put different core types at one position.
+joinFlat :: Flat -> Flat -> Flat
+joinFlat a b
+  | a == b = a
+  | otherwise = FlatI64
+
+-- | The core parameters a parameter of this type takes: its words, or one
+-- pointer when it spills.
+paramTypes :: TypeTable -> Ty -> [Flat]
+paramTypes table ty = if spills table ty then [FlatI32] else flatTypes table ty
+
+-- | How many core values a type flattens to.
 flatWidth :: TypeTable -> Ty -> Int
-flatWidth table = \case
-  TNamed name args -> maybe 0 (flatWidth table) (expand table name args)
-  -- The discriminant, then the widest case. Every word here is an i32, so
-  -- the ABI's join of two cases' words is always i32 too.
-  TVariant cases -> 1 + maximum (0 : map (flatWidth table . snd) cases)
-  TUnit -> 0
-  TString -> 2
-  TArray _ -> 2
-  TRecord fields -> sum (map (flatWidth table . snd) fields)
-  _ -> 1
+flatWidth table = length . flatTypes table
 
 -- | How many bytes a type takes in linear memory.
 sizeOf :: TypeTable -> Ty -> Int
@@ -62,6 +100,7 @@ sizeOf table ty = case ty of
   TBool -> 1
   TString -> 8
   TArray _ -> 8
+  TFloat -> 8
   TRecord fields -> roundUp (alignOf table ty) (end (fieldOffsets table fields))
   _ -> 4
   where
@@ -76,6 +115,7 @@ alignOf table = \case
   TBool -> 1
   TString -> 4
   TArray _ -> 4
+  TFloat -> 8
   TRecord [] -> 1
   TRecord fields -> maximum (map (alignOf table . snd) fields)
   _ -> 4
@@ -205,8 +245,15 @@ crosses table = go mempty
         | (name, args) `S.member` seen -> False
         | otherwise -> case expand table name args of
             -- A declared variant crosses as a WIT variant, so long as every
-            -- payload can.
-            Just (TVariant cases) -> all (go (S.insert (name, args) seen) . snd) cases
+            -- payload can, and no case that holds a variant of its own has a
+            -- word the cases join into another type. That variant's words
+            -- are one block, and one of them cannot be converted alone.
+            Just (TVariant cases) ->
+              all (go (S.insert (name, args) seen) . snd) cases
+                && not (any (\(_, payload) -> holdsVariant payload && converted payload) cases)
+              where
+                joined = drop 1 (flatTypes table (TVariant cases))
+                converted payload = or (zipWith (/=) (flatTypes table payload) joined)
             Just inner -> go (S.insert (name, args) seen) inner
             Nothing -> False
       TUnit -> True
@@ -214,6 +261,7 @@ crosses table = go mempty
       TBool -> True
       TString -> True
       TChar -> True
+      TFloat -> True
       TRecord fields ->
         all (go seen . snd) fields
       -- A variant nothing declares has no name for WIT to give it, and an
@@ -227,6 +275,12 @@ crosses table = go mempty
       TVar _ -> False
       TApply {} -> False
       TFun {} -> False
+    holdsVariant ty = case ty of
+      TNamed name args
+        | Just _ <- witCases table ty -> True
+        | otherwise -> maybe False holdsVariant (expand table name args)
+      TRecord fields -> any (holdsVariant . snd) fields
+      _ -> False
     -- A record too wide to flatten can still be written into memory.
     inMemory seen = \case
       TRecord fields -> all (\(_, ty) -> go seen ty || inMemory seen ty) fields

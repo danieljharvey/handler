@@ -424,6 +424,7 @@ module.exports = grammar({
       $.variant,
       $.perform,
       $.string_prim,
+      $.float,
       $.integer,
       $.string,
       $.character,
@@ -581,6 +582,9 @@ module.exports = grammar({
     // expression starts. The compiler says where that is; the grammar only
     // colours it.
     integer: _ => /-?[0-9]+/,
+    // A fraction, an exponent or both: 1.5, 1e3, 2.5E-7. Digits alone are an
+    // integer; the longer match wins, so 1.5 is never 1 and then .5.
+    float: _ => /-?[0-9]+(\.[0-9]+([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)/,
     boolean: _ => choice('true', 'false'),
     // Every part is immediate, so nothing inside a string is taken as an
     // extra. Without that, whitespace is eaten and "--loud" ends at the two

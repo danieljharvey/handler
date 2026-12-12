@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-big-close-from-int-halfway-infinite-nan-order-parsed-records-round-small-tenth-truncated-whole-zero { big: bool, close: bool, from-int: bool, halfway: bool, infinite: bool, nan: bool, order: bool, parsed: bool, records: bool, round: bool, small: bool, tenth: bool, truncated: bool, whole: bool, zero: bool }
+  export run: func() -> rec-big-close-from-int-halfway-infinite-nan-order-parsed-records-round-small-tenth-truncated-whole-zero;
+}

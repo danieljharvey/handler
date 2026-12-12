@@ -6,7 +6,7 @@
 export type Json =
   < Null
   , Boolean: Bool
-  , Number: Int
+  , Number: Float
   , Text: String
   , Items: Array<Json>
   , Fields: Array<{ key: String, value: Json }>
@@ -62,27 +62,34 @@ let rec text_from s start i acc =
     _ -> text_from s start (i + 1) acc
   };
 
-let rec digits s i n =
-  (
-    let c = peek s i;
-    if '0' <= c && c <= '9' then
-      digits s (i + 1) (n * 10 + code c - code '0')
-    else
-      { n: n, next: i }
-  );
+let is_digit c = '0' <= c && c <= '9';
+
+let rec digits_to s i = if is_digit (peek s i) then digits_to s (i + 1) else i;
 
 let number s i =
   (
-    let minus = peek s i == '-';
-    let from = if minus then i + 1 else i;
-    let read = digits s from 0;
-    let c = peek s read.next;
-    if read.next == from then
-      expected from "a digit"
-    else if c == '.' || c == 'e' || c == 'E' then
-      perform fail { at: read.next, why: "a number here is a 32-bit int" }
+    let from = if peek s i == '-' then i + 1 else i;
+    let whole = digits_to s from;
+    let point = if peek s whole == '.' then digits_to s (whole + 1) else whole;
+    let e = peek s point;
+    let signed = point + 1;
+    let after =
+      if e == 'e' || e == 'E' then
+        digits_to s (
+          if peek s signed == '+' || peek s signed == '-' then
+            signed + 1
+          else
+            signed
+        )
+      else
+        point;
+    if peek s from == '0' && whole > from + 1 then
+      perform fail { at: from, why: "a number with a zero in front" }
     else
-      { value: Number (if minus then 0 - read.n else read.n), next: read.next }
+      match parse_float (between s i after) with {
+        Some x -> { value: Number x, next: after },
+        None -> expected after "a digit"
+      }
   );
 
 let word s i w v =
@@ -186,7 +193,19 @@ test "values" =
     perform equal {
       title: "a number",
       got: parse "-42",
-      want: Parsed (Number (-42))
+      want: Parsed (Number (-42.0))
+    };
+    perform equal {
+      title: "a fraction and an exponent",
+      got: parse "[1.5, -0.25e-2, 1E3, 12345678901234567890]",
+      want: Parsed (
+        Items [
+          Number 1.5,
+          Number (-0.0025),
+          Number 1000.0,
+          Number 1.2345678901234567e19
+        ]
+      )
     };
     perform equal {
       title: "a string",
@@ -220,7 +239,7 @@ test "values" =
         Fields [
           {
             key: "a",
-            value: Items [Number 1, Fields [{ key: "b", value: Null }]]
+            value: Items [Number 1.0, Fields [{ key: "b", value: Null }]]
           },
           { key: "c", value: Text "d" }
         ]
@@ -251,9 +270,19 @@ test "errors" =
       want: Failed { at: 1, why: "expected a key" }
     };
     perform equal {
-      title: "a fraction",
-      got: parse "1.5",
-      want: Failed { at: 1, why: "a number here is a 32-bit int" }
+      title: "a zero in front",
+      got: parse "012",
+      want: Failed { at: 0, why: "a number with a zero in front" }
+    };
+    perform equal {
+      title: "a point with no digits",
+      got: parse "1.",
+      want: Failed { at: 2, why: "expected a digit" }
+    };
+    perform equal {
+      title: "a minus alone",
+      got: parse "-",
+      want: Failed { at: 1, why: "expected a digit" }
     }
   );
 

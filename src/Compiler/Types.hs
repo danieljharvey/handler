@@ -89,13 +89,17 @@ module Compiler.Types
     escapeChar,
     escapeString,
     isCharCode,
+    showFloat,
+    floatSource,
+    readFloat,
     isHostPrint,
     hostReads,
     isHostDiscard,
   )
 where
 
-import Data.Char (ord)
+import Data.Bits (shiftR, (.&.))
+import Data.Char (isDigit, ord)
 import Data.List (sortOn)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
@@ -103,6 +107,7 @@ import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
+import GHC.Float (castDoubleToWord64)
 
 -------------------------------------------------------------------------------
 -- annotations
@@ -629,6 +634,7 @@ instanceHead = \case
   TBool -> "Bool"
   TString -> "String"
   TChar -> "Char"
+  TFloat -> "Float"
   TUnit -> "Unit"
   TArray _ -> "Array"
   _ -> "?"
@@ -752,7 +758,8 @@ ordClass =
       cdFile = Nothing
     }
 
--- | The instances every program has, @Ord Int@, @Ord Bool@ and @Ord Char@, each with the
+-- | The instances every program has, @Ord Int@, @Ord Bool@, @Ord Char@ and
+-- @Ord Float@, each with the
 -- bindings that are it, to go at the top of a block. A string has none:
 -- ordering one is a decision, not an operator.
 ordInstances :: [(InstanceDecl, Expr Span -> Expr Span)]
@@ -765,7 +772,10 @@ ordInstances =
     -- By number.
     ordInstance TChar $ \x y ->
       let code' e = node (Prim PCode [e])
-       in If (node (Prim PLess [code' x, code' y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater")))
+       in If (node (Prim PLess [code' x, code' y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater"))),
+    -- By value. A NaN is neither less nor equal, so it is Greater.
+    ordInstance TFloat $ \x y ->
+      If (node (Prim PLess [x, y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater")))
   ]
   where
     node = Expr (Span 0 0)
@@ -888,6 +898,10 @@ data Ty
     -- not a surrogate, 0xD800 to 0xDFFF. A machine may hold it the way it
     -- holds an int, but the typechecker keeps the two apart.
     TChar
+  | -- | @Float@. A 64-bit IEEE 754 number. @+@, @-@, @*@, @/@ and the
+    -- comparisons take two of these or two ints, and the typechecker decides
+    -- which where they are written.
+    TFloat
   | -- | @{ x : int, y : string }@. Closed: there is no row variable yet, so
     -- a record type names every field it has.
     TRecord [(Label, Ty)]
@@ -1000,6 +1014,19 @@ data PrimOp
     PFromCode
   | -- | @show_char c@. The string that holds the one character.
     PShowChar
+  | -- | @to_float n@. The float with the int's value. Every 32-bit int has
+    -- one exactly.
+    PToFloat
+  | -- | @truncate x@. The int part of a float, toward zero. A value past
+    -- the int range is the nearest end of it, and NaN is 0, the way
+    -- @i32.trunc_sat_f64_s@ answers.
+    PTruncate
+  | -- | @parse_float s@. @Some@ of the float a string spells, rounded to
+    -- the nearest, or @None@ when it spells none. See 'readFloat'.
+    PParseFloat
+  | -- | @show_float x@. The shortest text that reads back as the same
+    -- float. See 'showFloat'.
+    PShowFloat
   deriving (Eq, Ord, Show)
 
 -- | What an operator takes, one type for each operand. The length of the
@@ -1031,6 +1058,10 @@ primOperandTypes = \case
   PCode -> Just [TChar]
   PFromCode -> Just [TInt]
   PShowChar -> Just [TChar]
+  PToFloat -> Just [TInt]
+  PTruncate -> Just [TFloat]
+  PParseFloat -> Just [TString]
+  PShowFloat -> Just [TFloat]
   PNot -> Just [TBool]
   -- A string is taken apart by a character count, so the two operands are
   -- not the same type. That is why this answers a list and not one type.
@@ -1072,6 +1103,10 @@ primResultType = \case
   PCode -> TInt
   PFromCode -> TNamed (tdName optionType) [TChar]
   PShowChar -> TString
+  PToFloat -> TFloat
+  PTruncate -> TInt
+  PParseFloat -> TNamed (tdName optionType) [TFloat]
+  PShowFloat -> TString
 
 -- | What an array operator's @a@ is called in its signature.
 element :: Ty
@@ -1108,6 +1143,7 @@ isValuePrim = \case
   PToInt -> True
   PCharAt -> True
   PFromCode -> True
+  PParseFloat -> True
   PArray -> True
   PSize -> True
   PGet -> True
@@ -1135,7 +1171,11 @@ builtinFunctions =
       (Identifier "char_at", PCharAt),
       (Identifier "code", PCode),
       (Identifier "from_code", PFromCode),
-      (Identifier "show_char", PShowChar)
+      (Identifier "show_char", PShowChar),
+      (Identifier "to_float", PToFloat),
+      (Identifier "truncate", PTruncate),
+      (Identifier "parse_float", PParseFloat),
+      (Identifier "show_float", PShowFloat)
     ]
 
 -- | The effect label. Handlers match on this.
@@ -1169,6 +1209,7 @@ data Lit
   | LBool Bool
   | LString Text
   | LChar Char
+  | LFloat Double
   | LUnit
   deriving (Eq, Ord)
 
@@ -1178,6 +1219,7 @@ instance Show Lit where
   show (LBool False) = "false"
   show (LString text) = show text
   show (LChar c) = charLiteral c
+  show (LFloat x) = showFloat x
   show LUnit = "()"
 
 -- | A character as it is written in the source: in single quotes, with the
@@ -1299,6 +1341,23 @@ applyPrim op operands = case operands of
     PLessEq -> Just (LBool (a <= b))
     PGreaterEq -> Just (LBool (a >= b))
     _ -> Nothing
+  [ComparedLit (LInt n)]
+    | PToFloat <- op -> Just (LFloat (fromIntegral n))
+  [ComparedLit (LFloat x)] -> case op of
+    PTruncate -> Just (LInt (truncateFloat x))
+    PShowFloat -> Just (LString (T.pack (showFloat x)))
+    _ -> Nothing
+  -- IEEE 754 arithmetic, which is what Double and f64 both do.
+  [ComparedLit (LFloat a), ComparedLit (LFloat b)] -> case op of
+    PAdd -> Just (LFloat (a + b))
+    PSub -> Just (LFloat (a - b))
+    PMul -> Just (LFloat (a * b))
+    PDiv -> Just (LFloat (a / b))
+    PLess -> Just (LBool (a < b))
+    PGreater -> Just (LBool (a > b))
+    PLessEq -> Just (LBool (a <= b))
+    PGreaterEq -> Just (LBool (a >= b))
+    _ -> Nothing
   [ComparedLit (LString a), ComparedLit (LString b)]
     | PConcat <- op -> Just (LString (a <> b))
   [ComparedLit (LString a)]
@@ -1332,6 +1391,8 @@ data ValueAnswer v
     AnswerSomeInt Int
   | -- | @Some@ of a character, which the machine builds itself.
     AnswerSomeChar Char
+  | -- | @Some@ of a float, which the machine builds itself.
+    AnswerSomeFloat Double
   | AnswerNone
   deriving (Eq, Show)
 
@@ -1359,6 +1420,7 @@ applyValuePrim asInt asString asArray op operands = case (op, operands) of
     at <- asInt i
     pure (if at < 0 || at >= T.length text then AnswerNone else AnswerSomeChar (T.index text at))
   (PFromCode, [n]) -> (\code -> if isCharCode code then AnswerSomeChar (toEnum code) else AnswerNone) <$> asInt n
+  (PParseFloat, [s]) -> maybe AnswerNone AnswerSomeFloat . readFloat <$> asString s
   (PArray, _) -> Just (AnswerArray (Seq.fromList operands))
   (PSize, [xs]) -> AnswerInt . Seq.length <$> asArray xs
   (PGet, [xs, i]) -> do
@@ -1390,6 +1452,7 @@ answerWith lit array variant unit = \case
   AnswerSome v -> variant (Label "Some") v
   AnswerSomeInt n -> variant (Label "Some") (lit (LInt n))
   AnswerSomeChar c -> variant (Label "Some") (lit (LChar c))
+  AnswerSomeFloat x -> variant (Label "Some") (lit (LFloat x))
   AnswerNone -> variant (Label "None") unit
 
 -- | The number a string spells: an optional @-@, then one or more of the
@@ -1411,5 +1474,170 @@ readInt text = do
   let magnitude = T.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 significant
       value = if negative then negate magnitude else magnitude
   if value < -2147483648 || value > 2147483647 then Nothing else Just (fromInteger value)
+
+-- | The int part of a float, toward zero, the way @i32.trunc_sat_f64_s@
+-- answers: past either end of the int range is that end, and NaN is 0.
+truncateFloat :: Double -> Int
+truncateFloat x
+  | isNaN x = 0
+  | x >= 2147483647 = 2147483647
+  | x <= -2147483648 = -2147483648
+  | otherwise = truncate x
+
+-- | A float as @show_float@ writes it, and as an answer is written.
+--
+-- The digits are the fewest that read back as the same float, from
+-- 'shortestDigits'. The WasmGC runtime's @$showFloat@ runs the same
+-- algorithm, so the two agree on every float. Where the point goes follows JavaScript's @Number.prototype.toString@,
+-- except that a whole number keeps @.0@, so a float never looks like an int:
+-- @1.5@, @100.0@, @0.001@, @1e-7@, @1.5e+21@, @NaN@, @Infinity@.
+showFloat :: Double -> String
+showFloat x
+  | isNaN x = "NaN"
+  | isInfinite x = if x > 0 then "Infinity" else "-Infinity"
+  | x == 0 = if isNegativeZero x then "-0.0" else "0.0"
+  | x < 0 = '-' : positive (negate x)
+  | otherwise = positive x
   where
-    isDigit c = c >= '0' && c <= '9'
+    positive v =
+      let (digits, n) = shortestDigits v
+          ds = concatMap show digits
+          k = length ds
+       in if k <= n && n <= 21
+            then ds <> replicate (n - k) '0' <> ".0"
+            else
+              if 0 < n && n <= 21
+                then take n ds <> "." <> drop n ds
+                else
+                  if -6 < n && n <= 0
+                    then "0." <> replicate (negate n) '0' <> ds
+                    else
+                      let e = n - 1
+                          mantissa = case ds of
+                            [d] -> [d]
+                            d : rest -> d : '.' : rest
+                            [] -> "0"
+                       in mantissa <> "e" <> (if e < 0 then "-" else "+") <> show (abs e)
+
+-- | A float as the printer writes a literal: the fewest digits, with an
+-- exponent below 0.0001 and from 1e16 up, the way Python writes one, so
+-- @1e20@ stays short. A literal too big for a float is infinity, and is
+-- written as one that still is.
+floatSource :: Double -> String
+floatSource x
+  | isInfinite x = if x > 0 then "1e999" else "-1e999"
+  | x == 0 || isNaN x = showFloat x
+  | x < 0 = '-' : positive (negate x)
+  | otherwise = positive x
+  where
+    positive v =
+      let (digits, n) = shortestDigits v
+          ds = concatMap show digits
+          power = n - 1
+       in if power < -4 || power >= 16
+            then
+              ( case ds of
+                  d : rest@(_ : _) -> d : '.' : rest
+                  _ -> ds
+              )
+                <> "e"
+                <> show power
+            else showFloat v
+
+-- | The fewest digits that read back as a positive float, and where the
+-- point goes: @0.d1d2...@ times @10^k@. This is Burger and Dybvig's free
+-- format algorithm, as GHC's 'Numeric.floatToDigits' runs it, except that
+-- a float whose mantissa is even may be named by the point halfway to the
+-- next one, since reading rounds a tie to even. So @1e23@ is @1e+23@, as in
+-- JavaScript, and not @9.999999999999999e+22@.
+--
+-- x is @r / s@, and the floats either side are @(r + up) / s@ and
+-- @(r - dn) / s@. The runtime's @$showFloat@ does each step the same way.
+shortestDigits :: Double -> ([Int], Int)
+shortestDigits x = (digits r0' up0' dn0', k)
+  where
+    bits = castDoubleToWord64 x
+    biased = fromIntegral (bits `shiftR` 52) :: Int
+    fraction = toInteger (bits .&. 0xFFFFFFFFFFFFF)
+    (f, e)
+      | biased == 0 = (fraction, -1074)
+      | otherwise = (fraction + 2 ^ (52 :: Int), biased - 1075)
+    evenMantissa = even f
+    lowest = 2 ^ (52 :: Int)
+    (r, s, up, dn)
+      | e >= 0, f == lowest = (f * 2 ^ (e + 2), 4, 2 ^ (e + 1), 2 ^ e)
+      | e >= 0 = (f * 2 ^ (e + 1), 2, 2 ^ e, 2 ^ e)
+      | e > -1074, f == lowest = (f * 4, 2 ^ (2 - e), 2, 1)
+      | otherwise = (f * 2, 2 ^ (1 - e), 1, 1)
+    -- k is the least n with the float above, or the point halfway to it,
+    -- below 10^n. The estimate is low by one or two, never high, so this
+    -- counts up to it.
+    estimate = floor (fromIntegral (e + floorLog2 f) * (0.30102999566398114 :: Double)) - 1 :: Int
+    floorLog2 n = length (takeWhile (> 1) (iterate (`div` 2) n))
+    k = until fitsAt (+ 1) estimate
+    fitsAt n
+      | n >= 0 = below (r + up) (s * 10 ^ n)
+      | otherwise = below ((r + up) * 10 ^ negate n) s
+    below a b = if evenMantissa then a < b else a <= b
+    (s', r0', up0', dn0')
+      | k >= 0 = (s * 10 ^ k, r, up, dn)
+      | otherwise = let t = 10 ^ negate k in (s, r * t, up * t, dn * t)
+    digits rn upN dnN =
+      let (d, rn') = (rn * 10) `quotRem` s'
+          upN' = upN * 10
+          dnN' = dnN * 10
+          low = if evenMantissa then rn' <= dnN' else rn' < dnN'
+          high = if evenMantissa then rn' + upN' >= s' else rn' + upN' > s'
+       in case (low, high) of
+            (True, False) -> [fromInteger d]
+            (False, True) -> [fromInteger d + 1]
+            (True, True) -> [if rn' * 2 < s' then fromInteger d else fromInteger d + 1]
+            (False, False) -> fromInteger d : digits rn' upN' dnN'
+
+-- | The float a string spells, rounded to the nearest, ties to even: an
+-- optional @-@, one or more digits, then optionally a @.@ and one or more
+-- digits, then optionally an @e@ or @E@, an optional sign and one or more
+-- digits. Nothing else, not even a space. This is JSON's number with zeros in
+-- front allowed.
+--
+-- The WasmGC runtime's @$parseFloat@ reads the same text. It keeps 800
+-- significant digits and one more for any that follow and are not zero,
+-- which cannot change where the nearest float is, so here the value is exact.
+readFloat :: Text -> Maybe Double
+readFloat text = do
+  let (negative, afterSign) = case T.uncons text of
+        Just ('-', rest) -> (True, rest)
+        _ -> (False, text)
+      (whole, afterWhole) = T.span isDigit afterSign
+  if T.null whole then Nothing else Just ()
+  (fraction, afterFraction) <- case T.uncons afterWhole of
+    Just ('.', rest) ->
+      let (ds, rest') = T.span isDigit rest
+       in if T.null ds then Nothing else Just (ds, rest')
+    _ -> Just ("", afterWhole)
+  exponent' <- case T.uncons afterFraction of
+    Just (e, rest)
+      | e == 'e' || e == 'E' -> do
+          let (sign, digits) = case T.uncons rest of
+                Just ('-', more) -> (-1, more)
+                Just ('+', more) -> (1, more)
+                _ -> (1, rest)
+          if not (T.null digits) && T.all isDigit digits then Just () else Nothing
+          -- A longer exponent than this says zero or infinity either way.
+          let capped = T.foldl' (\n c -> min 100000 (n * 10 + (ord c - ord '0'))) 0 digits
+          Just (sign * capped)
+    Nothing -> Just 0
+    _ -> Nothing
+  let allDigits = T.dropWhile (== '0') (whole <> fraction)
+      significant = T.dropWhileEnd (== '0') allDigits
+      -- The value is significant * 10^scale.
+      scale = exponent' - T.length fraction + (T.length allDigits - T.length significant)
+      count = T.length significant
+      magnitude = T.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 significant
+      value
+        | T.null significant = 0
+        | count + scale > 310 = 1 / 0
+        | count + scale < -330 = 0
+        | scale >= 0 = fromRational (fromInteger (magnitude * 10 ^ scale))
+        | otherwise = fromRational (fromInteger magnitude / fromInteger (10 ^ negate scale))
+  Just (if negative then negate value else value)

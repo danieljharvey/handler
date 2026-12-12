@@ -1,0 +1,1 @@
+{a: 1.5, b: 4.0, big: 1e+300, c: 1e+23, d: [0.1, 2.0], e: Some 3.25, s: Circle 0.5, t: Square 7, tiny: 5e-324, z: -0.0}

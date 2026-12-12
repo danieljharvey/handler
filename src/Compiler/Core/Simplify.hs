@@ -427,6 +427,7 @@ atomType = \case
     LBool _ -> TypeBool
     LString _ -> TypeString
     LChar _ -> TypeChar
+    LFloat _ -> TypeFloat
     LUnit -> TypeUnit
 
 -- | The type variables of a function's own type, as the call uses them: its

@@ -9,6 +9,8 @@
 -- captured continuation, and copy one frame.
 module Compiler.Wasm.Runtime (types, helpers) where
 
+import Compiler.Wasm.Floats (floatHelpers)
+
 -- | The recursive type group.
 --
 -- Every value is a @(ref eq)@. A scalar is an @i31ref@ when it fits in 31
@@ -30,6 +32,10 @@ types =
     [ "  (rec",
       "    (type $Value (sub (struct)))",
       "    (type $Num (sub $Value (struct (field $v i32))))",
+      -- A float is a box of one f64. See "Compiler.Wasm.Floats".
+      "    (type $Flt (sub $Value (struct (field $f f64))))",
+      -- A big whole number, in 32-bit limbs, the lowest first.
+      "    (type $Big (array (mut i32)))",
       -- A string is a GC array of bytes. Nothing about it lives in linear
       -- memory, which is what makes the boundary cost real: getting one out
       -- to a host means copying it byte by byte.
@@ -156,7 +162,7 @@ types =
 -- blocks is a @return_call@, so the native stack never grows.
 helpers :: String
 helpers =
-  unlines
+  (<> floatHelpers) . unlines $
     [ -- How many bytes of Wasm stack the pure calls under way may be using.
       -- See 'BPureCall'.
       "  (global $depth (mut i32) (i32.const 0))",
@@ -745,6 +751,9 @@ helpers =
       "    (local $xa (ref $Array)) (local $xb (ref $Array))",
       "    (if (ref.test (ref $Str) (local.get $a))",
       "      (then (return (call $bytesEqual (local.get $a) (local.get $b)))))",
+      -- Two floats are equal as floats: 0.0 is -0.0, and a NaN is nothing.
+      "    (if (ref.test (ref $Flt) (local.get $a))",
+      "      (then (return (f64.eq (call $unboxFloat (local.get $a)) (call $unboxFloat (local.get $b))))))",
       -- Two arrays of different lengths differ. Two of one length are
       -- compared by position.
       "    (if (ref.test (ref $Array) (local.get $a))",

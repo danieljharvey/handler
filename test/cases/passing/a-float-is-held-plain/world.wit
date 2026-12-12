@@ -1,0 +1,6 @@
+package handler:program;
+
+world program {
+  record rec-closed-deep-joined-performed-record-shown-summed { closed: bool, deep: bool, joined: bool, performed: bool, %record: bool, shown: bool, summed: bool }
+  export run: func() -> rec-closed-deep-joined-performed-record-shown-summed;
+}
