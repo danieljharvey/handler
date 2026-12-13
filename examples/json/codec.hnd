@@ -1,0 +1,310 @@
+-- Typed JSON. `Decode` turns a `Json` into a value of your own type, and
+-- `Encode` turns one back. `compiler --test examples/json/codec.hnd` checks
+-- it and `compiler --bench examples/json/codec.hnd` times it.
+--
+-- A decoder for a record reads its fields one at a time with `field`. A
+-- field that is missing or of the wrong type stops the decoder through the
+-- `decoding` effect, so the decoder is written as if every field were
+-- there, with no match after each one. `decoding` turns what it gives into
+-- `Ok`, and a failure into `Err`.
+import "./json.hnd" (type Json, Null, Boolean, Number, Text, Items, Fields, Parsed, Failed, parse);
+
+export type Decoded<a> = < Ok: a, Err: String >
+
+export class Decode a { decode: Json -> Decoded<a> }
+
+export class Encode a { encode: a -> Json }
+
+effect decoding { failed: String -> a }
+
+-- Run a decoder that fails through the effect.
+export let decoding run =
+  handle run () with decoding { return x -> Ok x, failed why k -> Err why };
+
+-- Decode the JSON a string holds.
+export let from_text s =
+  match parse s with {
+    Parsed j -> decode j,
+    Failed e ->
+      Err ("not JSON at " ++ show_int64 (to_int64 e.at) ++ ": " ++ e.why)
+  };
+
+instance Decode Bool {
+  decode j = match j with { Boolean b -> Ok b, _ -> Err "expected a boolean" }
+}
+
+-- A whole number that fits. A helper for both widths would need a class
+-- over the two, so each instance says its own.
+instance Decode Int {
+  decode j =
+    match j with {
+      Number x ->
+        let n: Int = truncate x;
+        if to_float n == x then Ok n else Err "expected a whole number",
+      _ -> Err "expected a number"
+    }
+}
+
+instance Decode Int64 {
+  decode j =
+    match j with {
+      Number x ->
+        let n: Int64 = truncate x;
+        if to_float n == x then Ok n else Err "expected a whole number",
+      _ -> Err "expected a number"
+    }
+}
+
+instance Decode Float {
+  decode j = match j with { Number x -> Ok x, _ -> Err "expected a number" }
+}
+
+instance Decode String {
+  decode j = match j with { Text t -> Ok t, _ -> Err "expected a string" }
+}
+
+-- null is None, and anything else is what it holds.
+instance Decode Option<a> where Decode a {
+  decode j =
+    match j with {
+      Null -> Ok None,
+      _ -> match decode j with { Ok x -> Ok (Some x), Err why -> Err why }
+    }
+}
+
+let rec each xs i acc: Array<Json> -> Int -> Array<a> -> Decoded<Array<a>> where Decode a =
+  match get xs i with {
+    None -> Ok acc,
+    Some x ->
+      match decode x with {
+        Ok v -> each xs (i + 1) (push acc v),
+        Err why -> Err ("item " ++ show_int64 (to_int64 i) ++ ": " ++ why)
+      }
+  };
+
+-- Each item in turn. An error says which one.
+instance Decode Array<a> where Decode a {
+  decode j =
+    match j with { Items xs -> each xs 0 [], _ -> Err "expected an array" }
+}
+
+let rec lookup fields key i =
+  match get fields i with {
+    None -> Null,
+    Some f -> if f.key == key then f.value else lookup fields key (i + 1)
+  };
+
+-- One field of an object. A missing field reads as null, so an optional
+-- one is None, and any other says it is missing.
+export let field key j =
+  match j with {
+    Fields fs ->
+      let value = lookup fs key 0;
+      match decode value with {
+        Ok x -> x,
+        Err why ->
+          perform failed (
+            key
+              ++ ": "
+              ++ (if value == Null then "missing" else why)
+          )
+      },
+    _ -> perform failed "expected an object"
+  };
+
+instance Encode Bool { encode b = Boolean b }
+
+instance Encode Int { encode n = Number (to_float n) }
+
+instance Encode Int64 { encode n = Number (to_float n) }
+
+instance Encode Float { encode x = Number x }
+
+instance Encode String { encode s = Text s }
+
+instance Encode Option<a> where Encode a {
+  encode o = match o with { Some x -> encode x, None -> Null }
+}
+
+instance Encode Array<a> where Encode a { encode xs = Items (map encode xs) }
+
+let rec joined_from xs i acc =
+  match get xs i with {
+    None -> acc,
+    Some x -> joined_from xs (i + 1) (if i == 0 then x else acc ++ "," ++ x)
+  };
+
+let joined xs = joined_from xs 0 "";
+
+let escaped c =
+  if c == '"' then
+    "\\\""
+  else if c == '\\' then
+    "\\\\"
+  else if c == '\n' then
+    "\\n"
+  else if c == '\t' then
+    "\\t"
+  else if c == '\r' then
+    "\\r"
+  else
+    show_char c;
+
+let rec quote_from s i acc =
+  match char_at s i with {
+    None -> acc,
+    Some c -> quote_from s (i + 1) (acc ++ escaped c)
+  };
+
+let quote s = "\"" ++ quote_from s 0 "" ++ "\"";
+
+-- JSON text for a value. A whole number up to 2^53 is written with no
+-- point, as JSON.stringify writes it.
+export let rec render j =
+  match j with {
+    Null -> "null",
+    Boolean b -> if b then "true" else "false",
+    Number x ->
+      let n: Int64 = truncate x;
+      if to_float n == x && x < 9007199254740992.0 && x > -9007199254740992.0 then
+        show_int64 n
+      else
+        show_float x,
+    Text t -> quote t,
+    Items xs -> "[" ++ joined (map render xs) ++ "]",
+    Fields fs ->
+      "{" ++ joined (map (\f -> quote f.key ++ ":" ++ render f.value) fs) ++ "}"
+  };
+
+-- A type of your own, and its two instances.
+type User =
+  { id: Int64
+  , name: String
+  , age: Int
+  , email: Option<String>
+  , tags: Array<String>
+  }
+
+instance Decode User {
+  decode j =
+    decoding (
+      \u -> User {
+        id: field "id" j,
+        name: field "name" j,
+        age: field "age" j,
+        email: field "email" j,
+        tags: field "tags" j
+      }
+    )
+}
+
+instance Encode User {
+  encode u =
+    Fields [
+      { key: "id", value: encode u.id },
+      { key: "name", value: encode u.name },
+      { key: "age", value: encode u.age },
+      { key: "email", value: encode u.email },
+      { key: "tags", value: encode u.tags }
+    ]
+}
+
+let ada =
+  User {
+    id: 9000000001,
+    name: "Ada \"the first\"",
+    age: 36,
+    email: Some "ada@example.com",
+    tags: ["maths", "engines"]
+  };
+
+test "decode" =
+  (
+    let got: Decoded<User> =
+      from_text
+        "{\"id\": 9000000001, \"name\": \"Ada \\\"the first\\\"\", \"age\": 36, \"email\": \"ada@example.com\", \"tags\": [\"maths\", \"engines\"]}";
+    perform equal { title: "a user", got: got, want: Ok ada };
+    let quiet: Decoded<User> =
+      from_text "{\"id\": 2, \"name\": \"Bo\", \"age\": 7, \"tags\": []}";
+    perform equal {
+      title: "a missing optional field is None",
+      got: quiet,
+      want: Ok (User { id: 2, name: "Bo", age: 7, email: None, tags: [] })
+    };
+    let many: Decoded<Array<Int>> = from_text "[1, 2, 3]";
+    perform equal { title: "an array of ints", got: many, want: Ok [1, 2, 3] }
+  );
+
+test "errors name where" =
+  (
+    let young: Decoded<User> =
+      from_text "{\"id\": 1, \"name\": \"Cy\", \"age\": 7.5, \"tags\": []}";
+    perform equal {
+      title: "a wrong type",
+      got: young,
+      want: Err "age: expected a whole number"
+    };
+    let nameless: Decoded<User> =
+      from_text "{\"id\": 1, \"age\": 7, \"tags\": []}";
+    perform equal {
+      title: "a missing field",
+      got: nameless,
+      want: Err "name: missing"
+    };
+    let tagged: Decoded<User> =
+      from_text
+        "{\"id\": 1, \"name\": \"Di\", \"age\": 7, \"tags\": [\"a\", 2]}";
+    perform equal {
+      title: "an item",
+      got: tagged,
+      want: Err "tags: item 1: expected a string"
+    };
+    let broken: Decoded<User> = from_text "{\"id\": 1,";
+    perform equal {
+      title: "not JSON",
+      got: broken,
+      want: Err "not JSON at 9: expected a key"
+    }
+  );
+
+test "round trip" =
+  (
+    let text = render (encode ada);
+    perform equal {
+      title: "the text",
+      got: text,
+      want: "{\"id\":9000000001,\"name\":\"Ada \\\"the first\\\"\",\"age\":36,\"email\":\"ada@example.com\",\"tags\":[\"maths\",\"engines\"]}"
+    };
+    let back: Decoded<User> = from_text text;
+    perform equal { title: "and back", got: back, want: Ok ada }
+  );
+
+let rec users n i acc = if i == n then acc else users n (i + 1) (push acc ada);
+
+let rec count_ok r: Decoded<Array<User>> -> Int =
+  match r with { Ok xs -> size xs, Err -> 0 - 1 };
+
+-- Text, to JSON, to users, n of them.
+bench "decode users" n =
+  (
+    let text = render (encode (users n 0 []));
+    perform equal {
+      title: "every user",
+      got: count_ok (from_text text),
+      want: n
+    }
+  );
+
+-- Users, to JSON, to text.
+bench "encode users" n =
+  (
+    let all = users n 0 [];
+    perform equal {
+      title: "some text",
+      got: length (render (encode all)) > n,
+      want: true
+    }
+  );
+
+from_text "{\"id\": 3, \"name\": \"Ed\", \"age\": 40, \"tags\": [\"x\"]}"
+  == Ok (User { id: 3, name: "Ed", age: 40, email: None, tags: ["x"] })

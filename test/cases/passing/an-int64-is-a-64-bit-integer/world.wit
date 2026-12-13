@@ -1,0 +1,7 @@
+package handler:program;
+
+world program {
+  variant size { small(s32), large(s64) }
+  record rec-answer-converts-divides-floats-int-named-ordered-parsed-size-small-sum-text-wraps { answer: s64, converts: bool, divides: bool, floats: bool, int: bool, named: bool, ordered: bool, parsed: bool, size: size, small: size, sum: bool, text: bool, wraps: bool }
+  export run: func() -> rec-answer-converts-divides-floats-int-named-ordered-parsed-size-small-sum-text-wraps;
+}

@@ -11,6 +11,53 @@ compiler --bench examples/json/json.hnd
 `parse` answers `Parsed json` or `Failed { at, why }`. A parse error is the
 effect `bad_json`, and `parse` handles it.
 
+## Typed values: `codec.hnd`
+
+`codec.hnd` turns JSON into values of your own types, and back. It has two
+classes:
+
+```
+class Decode a { decode: Json -> Decoded<a> }
+class Encode a { encode: a -> Json }
+```
+
+It has instances for `Bool`, `Int`, `Int64`, `Float`, `String`, `Option<a>`
+and `Array<a>`. A record's decoder reads each field with `field`, which
+stops the decoder through an effect when the field is missing or of the
+wrong type. So the decoder is written as if every field were there:
+
+```
+instance Decode User {
+  decode j =
+    decoding (\u ->
+      User {
+        id: field "id" j,
+        name: field "name" j,
+        age: field "age" j,
+        email: field "email" j,
+        tags: field "tags" j
+      })
+}
+```
+
+The type to decode into comes from where the result goes:
+`let user : Decoded<User> = from_text text`. An error says where it
+happened, for example `tags: item 1: expected a string`. `render` writes
+JSON text, so `from_text (render (encode user))` gives the user back.
+
+| Bench, wasmtime | Size | Time |
+| --- | --- | --- |
+| Text to users | 4096 users | 137 ms |
+| Users to text | 16384 users | 240 ms |
+
+Two limits showed up while writing it:
+- A helper for "a whole number of either width" cannot be one function. A
+  literal or `truncate` settles to one width per binding, and no class
+  covers `Int` and `Int64`. Each instance says its own width.
+- Every number is a `Float` in the `Json` value, as in `JSON.parse`, so an
+  `Int64` field above 2^53 loses its low bits. A reader that keeps the
+  digits of a whole number would fix this.
+
 ## What it leaves out
 
 | Left out | Why |
@@ -73,7 +120,7 @@ take 67 ms.
 | Done: `Char`, and `char_at` with no option when a match takes it apart. See ROADMAP.md, "A character is a `Char`". | 4 | The long string: 331 ms to 60 ms at 8 MB. |
 | Done: `Float`. A number is a `Float` read by `parse_float`, so `1.5` and `1e3` parse, as in `JSON.parse`. See ROADMAP.md, "A float is a `Float`". | Numbers | Correct answers. Numbers cost 1.6x the old int reader. |
 | Done: a character from its code, `from_code`. | `\uXXXX` | Correct answers, not speed. |
-| An `Int64` | IDs past 32 bits read exactly | Correct answers, not speed. |
+| Done: `Int64`, with `parse_int64`. The parser still reads every number as a `Float`, as `JSON.parse` does. | IDs past 2^53 read exactly, once a program asks for one | Correct answers, not speed. |
 
 The int loop at 4.8 ns a step is a compiler matter, not a language one. A
 self tail call is a `return_call`, not a loop, and `%` is a call to

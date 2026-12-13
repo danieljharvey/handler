@@ -22,8 +22,10 @@ data Rep
   | RBool
   | RUnit
   | RString
-  | -- | A float, always boxed: there is no local that holds an f64.
+  | -- | A float: a plain f64 where the type is known, and a box elsewhere.
     RFloat
+  | -- | An Int64: a plain i64 where the type is known, and a box elsewhere.
+    RInt64
   | -- | A record, a variant, an array or a function.
     RRef
   | -- | A type variable: any of the above.
@@ -45,6 +47,7 @@ repOf table = \case
   TypeString -> RString
   TypeChar -> RInt
   TypeFloat -> RFloat
+  TypeInt64 -> RInt64
   TypeUnit -> RUnit
   TypeRecord {} -> RRef
   TypeVariant {} -> RRef
@@ -65,6 +68,7 @@ surfaceRep table assign = \case
   TString -> RString
   TChar -> RInt
   TFloat -> RFloat
+  TInt64 -> RInt64
   TUnit -> RUnit
   TRecord _ -> RRef
   TVariant _ -> RRef

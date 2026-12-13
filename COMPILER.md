@@ -1,0 +1,250 @@
+# Compiler changes that the hot programs need
+
+This file lists the changes to the `handler` compiler that the programs in
+this repo need, most important first. Each item comes from a real problem
+found while writing `lib/` and `examples/`. The compiler version is
+`3cecf12`.
+
+| # | Change | What it fixes | Workaround today |
+| --- | --- | --- | --- |
+| 1 | Type a lambda from where it goes | A task's change cannot be `\s -> { ...s, f: x }` | A named function with a signature, applied in part |
+| 2 | A type on a lambda's argument | No way to say which record a lambda takes | The same |
+| 3 | A record literal takes its name from the expected type | `Waits { key, ... }` is refused | Write `Waits (Waiting { key, ... })` |
+| 4 | File paths in errors | Errors in the entry file say `input@98:25` | Find the file by hand |
+| 5 | `Float` and a 64-bit `Int` | JSON fractions, large numbers, SQL columns | `Decimal` text in `lib/json.hnd` |
+| 6 | `\u{...}` in string literals | No way to write U+FFFD or an emoji by code | Paste the character into the source |
+| 7 | `take` and `drop` on arrays | `take` works only on strings | `slice xs 0 n` |
+| 8 | A warning when a task's change reads the old state | A change can lose another task's work | Review |
+| 9 | Effect rows that say a task only reads | A reload must not run a write again | `fork_write`, not built yet |
+| 10 | Types and operations in one WIT interface with the same name | A type `Command` clashes with `command` | Rename the type |
+| 11 | Recursive types across the boundary | A view tree must be flattened | `flatten` in `lib/ui.hnd` |
+
+Items 1 to 3 are one piece of work: bidirectional type checking. They have
+the most effect, because every task in every program meets them.
+
+## 1. Type a lambda from where it goes
+
+**The problem.** A task ends with a change to the state, a function
+`State -> State`. The plain way to write one is refused:
+
+```
+perform fork { label: "slow", task: \u ->
+  (let _o = perform run (cmd "sleep" ["1"]); \s -> { ...s, done: s.done + 1 }) };
+```
+
+```
+[error]: a spread copies every field of its record, and {done: Int | a}
+could have more. A signature says which record it is
+```
+
+The compiler checks the spread when it reaches the lambda. At that point
+`s` is only "a record with a field `done`". But `fork` has the type
+`{ label: String, task: Unit -> (s -> s) } -> Unit`, and here `s` is
+`State`. So the type of the lambda is known from where it goes, if the
+checker uses it.
+
+**Where it hurts.** Every task in the PR viewer and `examples/repo`. The
+programs work around it with named functions:
+
+```
+let with_prs prs s: Array<Pr> -> State -> State = { ...s, prs: prs, listed: true, error: "" };
+
+-- and in the task:
+only_if same_list (from_json out (\j -> with_prs (map to_pr (as_items j))))
+```
+
+The PR viewer has five such functions only for this reason.
+
+**The change.** Two parts, and either one fixes this case:
+
+1. **Check mode for lambdas.** When the checker knows the type that an
+   expression must have, it passes that type down. A lambda checked
+   against `State -> State` gives `s` the type `State` before it looks at
+   the body. Most places where a lambda goes have a known type: a call's
+   argument, a record field with a known type, an effect operation's
+   argument.
+2. **A deferred spread check.** Record a "this row is closed" constraint
+   at the spread, and check it when the binding group is solved, not at
+   the spread. By then `fork`'s `s` has met `State` through `run_tasks`.
+
+Part 1 is the usual fix, and it also helps items 2 and 3. Part 2 alone
+fixes spreads with no other change.
+
+## 2. A type on a lambda's argument
+
+**The problem.** No syntax gives a lambda's argument a type:
+
+```
+let counted = \s: State -> { ...s, left: or_else left s.left };
+```
+
+```
+[error]: unexpected ": "
+     │ Note: expecting "->"
+```
+
+**The change.** Accept `\s: T -> body`, and `\(s: T) -> body` if the
+grammar needs brackets. The checker treats it like a signature on a
+`let`. This is small, and it gives a way out wherever item 1 cannot see
+the type.
+
+## 3. A record literal takes its name from the expected type
+
+**The problem.** A named record type must be built by its name, even where
+the expected type is known:
+
+```
+type Waiting<s> = { key: String, label: String, resume: Answer -> Step<s> }
+type Step<s> = < Done: s -> s, Waits: Waiting<s> >
+
+Waits { key: key, label: label, resume: r }
+```
+
+```
+[error]: {key: String, label: String, resume: Answer -{e}-> Step<a>} is
+not a Waiting<a>. A Waiting is built by its name: Waiting { .. }
+```
+
+The constructor `Waits` takes a `Waiting<s>`, so the literal can only be
+that type. The same error came for `Loop { .. }`, `Pr { .. }` and
+`Request { .. }`.
+
+**The change.** With check mode from item 1, a record literal checked
+against a named record type becomes that type, if the fields match. Keep
+the error where the expected type is not known.
+
+## 4. File paths in errors
+
+**The problem.** An error in the entry file names the file `input`:
+
+```
+[error]: unexpected ": "
+     ╭──▶ input@98:21-98:22
+```
+
+An error in an imported file has its path (`lib/app.hnd@40:15`), so only
+the entry file is affected. The hot window shows this error, and the user
+must know which file is the entry.
+
+**The change.** Name the entry file by the path given on the command line.
+
+## 5. `Float` and a 64-bit `Int`
+
+**The problem.** `1.5` does not parse, and `Int` is 32 bits:
+
+```
+let f = 1.5;
+[error]: unexpected '5'
+```
+
+**Where it hurts.**
+
+- **JSON:** `lib/json.hnd` keeps a fraction as text, in `Decimal "1.5"`.
+  A large number, such as a GitHub id above 2^31, wraps with no error.
+- **SQL:** a `sql` effect would send `numeric`, `float8` and `bigint`
+  columns as text.
+- **Times:** a Unix time in milliseconds does not fit in 32 bits.
+
+**The change.** Add `Float` (WIT `f64`) and `Int64`, or make `Int` 64
+bits (WIT `s64`). Add `show_float`, `parse_float` and the conversions.
+
+## 6. `\u{...}` in string literals
+
+**The problem.** A string literal has no escape for a code point:
+
+```
+let from_number n = match from_code n with { Some c -> show_char c, None -> "\u{FFFD}" };
+[error]: unexpected '\'
+```
+
+`lib/json.hnd` has the character itself in its source instead.
+
+**The change.** Accept `\u{X}` to `\u{XXXXXX}` in string and character
+literals. Refuse surrogates and values above `10FFFF`.
+
+## 7. `take` and `drop` on arrays
+
+**The problem.** `take` and `drop` work only on strings:
+
+```
+let xs = take [1, 2, 3] 2;
+[error]: cannot match String with Array<Int>
+```
+
+**The change.** Make `take` and `drop` work on arrays too, through a
+class or two more builtins. `slice` already does the work.
+
+## 8. A warning when a task's change reads the old state
+
+**The problem.** A task's change must read the state from its argument.
+This change uses `state` from the start of the task instead, so it undoes
+any change that another task made while this one waited:
+
+```
+let load state =
+  (
+    perform fork { label: "list", task: \u ->
+      (let prs = decode (perform run cmd); \s -> { ...state, prs: prs }) };
+    state
+  );
+```
+
+It compiles, and the bug shows only when two tasks end close together.
+
+**The change.** A warning when a function that a task returns reads a
+variable whose type is the task's state type, other than its own argument.
+The checker knows both types at the `fork`.
+
+## 9. Effect rows that say a task only reads
+
+**The problem.** A task still waiting at a reload is lost, and `resume`
+starts it again. That is safe for `gh pr view` or a `GET`, but a `POST`
+run twice can make two of something. Today nothing stops a program from
+forking a write as a plain task.
+
+**The change.** Split the `wait` effect into reads and writes, and give
+`fork` a task type whose effect row has no write operations. Then a write
+needs `fork_write`, and the type checker proves that every plain task is
+safe to start again. This needs effect rows on the task's function type to
+be closed and checked at the `fork`.
+
+## 10. Types and operations with the same WIT name
+
+**The problem.** A type and an operation that map to the same WIT name
+clash:
+
+```
+lib/shell.hnd:26:3: command of shell and the type command are both command
+in WIT, which keeps the types and the functions of an interface in one
+namespace. Rename one of them
+```
+
+The type `Command` was in `lib/task.hnd`, and the operation `command` is in
+`lib/shell.hnd`. The two files only meet in `lib/app.hnd`, so the error
+comes far from both.
+
+**The change.** Rename one of the two automatically in the WIT, such as
+the type to `command-type`, when they clash. The host matches operations
+by name, so keep the operation's name.
+
+## 11. Recursive types across the boundary
+
+**The problem.** A recursive type, such as a widget tree, cannot be a WIT
+type. `lib/ui.hnd` flattens each view into an array of nodes, where each
+node names its children by index.
+
+This is now cheap: since `push` writes in place, `flatten` takes 71 ms for
+100,000 nodes. So this item is the least urgent.
+
+**The change.** Lower a recursive type to a flat list and indices in the
+WIT, and lift it back in the program, as `flatten` does by hand.
+
+## Already fixed
+
+These problems came up earlier and are fixed in `3cecf12`:
+
+- `push` and `++` copied the whole array or string. `flatten` took 5.1 s
+  for 50,000 nodes; it now takes 35 ms.
+- A string had no fast index by character, and a character was a string.
+  `char_at`, `Char` and `from_code` fixed both, and made the JSON parser
+  possible.

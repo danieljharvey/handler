@@ -44,6 +44,10 @@ module Compiler.Typecheck.Types
     takeVia,
     pendingById,
     NumberUse (..),
+    NumberClass (..),
+    markIntegral,
+    isIntegralVar,
+    trying,
     addNumberUse,
     takeNumberUses,
     putNumberUses,
@@ -74,7 +78,7 @@ where
 
 import Compiler.Types
 import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
-import Control.Monad.State.Strict (State, evalState, gets, modify')
+import Control.Monad.State.Strict (State, evalState, get, gets, modify', put)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
@@ -109,6 +113,7 @@ data Type
   | TypeString
   | TypeChar
   | TypeFloat
+  | TypeInt64
   | -- | A record. The fields are kept in label order, so two records with
     -- the same fields are the same type however they were written.
     --
@@ -246,6 +251,7 @@ applyType subst = go
     go TypeString = TypeString
     go TypeChar = TypeChar
     go TypeFloat = TypeFloat
+    go TypeInt64 = TypeInt64
     go (TypeRecord fields tailVar) =
       let applied = [(name, go ty) | (name, ty) <- fields]
        in case tailVar >>= solvedTail of
@@ -451,7 +457,12 @@ data InferState = InferState
     -- | The uses of @+@, @<@ and the rest whose type was not known where
     -- they were written: an int or a float, or for @<@ also a character.
     -- See 'NumberUse'.
-    isNumbers :: [NumberUse]
+    isNumbers :: [NumberUse],
+    -- | The variables that can only be an @Int@ or an @Int64@: a
+    -- whole-number literal's, and any variable one has been made equal to.
+    -- Unifying one with any other type fails at once, as if it were an
+    -- @Int@.
+    isIntegral :: S.Set TypeVarId
   }
 
 -- | A use of an operator that takes two ints or two floats, kept until its
@@ -460,10 +471,33 @@ data InferState = InferState
 -- anywhere in it would have made it one of floats.
 data NumberUse = NumberUse
   { numberSpan :: Span,
-    -- | @<@ and the rest, which also order two characters.
-    numberOrders :: Bool,
+    -- | Which types the use takes.
+    numberClass :: NumberClass,
     numberType :: Type
   }
+
+-- | What a number use takes.
+data NumberClass
+  = -- | @<@ and the rest: an int, an @Int64@, a float or a character.
+    NumberOrders
+  | -- | @+@, @-@, @*@ and @/@: an int, an @Int64@ or a float.
+    NumberArithmetic
+  | -- | A whole-number literal and @%@: an int or an @Int64@.
+    NumberIntegral
+  deriving (Eq)
+
+-- | Say a variable can only be an @Int@ or an @Int64@.
+markIntegral :: TypeVarId -> Infer ()
+markIntegral var = Infer (modify' (\state -> state {isIntegral = S.insert var (isIntegral state)}))
+
+isIntegralVar :: TypeVarId -> Infer Bool
+isIntegralVar var = Infer (gets (S.member var . isIntegral))
+
+-- | Run a check, and put everything back as it was when it fails.
+trying :: Infer () -> Infer Bool
+trying (Infer action) = Infer $ do
+  saved <- get
+  catchError (True <$ action) (\_ -> False <$ put saved)
 
 -- | Keep a number use.
 addNumberUse :: NumberUse -> Infer ()
@@ -645,14 +679,40 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty [])
+  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty [] mempty)
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))
 declaredType name = Infer (gets (M.lookup name . isTypes))
 
+-- | Throw an error. A whole-number literal whose type nothing settled is
+-- an int by then, so a message names it as one.
 throwType :: TypeError -> Infer a
-throwType = Infer . throwError
+throwType err = Infer $ do
+  state <- get
+  let ints = Subst (M.fromSet (const TypeInt) (isIntegral state)) mempty
+      shown = applyType ints . applyType (isSubst state)
+  throwError (mapErrorTypes shown err)
+
+-- | Every type an error holds.
+mapErrorTypes :: (Type -> Type) -> TypeError -> TypeError
+mapErrorTypes f = \case
+  TypeMismatch s a b -> TypeMismatch s (f a) (f b)
+  OccursCheck s v t -> OccursCheck s v (f t)
+  NoSuchField s l t -> NoSuchField s l (f t)
+  SpreadNotKnown s t -> SpreadNotKnown s (f t)
+  NotARecord s l t -> NotARecord s l (f t)
+  NotAVariant s t -> NotAVariant s (f t)
+  ShapeIsNotNamed s a b -> ShapeIsNotNamed s (f a) (f b)
+  MissingField s t l -> MissingField s (f t) l
+  IfWithoutElse s t -> IfWithoutElse s (f t)
+  DefaultMismatch s n l a b -> DefaultMismatch s n l (f a) (f b)
+  NotComparable s t -> NotComparable s (f t)
+  EqualNotComparable s t -> EqualNotComparable s (f t)
+  SignatureTooGeneral s v t -> SignatureTooGeneral s v (f t)
+  MethodNeedsKnownType s i t -> MethodNeedsKnownType s i (f t)
+  NoInstance s c i t -> NoInstance s c i (f t)
+  other -> other
 
 -- | Run the handler on an error the action throws, to say it another way.
 catchType :: Infer a -> (TypeError -> Infer a) -> Infer a
@@ -738,6 +798,7 @@ fromSurfaceWith arrowRow assign = \case
   TString -> pure TypeString
   TChar -> pure TypeChar
   TFloat -> pure TypeFloat
+  TInt64 -> pure TypeInt64
   TRecord fields ->
     -- A written record type names every field it has, so it is closed.
     (\built -> TypeRecord (sortFields built) Nothing)

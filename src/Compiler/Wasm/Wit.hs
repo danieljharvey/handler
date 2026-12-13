@@ -121,6 +121,7 @@ witType types = \case
   TString -> "string"
   TChar -> "char"
   TFloat -> "f64"
+  TInt64 -> "s64"
   TUnit -> "unit"
   TRecord fields -> escaped (recordName types fields)
   -- The whole point of an alias: the world says what the program said.

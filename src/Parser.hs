@@ -440,6 +440,7 @@ spellTy = \case
   TString -> "String"
   TChar -> "Char"
   TFloat -> "Float"
+  TInt64 -> "Int64"
   TUnit -> "Unit"
   TVar (TyVar v) -> T.unpack v
   TApply (TyVar v) args -> T.unpack v <> "<" <> intercalate ", " (map spellTy args) <> ">"
@@ -756,7 +757,14 @@ operation :: Parser Operation
 operation = Operation <$> name
 
 integer :: Parser Int
-integer = lexeme L.decimal
+integer = lexeme (wholeNumber 9223372036854775807)
+
+-- | Digits, up to a bound. A number past it is an error and not a number
+-- that wrapped: the widest a literal can be is an Int64.
+wholeNumber :: Integer -> Parser Int
+wholeNumber bound = do
+  n <- L.decimal
+  if n > bound then fail "a number past 64 bits" else pure (fromInteger n)
 
 -- | @-42@: a minus with a number straight after it, and no space between.
 --
@@ -764,7 +772,7 @@ integer = lexeme L.decimal
 -- reads. An argument cannot be one, so @n -1@ is still @n@ take away one,
 -- and a negative argument is written @f (-1)@.
 negativeInteger :: Parser Int
-negativeInteger = negate <$> (try (char '-' <* lookAhead digitChar) *> integer)
+negativeInteger = negate <$> (try (char '-' <* lookAhead digitChar) *> lexeme (wholeNumber 9223372036854775808))
 
 -- | @1.5@, @0.25@, @1e3@ or @2.5E-7@: digits with a fraction, an exponent
 -- or both. Digits alone are an int. The text is read the way @parse_float@
@@ -867,6 +875,7 @@ atomTypeParser =
     toType "String" [] = TString
     toType "Char" [] = TChar
     toType "Float" [] = TFloat
+    toType "Int64" [] = TInt64
     toType "Unit" [] = TUnit
     toType "Array" [held] = TArray held
     toType other args = TNamed (TyName other) args
@@ -2747,6 +2756,7 @@ resolve program = do
         TString -> pure ()
         TChar -> pure ()
         TFloat -> pure ()
+        TInt64 -> pure ()
         TUnit -> pure ()
         TArray (TVar _) -> pure ()
         -- Array with its argument left off, for a class like Functor.

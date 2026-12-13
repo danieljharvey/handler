@@ -271,6 +271,7 @@ tyNames = \case
   TString -> mempty
   TChar -> mempty
   TFloat -> mempty
+  TInt64 -> mempty
   TUnit -> mempty
   TVar _ -> mempty
   TApply _ args -> foldMap tyNames args
@@ -608,6 +609,7 @@ encTy = \case
   TString -> B.char7 'S'
   TChar -> B.char7 'C'
   TFloat -> B.char7 'F'
+  TInt64 -> B.char7 'W'
   TUnit -> B.char7 'U'
   TRecord fields -> B.char7 'r' <> encList (\(l, t) -> encLabel l <> encTy t) fields
   TVariant cases -> B.char7 'v' <> encList (\(l, t) -> encLabel l <> encTy t) cases

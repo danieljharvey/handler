@@ -92,6 +92,7 @@ module Compiler.Types
     showFloat,
     floatSource,
     readFloat,
+    readInt64,
     isHostPrint,
     hostReads,
     isHostDiscard,
@@ -100,6 +101,7 @@ where
 
 import Data.Bits (shiftR, (.&.))
 import Data.Char (isDigit, ord)
+import Data.Int (Int32, Int64)
 import Data.List (sortOn)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
@@ -635,6 +637,7 @@ instanceHead = \case
   TString -> "String"
   TChar -> "Char"
   TFloat -> "Float"
+  TInt64 -> "Int64"
   TUnit -> "Unit"
   TArray _ -> "Array"
   _ -> "?"
@@ -775,6 +778,8 @@ ordInstances =
        in If (node (Prim PLess [code' x, code' y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater"))),
     -- By value. A NaN is neither less nor equal, so it is Greater.
     ordInstance TFloat $ \x y ->
+      If (node (Prim PLess [x, y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater"))),
+    ordInstance TInt64 $ \x y ->
       If (node (Prim PLess [x, y])) (ordering "Less") (node (If (node (Prim PEq [x, y])) (ordering "Equal") (ordering "Greater")))
   ]
   where
@@ -902,6 +907,10 @@ data Ty
     -- comparisons take two of these or two ints, and the typechecker decides
     -- which where they are written.
     TFloat
+  | -- | @Int64@. A 64-bit integer that wraps, as @i64@ does. A whole-number
+    -- literal is an @Int@ or an @Int64@, as the typechecker decides; one past
+    -- 32 bits is always an @Int64@.
+    TInt64
   | -- | @{ x : int, y : string }@. Closed: there is no row variable yet, so
     -- a record type names every field it has.
     TRecord [(Label, Ty)]
@@ -1027,6 +1036,18 @@ data PrimOp
   | -- | @show_float x@. The shortest text that reads back as the same
     -- float. See 'showFloat'.
     PShowFloat
+  | -- | @to_int64 n@. The same number, 64 bits wide.
+    PToInt64
+  | -- | @wrap_int n@. The low 32 bits of an @Int64@, as an @Int@.
+    PWrapInt
+  | -- | @parse_int64 s@. @Some@ of the number a string spells, or @None@
+    -- when it spells none or one past 64 bits. See 'readInt64'.
+    PParseInt64
+  | -- | @show_int64 n@. The number in decimal.
+    PShowInt64
+  | -- | @truncate x@ where the typechecker said it answers an @Int64@. No
+    -- program names it; see 'Compiler.Typecheck.widenInt64'.
+    PTruncate64
   deriving (Eq, Ord, Show)
 
 -- | What an operator takes, one type for each operand. The length of the
@@ -1062,6 +1083,11 @@ primOperandTypes = \case
   PTruncate -> Just [TFloat]
   PParseFloat -> Just [TString]
   PShowFloat -> Just [TFloat]
+  PToInt64 -> Just [TInt]
+  PWrapInt -> Just [TInt64]
+  PParseInt64 -> Just [TString]
+  PShowInt64 -> Just [TInt64]
+  PTruncate64 -> Just [TFloat]
   PNot -> Just [TBool]
   -- A string is taken apart by a character count, so the two operands are
   -- not the same type. That is why this answers a list and not one type.
@@ -1107,6 +1133,11 @@ primResultType = \case
   PTruncate -> TInt
   PParseFloat -> TNamed (tdName optionType) [TFloat]
   PShowFloat -> TString
+  PToInt64 -> TInt64
+  PWrapInt -> TInt
+  PParseInt64 -> TNamed (tdName optionType) [TInt64]
+  PShowInt64 -> TString
+  PTruncate64 -> TInt64
 
 -- | What an array operator's @a@ is called in its signature.
 element :: Ty
@@ -1144,6 +1175,7 @@ isValuePrim = \case
   PCharAt -> True
   PFromCode -> True
   PParseFloat -> True
+  PParseInt64 -> True
   PArray -> True
   PSize -> True
   PGet -> True
@@ -1175,7 +1207,11 @@ builtinFunctions =
       (Identifier "to_float", PToFloat),
       (Identifier "truncate", PTruncate),
       (Identifier "parse_float", PParseFloat),
-      (Identifier "show_float", PShowFloat)
+      (Identifier "show_float", PShowFloat),
+      (Identifier "to_int64", PToInt64),
+      (Identifier "wrap_int", PWrapInt),
+      (Identifier "parse_int64", PParseInt64),
+      (Identifier "show_int64", PShowInt64)
     ]
 
 -- | The effect label. Handlers match on this.
@@ -1210,6 +1246,7 @@ data Lit
   | LString Text
   | LChar Char
   | LFloat Double
+  | LInt64 Int64
   | LUnit
   deriving (Eq, Ord)
 
@@ -1220,6 +1257,7 @@ instance Show Lit where
   show (LString text) = show text
   show (LChar c) = charLiteral c
   show (LFloat x) = showFloat x
+  show (LInt64 n) = show n
   show LUnit = "()"
 
 -- | A character as it is written in the source: in single quotes, with the
@@ -1341,10 +1379,39 @@ applyPrim op operands = case operands of
     PLessEq -> Just (LBool (a <= b))
     PGreaterEq -> Just (LBool (a >= b))
     _ -> Nothing
-  [ComparedLit (LInt n)]
-    | PToFloat <- op -> Just (LFloat (fromIntegral n))
+  [ComparedLit (LInt n)] -> case op of
+    PToFloat -> Just (LFloat (fromIntegral n))
+    -- An int is 32 bits on Wasm, so only its low 32 bits are its value.
+    PToInt64 -> Just (LInt64 (fromIntegral (fromIntegral n :: Int32)))
+    _ -> Nothing
+  [ComparedLit (LInt64 n)] -> case op of
+    PToFloat -> Just (LFloat (fromIntegral n))
+    PWrapInt -> Just (LInt (fromIntegral (fromIntegral n :: Int32)))
+    PShowInt64 -> Just (LString (T.pack (show n)))
+    _ -> Nothing
+  -- Int64 wraps, as i64 does. A division by zero is 0 and the remainder is
+  -- what was divided, as for an int, and the one quotient past the range,
+  -- the least value over -1, wraps to itself where i64.div_s would trap.
+  [ComparedLit (LInt64 a), ComparedLit (LInt64 b)] -> case op of
+    PAdd -> Just (LInt64 (a + b))
+    PSub -> Just (LInt64 (a - b))
+    PMul -> Just (LInt64 (a * b))
+    PDiv
+      | b == 0 -> Just (LInt64 0)
+      | b == -1 -> Just (LInt64 (negate a))
+      | otherwise -> Just (LInt64 (a `quot` b))
+    PMod
+      | b == 0 -> Just (LInt64 a)
+      | b == -1 -> Just (LInt64 0)
+      | otherwise -> Just (LInt64 (a `rem` b))
+    PLess -> Just (LBool (a < b))
+    PGreater -> Just (LBool (a > b))
+    PLessEq -> Just (LBool (a <= b))
+    PGreaterEq -> Just (LBool (a >= b))
+    _ -> Nothing
   [ComparedLit (LFloat x)] -> case op of
     PTruncate -> Just (LInt (truncateFloat x))
+    PTruncate64 -> Just (LInt64 (truncateFloat64 x))
     PShowFloat -> Just (LString (T.pack (showFloat x)))
     _ -> Nothing
   -- IEEE 754 arithmetic, which is what Double and f64 both do.
@@ -1393,6 +1460,8 @@ data ValueAnswer v
     AnswerSomeChar Char
   | -- | @Some@ of a float, which the machine builds itself.
     AnswerSomeFloat Double
+  | -- | @Some@ of an @Int64@, which the machine builds itself.
+    AnswerSomeInt64 Int64
   | AnswerNone
   deriving (Eq, Show)
 
@@ -1421,6 +1490,7 @@ applyValuePrim asInt asString asArray op operands = case (op, operands) of
     pure (if at < 0 || at >= T.length text then AnswerNone else AnswerSomeChar (T.index text at))
   (PFromCode, [n]) -> (\code -> if isCharCode code then AnswerSomeChar (toEnum code) else AnswerNone) <$> asInt n
   (PParseFloat, [s]) -> maybe AnswerNone AnswerSomeFloat . readFloat <$> asString s
+  (PParseInt64, [s]) -> maybe AnswerNone AnswerSomeInt64 . readInt64 <$> asString s
   (PArray, _) -> Just (AnswerArray (Seq.fromList operands))
   (PSize, [xs]) -> AnswerInt . Seq.length <$> asArray xs
   (PGet, [xs, i]) -> do
@@ -1453,6 +1523,7 @@ answerWith lit array variant unit = \case
   AnswerSomeInt n -> variant (Label "Some") (lit (LInt n))
   AnswerSomeChar c -> variant (Label "Some") (lit (LChar c))
   AnswerSomeFloat x -> variant (Label "Some") (lit (LFloat x))
+  AnswerSomeInt64 n -> variant (Label "Some") (lit (LInt64 n))
   AnswerNone -> variant (Label "None") unit
 
 -- | The number a string spells: an optional @-@, then one or more of the
@@ -1474,6 +1545,30 @@ readInt text = do
   let magnitude = T.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 significant
       value = if negative then negate magnitude else magnitude
   if value < -2147483648 || value > 2147483647 then Nothing else Just (fromInteger value)
+
+-- | The number a string spells, the way 'readInt' reads one, within 64 bits.
+readInt64 :: Text -> Maybe Int64
+readInt64 text = do
+  let (negative, digits) = case T.uncons text of
+        Just ('-', rest) -> (True, rest)
+        _ -> (False, text)
+  if not (T.null digits) && T.all isDigit digits then Just () else Nothing
+  let significant = T.dropWhile (== '0') digits
+  if T.length significant > 19 then Nothing else Just ()
+  let magnitude = T.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 significant
+      value = if negative then negate magnitude else magnitude
+  if value < toInteger (minBound :: Int64) || value > toInteger (maxBound :: Int64)
+    then Nothing
+    else Just (fromInteger value)
+
+-- | The integer part of a float as an @Int64@, the way
+-- @i64.trunc_sat_f64_s@ answers.
+truncateFloat64 :: Double -> Int64
+truncateFloat64 x
+  | isNaN x = 0
+  | x >= 9223372036854775807 = maxBound
+  | x <= -9223372036854775808 = minBound
+  | otherwise = truncate x
 
 -- | The int part of a float, toward zero, the way @i32.trunc_sat_f64_s@
 -- answers: past either end of the int range is that end, and NaN is 0.
