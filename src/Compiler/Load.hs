@@ -56,7 +56,8 @@ import Control.Exception (IOException, try)
 import Control.Monad (foldM, unless, when)
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString qualified as BS
-import Data.List (isPrefixOf, nub, sortOn)
+import Data.Char (isDigit)
+import Data.List (isPrefixOf, nub, sortOn, stripPrefix)
 import Data.Map qualified as M
 import Data.Set qualified as S
 import Data.Text (Text)
@@ -1215,13 +1216,18 @@ importMessage = \case
     | otherwise -> T.unpack c <> " is not imported. It is a case of " <> T.unpack t <> ", from " <> path <> ", so import it from there"
   TypeNotImported _ n path -> "the type " <> T.unpack n <> " is not imported. It is from " <> path <> ", so import it from there"
 
--- | A report names its file @input@. Another file is named by its path.
+-- | A report names its file @input@, as @input\@3:4@, or as @input:3:4@ at
+-- the start of a line. Another file, or the entry file on the command line,
+-- is named by its path.
 relabel :: FilePath -> String -> String
 relabel path = unlines . map one . lines
   where
     one line = case breakOn "input@" line of
       Just (before, after) -> before <> path <> "@" <> after
-      Nothing -> line
+      -- A position by itself starts its line.
+      Nothing -> case stripPrefix "input:" line of
+        Just after@(c : _) | isDigit c -> path <> ":" <> after
+        _ -> line
     breakOn needle = go ""
       where
         go _ [] = Nothing

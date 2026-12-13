@@ -100,7 +100,7 @@ module Compiler.Types
 where
 
 import Data.Bits (shiftR, (.&.))
-import Data.Char (isDigit, ord)
+import Data.Char (isDigit, isPrint, ord)
 import Data.Int (Int32, Int64)
 import Data.List (sortOn)
 import Data.Map qualified as M
@@ -110,6 +110,7 @@ import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Float (castDoubleToWord64)
+import Numeric (showHex)
 
 -------------------------------------------------------------------------------
 -- annotations
@@ -1266,7 +1267,9 @@ charLiteral :: Char -> String
 charLiteral c = "'" <> escapeChar '\'' c <> "'"
 
 -- | One character inside a literal whose quote is @quote@. A control
--- character with a name is written by its name, so none lands raw in a file.
+-- character with a name is written by its name, and any other character
+-- that does not print, such as a zero-width space, by its code point, so
+-- none lands raw in a file.
 escapeChar :: Char -> Char -> String
 escapeChar quote = \case
   '\\' -> "\\\\"
@@ -1279,21 +1282,12 @@ escapeChar quote = \case
   '\v' -> "\\v"
   c
     | c == quote -> ['\\', c]
-    -- Any other control character by its number.
-    | c < ' ' || c == '\DEL' -> '\\' : show (fromEnum c)
-    | otherwise -> [c]
+    | c == ' ' || isPrint c -> [c]
+    | otherwise -> "\\u{" <> showHex (fromEnum c) "}"
 
--- | A string's characters as they are written inside its quotes. A number
--- escape followed by a digit gets @\\&@ between them, or the digit would be
--- read as part of the number.
+-- | A string's characters as they are written inside its quotes.
 escapeString :: String -> String
-escapeString = \case
-  [] -> []
-  c : rest@(next : _)
-    | numbered c && next >= '0' && next <= '9' -> escapeChar '"' c <> "\\&" <> escapeString rest
-  c : rest -> escapeChar '"' c <> escapeString rest
-  where
-    numbered c = (c < ' ' || c == '\DEL') && c `notElem` ("\n\t\r\a\b\f\v" :: String)
+escapeString = concatMap (escapeChar '"')
 
 -- | Whether a number is the number of a character: 0 to 0x10FFFF, and not a
 -- surrogate. Every machine asks this, so @from_code@ agrees on all of them.

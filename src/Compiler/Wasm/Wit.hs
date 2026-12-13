@@ -102,18 +102,18 @@ renderWitError position = \case
 --
 -- 'Nothing' is unit, which is no result at all. A function cannot leave at
 -- all, and saying so beats handing back a number that means nothing.
-witAnswer :: [TypeDecl] -> Span -> Type -> Either WitError (Maybe String)
+witAnswer :: Naming -> Span -> Type -> Either WitError (Maybe String)
 witAnswer types ann answerType = case nameByShape types <$> toSurface answerType of
   Just TUnit -> Right Nothing
   Just ty | crosses (tableOf types) ty -> Right (Just (witType types ty))
   _ -> Left (AnswerCannotCross ann)
 
-tableOf :: [TypeDecl] -> TypeTable
-tableOf = typeTable
+tableOf :: Naming -> TypeTable
+tableOf = typeTable . namingTypes
 
 -- | A type, as WIT writes it. A record is named, so it is named by where it
 -- comes in 'recordsIn'.
-witType :: [TypeDecl] -> Ty -> String
+witType :: Naming -> Ty -> String
 witType types = \case
   TInt -> "s32"
   -- The ABI carries a bool as a number, but WIT has a name for it.
@@ -134,8 +134,8 @@ witType types = \case
   -- arguments. Anything else is an alias, so what it stands for goes in
   -- instead.
   ty@(TNamed name args)
-    | Just _ <- witCases (typeTable types) ty -> escaped (variantName types name args)
-    | otherwise -> maybe "unit" (witType types) (expand (typeTable types) name args)
+    | Just _ <- witCases (tableOf types) ty -> escaped (variantName types name args)
+    | otherwise -> maybe "unit" (witType types) (expand (tableOf types) name args)
   TVariant _ -> "unit"
   TArray held -> "list<" <> witType types held <> ">"
   TVar (TyVar name) -> T.unpack name
@@ -148,10 +148,10 @@ witType types = \case
 -- A @type@ declaration gives one a real name, and that is the point of
 -- writing one. Without it the name is made from the labels, which is stable
 -- for one program and means nothing outside it.
-recordName :: [TypeDecl] -> [(Label, Ty)] -> String
+recordName :: Naming -> [(Label, Ty)] -> String
 recordName types fields =
   case [ name
-       | TypeDecl {tdName = TyName name, tdParams = [], tdType = TRecord same} <- types,
+       | TypeDecl {tdName = TyName name, tdParams = [], tdType = TRecord same} <- namingTypes types,
          same == fields
        ] of
     (name : _) -> typeName types (TyName name)
@@ -159,7 +159,7 @@ recordName types fields =
 
 -- | What WIT calls a variant with arguments: its name, then theirs. WIT has
 -- no generics, so @either<int, string>@ is @either-s32-string@.
-variantName :: [TypeDecl] -> TyName -> [Ty] -> String
+variantName :: Naming -> TyName -> [Ty] -> String
 variantName types name args =
   intercalate "-" (typeName types name : map (map tidy . filter (/= '%') . witType types) args)
   where
@@ -211,7 +211,7 @@ declaredName (DeclaredVariant name _) = name
 -- | Everything reachable from these types that needs its own line, innermost
 -- first, without repeats. A type has to be declared before whatever mentions
 -- it.
-declarationsIn :: [TypeDecl] -> [Ty] -> [Declared]
+declarationsIn :: Naming -> [Ty] -> [Declared]
 declarationsIn types = foldl add []
   where
     add seen ty = case ty of
@@ -251,7 +251,7 @@ declarationsIn types = foldl add []
       | declaredName one `elem` map declaredName seen = seen
       | otherwise = seen <> [one]
 
-renderDeclared :: [TypeDecl] -> Declared -> String
+renderDeclared :: Naming -> Declared -> String
 renderDeclared types = \case
   DeclaredRecord name fields ->
     "record "
@@ -284,7 +284,7 @@ renderDeclared types = \case
 -- Only records. A scalar is already fully described by @s32@, and guessing
 -- between @inches@ and @feet@ would put something in the world that is not
 -- true.
-nameByShape :: [TypeDecl] -> Ty -> Ty
+nameByShape :: Naming -> Ty -> Ty
 nameByShape types ty = case ty of
   -- A variant is named by its cases, which belong to one declaration.
   TVariant _ -> nameVariants table ty
@@ -292,7 +292,7 @@ nameByShape types ty = case ty of
     -- Only an alias with no parameters can name a shape. A parameterised
     -- one stands for a different shape for every argument.
     case [ name
-         | TypeDecl {tdName = name, tdParams = [], tdType = shape} <- types,
+         | TypeDecl {tdName = name, tdParams = [], tdType = shape} <- namingTypes types,
            sameShape table shape ty
          ] of
       (found : _) -> TNamed found []
@@ -337,8 +337,8 @@ witImports decls imports =
 -- itself never appears.
 witWorld ::
   Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
-witWorld ann answerType types decls imports = do
-  interfaces <- witInterfaces types decls imports
+witWorld ann answerType declared' decls imports = do
+  interfaces <- witInterfaces declared' decls imports
   answer <- witAnswer types ann answerType
   let answerShape = nameByShape types <$> toSurface answerType
       declared = declarationsIn types (maybe [] pure answerShape)
@@ -360,19 +360,38 @@ witWorld ann answerType types decls imports = do
         )
   where
     imported = importedDecls decls imports
+    types = namingFor declared' imported
 
 -- | The package and its interfaces, with no world.
 --
 -- A host that implements the interfaces needs exactly this, so there is one
 -- of it and the two cannot drift apart.
 witInterfaces :: [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
-witInterfaces types decls imports = do
+witInterfaces declared decls imports = do
   interfaces <- traverse (renderInterface types) imported
   pure (unlines (["package " <> packageName <> ";", ""] <> concat interfaces))
   where
     imported = importedDecls decls imports
+    types = namingFor declared imported
 
-renderInterface :: [TypeDecl] -> EffectDecl -> Either WitError [String]
+-- | The types of a program, and the names its interfaces and their
+-- functions take in WIT, which no type may take as well.
+data Naming = Naming
+  { namingTypes :: [TypeDecl],
+    namingTaken :: S.Set String
+  }
+
+namingFor :: [TypeDecl] -> [EffectDecl] -> Naming
+namingFor types imported =
+  Naming
+    types
+    ( S.fromList
+        ( map interfaceName imported
+            <> [functionName (opName sig) | decl <- imported, sig <- edOps decl]
+        )
+    )
+
+renderInterface :: Naming -> EffectDecl -> Either WitError [String]
 renderInterface types decl = do
   case [ (sig, name)
        | sig <- edOps decl,
@@ -391,7 +410,7 @@ renderInterface types decl = do
     declared = declarationsIn types (signatureTypes decl)
     signatureTypes d = concat [[opParam sig, opResult sig] | sig <- edOps d]
 
-renderFunction :: [TypeDecl] -> Effect -> OpSig -> Either WitError String
+renderFunction :: Naming -> Effect -> OpSig -> Either WitError String
 renderFunction types effect sig = do
   parameter <- boundary (opParam sig)
   result <- boundary (opResult sig)
@@ -422,13 +441,21 @@ interfaceName decl = fileQualified (edFile decl) (kebab effect)
 -- | What WIT calls a declared type: the name its file gave it, or that name
 -- after its file's when another type of the program has the same one. Two
 -- files may each have a @point@, and one world cannot declare two.
-typeName :: [TypeDecl] -> TyName -> String
+--
+-- WIT keeps the types and the functions of an interface in one namespace,
+-- and the types and the imports of a world in another. So a type with the
+-- name of an operation or an effect gets @-type@ after it. The host finds
+-- an operation by its name, so the operation keeps its own.
+typeName :: Naming -> TyName -> String
 typeName types name@(TyName named)
-  | any clashes types = fileQualified (tdFile =<< own) (kebabType named)
-  | otherwise = kebabType named
+  | plain `S.member` namingTaken types = plain <> "-type"
+  | otherwise = plain
   where
+    plain
+      | any clashes (namingTypes types) = fileQualified (tdFile =<< own) (kebabType named)
+      | otherwise = kebabType named
     clashes d = tdName d /= name && baseOf (tdName d) == baseName named
-    own = case [d | d <- types, tdName d == name] of
+    own = case [d | d <- namingTypes types, tdName d == name] of
       (d : _) -> Just d
       [] -> Nothing
     baseOf (TyName n) = baseName n

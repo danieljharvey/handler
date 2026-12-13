@@ -1,1 +1,11 @@
-: the effect sink and the type sink are both sink in WIT, which keeps the types and the imports of a world in one namespace. Rename one of them
+package handler:program;
+
+interface sink {
+  discard: func(v: s32);
+}
+
+world program {
+  enum sink-type { full, empty }
+  import sink;
+  export run: func() -> sink-type;
+}

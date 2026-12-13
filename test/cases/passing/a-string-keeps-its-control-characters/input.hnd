@@ -1,11 +1,11 @@
 -- Every escape a string literal reads, the printer writes back the same
 -- way, so a control character never lands raw in a file. One with no name
--- is written by its number, and a digit after a number is kept apart by \&.
+-- is written by its code point, so a digit after it stays a digit.
 let controls = "\a\b\t\n\v\f\r";
 
-let numbered = "\0\1\&2\127";
+let numbered = "\u{0}\u{1}2\u{7f}";
 
 length controls
   + (if controls == "\a\b" ++ "\t\n\v\f\r" then 100 else 0)
   + 1000 * length numbered
-  + (if '\0' == '\0' && code '\127' == 127 then 10000 else 0)
+  + (if '\u{0}' == '\u{0}' && code '\u{7f}' == 127 then 10000 else 0)

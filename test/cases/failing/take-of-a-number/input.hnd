@@ -1,0 +1,4 @@
+-- take cuts a string or an array, and a number is neither.
+let n = take 12 1;
+
+n

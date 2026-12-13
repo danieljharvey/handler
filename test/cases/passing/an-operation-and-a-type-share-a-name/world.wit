@@ -1,1 +1,11 @@
-: discard of sink and the type discard are both discard in WIT, which keeps the types and the functions of an interface in one namespace. Rename one of them
+package handler:program;
+
+interface sink {
+  enum discard-type { red, green }
+  discard: func(v: discard-type);
+}
+
+world program {
+  import sink;
+  export run: func() -> s32;
+}

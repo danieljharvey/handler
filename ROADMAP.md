@@ -3248,10 +3248,11 @@ number or -1, and the arms test that. See `HCharCode` and `onlyMatched` in
 `Compiler.Wasm.Emit`. In the JSON parser this took the long string from
 125 ms to 60 ms at 8 MB.
 
-**Escapes the printer writes.** A control character with no name is written
-by its number, `'\0'`, and a digit after a number in a string is kept apart
-with `\&`: `"\1\&2"`. The printer wrote a NUL raw before, which made a file
-binary.
+**Escapes the printer writes.** A control character with a name is written
+by its name, `'\n'`. Any other character that does not print, such as a NUL
+or a zero-width space, is written by its code point, `'\u{0}'`, `"\u{200b}"`.
+A literal reads `\u{X}` to `\u{XXXXXX}`, and refuses a surrogate or a value
+past `10FFFF`. The printer wrote a NUL raw before, which made a file binary.
 
 ### A string has room to grow
 

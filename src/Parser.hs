@@ -80,6 +80,7 @@ import Compiler.Types
 import Compiler.Unit (freeVars, renameExpr, shiftMadeUp)
 import Control.Monad (unless, when)
 import Control.Monad.State (State, evalState, get, modify, put)
+import Data.Char (digitToInt)
 import Data.Either (lefts, rights)
 import Data.Foldable (traverse_)
 import Data.List (intercalate, nub, sortOn)
@@ -801,12 +802,30 @@ negativeFloat = negate <$> (try (char '-' <* lookAhead digitChar) *> floatLitera
 -- | @"text"@, with the usual escapes. 'L.charLiteral' reads one character of
 -- Haskell-style source, which is what @\n@ and @\"@ need.
 stringLiteral :: Parser String
-stringLiteral = lexeme (char '"' *> manyTill L.charLiteral (char '"'))
+stringLiteral = lexeme (char '"' *> manyTill literalCharacter (char '"'))
 
 -- | @'a'@: one character, with the escapes a string has. An identifier
 -- may hold @'@ only after its first character, so nothing else starts so.
 characterLiteral :: Parser Char
-characterLiteral = lexeme (char '\'' *> L.charLiteral <* char '\'')
+characterLiteral = lexeme (char '\'' *> literalCharacter <* char '\'')
+
+-- | One character of a literal: @\u{e9}@, one to six hex digits that name
+-- a code point, or what 'L.charLiteral' reads. A surrogate, or a value past
+-- @10FFFF@, is no character, so it is refused where it is written.
+literalCharacter :: Parser Char
+literalCharacter = codePoint <|> L.charLiteral
+  where
+    codePoint = do
+      _ <- try (string "\\u{")
+      digits <- some hexDigitChar <?> "the hex digits of a code point"
+      _ <- char '}' <?> "} after at most six hex digits"
+      let value = foldl (\n d -> n * 16 + toInteger (digitToInt d)) 0 digits
+      if length digits > 6 || value > 0x10FFFF
+        then fail ("\\u{" <> digits <> "} is past 10FFFF, the last code point")
+        else
+          if value >= 0xD800 && value <= 0xDFFF
+            then fail ("\\u{" <> digits <> "} is a surrogate, which is half of a UTF-16 pair and no character")
+            else pure (toEnum (fromInteger value))
 
 -------------------------------------------------------------------------------
 -- spans

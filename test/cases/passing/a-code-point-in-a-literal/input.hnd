@@ -1,0 +1,11 @@
+-- \u{...} names a code point by one to six hex digits, in a string or a
+-- character. The printer writes a character that prints as itself, and
+-- one that does not, such as a zero-width space, by its code point.
+let accented = "café";
+
+let hidden = "a\u{200b}b";
+
+let letter = 'A';
+
+length accented == 4 && length hidden == 3 && letter == 'A' && from_code 65533
+  == Some '�' && code '\u{10ffff}' == 1114111
