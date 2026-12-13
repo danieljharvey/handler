@@ -687,6 +687,7 @@ signatureNames (Expr at body) = here <> foldMap signatureNames body
   where
     here = case body of
       Let _ (Just said) _ _ -> [(n, at) | n <- tyNames' said]
+      Lambda _ (Just said) _ -> [(n, at) | n <- tyNames' said]
       LetRec group _ -> [(n, at) | Just said <- map rbSignature group, n <- tyNames' said]
       _ -> []
     tyNames' = \case
@@ -711,7 +712,7 @@ firstCall program = case [exprAnn bound | bound <- heads (pBody program), calls 
       LetRec _ rest -> heads rest
       _ -> []
     calls (Expr _ body) = case body of
-      Lambda _ _ -> False
+      Lambda {} -> False
       App _ _ -> True
       other -> any calls other
 
@@ -1068,7 +1069,7 @@ renameFree env e@(Expr at body)
   | M.null env = e
   | otherwise = Expr at $ case body of
       Var n -> Var (look env n)
-      Lambda p inner -> Lambda p (renameFree (M.delete p env) inner)
+      Lambda p said inner -> Lambda p said (renameFree (M.delete p env) inner)
       Let n said bound rest -> Let n said (renameFree env bound) (renameFree (M.delete n env) rest)
       LetRec group rest ->
         let inner = foldr (M.delete . rbName) env group

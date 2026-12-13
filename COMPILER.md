@@ -24,6 +24,18 @@ the most effect, because every task in every program meets them.
 
 ## 1. Type a lambda from where it goes
 
+**Done, with one limit.** The checker now passes a known type down: to a
+call's argument, an operation's argument, a case's payload, a record
+field, a signature, and the branches of `if` and `match`. A lambda checked
+against an arrow takes its parameter from it.
+
+The `fork` example above still needs a type, because nothing in `load`
+says that the `s` of `tasks<s>` is `State`. Check mode cannot find a type
+that is not there. Write `\s: State -> ..` (item 2). An effect row in a
+signature, such as `-{tasks<State>}->`, would be another way; it does not
+parse yet.
+
+
 **The problem.** A task ends with a change to the state, a function
 `State -> State`. The plain way to write one is refused:
 
@@ -72,6 +84,10 @@ fixes spreads with no other change.
 
 ## 2. A type on a lambda's argument
 
+**Done.** `\s: State -> body`. A type with an arrow in it goes in
+brackets: `\f: (Int -> Int) -> body`.
+
+
 **The problem.** No syntax gives a lambda's argument a type:
 
 ```
@@ -89,6 +105,10 @@ grammar needs brackets. The checker treats it like a signature on a
 the type.
 
 ## 3. A record literal takes its name from the expected type
+
+**Done.** `Waits { key: key, label: label, resume: r }` is a `Waiting<s>`.
+A record written where nothing says its type is still a shape.
+
 
 **The problem.** A named record type must be built by its name, even where
 the expected type is known:

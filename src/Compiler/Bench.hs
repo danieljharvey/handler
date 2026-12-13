@@ -151,7 +151,7 @@ runBenches cache path program prepared =
       Reported False _ -> True
       _ -> False
     sizeName decl = case exprBody (testBody decl) of
-      Let _ _ (Expr _ (Lambda (Identifier name) _)) _ -> T.unpack name
+      Let _ _ (Expr _ (Lambda (Identifier name) _ _)) _ -> T.unpack name
       _ -> "n"
 
 -- | The best time of each size, smallest size first.

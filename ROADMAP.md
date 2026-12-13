@@ -3066,6 +3066,34 @@ types: a fixed array, as before, with the plain layout, and a growable one
 when it is done. Measure first which uses got slower and by how much; the
 benches above moved by less than the noise of a busy machine.
 
+### A known type goes down: check mode
+
+`checkAgainst` types an expression against a type that is already known:
+the parameter of the function it goes to, what an operation or a case
+takes, a field of a known record, a signature, and the other branch of an
+`if` or `match`. It grew out of `inferAgainst`, which did this for a
+lambda under a signature only.
+
+- A lambda takes its parameter from the arrow before its body is read.
+- A record literal where a named record type goes is that type, so
+  `Waits { .. }` needs no `Wait { .. }` inside it.
+- A field of a record whose fields are known is checked against its type.
+- Anything else is inferred, and the caller unifies as before, so no error
+  message changed.
+
+**A type on a lambda's parameter.** `\s: State -> body`. `Lambda` holds the
+type as `Maybe Ty`, the way `Let` holds a signature. A type with an arrow
+goes in brackets, or its arrow would be read as the lambda's.
+
+**What check mode cannot do.** A type nothing in the unit knows stays
+unknown. In `perform fork { task: \u -> \s -> { ...s, .. } }`, nothing says
+which type the `s` of `tasks<s>` is, so the spread is still refused, and
+its message now says to write `\s: State ->`. An effect row in a
+signature, `State -{tasks<State>}-> State`, would also settle it. To do.
+
+Type-check time is the same: the platformer, egg and codec examples took
+the same time as before, within 0.03 s.
+
 ### A method in a `_` arm
 
 Fixed. A `_` arm is copied once for each case it covers, with the same

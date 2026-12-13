@@ -104,12 +104,12 @@ parserTests =
         "x" `parsesTo` e (Var (Identifier "x")),
       testCase "Lambda" $
         "\\x -> x"
-          `parsesTo` e (Lambda (Identifier "x") (e (Var (Identifier "x")))),
+          `parsesTo` e (Lambda (Identifier "x") Nothing (e (Var (Identifier "x")))),
       testCase "Application" $
         "(\\x -> x) 10"
           `parsesTo` e
             ( App
-                (e (Lambda (Identifier "x") (e (Var (Identifier "x")))))
+                (e (Lambda (Identifier "x") Nothing (e (Var (Identifier "x")))))
                 (e (Lit (LInt 10)))
             ),
       testCase "Application goes to the left" $
@@ -173,7 +173,7 @@ parserTests =
                     { rbName = Identifier "f",
                       rbSignature = Nothing,
                       rbParam = Identifier "x",
-                      rbBody = e (Lambda (Identifier "y") (e (Var (Identifier "y"))))
+                      rbBody = e (Lambda (Identifier "y") Nothing (e (Var (Identifier "y"))))
                     }
                 ]
                 (e (Var (Identifier "f")))

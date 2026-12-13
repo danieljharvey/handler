@@ -353,7 +353,15 @@ module.exports = grammar({
       field('right', $._comparison),
     )),
 
-    lambda: $ => seq('\\', field('parameter', $.name), '->', $._expression),
+    // \s: State -> body says what the parameter is. A type with an arrow
+    // goes in brackets, so the lambda's own arrow is not read as part of it.
+    lambda: $ => seq(
+      '\\',
+      field('parameter', $.name),
+      optional(seq(':', field('type', $._atom_type))),
+      '->',
+      $._expression,
+    ),
 
     // The else may be left out, and then goes with the nearest if.
     if_expression: $ => prec.right(seq(
