@@ -584,11 +584,13 @@ recursiveBinding env flat home word bindings = case bindings of
   [] -> ""
   (first : rest) ->
     one word first
-      <> concatMap (\b -> joiner <> one "and" b) rest
+      <> concatMap joined rest
   where
-    joiner
-      | flat = " "
-      | otherwise = "\n" <> pad home
+    -- A comment above an @and@ needs lines of its own, so a group that
+    -- has one is never flat.
+    joined b = case saidBefore env (andAt b) of
+      [] | flat -> " " <> one "and" b
+      said -> "\n" <> leadLines home said <> pad home <> one "and" b
     one opening b =
       let (params, core) = lambdas (rbBody b)
           names =
@@ -1578,8 +1580,19 @@ blockStops e
   where
     rest = case exprBody e of
       Let _ _ bound body -> exprStops bound <> blockStops body
-      LetRec bindings body -> concatMap (exprStops . rbBody) bindings <> blockStops body
+      LetRec bindings body -> andStops bindings <> concatMap (exprStops . rbBody) bindings <> blockStops body
       _ -> innerStops e
+
+-- | Where the comments above each @and@ of a recursive group go: just in
+-- front of the binding's body, so that they are not given to a statement
+-- inside it. 'recursiveBinding' prints them above the @and@. An
+-- instance's methods are a group too, but no @and@ joins them; only the
+-- parser makes a name with an @\@@.
+andStops :: [RecBinding (Expr Span)] -> [Int]
+andStops bindings = [andAt b | b <- drop 1 bindings, let Identifier name = rbName b, not ("@" `T.isInfixOf` name)]
+
+andAt :: RecBinding (Expr Span) -> Int
+andAt b = spanStart (exprAnn (rbBody b)) - 1
 
 exprStops :: Expr Span -> [Int]
 exprStops e = case exprBody e of
