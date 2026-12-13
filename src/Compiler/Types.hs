@@ -203,7 +203,8 @@ locateSpan label whole span'@(Span start end) =
 data ExprF e
   = Var Identifier
   | Lit Lit
-  | Lambda Identifier e
+  | -- | @\\x -> body@, or @\\x: T -> body@ with the type of its parameter.
+    Lambda Identifier (Maybe Ty) e
   | App e e
   | -- | @{ x = 1, y = 2 }@. The fields stay in the order they were written,
     -- so their effects run left to right.
@@ -808,7 +809,7 @@ ordInstances =
             around
               rest
               ( LetRec
-                  [RecBinding held Nothing x (node (Lambda y (node (body (node (Var x)) (node (Var y))))))]
+                  [RecBinding held Nothing x (node (Lambda y Nothing (node (body (node (Var x)) (node (Var y))))))]
                   (around rest (Let dictionary Nothing (node (Record [(Label "compare", node (Var held))])) rest))
               )
        in (decl, group)
@@ -1158,7 +1159,7 @@ isValue :: Expr a -> Bool
 isValue (Expr _ body) = case body of
   Var _ -> True
   Lit _ -> True
-  Lambda _ _ -> True
+  Lambda {} -> True
   Record fields -> all (isValue . snd) fields
   Spread base fields -> isValue base && all (isValue . snd) fields
   Variant _ payload -> isValue payload

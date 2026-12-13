@@ -61,7 +61,6 @@ import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeAlone, renderTypeError, typeErrorMessage, typeErrorSpan, typecheckCached, typecheckOpenCached)
 import Compiler.Typecheck.Types (Row (..), Type (..), TypeError, Typed (..))
 import Compiler.Types
-import Parser (builtinInstances)
 import Compiler.Unit (UnitHash, freeVars, hashText, performsNothingWritten, renderHash, splitUnits, unitHashes)
 import Compiler.Wasm.Embedded (Ending (..), Event (..), runEmbedded)
 import Compiler.Wasm.Emit (Host (Component), answerOf, emitModule)
@@ -79,6 +78,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Numeric (showHex)
+import Parser (builtinInstances)
 import System.Environment (lookupEnv)
 import System.Timeout (timeout)
 import Text.Read (readMaybe)
@@ -235,7 +235,7 @@ prepare cache program test = do
       RowExtend e _ rest -> e : rowEffects rest
       _ -> []
     lambdas e = case exprBody e of
-      Lambda param inner -> let (more, core) = lambdas inner in (param : more, core)
+      Lambda param Nothing inner -> let (more, core) = lambdas inner in (param : more, core)
       _ -> ([], e)
     -- A method names no binding: which instance it means is only known once
     -- it is typechecked. So a name that is a method reaches every instance

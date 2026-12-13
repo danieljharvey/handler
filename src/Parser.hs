@@ -1268,7 +1268,7 @@ instanceParser = do
       more <- many identifier
       _ <- symbol "="
       body <- exprParser
-      let nested param inner = Expr (exprAnn inner) (Lambda param inner)
+      let nested param inner = Expr (exprAnn inner) (Lambda param Nothing inner)
       pure (held, RecBinding {rbName = instanceBinding held ty, rbSignature = Nothing, rbParam, rbBody = foldr nested body more})
 
 opSigParser :: Parser OpSig
@@ -1489,7 +1489,7 @@ armStep held entry@(_, _, payload, body) rest = case payload of
               ( Let
                   miss
                   Nothing
-                  (Expr at (Lambda (madeUp "unit" at) rest))
+                  (Expr at (Lambda (madeUp "unit" at) Nothing rest))
                   (tryPattern miss held p body)
               )
   Just p
@@ -2073,13 +2073,16 @@ letNotHere = do
   setOffset start
   fancyFailure (S.singleton (M.ErrorCustom LetNeedsBrackets))
 
--- | @\\x -> body@
+-- | @\\x -> body@, or @\\x: T -> body@
 lambdaParser :: Parser (Expr Span)
 lambdaParser = spanned $ do
   _ <- symbol "\\"
   arg <- identifier
+  -- A type with an arrow in it goes in brackets, or its arrow would be
+  -- read as the lambda's: @\\f: (Int -> Int) -> f 1@.
+  said <- optional (symbol ":" *> atomTypeParser)
   _ <- symbol "->"
-  Lambda arg <$> exprParser
+  Lambda arg said <$> exprParser
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -2238,7 +2241,7 @@ testParser = do
       body <- exprParser
       end <- getOffset
       let at = Span start end
-          nested param inner = Expr (exprAnn inner) (Lambda param inner)
+          nested param inner = Expr (exprAnn inner) (Lambda param Nothing inner)
           named = Identifier word
           bound = Expr at (Let named signature (foldr nested body params) (Expr at (Var named)))
       pure (TestDecl at title (kindOf params) bound)
@@ -2272,7 +2275,7 @@ letBindingParser = do
   where
     -- @let f x y = e@ is @let f = \x -> \y -> e@. A made-up lambda takes the
     -- span of the body it wraps.
-    nested param body = Expr (exprAnn body) (Lambda param body)
+    nested param body = Expr (exprAnn body) (Lambda param Nothing body)
 
     -- @f x y : t = e@, one binding of a @let rec@ group. The first parameter
     -- is the one the closure takes, and the rest are lambdas inside it.
@@ -2859,7 +2862,7 @@ resolve program = do
       | sup == cdName eqClass =
           let x = Identifier "$x"
               y = Identifier "$y"
-           in Expr at (Lambda x (Expr at (Lambda y (Expr at (Prim PEq [Expr at (Var x), Expr at (Var y)])))))
+           in Expr at (Lambda x Nothing (Expr at (Lambda y Nothing (Expr at (Prim PEq [Expr at (Var x), Expr at (Var y)])))))
       | otherwise = Expr at (Var (superName sup))
 
     -- The signatures go on the groups the instances are, which are in the
@@ -2984,6 +2987,10 @@ resolve program = do
             <$> traverse (signature (upTo ann value)) said
             <*> walk value
             <*> walk letBody
+        walkF ann (Lambda param said lambdaBody) =
+          Lambda param
+            <$> traverse (signature (upTo ann lambdaBody)) said
+            <*> walk lambdaBody
         walkF ann (LetRec group letBody) =
           LetRec <$> traverse recBinding group <*> walk letBody
           where
@@ -3039,7 +3046,7 @@ fillDefaults defaults = fill
       Nothing -> Identifier n
     madeNames e = nub [n | Identifier n <- S.toList (boundIn e), "$" `T.isPrefixOf` n]
     boundIn (Expr _ body) = case body of
-      Lambda x inner -> S.insert x (boundIn inner)
+      Lambda x _ inner -> S.insert x (boundIn inner)
       Let x _ value rest -> S.insert x (boundIn value <> boundIn rest)
       LetRec group rest -> S.fromList (concat [[rbName b, rbParam b] | b <- group]) <> foldMap (boundIn . rbBody) group <> boundIn rest
       Match subject arms -> boundIn subject <> foldMap (\arm -> S.insert (armBind arm) (boundIn (armBody arm))) arms
@@ -3062,7 +3069,7 @@ builtins bound (Expr ann body) = Expr ann $ case body of
     | not (S.member v bound),
       Just op <- M.lookup v builtinFunctions ->
         builtinFunction op
-  Lambda x inner -> Lambda x (builtins (S.insert x bound) inner)
+  Lambda x said inner -> Lambda x said (builtins (S.insert x bound) inner)
   Let x said value rest -> Let x said (go value) (builtins (S.insert x bound) rest)
   LetRec group rest ->
     let inner = bound <> S.fromList (map rbName group)
@@ -3091,7 +3098,7 @@ builtins bound (Expr ann body) = Expr ann $ case body of
     builtinFunction op =
       let params = [Identifier ("operand" <> T.pack (show n)) | n <- [1 .. maybe 0 length (primOperandTypes op)]]
           at = Expr ann
-       in exprBody (foldr (\x inner -> at (Lambda x inner)) (at (Prim op (map (at . Var) params))) params)
+       in exprBody (foldr (\x inner -> at (Lambda x Nothing inner)) (at (Prim op (map (at . Var) params))) params)
 
 -- | The names a block binds before its first statement that is not a
 -- binding, each with where its binding starts.

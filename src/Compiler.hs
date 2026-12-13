@@ -16,8 +16,8 @@ module Compiler
 where
 
 import Compiler.Types
-import Data.List (find, intercalate)
 import Data.Foldable (toList)
+import Data.List (find, intercalate)
 import Data.Map qualified as M
 import Data.Sequence (Seq)
 import Data.Text qualified as T
@@ -193,7 +193,7 @@ step (Apply val (FPerform ann effect operation : k)) =
               val
               (envWithBinding (cContinuation clause) (VCont captured) (withHeld' captured henv))
        in More (Eval (cBody clause) env rest)
-step (Eval (Expr _ (Lambda identifier body)) env k) =
+step (Eval (Expr _ (Lambda identifier _ body)) env k) =
   More (Apply (VClosure env identifier body) k)
 step (Eval (Expr _ (App fn arg)) env k) =
   More (Eval fn env (FArg env arg : k))

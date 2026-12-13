@@ -221,7 +221,7 @@ testDecl env t = case testKind t of
     title = literalText (LString (T.pack (testTitle t)))
     takeLambdas 0 e = ([], e)
     takeLambdas n e = case exprBody e of
-      Lambda param inner -> let (params, core) = takeLambdas (n - 1 :: Int) inner in (param : params, core)
+      Lambda param Nothing inner -> let (params, core) = takeLambdas (n - 1 :: Int) inner in (param : params, core)
       _ -> ([], e)
 
 -- | @import "./list.hnd" (list, Cons, length as size);@, with @export@ in
@@ -607,7 +607,14 @@ header env opening names said flat home core
 -- | The parameters a chain of lambdas names, and what is under them.
 lambdas :: Expr Span -> ([Identifier], Expr Span)
 lambdas e = case exprBody e of
-  Lambda param body -> let (params, core) = lambdas body in (param : params, core)
+  Lambda param Nothing body -> let (params, core) = lambdas body in (param : params, core)
+  _ -> ([], e)
+
+-- | The same, for a chain of lambdas written alone, where a parameter may
+-- say its type.
+typedLambdas :: Expr Span -> ([(Identifier, Maybe Ty)], Expr Span)
+typedLambdas e = case exprBody e of
+  Lambda param said body -> let (params, core) = typedLambdas body in ((param, said) : params, core)
   _ -> ([], e)
 
 -------------------------------------------------------------------------------
@@ -717,8 +724,9 @@ expr env flat home col level e = case exprBody e of
                 <> expr env False at (at + length opening) (here + 1) operand
      in wrap (level > here) home (breakable flat col shape)
   Lambda {} ->
-    let (params, core) = lambdas e
-        arrows = concatMap (\param -> "\\" <> spell env param <> " -> ") params
+    let (params, core) = typedLambdas e
+        arrows = concatMap arrow params
+        arrow (param, said) = "\\" <> spell env param <> maybe "" (\ty -> ": " <> printType col 1 ty) said <> " -> "
      in wrap
           (level > 0)
           home
@@ -906,7 +914,7 @@ endsOpen e = case exprBody e of
   If _ _ that -> case exprBody that of
     Lit LUnit -> True
     _ -> endsOpen that
-  Lambda _ inner -> endsOpen inner
+  Lambda _ _ inner -> endsOpen inner
   _ -> False
 
 matchShape :: Env -> Int -> Int -> Expr Span -> [(String, Expr Span)] -> Bool -> String
@@ -1015,7 +1023,7 @@ asTestedArm env held body = do
 asCaseTestedArm :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span, Expr Span)
 asCaseTestedArm env held body = do
   Let miss@(Identifier missName) Nothing thunk inner <- Just (exprBody body)
-  Lambda _ rest <- Just (exprBody thunk)
+  Lambda _ Nothing rest <- Just (exprBody thunk)
   if made missName then Just () else Nothing
   (shape, taken) <- Just (readShape env miss held inner)
   -- What is left is the arm's own body, so nothing made up reads it.
@@ -1585,7 +1593,7 @@ namesOf e = here <> foldMap namesOf (toList (exprBody e))
   where
     here = case exprBody e of
       Var (Identifier name) -> S.singleton name
-      Lambda (Identifier param) _ -> S.singleton param
+      Lambda (Identifier param) _ _ -> S.singleton param
       Let (Identifier held) _ _ _ -> S.singleton held
       LetRec bindings _ ->
         S.fromList

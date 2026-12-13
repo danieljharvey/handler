@@ -169,7 +169,7 @@ reach source program = go S.empty
         Just (Just binder) -> mempty {foundRefs = S.singleton binder}
         Just Nothing -> mempty
         Nothing -> names [v]
-      Lambda p inner -> walk live (M.insert p Nothing env) inner
+      Lambda p _ inner -> walk live (M.insert p Nothing env) inner
       Let n said bound rest ->
         let binder = (spanStart at, n)
             reported = reportable at n
@@ -226,7 +226,7 @@ reach source program = go S.empty
 -- an unread binding of it runs nothing it names.
 isValue :: Expr a -> Bool
 isValue (Expr _ body) = case body of
-  Lambda _ _ -> True
+  Lambda {} -> True
   Var _ -> True
   Lit _ -> True
   Record fields -> all (isValue . snd) fields

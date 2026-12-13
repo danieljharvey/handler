@@ -111,7 +111,7 @@ lower scope (Expr typed body) = case body of
   Var identifier -> case M.lookup identifier scope of
     Nothing -> throwLower (UnboundInLowering span' identifier)
     Just name -> pure (Core ann (CAtom (AVar name)))
-  Lambda identifier lambdaBody -> do
+  Lambda identifier _ lambdaBody -> do
     (name, inner) <- bind scope identifier =<< binder typed 0
     Core ann . CLam name <$> lower inner lambdaBody
   -- The bound expression is lowered in the outer scope, so a let does not

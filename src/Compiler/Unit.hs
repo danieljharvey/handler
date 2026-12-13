@@ -255,6 +255,7 @@ mentions (Expr _ body) =
       Variant label _ -> (mempty, S.singleton label, mempty)
       Match _ arms -> (mempty, S.fromList (map armCase arms), mempty)
       Let _ signature _ _ -> (mempty, mempty, foldMap tyNames signature)
+      Lambda _ said _ -> (mempty, mempty, foldMap tyNames said)
       LetRec group _ -> (mempty, mempty, foldMap (foldMap tyNames . rbSignature) group)
       _ -> mempty
 
@@ -282,7 +283,7 @@ tyNames = \case
 freeVars :: Expr a -> S.Set Identifier
 freeVars (Expr _ body) = case body of
   Var name -> S.singleton name
-  Lambda param inner -> S.delete param (freeVars inner)
+  Lambda param _ inner -> S.delete param (freeVars inner)
   Let name _ bound rest -> freeVars bound <> S.delete name (freeVars rest)
   -- Every name of the group is in scope in every body and in the rest. Each
   -- parameter is in scope in its own body alone.
@@ -318,7 +319,7 @@ freeVars (Expr _ body) = case body of
 -- by calling functions, the way @from_list@ builds a table.
 performsNothingWritten :: Expr a -> Bool
 performsNothingWritten (Expr _ body) = case body of
-  Lambda _ _ -> True
+  Lambda {} -> True
   Perform {} -> False
   Handle _ _ -> False
   -- The bindings of a group are functions, so only the rest runs.
@@ -480,7 +481,7 @@ exprIds (Expr _ body) = here <> foldMap exprIds body
   where
     here = case body of
       Var name -> [name]
-      Lambda param _ -> [param]
+      Lambda param _ _ -> [param]
       Let name _ _ _ -> [name]
       LetRec group _ -> concat [[rbName b, rbParam b] | b <- group]
       Match _ arms -> map armBind arms
@@ -503,7 +504,7 @@ renameBinding rename b =
 renameExpr :: (Identifier -> Identifier) -> Expr a -> Expr a
 renameExpr rename (Expr ann body) = Expr ann $ case fmap (renameExpr rename) body of
   Var name -> Var (rename name)
-  Lambda param inner -> Lambda (rename param) inner
+  Lambda param said inner -> Lambda (rename param) said inner
   Let name signature bound rest -> Let (rename name) signature bound rest
   LetRec group rest ->
     LetRec [b {rbName = rename (rbName b), rbParam = rename (rbParam b)} | b <- group] rest
@@ -571,7 +572,7 @@ encodeExpr ann (Expr at body) =
   ann at <> case body of
     Var n -> B.char7 'v' <> encIdent n
     Lit l -> B.char7 'l' <> encText (T.pack (show l))
-    Lambda param inner -> B.char7 'f' <> encIdent param <> go inner
+    Lambda param said inner -> B.char7 'f' <> encIdent param <> encOptional encTy said <> go inner
     App fn arg -> B.char7 'a' <> go fn <> go arg
     Record fields -> B.char7 'r' <> encList (\(l, e) -> encLabel l <> go e) fields
     Spread base fields -> B.char7 's' <> go base <> encList (\(l, e) -> encLabel l <> go e) fields
