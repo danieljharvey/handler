@@ -95,10 +95,15 @@
             # grammar.js, and a C compiler turns that into the parser Neovim
             # loads. See tree-sitter-handler.
             pkgs.tree-sitter
-            # The language server's protocol library, lsp, depends on zlib,
-            # which links the C library. See app/Server.hs.
-            pkgs.zlib
+            # The Haskell zlib package asks pkg-config where the C library
+            # is. Without this one, it finds the system's pkg-config, which
+            # on Linux points at the system's libraries.
+            pkgs.pkg-config
           ];
+          # The language server's protocol library, lsp, depends on zlib,
+          # which links the C library. See app/Server.hs. It is a build
+          # input, so pkg-config finds it.
+          buildInputs = [ pkgs.zlib ];
           # The C compiler finds libwasmtime through the flags the package
           # gives it, but GHCi loads it itself, and looks on this path. So
           # cabal repl, and the language server, can load the library.
