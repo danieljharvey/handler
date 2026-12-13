@@ -163,11 +163,11 @@ examples =
                   | (hash, Unit (UnitTypes decls) _) <- zip (fst (unitHashes units)) (unitList units)
                   ]
             before = typeHashes (program "Plain")
-            after = typeHashes (program "Fancy")
+            later = typeHashes (program "Fancy")
             hashOf name = lookup [TyName name]
-        assertBool "Thing changed" (hashOf "Thing" before /= hashOf "Thing" after)
-        assertEqual "Look did not" (hashOf "Look" before) (hashOf "Look" after)
-        assertEqual "Other did not" (hashOf "Other" before) (hashOf "Other" after)
+        assertBool "Thing changed" (hashOf "Thing" before /= hashOf "Thing" later)
+        assertEqual "Look did not" (hashOf "Look" before) (hashOf "Look" later)
+        assertEqual "Other did not" (hashOf "Other" before) (hashOf "Other" later)
         assertBool
           "Thing names Look, which its default builds"
           (or [M.member (RefType (TyName "Look")) uses | Unit (UnitTypes [decl]) uses <- unitList (splitUnits (parsed (program "Plain"))), tdName decl == TyName "Thing"]),
