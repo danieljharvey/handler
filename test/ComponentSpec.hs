@@ -374,6 +374,9 @@ fromTheHost =
     , testCase "a float and an int in one variant go to the host as an i64" $ do
         answer <- componentWith (Just [scale]) (single (T.pack scaleProgram))
         answer @?= Right "325"
+    , testCase "an Int64 goes to the host as an i64 and comes back as one" $ do
+        answer <- componentWith (Just [widen]) (single (T.pack widenProgram))
+        answer @?= Right "true"
     ]
   where
     eventProgram =
@@ -440,6 +443,18 @@ fromTheHost =
     scale =
       export "ruler" "scale" "(param i32 i64) (result f64)"
         "(if (result f64) (i32.eqz (local.get 0)) (then (f64.mul (f64.reinterpret_i64 (local.get 1)) (f64.const 10))) (else (f64.mul (f64.convert_i64_u (local.get 1)) (f64.const 100))))"
+    widenProgram =
+      unlines
+        [ "type Size = < Small: Int, Large: Int64 >",
+          "effect ruler { widen: Size -> Int64 }",
+          "perform widen (Large 9000000000) + perform widen (Small 3) == 9000000300"
+        ]
+    -- size flattens to its discriminant and one i64: small(0) holds its s32
+    -- zero-extended, large(1) its s64. The host gives large back as it is
+    -- and small times 100.
+    widen =
+      export "ruler" "widen" "(param i32 i64) (result i64)"
+        "(if (result i64) (i32.eqz (local.get 0)) (then (i64.mul (local.get 1) (i64.const 100))) (else (local.get 1)))"
     export interface operation signature body =
       "  (func (export \"" <> packageName <> "/" <> interface <> "#" <> operation <> "\") " <> signature <> " " <> body <> ")"
 

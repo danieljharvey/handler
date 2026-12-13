@@ -231,12 +231,17 @@ typeFaults program =
               <> show found
           ]
 
-    -- + - * / and the comparisons take two floats as well as two ints.
+    -- + - * / and the comparisons take two floats or two Int64s as well
+    -- as two ints, and % two Int64s.
     primFaults block locals op operands ty
-      | op `elem` [PAdd, PSub, PMul, PDiv, PLess, PGreater, PLessEq, PGreaterEq],
-        Just RFloat <- repAt block locals =<< listToMaybe operands =
-          expect ("what " <> show op <> " answers") (if op `elem` [PAdd, PSub, PMul, PDiv] then RFloat else RBool) (Just (rep ty))
-            <> concat [expect ("an operand of " <> show op) RFloat (repAt block locals given) | given <- operands]
+      | op `elem` [PAdd, PSub, PMul, PDiv, PMod, PLess, PGreater, PLessEq, PGreaterEq],
+        Just wide <- repAt block locals =<< listToMaybe operands,
+        wide `elem` [RFloat, RInt64] =
+          expect ("what " <> show op <> " answers") (if op `elem` [PAdd, PSub, PMul, PDiv, PMod] then wide else RBool) (Just (rep ty))
+            <> concat [expect ("an operand of " <> show op) wide (repAt block locals given) | given <- operands]
+    -- to_float takes an Int64 as well as an int.
+    primFaults block locals PToFloat [n] ty
+      | Just RInt64 <- repAt block locals n = expect "what PToFloat answers" RFloat (Just (rep ty))
     primFaults block locals op operands ty =
       expectSome ("what " <> show op <> " answers") (surfaceRep (primResultType op)) (Just (rep ty))
         <> case primOperandTypes op of
@@ -281,6 +286,7 @@ typeFaults program =
       LString _ -> TypeString
       LChar _ -> TypeChar
       LFloat _ -> TypeFloat
+      LInt64 _ -> TypeInt64
       LUnit -> TypeUnit
 
     surfaceRep = \case
@@ -289,6 +295,7 @@ typeFaults program =
       TString -> Just RString
       TChar -> Just RInt
       TFloat -> Just RFloat
+      TInt64 -> Just RInt64
       TUnit -> Just RUnit
       TVar _ -> Nothing
       _ -> Just RRef

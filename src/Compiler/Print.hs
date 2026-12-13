@@ -400,6 +400,7 @@ printType col level ty = case ty of
   TString -> "String"
   TChar -> "Char"
   TFloat -> "Float"
+  TInt64 -> "Int64"
   TUnit -> "Unit"
   TVar (TyVar name) -> T.unpack name
   TApply (TyVar name) args ->
@@ -629,6 +630,7 @@ expr env flat home col level e = case exprBody e of
   -- argument it is in brackets: f (-1), and not f -1, which takes one away.
   Lit literal@(LInt n) | n < 0 -> wrap (level > 6) home (literalText literal)
   Lit literal@(LFloat x) | x < 0 || isNegativeZero x -> wrap (level > 6) home (literalText literal)
+  Lit literal@(LInt64 n) | n < 0 -> wrap (level > 6) home (literalText literal)
   Lit literal -> literalText literal
   Field record (Label name) -> expr env flat home col 7 record <> "." <> T.unpack name
   -- A case that carries a unit writes its name alone, the way it is
@@ -1364,6 +1366,11 @@ precedenceOf = \case
   PTruncate -> Nothing
   PParseFloat -> Nothing
   PShowFloat -> Nothing
+  PToInt64 -> Nothing
+  PWrapInt -> Nothing
+  PParseInt64 -> Nothing
+  PShowInt64 -> Nothing
+  PTruncate64 -> Nothing
   PLength -> Nothing
   PTake -> Nothing
   PDrop -> Nothing
@@ -1421,6 +1428,7 @@ literalText = \case
   LString text -> "\"" <> escapeString (T.unpack text) <> "\""
   LChar c -> charLiteral c
   LFloat x -> floatSource x
+  LInt64 n -> show n
 
 -------------------------------------------------------------------------------
 -- comments

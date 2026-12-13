@@ -27,8 +27,10 @@ unify ann left right = do
   go left' right'
   where
     go (TypeVar a) (TypeVar b) | a == b = pure ()
-    go (TypeVar a) ty = bindType ann a ty
-    go ty (TypeVar a) = bindType ann a ty
+    -- A whole-number literal's variable is an int or an Int64, and any
+    -- other type is refused at once, as if the literal were an int.
+    go (TypeVar a) ty = bindVar ann a ty (go TypeInt ty)
+    go ty (TypeVar a) = bindVar ann a ty (go ty TypeInt)
     -- A rigid variable is only ever itself. Every other pairing falls to the
     -- mismatch at the end.
     go (TypeRigid _ a) (TypeRigid _ b) | a == b = pure ()
@@ -71,6 +73,7 @@ unify ann left right = do
     go TypeString TypeString = pure ()
     go TypeChar TypeChar = pure ()
     go TypeFloat TypeFloat = pure ()
+    go TypeInt64 TypeInt64 = pure ()
     go (TypeVariant leftCases leftTail) (TypeVariant rightCases rightTail) =
       unifyRowed ann TypeVariant (leftCases, leftTail) (rightCases, rightTail)
     go (TypeRecord leftFields leftTail) (TypeRecord rightFields rightTail) =
@@ -149,6 +152,22 @@ withUnfolded ann name args use = do
   case found of
     Just shape -> use shape
     Nothing -> throwType (UnknownType ann name)
+
+-- | Bind a variable. One that can only be an int or an Int64 passes that on
+-- to a variable, and refuses any other type with @asInt@, the error an int
+-- would give.
+bindVar :: Span -> TypeVarId -> Type -> Infer () -> Infer ()
+bindVar ann var ty asInt = do
+  integral <- isIntegralVar var
+  if not integral
+    then bindType ann var ty
+    else case ty of
+      TypeVar other -> markIntegral other >> bindType ann var ty
+      TypeInt64 -> bindType ann var ty
+      _ -> do
+        wide <- trying (unify ann TypeInt64 ty)
+        -- Refused, it is an int, so what reports the error names one.
+        if wide then bindType ann var ty else bindType ann var TypeInt >> asInt
 
 bindType :: Span -> TypeVarId -> Type -> Infer ()
 bindType ann var ty
@@ -296,6 +315,7 @@ occursType var = go
     go TypeString = False
     go TypeChar = False
     go TypeFloat = False
+    go TypeInt64 = False
     -- An argument may hold the variable, so @a := list<a>@ is caught here
     -- the way it is inside a record.
     go (TypeNamed _ args) = any go args

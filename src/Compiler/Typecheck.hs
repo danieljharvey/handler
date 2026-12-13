@@ -32,6 +32,7 @@ module Compiler.Typecheck
   )
 where
 
+import Compiler.Machine.Rep (Rep (..), repOf)
 import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck.Types
 import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
@@ -57,6 +58,7 @@ import Compiler.Unit
     unitHashes,
   )
 import Control.Monad (foldM, foldM_, unless, when)
+import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString.Builder qualified as B
 import Data.Foldable (foldrM, for_, traverse_)
 import Data.List (intercalate, nub, nubBy, sortOn)
@@ -205,6 +207,7 @@ surfaceVars = \case
   TString -> mempty
   TChar -> mempty
   TFloat -> mempty
+  TInt64 -> mempty
   TRecord fields -> foldMap (surfaceVars . snd) fields
   TVariant cases -> foldMap (surfaceVars . snd) cases
   TNamed _ args -> foldMap surfaceVars args
@@ -275,11 +278,12 @@ settleNumber picks use = do
       | picks v -> Nothing <$ unify (numberSpan use) TypeInt ty
       | otherwise -> pure (Just use {numberType = ty})
     _
-      | numberFits (numberOrders use) kind -> pure Nothing
+      | numberFits (numberClass use) kind -> pure Nothing
       | otherwise -> Nothing <$ unify (numberSpan use) TypeInt ty
 
 -- | What an operand of @+@ or @<@ is, looking under a declared name.
-data NumberKind = NumberInt | NumberFloat | NumberChar | NumberUnknown | NotANumber
+data NumberKind = NumberInt | NumberInt64 | NumberFloat | NumberChar | NumberUnknown | NotANumber
+  deriving (Eq)
 
 numberKind :: Span -> Type -> Infer NumberKind
 numberKind ann ty = do
@@ -288,16 +292,20 @@ numberKind ann ty = do
     TypeVar _ -> pure NumberUnknown
     TypeInt -> pure NumberInt
     TypeFloat -> pure NumberFloat
+    TypeInt64 -> pure NumberInt64
     TypeChar -> pure NumberChar
     TypeNamed {} -> do
-      let under target kind next = catchType (kind <$ unify ann target ty') (const next)
-      under TypeInt NumberInt (under TypeFloat NumberFloat (under TypeChar NumberChar (pure NotANumber)))
+      let under target kind next = do
+            fits <- trying (unify ann target ty')
+            if fits then pure kind else next
+      under TypeInt NumberInt (under TypeInt64 NumberInt64 (under TypeFloat NumberFloat (under TypeChar NumberChar (pure NotANumber))))
     _ -> pure NotANumber
 
--- | Whether @+@ takes it, or with @ordering@ whether @<@ does.
-numberFits :: Bool -> NumberKind -> Bool
-numberFits ordering = \case
-  NumberChar -> ordering
+-- | Whether a use of this class takes it.
+numberFits :: NumberClass -> NumberKind -> Bool
+numberFits use = \case
+  NumberChar -> use == NumberOrders
+  NumberFloat -> use /= NumberIntegral
   NotANumber -> False
   _ -> True
 
@@ -310,6 +318,7 @@ typeFree = \case
   TypeString -> mempty
   TypeChar -> mempty
   TypeFloat -> mempty
+  TypeInt64 -> mempty
   TypeRecord fields tailVar ->
     foldMap (typeFree . snd) fields <> maybe mempty S.singleton tailVar
   -- The tail is a variable, so it is free until something solves it.
@@ -338,6 +347,7 @@ rowFreeOfType = \case
   TypeString -> mempty
   TypeChar -> mempty
   TypeFloat -> mempty
+  TypeInt64 -> mempty
   TypeRecord fields _ -> foldMap (rowFreeOfType . snd) fields
   TypeVariant cases _ -> foldMap (rowFreeOfType . snd) cases
   TypeNamed _ args -> foldMap rowFreeOfType args
@@ -401,6 +411,7 @@ toSurface = \case
   TypeString -> Just TString
   TypeChar -> Just TChar
   TypeFloat -> Just TFloat
+  TypeInt64 -> Just TInt64
   TypeUnit -> Just TUnit
   -- An open record has no surface form, the same as an open variant.
   TypeRecord fields Nothing ->
@@ -490,14 +501,19 @@ typecheckCached ::
   Program Span ->
   (Either TypeError (Program Typed, Type, [(Effect, [Ty])]), TypeCache, CacheStats)
 typecheckCached cache program =
-  first3 (fmap (\(body, (answer, imports)) -> (program {pBody = body, pTests = []}, answer, imports))) $
+  first3 (fmap (\(body, (answer, imports)) -> (program {pBody = widenInt64 table body, pTests = []}, answer, imports))) $
     checkUnits cache program $ \ops env expr -> do
       (body, row) <- infer ops env expr
       closeRow row
+      -- What nothing said is a number of another type is an int.
+      settleNumbers (const True)
       labels <- nubBy sameLabel . rowLabels <$> zonkRow row
       imports <- traverse (boundaryCheck polymorphic) labels
+      -- Elaborating settles the number uses left, so the substitution is
+      -- read after it.
+      elaborated <- elaborate ops body
       subst <- currentSubst
-      body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate ops body)
+      body' <- expandSpreads (fmap (zonkTyped subst) elaborated)
       pure (body', (applyType subst (typeOf body), imports))
   where
     polymorphic = polymorphicEffects (pDecls program)
@@ -508,6 +524,7 @@ typecheckCached cache program =
           Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
     bodyAnn = exprAnn (pBody program)
     sameLabel (a, _) (b, _) = a == b
+    table = typeTable (pTypes program)
 
 -- | 'typecheckOpen', a unit at a time, taking what it can from the cache.
 --
@@ -520,12 +537,14 @@ typecheckOpenCached ::
   Program Span ->
   (Either TypeError (Expr Typed, [Effect]), TypeCache, CacheStats)
 typecheckOpenCached cache program =
-  checkUnits cache program $ \ops env expr -> do
+  first3 (fmap (Bifunctor.first (widenInt64 (typeTable (pTypes program))))) $ checkUnits cache program $ \ops env expr -> do
     (body, row) <- infer ops env expr
     closeRow row
+    settleNumbers (const True)
     labels <- rowLabels <$> zonkRow row
+    elaborated <- elaborate ops body
     subst <- currentSubst
-    body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate ops body)
+    body' <- expandSpreads (fmap (zonkTyped subst) elaborated)
     pure (body', nub (map fst labels))
 
 -- | Every type error of a program, one for each unit that has one, and the
@@ -614,8 +633,9 @@ typecheckEveryUnit (TypeCache cache) program =
     checkRest env expr = do
       (tree, row) <- infer ops env expr
       closeRow row
+      elaborated <- elaborate ops tree
       subst <- currentSubst
-      fmap (zonkTyped subst) <$> elaborate ops tree
+      pure (fmap (zonkTyped subst) elaborated)
 
     interfaceOf checked =
       hashText . unlines $
@@ -853,10 +873,26 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
   traverse_ throwType (take 1 (defaultErrors program))
   (body, row) <- infer (declsOf program) mempty (pBody program)
   closeRow row
+  settleNumbers (const True)
   labels <- rowLabels <$> zonkRow row
+  elaborated <- elaborate (declsOf program) body
   subst <- currentSubst
-  body' <- (expandSpreads . fmap (zonkTyped subst) =<< elaborate (declsOf program) body)
-  pure (body', nub (map fst labels))
+  body' <- expandSpreads (fmap (zonkTyped subst) elaborated)
+  pure (widenInt64 (typeTable (pTypes program)) body', nub (map fst labels))
+
+-- | Each whole-number literal the typechecker made an @Int64@ holds an
+-- @Int64@, and each @truncate@ that answers one truncates to 64 bits. A
+-- literal is typed by its use, so only once every type is known can a
+-- machine be told which it is.
+widenInt64 :: TypeTable -> Expr Typed -> Expr Typed
+widenInt64 table = go
+  where
+    go (Expr ann body) = Expr ann (widen ann (fmap go body))
+    wide ann = repOf table (typedType ann) == RInt64
+    widen ann = \case
+      Lit (LInt n) | wide ann -> Lit (LInt64 (fromIntegral n))
+      Prim PTruncate operands | wide ann -> Prim PTruncate64 operands
+      other -> other
 
 -- | The @()@ the parser puts where an @if@ has no @else@. Nothing written
 -- has an empty span.
@@ -907,7 +943,8 @@ checkUnit ops env = \case
       then do
         plan <- planDictionaries ops
         built <- elaborateBinding ops plan mempty (name, exprAnn bound) bound'
-        Just . (`CheckedLet` scheme') <$> expandSpreads (fmap (zonkTyped subst) built)
+        settled <- currentSubst
+        Just . (`CheckedLet` scheme') <$> expandSpreads (fmap (zonkTyped settled) built)
       else pure Nothing
   LetRec group _ -> do
     (typed, binders, schemes) <- inferGroup ops env group
@@ -917,8 +954,9 @@ checkUnit ops env = \case
       then do
         plan <- planDictionaries ops
         (elaborated, binders') <- elaborateGroup ops plan mempty typed binders
-        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped subst) (rbBody b))) elaborated
-        pure (Just (CheckedGroup built (map (applyType subst) binders') schemes'))
+        settled <- currentSubst
+        built <- traverse (\b -> (\body -> b {rbBody = body}) <$> expandSpreads (fmap (zonkTyped settled) (rbBody b))) elaborated
+        pure (Just (CheckedGroup built (map (applyType settled) binders') schemes'))
       else pure Nothing
   _ -> pure Nothing
 
@@ -1109,7 +1147,16 @@ node ann ty binders = Expr (Typed ann ty binders)
 -- known when each node was done, so they still need the final substitution.
 infer :: Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, Row)
 infer ops env (Expr ann body) = case body of
-  Lit lit@(LInt _) -> (,) (node ann TypeInt [] (Lit lit)) <$> freshRow
+  -- A whole number in 32 bits is an int or an Int64, whichever its use
+  -- says, and an int when nothing does. One past 32 bits is an Int64.
+  Lit lit@(LInt n)
+    | n < -2147483648 || n > 2147483647 -> (,) (node ann TypeInt64 [] (Lit lit)) <$> freshRow
+    | otherwise -> do
+        var <- freshTypeVar
+        markIntegral var
+        addNumberUse (NumberUse ann NumberIntegral (TypeVar var))
+        (,) (node ann (TypeVar var) [] (Lit lit)) <$> freshRow
+  Lit lit@(LInt64 _) -> (,) (node ann TypeInt64 [] (Lit lit)) <$> freshRow
   Lit lit@(LBool _) -> (,) (node ann TypeBool [] (Lit lit)) <$> freshRow
   Lit lit@(LString _) -> (,) (node ann TypeString [] (Lit lit)) <$> freshRow
   Lit lit@(LChar _) -> (,) (node ann TypeChar [] (Lit lit)) <$> freshRow
@@ -1318,8 +1365,11 @@ infer ops env (Expr ann body) = case body of
       TypeRecord _ Nothing -> throwType (NoSuchField ann name recordType')
       -- Already a record and still open, so it grows the field.
       TypeRecord {} -> grow
-      -- Nothing is known yet, so this is what makes it a record at all.
-      TypeVar {} -> grow
+      -- Nothing is known yet, so this is what makes it a record at all. A
+      -- whole-number literal's variable is a number, so it is no record.
+      TypeVar var -> do
+        integral <- isIntegralVar var
+        if integral then throwType (NotARecord ann name TypeInt) else grow
       other -> throwType (NotARecord ann name other)
   -- The operator decides what each operand takes and what comes back.
   Prim op operands -> do
@@ -1328,7 +1378,23 @@ infer ops env (Expr ann body) = case body of
     element <- freshType
     let assign = M.singleton (TyVar "a") element
         ordering = op `elem` [PLess, PGreater, PLessEq, PGreaterEq]
-        arithmetic = op `elem` [PAdd, PSub, PMul, PDiv]
+        arithmetic = op `elem` [PAdd, PSub, PMul, PDiv, PMod]
+        useClass
+          | ordering = NumberOrders
+          | op == PMod = NumberIntegral
+          | otherwise = NumberArithmetic
+        -- A type that can only be an int or an Int64, given where.
+        integral at ty = do
+          kind <- numberKind at ty
+          case kind of
+            NumberUnknown -> do
+              known <- zonkType ty
+              case known of
+                TypeVar var -> markIntegral var
+                _ -> pure ()
+              addNumberUse (NumberUse at NumberIntegral known)
+            _ | numberFits NumberIntegral kind -> pure ()
+            _ -> unify at TypeInt ty
     -- What @+@ answers is what it was given, so it is decided here.
     overloaded <- case primOperandTypes op of
       -- @<@ and the rest order two ints, two floats or two characters, and
@@ -1343,7 +1409,7 @@ infer ops env (Expr ann body) = case body of
             -- A side that cannot be a number is the one that is wrong.
             let refuse operand operand' = do
                   kind <- numberKind (exprAnn operand) (typeOf operand')
-                  unless (numberFits ordering kind) $
+                  unless (numberFits useClass kind) $
                     unify (exprAnn operand) TypeInt (typeOf operand')
             refuse left left'
             refuse right right'
@@ -1351,16 +1417,36 @@ infer ops env (Expr ann body) = case body of
             -- An int or a float under a declared name answers the plain one.
             kind <- numberKind ann (typeOf left')
             known <- zonkType (typeOf left')
-            case kind of
-              NumberUnknown -> addNumberUse (NumberUse ann ordering known)
+            case (kind, known) of
+              (NumberUnknown, TypeVar var) -> do
+                when (useClass == NumberIntegral) (markIntegral var)
+                addNumberUse (NumberUse ann useClass known)
+              (NumberUnknown, _) -> addNumberUse (NumberUse ann useClass known)
               _ -> pure ()
             pure $
               if not arithmetic
                 then Nothing
                 else Just $ case kind of
                   NumberFloat -> TypeFloat
+                  NumberInt64 -> TypeInt64
                   NumberUnknown -> known
                   _ -> TypeInt
+      -- @to_float@ takes an int or an Int64.
+      _
+        | op == PToFloat,
+          [operand] <- operands,
+          [(operand', _)] <- inferred ->
+            Nothing <$ integral (exprAnn operand) (typeOf operand')
+      -- @truncate@ answers an int or an Int64, whichever its use says.
+      _
+        | op == PTruncate,
+          [operand] <- operands,
+          [(operand', _)] <- inferred -> do
+            unify (exprAnn operand) TypeFloat (typeOf operand')
+            var <- freshTypeVar
+            markIntegral var
+            addNumberUse (NumberUse ann NumberIntegral (TypeVar var))
+            pure (Just (TypeVar var))
       -- The operator names the type of each operand, in order.
       Just surfaces ->
         Nothing
@@ -1497,6 +1583,7 @@ comparableNeeds ann = go mempty
         TypeString -> pure (Just [])
         TypeChar -> pure (Just [])
         TypeFloat -> pure (Just [])
+        TypeInt64 -> pure (Just [])
         TypeUnit -> pure (Just [])
         TypeVar v -> pure (Just [v])
         TypeRecord fields Nothing -> fmap concat . sequence <$> traverse (go seen . snd) fields
@@ -1631,13 +1718,22 @@ closeSignature env ann assign declared inferred = do
   unify ann declared inferred
   solved <- traverse zonkType assign
   held <- envTypeFree env
-  foldM_ (check held) mempty (M.toList solved)
+  -- A variable a number use still holds becomes an int, so it is not as
+  -- general as a written variable.
+  uses <- takeNumberUses
+  putNumberUses uses
+  numbered <- foldMap typeFree <$> traverse (zonkType . numberType) uses
+  foldM_ (check held numbered) mempty (M.toList solved)
   where
-    check held seen (wrote, got) = case got of
-      TypeVar var
-        | var `S.member` seen || var `S.member` held ->
-            throwType (SignatureVariableTied ann wrote)
-        | otherwise -> pure (S.insert var seen)
+    check held numbered seen (wrote, got) = case got of
+      TypeVar var -> do
+        integral <- isIntegralVar var
+        if integral || var `S.member` numbered
+          then throwType (SignatureTooGeneral ann wrote TypeInt)
+          else
+            if var `S.member` seen || var `S.member` held
+              then throwType (SignatureVariableTied ann wrote)
+              else pure (S.insert var seen)
       other -> throwType (SignatureTooGeneral ann wrote other)
 
 -- | What a @let@ binds: the bound expression typed, the row binding it
@@ -1849,6 +1945,7 @@ instanceFor ops p = do
         TypeString -> pure (Just (TString, []))
         TypeChar -> pure (Just (TChar, []))
         TypeFloat -> pure (Just (TFloat, []))
+        TypeInt64 -> pure (Just (TInt64, []))
         TypeUnit -> pure (Just (TUnit, []))
         TypeArray held -> pure (Just (TArray TUnit, [held]))
         -- Array with its argument left off: Functor Array.
@@ -2077,11 +2174,18 @@ takeOne ops at (param, cls, v) inner = do
   d <- dictionaryType ops cls (TypeVar v)
   pure (Expr (Typed at (TypeFun d RowEmpty (typeOf inner)) [d]) (Lambda param inner))
 
+-- | The uses one place in the source made, once. A @_@ arm is copied for
+-- each case it covers, with the same spans, so a use in it is found once
+-- for each copy. The arm binds nothing its body can read, so every copy
+-- has the same types, and the first copy's uses serve them all.
+copiesOnce :: [(Use, Int)] -> [(Use, Int)]
+copiesOnce = nubBy (\a b -> fst a == fst b) . sortOn snd
+
 -- | A use of a name: a method becomes what serves it, and a binding with
 -- constraints, or a member of the group around it, is given its
 -- dictionaries.
 useOf :: Decls -> Plan -> Members -> Typed -> Identifier -> Infer (Expr Typed)
-useOf ops plan members ann name = case M.findWithDefault [] (typedSpan ann, name) (planUses plan) of
+useOf ops plan members ann name = case copiesOnce (M.findWithDefault [] (typedSpan ann, name) (planUses plan)) of
   uses
     | [(method, n)] <- [(m, n) | (UseMethod m, n) <- uses] -> do
         -- What the method's own constraints need, in their order, given
@@ -2402,6 +2506,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeString -> mempty
       TypeChar -> mempty
       TypeFloat -> mempty
+      TypeInt64 -> mempty
       TypeUnit -> mempty
       TypeRecord fields _ -> foldMap (rigidsOf . snd) fields
       TypeVariant cases _ -> foldMap (rigidsOf . snd) cases
@@ -2661,6 +2766,7 @@ renderType names@(Names typeNames _) = \case
   TypeString -> "String"
   TypeChar -> "Char"
   TypeFloat -> "Float"
+  TypeInt64 -> "Int64"
   TypeRecord fields tailVar ->
     "{"
       <> intercalate ", " [T.unpack name <> ": " <> renderType names ty | (Label name, ty) <- fields]
@@ -2720,6 +2826,7 @@ typeVarsInOrder = \case
   TypeString -> []
   TypeChar -> []
   TypeFloat -> []
+  TypeInt64 -> []
   TypeRecord fields tailVar ->
     concatMap (typeVarsInOrder . snd) fields <> maybe [] pure tailVar
   TypeVariant cases tailVar ->
@@ -2747,6 +2854,7 @@ rowVarsOfTypeInOrder = \case
   TypeString -> []
   TypeChar -> []
   TypeFloat -> []
+  TypeInt64 -> []
   TypeRecord fields _ -> concatMap (rowVarsOfTypeInOrder . snd) fields
   TypeVariant cases _ -> concatMap (rowVarsOfTypeInOrder . snd) cases
   TypeNamed _ args -> concatMap rowVarsOfTypeInOrder args

@@ -64,6 +64,7 @@ flatTypes table = \case
   TArray _ -> [FlatI32, FlatI32]
   TRecord fields -> concatMap (flatTypes table . snd) fields
   TFloat -> [FlatF64]
+  TInt64 -> [FlatI64]
   _ -> [FlatI32]
   where
     joinAll (a : as) (b : bs) = joinFlat a b : joinAll as bs
@@ -101,6 +102,7 @@ sizeOf table ty = case ty of
   TString -> 8
   TArray _ -> 8
   TFloat -> 8
+  TInt64 -> 8
   TRecord fields -> roundUp (alignOf table ty) (end (fieldOffsets table fields))
   _ -> 4
   where
@@ -116,6 +118,7 @@ alignOf table = \case
   TString -> 4
   TArray _ -> 4
   TFloat -> 8
+  TInt64 -> 8
   TRecord [] -> 1
   TRecord fields -> maximum (map (alignOf table . snd) fields)
   _ -> 4
@@ -262,6 +265,7 @@ crosses table = go mempty
       TString -> True
       TChar -> True
       TFloat -> True
+      TInt64 -> True
       TRecord fields ->
         all (go seen . snd) fields
       -- A variant nothing declares has no name for WIT to give it, and an

@@ -271,9 +271,13 @@ flattenWords program ty value = case ty of
       [ flattenWords program fieldType (fieldOf program name value)
       | (name, fieldType) <- fields
       ]
-  _ -> [(if scalarOf program ty == TFloat then FlatF64 else FlatI32, unboxAs program ty value)]
+  _ -> [(flatOf (scalarOf program ty), unboxAs program ty value)]
   where
     table = mpTypes program
+    flatOf = \case
+      TFloat -> FlatF64
+      TInt64 -> FlatI64
+      _ -> FlatI32
     -- A case's word at a position the cases join, or a zero where the case
     -- has none.
     joinWord to = \case
@@ -320,6 +324,7 @@ storeInto program ty value at = case ty of
   -- A bool is one byte in memory.
   _ | TBool <- scalarOf program ty -> "(i32.store8 " <> at <> " " <> unboxAs program ty value <> ")"
   _ | TFloat <- scalarOf program ty -> "(f64.store " <> at <> " " <> unboxAs program ty value <> ")"
+  _ | TInt64 <- scalarOf program ty -> "(i64.store " <> at <> " " <> unboxAs program ty value <> ")"
   TNamed name args ->
     maybe
       ""
@@ -403,6 +408,7 @@ loadFrom program ty at = case ty of
          in go (zip [0 :: Int ..] cases)
   _ | TBool <- scalarOf program ty -> boxAs program ty ("(i32.load8_u " <> at <> ")")
   _ | TFloat <- scalarOf program ty -> boxAs program ty ("(f64.load " <> at <> ")")
+  _ | TInt64 <- scalarOf program ty -> boxAs program ty ("(i64.load " <> at <> ")")
   TNamed name args ->
     maybe
       "(unreachable)"
@@ -508,6 +514,7 @@ spelled program = \case
   TString -> "string"
   TChar -> "char"
   TFloat -> "f64"
+  TInt64 -> "s64"
   TArray held -> "list<" <> spelled program held <> ">"
   TRecord fields ->
     "rec<" <> concatMap (\(Label name, ty) -> T.unpack name <> ":" <> spelled program ty <> ".") fields <> ">"
@@ -1073,7 +1080,7 @@ emitBlock tables program (blockId, block) =
       <> ["    (result (ref eq))"]
       -- Every slot has room for a value and a plain number, and for a plain
       -- float in a block that makes one. Only one is used.
-      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> floatLocal index
+      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> wideLocals index
          | index <- [0 .. localCount (bBody block) - 1]
          ]
       <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
@@ -1096,7 +1103,7 @@ emitBlock tables program (blockId, block) =
            | (index, ty) <- zip [0 :: Int ..] (bArgs block)
            ]
         <> ["    (result " <> wasmType result <> ")", "    (local $saved i32)"]
-        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> floatLocal index
+        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> wideLocals index
            | index <- [0 .. localCount (bBody block) - 1]
            ]
         <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
@@ -1111,9 +1118,12 @@ emitBlock tables program (blockId, block) =
     -- The worker half of worker/wrapper: an entry that takes every argument
     -- takes a number as a number. The closure's own entry is the wrapper.
     paramType ty = maybe "(ref eq)" wasmType (rawParam program block ty)
-    floatLocal index
-      | holdsFloats program (bBody block) = " (local $f" <> int index <> " f64)"
-      | otherwise = ""
+    wideLocals index =
+      mconcat
+        [ " (local " <> plainLocal r index <> " " <> wasmType r <> ")"
+        | r <- [RFloat, RInt64],
+          holdsPlain r program (bBody block)
+        ]
 
 -- | What a body can see while it is written out.
 data Scope = Scope
@@ -1177,6 +1187,7 @@ wasmType = \case
   RInt -> "i32"
   RBool -> "i32"
   RFloat -> "f64"
+  RInt64 -> "i64"
   _ -> "(ref eq)"
 
 -- | A rep that can be held plain, or 'RRef' for one held as a value.
@@ -1185,11 +1196,17 @@ plainOrRef = \case
   RInt -> RInt
   RBool -> RBool
   RFloat -> RFloat
+  RInt64 -> RInt64
   _ -> RRef
 
 -- | The local of a slot that holds a plain value of this rep.
 plainLocal :: Rep -> Int -> Wat
-plainLocal r slot = (if r == RFloat then "$f" else "$r") <> int slot
+plainLocal r slot = prefix <> int slot
+  where
+    prefix = case r of
+      RFloat -> "$f"
+      RInt64 -> "$w"
+      _ -> "$r"
 
 -- | A value, as what a worker of this kind returns.
 fromValue :: Rep -> Wat -> Wat
@@ -1197,6 +1214,7 @@ fromValue = \case
   RInt -> unboxInt
   RBool -> unboxBool
   RFloat -> \value -> "(call $unboxFloat " <> value <> ")"
+  RInt64 -> \value -> "(call $unboxInt64 " <> value <> ")"
   _ -> id
 
 -- | The index the next local gets.
@@ -1250,6 +1268,7 @@ operandType scope = \case
       LString _ -> TypeString
       LChar _ -> TypeChar
       LFloat _ -> TypeFloat
+      LInt64 _ -> TypeInt64
       LUnit -> TypeUnit
 
 operandRep :: Scope -> Operand -> Rep
@@ -1323,6 +1342,11 @@ emitBody scope indent body = case body of
     | onlyMatched slot rest ->
         line ("(local.set $r" <> int slot <> " (call $charCode " <> operand scope string <> " " <> intOperand scope at <> "))")
           <> emitBody (bindHeld ty HCharCode scope) indent rest
+  -- An Int64 answer is a plain i64, boxed only where a value is needed.
+  BPrim op operands ty rest
+    | Just wat <- int64Arithmetic scope op operands ->
+        line ("(local.set $w" <> int slot <> " " <> wat <> ")")
+          <> emitBody (bindSlot ty True scope) indent rest
   -- A float answer is a plain f64, boxed only where a value is needed.
   BPrim op operands ty rest
     | Just wat <- floatArithmetic scope op operands ->
@@ -1721,14 +1745,15 @@ frameCost :: MachineProgram -> Block -> Int
 frameCost program block =
   64 + 16 * (slots * localCount (bBody block) + 5 + length (bArgs block))
   where
-    slots = if holdsFloats program (bBody block) then 3 else 2
+    slots = 2 + length (filter (\r -> holdsPlain r program (bBody block)) [RFloat, RInt64])
 
--- | Whether a body lays down a plain float: float arithmetic, or a join or
--- a worker call that answers one. Only such a block has @$f@ locals.
-holdsFloats :: MachineProgram -> Body -> Bool
-holdsFloats program = go
+-- | Whether a body lays down a plain float, or a plain Int64: arithmetic,
+-- or a join or a worker call that answers one. Only such a block has the
+-- @$f@ or @$w@ locals.
+holdsPlain :: Rep -> MachineProgram -> Body -> Bool
+holdsPlain wanted program = go
   where
-    float ty = repOf (mpTypes program) ty == RFloat
+    float ty = repOf (mpTypes program) ty == wanted
     go = \case
       BPrim _ _ ty rest -> float ty || go rest
       BClosure _ _ _ rest -> go rest
@@ -1802,6 +1827,7 @@ labels program = nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)) <> d
       BPrim PCharAt _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim PFromCode _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim PParseFloat _ _ rest -> Label "Some" : Label "None" : ofBody rest
+      BPrim PParseInt64 _ _ rest -> Label "Some" : Label "None" : ofBody rest
       BPrim _ _ _ rest -> ofBody rest
       BClosure _ _ _ rest -> ofBody rest
       BRecord fields _ rest -> map fst fields <> ofBody rest
@@ -1822,8 +1848,31 @@ floatArithmetic scope op = \case
     | RFloat <- operandRep scope left,
       Just instruction <- lookup op [(PAdd, "f64.add"), (PSub, "f64.sub"), (PMul, "f64.mul"), (PDiv, "f64.div")] ->
         Just ("(" <> instruction <> " " <> floatOperand scope left <> " " <> floatOperand scope right <> ")")
-  [n] | op == PToFloat -> Just ("(f64.convert_i32_s " <> intOperand scope n <> ")")
+  [n]
+    | op == PToFloat,
+      RInt64 <- operandRep scope n ->
+        Just ("(f64.convert_i64_s " <> int64Operand scope n <> ")")
+    | op == PToFloat -> Just ("(f64.convert_i32_s " <> intOperand scope n <> ")")
   _ -> Nothing
+
+-- | @+@, @-@, @*@, @/@ and @%@ of two Int64s, and the conversions that
+-- answer one, as a plain @i64@.
+int64Arithmetic :: Scope -> PrimOp -> [Operand] -> Maybe Wat
+int64Arithmetic scope op = \case
+  [left, right]
+    | RInt64 <- operandRep scope left,
+      Just instruction <- lookup op [(PAdd, "i64.add"), (PSub, "i64.sub"), (PMul, "i64.mul"), (PDiv, "call $divide64"), (PMod, "call $remainder64")] ->
+        Just ("(" <> instruction <> " " <> int64Operand scope left <> " " <> int64Operand scope right <> ")")
+  [n] | op == PToInt64 -> Just ("(i64.extend_i32_s " <> intOperand scope n <> ")")
+  [x] | op == PTruncate64 -> Just ("(i64.trunc_sat_f64_s " <> floatOperand scope x <> ")")
+  _ -> Nothing
+
+-- | An Int64 operand as the @i64@ inside it.
+int64Operand :: Scope -> Operand -> Wat
+int64Operand scope = \case
+  OLit (LInt64 n) -> "(i64.const " <> B.string7 (show n) <> ")"
+  other | Just (RInt64, name) <- rawAt scope other -> "(local.get " <> name <> ")"
+  other -> "(call $unboxInt64 " <> operand scope other <> ")"
 
 -- | A float operand as the @f64@ inside it. A literal is never boxed, and a
 -- local that is already a plain float is read as it is.
@@ -1839,6 +1888,7 @@ plainOperand scope = \case
   RInt -> intOperand scope
   RBool -> boolOperand scope
   RFloat -> floatOperand scope
+  RInt64 -> int64Operand scope
   _ -> operand scope
 
 -- | A float, bit for bit, so no decimal text has to round on the way.
@@ -1850,6 +1900,9 @@ answersNumber :: PrimOp -> Bool
 answersNumber = \case
   PToFloat -> False
   PShowFloat -> False
+  PToInt64 -> False
+  PTruncate64 -> False
+  PShowInt64 -> False
   PConcat -> False
   PTake -> False
   PDrop -> False
@@ -1882,6 +1935,11 @@ numberPrim scope op given = case (op, given) of
     | RFloat <- operandRep scope left,
       Just instruction <- lookup op [(PLess, "f64.lt"), (PGreater, "f64.gt"), (PLessEq, "f64.le"), (PGreaterEq, "f64.ge")] ->
         "(" <> instruction <> " " <> floatOperand scope left <> " " <> floatOperand scope right <> ")"
+  (_, [left, right])
+    | RInt64 <- operandRep scope left,
+      Just instruction <- lookup op [(PLess, "i64.lt_s"), (PGreater, "i64.gt_s"), (PLessEq, "i64.le_s"), (PGreaterEq, "i64.ge_s")] ->
+        "(" <> instruction <> " " <> int64Operand scope left <> " " <> int64Operand scope right <> ")"
+  (PWrapInt, [n]) -> "(i32.wrap_i64 " <> int64Operand scope n <> ")"
   -- A character is held as its number, so its number is itself.
   (PCode, [c]) -> intOperand scope c
   -- A character count is not a byte count, so this is a scan and not
@@ -1899,6 +1957,7 @@ numberPrim scope op given = case (op, given) of
       RUnit -> "(i32.const 1)"
       RString -> "(call $bytesEqual " <> operand scope left <> " " <> operand scope right <> ")"
       RFloat -> "(f64.eq " <> floatOperand scope left <> " " <> floatOperand scope right <> ")"
+      RInt64 -> "(i64.eq " <> int64Operand scope left <> " " <> int64Operand scope right <> ")"
       _ -> "(call $same " <> operand scope left <> " " <> operand scope right <> ")"
 
 -- | A primitive that answers a string. Each one is a call, because each one
@@ -1950,6 +2009,15 @@ valuePrim scope op given = case (op, given) of
   (PShowChar, [c]) -> "(call $showChar " <> intOperand scope c <> ")"
   (PToFloat, [n]) -> "(struct.new $Flt (f64.convert_i32_s " <> intOperand scope n <> "))"
   (PShowFloat, [x]) -> "(call $showFloat " <> floatOperand scope x <> ")"
+  (PShowInt64, [n]) -> "(call $showInt64 " <> int64Operand scope n <> ")"
+  (PParseInt64, [string]) ->
+    "(call $parseInt64 "
+      <> operand scope string
+      <> " (i32.const "
+      <> int (labelNumber (scTables scope) (Label "Some"))
+      <> ") (i32.const "
+      <> int (labelNumber (scTables scope) (Label "None"))
+      <> "))"
   (PParseFloat, [string]) ->
     "(call $parseFloat "
       <> operand scope string
@@ -1988,10 +2056,12 @@ operand scope = \case
         "(ref.as_non_null (table.get $strings (i32.const " <> int index <> ")))"
       Nothing -> "(unreachable)"
   OLit (LFloat x) -> "(struct.new $Flt " <> floatConst x <> ")"
+  OLit (LInt64 n) -> "(struct.new $I64 (i64.const " <> B.string7 (show n) <> "))"
   OLit lit -> boxed (scalar lit)
   other | Just (r, name) <- rawAt scope other -> case r of
     RInt -> "(call $boxInt (local.get " <> name <> "))"
     RFloat -> "(struct.new $Flt (local.get " <> name <> "))"
+    RInt64 -> "(struct.new $I64 (local.get " <> name <> "))"
     _ -> "(ref.i31 (local.get " <> name <> "))"
   -- A flat payload or a record nothing built, wanted as a value after all:
   -- it is built here.
@@ -2027,6 +2097,7 @@ scalar = \case
   LChar c -> fromEnum c
   -- Never an i32: see 'floatOperand'.
   LFloat _ -> 0
+  LInt64 _ -> 0
   LUnit -> 0
 
 -- | An int operand as the @i32@ inside it. A literal is never boxed, and a
@@ -2060,6 +2131,7 @@ unboxAs program ty value = case scalarOf program ty of
   -- A character is held as its number.
   TChar -> unboxInt value
   TFloat -> "(call $unboxFloat " <> value <> ")"
+  TInt64 -> "(call $unboxInt64 " <> value <> ")"
   _ -> unboxBool value
 
 -- | The other direction: an @i32@ of a known surface type, as a value.
@@ -2068,6 +2140,7 @@ boxAs program ty value = case scalarOf program ty of
   TInt -> "(call $boxInt " <> value <> ")"
   TChar -> "(call $boxInt " <> value <> ")"
   TFloat -> "(struct.new $Flt " <> value <> ")"
+  TInt64 -> "(struct.new $I64 " <> value <> ")"
   _ -> "(ref.i31 " <> value <> ")"
 
 -- | Look under declared names until a type that is not one appears.
@@ -2096,6 +2169,11 @@ primInstruction = \case
   PTruncate -> "unreachable"
   PParseFloat -> "unreachable"
   PShowFloat -> "unreachable"
+  PToInt64 -> "unreachable"
+  PWrapInt -> "unreachable"
+  PParseInt64 -> "unreachable"
+  PShowInt64 -> "unreachable"
+  PTruncate64 -> "unreachable"
   PDiv -> "unreachable"
   PMod -> "unreachable"
   PEq -> "unreachable"

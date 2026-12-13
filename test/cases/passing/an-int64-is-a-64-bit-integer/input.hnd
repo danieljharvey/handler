@@ -1,0 +1,46 @@
+-- An Int64 is a whole number in 64 bits that wraps, as i64 does. A
+-- whole-number literal is an Int or an Int64, as its use says, and an Int
+-- when nothing does. One past 32 bits is an Int64.
+type Id = Int64
+
+type Size = < Small: Int, Large: Int64 >
+
+let rec sum n acc: Int64 -> Int64 -> Int64 =
+  if n == 0 then acc else sum (n - 1) (acc + n);
+
+let id: Id = 12;
+
+let big = 9000000000;
+
+let least = 0 - 9223372036854775807 - 1;
+
+let twice x: Int64 -> Int64 = x * 2;
+
+let count = 5 + 3;
+
+{
+  sum: sum 100000 0 == 5000050000,
+  wraps: 9223372036854775807 + 1 == least,
+  divides: least / (0 - 1) == least && least % (0 - 1) == 0 && big / 0 == 0 && big
+    % 0
+    == big,
+  named: id + 1 == 13 && twice id == 24,
+  ordered: big > id && compare least big == Less,
+  converts: to_int64 7 * 1000000000 == 7000000000 && wrap_int (
+    to_int64
+      2147483647
+      + 1
+  )
+    == 0 - 2147483647 - 1,
+  floats: to_float big == 9000000000.0 && truncate 1e18 + id
+    == 1000000000000000012 && truncate 2.5 + count == 10,
+  text: show_int64 least == "-9223372036854775808" && show_int64 big
+    == "9000000000",
+  parsed: parse_int64 "-9223372036854775808" == Some least && parse_int64
+    "9223372036854775808"
+    == None && parse_int64 "007" == Some 7,
+  int: count % 3 == 2,
+  answer: big,
+  size: Large big,
+  small: Small 4
+}

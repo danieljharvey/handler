@@ -1,0 +1,26 @@
+-- A _ arm is copied once for each case it covers, with the same spans. A
+-- method used in it is found once for each copy, and each copy is still
+-- given its instance.
+type Json = < Null, Num: Int, Txt: String >
+
+type Decoded<a> = < Ok: a, Err: String >
+
+class Decode a { decode: Json -> Decoded<a> }
+
+instance Decode Int { decode j = match j with { Num n -> Ok n, _ -> Err "x" } }
+
+instance Decode String {
+  decode j = match j with { Txt t -> Ok t, _ -> Err "x" }
+}
+
+instance Decode Option<a> where Decode a {
+  decode j =
+    match j with {
+      Null -> Ok None,
+      _ -> match decode j with { Ok x -> Ok (Some x), Err why -> Err why }
+    }
+}
+
+let e: Decoded<Option<String>> = decode (Txt "x");
+
+e == Ok (Some "x")

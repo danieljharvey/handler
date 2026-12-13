@@ -870,7 +870,7 @@ What follows is what writing
 | --- | --- |
 | No `to_int` | Done. `to_int s` is `Some` of the number `s` spells, or `None`. See below. |
 | A pattern holds no case | Done. See "What an arm may say". |
-| No `i64` | `int` is 32 bits. A bigger number needs its own type. See below. |
+| No `i64` | Done: `Int64`. See "An `Int64` is a 64-bit integer". |
 
 ### `to_int`
 
@@ -1309,9 +1309,8 @@ the other.
 - **A size the bench chooses.** Sizes four times apart suit linear work.
   `fib n` at `n = 64` does not finish, so an exponential bench has to turn
   its size into its argument itself.
-- **A literal past 32 bits.** `0 - 1000000000000` in a bench typechecks, and
-  the module then does not assemble. That is not the bench's to fix, but a
-  bench is where it was found.
+- **A literal past 32 bits.** Fixed: such a literal is an `Int64`, so
+  `0 - 1000000000000` is one, and one past 64 bits is a parse error.
 
 ## A language server
 
@@ -3010,7 +3009,7 @@ needed first:
 | A character index on a non-ASCII string is a scan | Done. See "A string remembers where it was". | A 32 KB string with one `é`: 510 ms before, 0.6 ms after. |
 | A string is built in quadratic time | Done for a string built on its right. See "A string has room to grow". | 65536 appends took 144 ms. 16777216 now take 306 ms. Escapes in the parser: 1.51 s to 25 ms at 65536. |
 | A character is a string | Done. See "A character is a `Char`". | 40 ns a character before. 7.1 ns now, in the parser's long string. |
-| No `Float`, no 64-bit `Int` | `Float` is done: see "A float is a `Float`". An `Int64` is next, as a type of its own. | Correct answers, not speed. |
+| No `Float`, no 64-bit `Int` | Done: see "A float is a `Float`" and "An `Int64` is a 64-bit integer". | Correct answers, not speed. |
 | No character from its code | Done: `from_code`. The parser does not read `\uXXXX` yet. | Correct answers, not speed. |
 
 The int loop at 4.8 ns a step is the compiler's to fix, not the language's.
@@ -3056,6 +3055,82 @@ is dropped, and an array that grew has up to twice the slots it needs.
 **Still a copy.** `set` copies the whole array, so a loop of `set`s, as in
 `grid`, is quadratic. `slice` copies the part it keeps. Either could share
 slots the way strings do, with a start as well as a length.
+
+**To do: the sharing made some array uses slower. Perhaps make two
+separate types.** Every array now pays for the room to grow: one more
+struct to reach the slots, a `$room` to check on each `push` and `append`,
+and up to twice the slots an array needs. A program that builds an array
+once and then only reads it gets nothing back for that. One way is two
+types: a fixed array, as before, with the plain layout, and a growable one
+(a builder) that `push` and `append` write into, turned into a fixed array
+when it is done. Measure first which uses got slower and by how much; the
+benches above moved by less than the noise of a busy machine.
+
+### A method in a `_` arm
+
+Fixed. A `_` arm is copied once for each case it covers, with the same
+spans, and the dictionary plan finds a use by its span and name. So a
+method used in a `_` arm that covered two or more cases had two entries,
+and `useOf` left it as a bare name, which failed in lowering:
+`UnboundInLowering "decode"`. The arm binds nothing its body can read, so
+the copies have the same types, and `copiesOnce` keeps the first copy's
+entries. See `test/cases/passing/a-method-in-a-wildcard-arm`. It was there
+before `Int64`; `examples/json/codec.hnd` found it.
+
+### An `Int64` is a 64-bit integer
+
+Done. `Int64` is a whole number in 64 bits that wraps, as `i64` does. It
+crosses a component as WIT `s64`. See
+`test/cases/passing/an-int64-is-a-64-bit-integer`.
+
+| | |
+| --- | --- |
+| `+`, `-`, `*`, `/`, `%` | two `Int64`s. Never mixed with an int or a float |
+| `<`, `<=`, `>`, `>=`, `==` | two `Int64`s too, and `Ord Int64` |
+| `to_int64 n` | the int, 64 bits wide |
+| `wrap_int n` | the low 32 bits, as an `Int`. `to_int` already reads a string |
+| `to_float n` | takes an `Int64` as well as an `Int` |
+| `truncate x` | answers an `Int64` where its use says so, saturating at 64 bits |
+| `parse_int64 s` | `Option<Int64>`, the way `to_int` reads, within 64 bits |
+| `show_int64 n` | the number in decimal |
+
+Division follows the int's rules: by zero is 0, and the remainder by zero is
+what was divided. The least value over -1 wraps to itself where `i64.div_s`
+would trap.
+
+**A whole-number literal is an `Int` or an `Int64`, as its use says.** So
+`x + 1` works on an `Int64`, and `let id : Int64 = 12` needs no conversion.
+The literal's type variable is marked integral: unifying it with any type
+but `Int` or `Int64` fails at once, as if the literal were an `Int`, so
+`if 1 then ..` still says "cannot match Bool with Int". A use that nothing
+settles is an `Int`, by the same rule as `+`: a binding that would
+generalise it, or the end of the program. A literal past 32 bits is always
+an `Int64`, and the parser refuses one past 64 bits. After the typechecker,
+`widenInt64` rewrites each literal typed `Int64` to an `LInt64`, and each
+`truncate` that answers one to `PTruncate64`, because those two compute a
+different answer at the other width.
+
+What this took beyond the new type:
+- An error shows a literal's type that nothing settled as `Int`, through
+  `throwType`, so `{ x: 1 }` in a message is still `{x: Int}`.
+- The answer type and the typed tree are read after the last number uses
+  settle. Read before, a program answering `1 + 2` had a variable for its
+  type, and could not cross the boundary.
+- A signature variable that a number use still holds is refused:
+  `let bad x: a -> a = x + 1` says the body needs `Int` there. The same gap
+  was there for `+` alone since `Float`.
+
+**Not generic over the width.** A literal, `+` or `truncate` settles to
+one type for each binding. So a helper such as "a whole number of either
+width" cannot serve both an `Int` and an `Int64` caller. A `Num`-like class
+over `Int`, `Int64` and `Float` would allow it, at the cost of a dictionary
+where the type is not known.
+
+**Held plain.** An `Int64` is a `$I64` box as a value, and a plain `i64` in a
+local `$w<n>`, a direct entry's parameter, a worker's result and a join,
+as a float is. A loop of 67M `Int64` steps takes 311 ms, and the same loop
+on `Int` 318 ms. The repo's benches did not slow, and type checking the
+platformer takes the same time as before.
 
 ### A float is a `Float`
 
