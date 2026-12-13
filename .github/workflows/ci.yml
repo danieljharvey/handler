@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Build everything and run every test in the dev shell, so the tests find
+  # the same wasmtime, wasm-tools, wac, node and tree-sitter as on a laptop.
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: nix develop --command bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cabal/packages
+            ~/.cabal/store
+            ~/.cache/cabal
+            ~/.local/state/cabal
+            dist-newstyle
+          key: cabal-${{ runner.os }}-${{ hashFiles('flake.lock', 'compiler.cabal') }}-${{ github.sha }}
+          restore-keys: |
+            cabal-${{ runner.os }}-${{ hashFiles('flake.lock', 'compiler.cabal') }}-
+            cabal-${{ runner.os }}-
+      - name: Update the package index
+        run: cabal update
+      - name: Build
+        run: cabal build all
+      - name: Test
+        run: cabal test --test-show-details=direct
+      - name: The grammar parses every case and example
+        run: just grammar-check
+      - name: The checked-in parser matches the grammar
+        run: |
+          cd tree-sitter-handler && tree-sitter generate && cd ..
+          git diff --no-ext-diff --exit-code tree-sitter-handler/src
+
+  # Build the compiler the way the flake packages it.
+  nix-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build the compiler with Nix
+        run: nix build .#compiler --print-build-logs
