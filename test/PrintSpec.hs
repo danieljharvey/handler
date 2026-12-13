@@ -50,6 +50,35 @@ examples =
       testCase "a nullary case in a pattern loses its brackets" $
         "type Item = < Broom, Mop >\nlet f v = match v with { Some (Broom) -> 1, Some m -> 2, None -> 0 };\nf None\n"
           `printsAs` "type Item = < Broom, Mop >\n\nlet f v = match v with { Some Broom -> 1, Some m -> 2, None -> 0 };\n\nf None\n",
+      testCase "a comment after a '\"' character is kept" $
+        unlines
+          [ "let quote c = c == '\"';",
+            "",
+            "-- After a quote character.",
+            "let dash c = c == '-' || c == '\\'';",
+            "",
+            "-- After a dash and an escaped quote.",
+            "let f x' = x';",
+            "",
+            "-- After a name with a quote in it.",
+            "let s = \"text\";",
+            "",
+            "quote 'a'"
+          ]
+          `printsAs` unlines
+            [ "let quote c = c == '\"';",
+              "",
+              "-- After a quote character.",
+              "let dash c = c == '-' || c == '\\'';",
+              "",
+              "-- After a dash and an escaped quote.",
+              "let f x' = x';",
+              "",
+              "-- After a name with a quote in it.",
+              "let s = \"text\";",
+              "",
+              "quote 'a'"
+            ],
       testCase "a comment in a record type stays above its field, and breaks the type" $
         unlines
           [ "-- A count.",

@@ -1462,23 +1462,41 @@ literalText = \case
 -- The lexer throws these away, so they are found again here. A @--@ inside
 -- a string is not one, which is the only reason this has to scan at all.
 comments :: Text -> [(Int, String)]
-comments source = go 0 (T.unpack source)
+comments source = go 0 ' ' (T.unpack source)
   where
-    go _ [] = []
-    go at ('"' : rest) = let (used, left) = string 1 rest in go (at + used) left
-    go at ('-' : '-' : rest) =
+    -- prev is the character before, which says whether a ' is in a name.
+    go _ _ [] = []
+    go at _ ('"' : rest) = let (used, left) = string 1 rest in go (at + used) ' ' left
+    -- A ' after a name's character is part of the name, as in x'. Any
+    -- other ' starts a character literal, such as '"' or '-', which must
+    -- not start a string or a comment.
+    go at prev ('\'' : rest)
+      | not (nameChar prev) = let (used, left) = character 1 rest in go (at + used) ' ' left
+    go at _ ('-' : '-' : rest) =
       let (text, left) = break (== '\n') rest
-       in (at, "--" <> text) : go (at + 2 + length text) left
-    go at ('{' : '-' : rest) =
+       in (at, "--" <> text) : go (at + 2 + length text) ' ' left
+    go at _ ('{' : '-' : rest) =
       let (text, left) = untilClose rest
-       in (at, "{-" <> text) : go (at + 2 + length text) left
-    go at (_ : rest) = go (at + 1) rest
+       in (at, "{-" <> text) : go (at + 2 + length text) ' ' left
+    go at _ (c : rest) = go (at + 1) c rest
+
+    -- The same characters as a name's tail in the parser.
+    nameChar c = c `elem` (['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9']) || c == '_' || c == '\''
 
     -- A string, counted to its closing quote so the offsets stay right.
     string used ('\\' : _ : rest) = string (used + 2) rest
     string used ('"' : rest) = (used + 1, rest)
     string used (_ : rest) = string (used + 1) rest
     string used [] = (used, [])
+
+    -- A character literal, from after its opening quote to after its
+    -- closing one. An escape such as '\'' or '\u{22}' goes to the next '.
+    character used ('\\' : _ : rest) = closing (used + 2) rest
+    character used (_ : rest) = closing (used + 1) rest
+    character used [] = (used, [])
+    closing used ('\'' : rest) = (used + 1, rest)
+    closing used (_ : rest) = closing (used + 1) rest
+    closing used [] = (used, [])
 
     untilClose ('-' : '}' : rest) = ("-}", rest)
     untilClose (character : rest) =
