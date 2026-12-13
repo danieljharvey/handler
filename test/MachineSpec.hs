@@ -279,6 +279,7 @@ typeFaults program =
       OState -> Nothing
       OSelf -> Nothing
       OCont -> Nothing
+      OCode _ -> Nothing
 
     litType = \case
       LInt _ -> TypeInt

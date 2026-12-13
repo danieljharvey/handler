@@ -326,12 +326,12 @@ answerShape text = case [shape | (shape, "") <- P.readP_to_S (value <* P.skipSpa
     -- f64 in plain decimal, @4@ and @0.000...5@, where the reference machine
     -- writes @4.0@ and @5e-324@. An int reads the same either way.
     number = do
-      text <- P.munch1 (\c -> isDigit c || c `elem` ("-+.eE" :: String) || isAsciiLower c || isAsciiUpper c)
-      case text of
-        _ | text `elem` ["nan", "NaN"] -> pure (ShapeAtom "NaN")
-        _ | text `elem` ["inf", "Infinity"] -> pure (ShapeAtom "Infinity")
-        _ | text `elem` ["-inf", "-Infinity"] -> pure (ShapeAtom "-Infinity")
-        _ -> maybe P.pfail (pure . ShapeAtom . showFloat) (readFloat (T.pack text))
+      numeral <- P.munch1 (\c -> isDigit c || c `elem` ("-+.eE" :: String) || isAsciiLower c || isAsciiUpper c)
+      case numeral of
+        _ | numeral `elem` ["nan", "NaN"] -> pure (ShapeAtom "NaN")
+        _ | numeral `elem` ["inf", "Infinity"] -> pure (ShapeAtom "Infinity")
+        _ | numeral `elem` ["-inf", "-Infinity"] -> pure (ShapeAtom "-Infinity")
+        _ -> maybe P.pfail (pure . ShapeAtom . showFloat) (readFloat (T.pack numeral))
     atom = ShapeAtom <$> P.munch1 isAsciiLower
 
 -- | What 'answerShape' reads.
@@ -543,7 +543,7 @@ hostModule table needed =
 answers :: TypeTable -> Ty -> String
 answers table ty = case flatTypes table ty of
   [] -> ""
-  [one] -> " (result " <> flatName one <> ") (" <> flatName one <> ".const 0)"
+  [flat] -> " (result " <> flatName flat <> ") (" <> flatName flat <> ".const 0)"
   _ ->
     " (result i32)"
       <> " (i32.store (i32.const 256) (i32.const 0))"

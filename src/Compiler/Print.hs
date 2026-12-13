@@ -1501,8 +1501,8 @@ comments source = go 0 ' ' (T.unpack source)
     closing used [] = (used, [])
 
     untilClose ('-' : '}' : rest) = ("-}", rest)
-    untilClose (character : rest) =
-      let (text, left) = untilClose rest in (character : text, left)
+    untilClose (c : rest) =
+      let (text, left) = untilClose rest in (c : text, left)
     untilClose [] = ([], [])
 
 -- | Give every comment to the first declaration or statement after it.
