@@ -79,6 +79,29 @@ examples =
               "",
               "quote 'a'"
             ],
+      testCase "a comment above an and stays above it" $
+        unlines
+          [ "-- f and g.",
+            "let rec f n = if n == 0 then 0 else g (n - 1)",
+            "",
+            "-- A comment on g.",
+            "and g n =",
+            "  (",
+            "    let m = n;",
+            "    f m",
+            "  );",
+            "",
+            "f 1"
+          ]
+          `printsAs` unlines
+            [ "-- f and g.",
+              "let rec f n = if n == 0 then 0 else g (n - 1)",
+              "",
+              "-- A comment on g.",
+              "and g n = (let m = n; f m);",
+              "",
+              "f 1"
+            ],
       testCase "a comment in a record type stays above its field, and breaks the type" $
         unlines
           [ "-- A count.",
