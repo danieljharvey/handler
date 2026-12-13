@@ -883,7 +883,8 @@ typecheckOpen program = runInfer (typeTable (pTypes program)) $ do
 -- | Each whole-number literal the typechecker made an @Int64@ holds an
 -- @Int64@, and each @truncate@ that answers one truncates to 64 bits. A
 -- literal is typed by its use, so only once every type is known can a
--- machine be told which it is.
+-- machine be told which it is. A @take@ or @drop@ of an array becomes the
+-- @slice@ it is, for the same reason.
 widenInt64 :: TypeTable -> Expr Typed -> Expr Typed
 widenInt64 table = go
   where
@@ -892,7 +893,15 @@ widenInt64 table = go
     widen ann = \case
       Lit (LInt n) | wide ann -> Lit (LInt64 (fromIntegral n))
       Prim PTruncate operands | wide ann -> Prim PTruncate64 operands
+      -- @take@ and @drop@ on an array are a @slice@, which clamps its ends
+      -- as they clamp the count.
+      Prim PTake [held, count] | array ann -> Prim PSlice [held, int ann 0, count]
+      Prim PDrop [held, count] | array ann -> Prim PSlice [held, count, int ann 2147483647]
       other -> other
+    array ann = case typedType ann of
+      TypeArray _ -> True
+      _ -> False
+    int ann n = Expr ann {typedType = TypeInt, typedBinders = []} (Lit (LInt n))
 
 -- | The @()@ the parser puts where an @if@ has no @else@. Nothing written
 -- has an empty span.
@@ -1447,6 +1456,18 @@ infer ops env (Expr ann body) = case body of
             markIntegral var
             addNumberUse (NumberUse ann NumberIntegral (TypeVar var))
             pure (Just (TypeVar var))
+      -- @take@ and @drop@ cut a string or an array, and give back the same.
+      -- An array is told by what is known of the first operand here; when
+      -- nothing is, it is a string, as it always was.
+      _
+        | op == PTake || op == PDrop,
+          [held, count] <- operands,
+          [(held', _), (count', _)] <- inferred -> do
+            unify (exprAnn count) TypeInt (typeOf count')
+            known <- zonkType (typeOf held')
+            case known of
+              TypeArray _ -> pure (Just known)
+              _ -> Nothing <$ unify (exprAnn held) TypeString known
       -- The operator names the type of each operand, in order.
       Just surfaces ->
         Nothing

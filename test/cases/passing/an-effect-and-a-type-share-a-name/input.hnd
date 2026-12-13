@@ -1,5 +1,6 @@
 -- A world keeps its types and its imports in one namespace, so the answer's
--- type sink and the effect sink cannot both be in it.
+-- type sink and the effect sink cannot both be sink in it. The type is
+-- sink-type in the world, and the effect keeps its name.
 type Sink = < Full, Empty >
 
 effect sink { discard: Int -> Unit }

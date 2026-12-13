@@ -1,0 +1,4 @@
+-- No character has this code point.
+let s = "\u{D800}";
+
+s

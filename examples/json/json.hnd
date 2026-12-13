@@ -18,7 +18,7 @@ effect bad_json { fail: { at: Int, why: String } -> a }
 
 -- The character at i, or '\0' past the end. JSON text holds no raw NUL,
 -- so it cannot be mistaken for one that is there.
-let peek s i = match char_at s i with { Some c -> c, None -> '\0' };
+let peek s i = match char_at s i with { Some c -> c, None -> '\u{0}' };
 
 -- The characters from i up to j.
 let between s i j = take (drop s i) (j - i);
@@ -58,7 +58,7 @@ let rec text_from s start i acc =
     '\\' ->
       let piece = acc ++ between s start i ++ unescape (peek s (i + 1)) i;
       text_from s (i + 2) (i + 2) piece,
-    '\0' -> expected i "a closing quote",
+    '\u{0}' -> expected i "a closing quote",
     _ -> text_from s start (i + 1) acc
   };
 

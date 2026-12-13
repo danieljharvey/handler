@@ -32,7 +32,7 @@ import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
 import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedBenches, preparedSuite, preparedSuiteCached, render, run, runCached)
-import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), newCases, prepareTests, renderRuns, renderRunsIn, renderTestError, runTestsCachedWith)
+import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), newCases, prepareTests, renderRunsIn, renderTestError, runTestsCachedWith)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
 import Compiler.Typecheck
   ( CacheStats (..),
@@ -52,7 +52,6 @@ import Compiler.Types
     pBody,
     pDecls,
     pTypes,
-    renderPosition,
     renderPositionIn,
     typeTable,
   )
@@ -114,7 +113,7 @@ main = do
       L.putStr module'
     ["--run", path] -> do
       input <- inputFor path
-      putStr (render (entrySource input) (run input))
+      putStr (renderIn path (entrySource input) (run input))
     -- A folder: the tests of every file in it, on every change to any.
     ["--watch", path] -> do
       folder <- doesDirectoryExist path
@@ -138,7 +137,7 @@ main = do
           let source = entrySource input
           case preparedSuite input of
             Left outcome -> do
-              putStr (render source outcome)
+              putStr (renderIn path source outcome)
               exitFailure
             Right (program, prepared) -> do
               (pretty, colour) <- display
@@ -152,7 +151,7 @@ main = do
                   putStr (prettyFile colour path source results note)
                   putStr (prettyTotal colour (tally runs onWasm found) (ended - started))
                 else do
-                  putStr (renderRuns source runs)
+                  putStr (renderRunsIn path source runs)
                   plainCounts onWasm note
                   hPutStrLn stderr ("-- " <> show (length runs - found) <> " run, " <> show found <> " kept from before")
               unless (all passed runs) exitFailure
@@ -163,7 +162,7 @@ main = do
       let source = entrySource input
       case preparedBenches input of
         Left outcome -> do
-          putStr (render source outcome)
+          putStr (renderIn path source outcome)
           exitFailure
         Right (_, []) -> putStrLn "there are no benches in this file"
         Right (program, prepared) -> do
@@ -194,14 +193,14 @@ main = do
       let source = entrySource input
           written = M.findWithDefault mempty (inputEntry input) (inputFiles input)
       case parseFile (inputFiles input) (inputEntry input) of
-        Left err -> die (renderLoadError source err)
+        Left err -> die (relabel path (renderLoadError source err))
         Right program -> putStr (printProgram written program)
     -- What a library defines is shown under the name the whole program
     -- knows it by.
     ["--units", path] -> do
       input <- inputFor path
       case link (inputFiles input) (inputEntry input) of
-        Left err -> die (renderLoadError (entrySource input) err)
+        Left err -> die (relabel path (renderLoadError (entrySource input) err))
         Right program -> putStr (showUnits program)
     ["--component", dir, path] -> do
       (input, program) <- linkedFor strict path
@@ -209,7 +208,7 @@ main = do
       coreKey <- keyFor "component core" program
       worldKey <- keyFor "component world" program
       -- The two come from one build. Whichever misses first makes both.
-      pieces <- once (compile input program componentPieces)
+      pieces <- once (compile input program (componentPieces path))
       core <- cached cache coreKey (fst <$> pieces)
       world <- cached cache worldKey (snd <$> pieces)
       createDirectoryIfMissing True (dir </> "wit")
@@ -455,7 +454,7 @@ watch cases path = do
             (pretty, colour) <- display
             putStrLn ((if pretty then "👀 " else "-- ") <> path <> maybe "" counted stats)
             printed <- try' $ do
-              putStr (render (entrySource input) outcome)
+              putStr (renderIn path (entrySource input) outcome)
               -- The tests run on every change too, after the program.
               case (outcome, preparedSuite input) of
                 (Succeeded {}, Right (program, prepared@(_ : _))) -> do
@@ -470,7 +469,7 @@ watch cases path = do
                       putStr (prettyTotal colour (tally runs onWasm found) (ended - started))
                     else do
                       plainCounts onWasm note
-                      putStr ("-- tests\n" <> renderRuns (entrySource input) runs)
+                      putStr ("-- tests\n" <> renderRunsIn path (entrySource input) runs)
                 _ -> pure ()
             either (putStrLn . show) pure printed
             hFlush stdout
@@ -498,6 +497,13 @@ clearer = do
   terminal <- hIsTerminalDevice stdout
   pure (if terminal then putStr "\ESC[2J\ESC[H" else pure ())
 
+-- | What a run gave. A failure names the entry file by its path; an answer
+-- is the program's own text, and is left as it is.
+renderIn :: FilePath -> Text -> Outcome -> String
+renderIn path source = \case
+  outcome@(Failed _) -> relabel path (render source outcome)
+  outcome -> render source outcome
+
 -- | Read, parse, typecheck and lower, then hand the pieces on.
 --
 -- The effect row of the entry point is what the world is built from, so it
@@ -516,7 +522,8 @@ compile input program use = do
   machine <- orDie show (lowerMachine core)
   use source (imports, answerType, program) machine
   where
-    orDie report = either (die . report) pure
+    orDie :: (e -> String) -> Either e b -> IO b
+    orDie report = either (die . relabel (inputEntry input) . report) pure
 
 -- | The files of a build, and them linked into one program. Each warning
 -- for any file of the build, the entry and every library it imports, goes
@@ -527,7 +534,7 @@ linkedFor strict path = do
   let files = inputFiles input
       entry = inputEntry input
   case linkEntryWritten emptyTypeCache files entry of
-    Left err -> die (renderLoadError (entrySource input) err)
+    Left err -> die (relabel path (renderLoadError (entrySource input) err))
     Right (Linked program written imports, cache) -> do
       let source = M.findWithDefault mempty entry files
           -- A library is read as the printer reads it, for what it wrote
@@ -567,10 +574,10 @@ once action = do
 
 -- | The core module and the world, ready to write beside each other.
 componentPieces ::
-  Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
-componentPieces source (imports, answerType, program) machine = do
+  FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
+componentPieces path source (imports, answerType, program) machine = do
   world <-
-    either (die . renderWitError (renderPosition source)) pure $
+    either (die . renderWitError (renderPositionIn path source)) pure $
       witWorld
         (exprAnn (pBody program))
         answerType

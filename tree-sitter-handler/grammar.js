@@ -594,9 +594,10 @@ module.exports = grammar({
       repeat(choice($.escape, token.immediate(prec(1, /[^"\\]+/)))),
       token.immediate('"'),
     ),
-    escape: _ => token.immediate(prec(1, /\\./)),
+    // \u{e9} names a code point; every other escape is one character.
+    escape: _ => token.immediate(prec(1, /\\(u\{[0-9a-fA-F]+\}|.)/)),
     // One character in single quotes, or an escape: 'a', '\n', '\''. A
     // name may hold ' only after its first letter, so nothing else starts so.
-    character: _ => token(seq("'", choice(/[^'\\\n]/, /\\[^\n]/, /\\[0-9]+/), "'")),
+    character: _ => token(seq("'", choice(/[^'\\\n]/, /\\[^\n]/, /\\[0-9]+/, /\\u\{[0-9a-fA-F]+\}/), "'")),
   },
 });

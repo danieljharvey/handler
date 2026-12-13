@@ -5,6 +5,7 @@
 module DiagnoseSpec (diagnoseTests) where
 
 import Compiler.Diagnose (Analysis (..), Diagnostic (..), analyse, definitionAt, diagnose, hoverAt, typeAt)
+import Compiler.Load (relabel)
 import Compiler.Typecheck (emptyTypeCache)
 import Compiler.Types (renderPositionIn)
 import Data.List (isInfixOf)
@@ -18,7 +19,13 @@ diagnoseTests :: TestTree
 diagnoseTests =
   testGroup
     "Every error in a file"
-    [ testCase "three syntax errors are three errors" $ do
+    [ testCase "a message names the entry file by its path, and nothing else" $ do
+        let message = "[error]: x\n     ╭──▶ input@2:5-2:6\ninput:3:4: warning: y\nthe input:3 is fine\n"
+        assertEqual
+          "both forms"
+          "[error]: x\n     ╭──▶ lib/app.hnd@2:5-2:6\nlib/app.hnd:3:4: warning: y\nthe input:3 is fine\n"
+          (relabel "lib/app.hnd" message),
+      testCase "three syntax errors are three errors" $ do
         let found = places threeBroken
         assertEqual "where" ["input.hnd:3:1", "input.hnd:5:20", "input.hnd:7:16"] (map fst found),
       testCase "a skipped binding's uses say nothing" $ do

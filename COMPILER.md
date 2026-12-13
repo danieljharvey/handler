@@ -115,6 +115,9 @@ the error where the expected type is not known.
 
 ## 4. File paths in errors
 
+**Done.** Every command names the entry file by the path it was given,
+as `lib/app.hnd@98:21` or `lib/app.hnd:98:21`.
+
 **The problem.** An error in the entry file names the file `input`:
 
 ```
@@ -129,6 +132,9 @@ must know which file is the entry.
 **The change.** Name the entry file by the path given on the command line.
 
 ## 5. `Float` and a 64-bit `Int`
+
+**Done.** `Float` is a 64-bit float, and `Int64` is a separate 64-bit
+integer. A whole-number literal is an `Int` or an `Int64` from its use.
 
 **The problem.** `1.5` does not parse, and `Int` is 32 bits:
 
@@ -150,6 +156,9 @@ bits (WIT `s64`). Add `show_float`, `parse_float` and the conversions.
 
 ## 6. `\u{...}` in string literals
 
+**Done.** A string or character literal reads `\u{X}` to `\u{XXXXXX}`,
+and refuses a surrogate or a value past `10FFFF`.
+
 **The problem.** A string literal has no escape for a code point:
 
 ```
@@ -163,6 +172,9 @@ let from_number n = match from_code n with { Some c -> show_char c, None -> "\u{
 literals. Refuse surrogates and values above `10FFFF`.
 
 ## 7. `take` and `drop` on arrays
+
+**Done.** `take` and `drop` cut an array when the first operand is known
+to be one there. When nothing says, it is a string, as before.
 
 **The problem.** `take` and `drop` work only on strings:
 
@@ -209,6 +221,9 @@ safe to start again. This needs effect rows on the task's function type to
 be closed and checked at the `fork`.
 
 ## 10. Types and operations with the same WIT name
+
+**Done.** A type with the WIT name of an operation or an effect gets
+`-type` after it, such as `command-type`. The operation keeps its name.
 
 **The problem.** A type and an operation that map to the same WIT name
 clash:
