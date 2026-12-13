@@ -1,6 +1,10 @@
 -- Reading a level back into its board of tile ids. The levels themselves
 -- are in levels.hnd, written out from the original's JSON.
-import "./levels.hnd" (Level, level1, level2, level3, level4, level5, level6, level7, level8, level9, level10, level11, level12, level13, level14, level15, level16, level17, level18, level19, level20, level21, level22);
+import "./levels.hnd" (
+  Level, level1, level2, level3, level4, level5, level6, level7, level8, level9,
+  level10, level11, level12, level13, level14, level15, level16, level17,
+  level18, level19, level20, level21, level22
+);
 import "../lib/list.hnd" (Cons, Nil, all_of, size, nth);
 import "../lib/grid.hnd" (Grid, get, from_rows);
 import "../lib/array.hnd" (from_list, to_list);

@@ -6,7 +6,10 @@ import "./lib/grid.hnd" (set, indexed_map, to_rows);
 import "./lib/text.hnd" (Show);
 import "./game.hnd" (start, play);
 import "./types/game_state.hnd" (GameState);
-import "./types/player_type.hnd" (PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade);
+import "./types/player_type.hnd" (
+  PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade,
+  FindBlade
+);
 import "./types/coord.hnd" (subparts, total_x, total_y);
 import "./types/tile.hnd" (Tile);
 

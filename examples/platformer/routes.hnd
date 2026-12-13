@@ -5,7 +5,9 @@
 -- Larder and Featherweight have no route in the original either.
 import "./game.hnd" (Game, step, from_level);
 import "./physics.hnd" (Input, nothing);
-import "./levels/levels.hnd" (level1, level2, level3, level5, level6, level7, LevelData);
+import "./levels/levels.hnd" (
+  level1, level2, level3, level5, level6, level7, LevelData
+);
 import "../egg/lib/list.hnd" (List, Cons, Nil);
 
 -- The keys a route holds, the way game.rs's tests write them.

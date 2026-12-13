@@ -7,7 +7,9 @@
 -- `decoding` effect, so the decoder is written as if every field were
 -- there, with no match after each one. `decoding` turns what it gives into
 -- `Ok`, and a failure into `Err`.
-import "./json.hnd" (type Json, Null, Boolean, Number, Text, Items, Fields, Parsed, Failed, parse);
+import "./json.hnd" (
+  type Json, Null, Boolean, Number, Text, Items, Fields, Parsed, Failed, parse
+);
 
 export type Decoded<a> = < Ok: a, Err: String >
 

@@ -6,7 +6,9 @@ import "../lib/list.hnd" (List, Cons, Nil, concat_map, append, range, one, two);
 import "../lib/grid.hnd" (Grid, set, repeat, zip_cells);
 import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (BoardSize, empty_board);
-import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y);
+import "../types/coord.hnd" (
+  Coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y
+);
 import "../types/game_state.hnd" (GameState, create_game_state);
 import "../types/player.hnd" (Player, default_player);
 import "../types/tile.hnd" (Tile, tile_size);

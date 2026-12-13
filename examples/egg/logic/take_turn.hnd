@@ -8,12 +8,16 @@ import "../types/action.hnd" (Action, Paused, Playing, Turning, Resize);
 import "../types/board.hnd" (empty_board);
 import "../types/clockwise.hnd" (Clockwise, AntiClockwise);
 import "../types/game_state.hnd" (GameState);
-import "../types/input_event.hnd" (InputEvent, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause);
+import "../types/input_event.hnd" (
+  InputEvent, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause
+);
 import "../types/outcome.hnd" (KeepPlaying, BackAtTheEggCup);
 import "../types/player.hnd" (Player);
 import "../types/player_type.hnd" (RainbowEgg, player_value);
 import "../types/tile.hnd" (Tile);
-import "../types/tile_action.hnd" (NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs);
+import "../types/tile_action.hnd" (
+  NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs
+);
 import "../data/tile_set.hnd" (tiles);
 import "./action.hnd" (check_all_actions);
 import "./board.hnd" (board_size_from_board);

@@ -12,7 +12,9 @@
 import "../egg/lib/number.hnd" (modulo, min);
 import "../egg/lib/list.hnd" (List, filter, map_with_index);
 import "./board.hnd" (Board, solid_at, by_column);
-import "./physics.hnd" (unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of);
+import "./physics.hnd" (
+  unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of
+);
 import "./tiles.hnd" (EnemyKind, Enemy, Saw, Drifter, SawVertical);
 
 -- A blade is 26 pixels square.

@@ -13,7 +13,9 @@ import "../egg/lib/number.hnd" (floor_div, modulo, min, max);
 import "../egg/lib/grid.hnd" (repeat, indexed_map);
 import "../egg/lib/list.hnd" (List, Cons, Nil, range, append, concat);
 import "./board.hnd" (Board, solid_at, cell_at, set_cell);
-import "./tiles.hnd" (EggKind, Cell, sky, Ground, Crate, Normal, Bouncy, Float, Sticky);
+import "./tiles.hnd" (
+  EggKind, Cell, sky, Ground, Crate, Normal, Bouncy, Float, Sticky
+);
 
 -- 256ths of a pixel in a pixel.
 export let unit = 256;

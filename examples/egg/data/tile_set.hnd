@@ -4,7 +4,9 @@ import "../lib/map.hnd" (Table, Entry, values, lookup);
 import "../types/player_type.hnd" (Egg, SilverEgg, Blade, FindBlade);
 import "../types/resource_url.hnd" (ResourceUrl, TileResource);
 import "../types/tile.hnd" (Tile, default_tile, empty_tile);
-import "../types/tile_action.hnd" (Collectable, CompleteLevel, Switch, Teleport, SplitEggs, Pink, Green);
+import "../types/tile_action.hnd" (
+  Collectable, CompleteLevel, Switch, Teleport, SplitEggs, Pink, Green
+);
 
 let same_id a b: Int -> Int -> Bool = a == b;
 

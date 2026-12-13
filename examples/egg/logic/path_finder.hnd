@@ -1,14 +1,23 @@
 -- Egg.Logic.PathFinder: the way a seeking blade finds its way to an egg.
 -- The JavaScript left in a comment at the end of the original is not ported.
-import "../lib/list.hnd" (List, Cons, Nil, filter, concat, present, sort, sort_by, first, size as list_size, reverse, nth, last, two);
+import "../lib/list.hnd" (
+  List, Cons, Nil, filter, concat, present, sort, sort_by, first,
+  size as list_size, reverse, nth, last, two
+);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, at);
 import "../lib/array.hnd" (from_list);
 import "../lib/number.hnd" (modulo);
 import "../types/board.hnd" (BoardSize);
-import "../types/coord.hnd" (Coord, SmallCoord, add_small_coord, from_coord, to_coord, direction_coord, create_coord);
+import "../types/coord.hnd" (
+  Coord, SmallCoord, add_small_coord, from_coord, to_coord, direction_coord,
+  create_coord
+);
 import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
-import "../types/path_list.hnd" (PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items, list_length, lookup, singleton);
+import "../types/path_list.hnd" (
+  PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items,
+  list_length, lookup, singleton
+);
 
 let rec overflow max num: Int -> Int -> Int =
   if num < 0 then

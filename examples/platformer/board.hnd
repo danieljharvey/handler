@@ -6,7 +6,9 @@
 import "../egg/lib/grid.hnd" (Grid, repeat, indexed_map, get, set);
 import "../egg/lib/number.hnd" (modulo);
 import "../egg/lib/list.hnd" (List, Cons, Nil, filter, concat_map, range);
-import "./tiles.hnd" (Cell, EggKind, sky, decode_tile, is_solid, PlayerStart, Enemy, Normal);
+import "./tiles.hnd" (
+  Cell, EggKind, sky, decode_tile, is_solid, PlayerStart, Enemy, Normal
+);
 import "./levels/levels.hnd" (LevelData);
 
 export type Board = Grid<Cell>

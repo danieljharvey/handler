@@ -226,15 +226,30 @@ testDecl env t = case testKind t of
 
 -- | @import "./list.hnd" (list, Cons, length as size);@, with @export@ in
 -- front when it passes them on.
+--
+-- One that does not fit in 'width' puts its names on the lines after it,
+-- as many to a line as fit, and the bracket that closes them on its own:
+--
+-- > import "./app.hnd" (
+-- >   App, Layout, layout, opening, step_app,
+-- >   campaign_level, loaded
+-- > );
 importDecl :: ImportDecl -> String
-importDecl decl =
-  (if idExport decl then "export " else "")
-    <> "import "
-    <> show (idPath decl)
-    <> " ("
-    <> intercalate ", " (map item (idItems decl))
-    <> ");"
+importDecl decl
+  | fits 0 flat = flat
+  | otherwise = opening <> "(\n" <> intercalate ",\n" (map ("  " <>) (packed names)) <> "\n);"
   where
+    opening = (if idExport decl then "export " else "") <> "import " <> show (idPath decl) <> " "
+    names = map item (idItems decl)
+    flat = opening <> "(" <> intercalate ", " names <> ");"
+    -- Each line takes names while it fits, and always takes one.
+    packed [] = []
+    packed (first : rest) = go first rest
+      where
+        go line [] = [line]
+        go line (next : more)
+          | fits 0 ("  " <> line <> ", " <> next <> ",") = go (line <> ", " <> next) more
+          | otherwise = line : go next more
     item one =
       T.unpack (maybe "" ((<> " ") . kindKeyword) (iiKind one) <> iiName one <> maybe "" (" as " <>) (iiAlias one))
 

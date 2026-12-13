@@ -14,15 +14,21 @@
 -- the menu. The editor paints the two layers the app holds, with a palette
 -- along its top. A board from the editor is outside the campaign, so to win
 -- it leads nowhere. See notes/level-editor.md there.
-import "../egg/lib/list.hnd" (List, Cons, Nil, filter, range, any_of, concat_map);
+import "../egg/lib/list.hnd" (
+  List, Cons, Nil, filter, range, any_of, concat_map
+);
 import "../egg/lib/array.hnd" (to_list);
 import "../egg/lib/grid.hnd" (repeat, to_indexed);
-import "./game.hnd" (Game, from_level, from_layers, step, take_egg, egg_targets);
+import "./game.hnd" (
+  Game, from_level, from_layers, step, take_egg, egg_targets
+);
 import "./touch.hnd" (Finger, read_fingers, with_gestures);
 import "./board.hnd" (Board, cell_at, set_cell, day_layer, night_layer);
 import "./levels/levels.hnd" (levels, LevelData);
 import "./physics.hnd" (Input, Touch, nothing);
-import "./tiles.hnd" (Cell, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground);
+import "./tiles.hnd" (
+  Cell, sky, palette, encode_tile, Sky, NightDoor, Crate, Ground
+);
 import "../egg/lib/text.hnd" (Show);
 
 export type Mode = < Menu, Play, Edit >

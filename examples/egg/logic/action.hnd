@@ -4,13 +4,18 @@ import "../lib/list.hnd" (any_of, one, two);
 import "../lib/option.hnd" (with_default);
 import "../lib/grid.hnd" (Grid, to_indexed);
 import "../lib/map.hnd" (lookup);
-import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, is_centered);
+import "../types/coord.hnd" (
+  Coord, add_coord, create_coord, create_full_coord, is_centered
+);
 import "../types/game_state.hnd" (GameState);
 import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup);
 import "../types/player.hnd" (Player, default_player);
 import "../types/score.hnd" (Score);
 import "../types/tile.hnd" (Tile, default_tile, empty_tile);
-import "../types/tile_action.hnd" (TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs, SwitchColour, Pink, Green);
+import "../types/tile_action.hnd" (
+  TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs,
+  SwitchColour, Pink, Green
+);
 import "../data/tile_set.hnd" (tiles);
 import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array);
 import "./map.hnd" (switch_tiles);

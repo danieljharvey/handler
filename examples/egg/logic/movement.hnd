@@ -3,13 +3,20 @@ import "../lib/list.hnd" (List, filter, first, one, two, three);
 import "../lib/grid.hnd" (Grid, to_indexed);
 import "../lib/number.hnd" (modulo, floor_div);
 import "../types/board.hnd" (BoardSize, GenericRenderItem);
-import "../types/coord.hnd" (Coord, add_coord, create_coord, create_full_coord, create_move_coord, eq_ints, invert);
-import "../types/current_frame.hnd" (create_current_frame, inc, dec, get_current_frame);
+import "../types/coord.hnd" (
+  Coord, add_coord, create_coord, create_full_coord, create_move_coord, eq_ints,
+  invert
+);
+import "../types/current_frame.hnd" (
+  create_current_frame, inc, dec, get_current_frame
+);
 import "../types/last_action.hnd" (Teleported);
 import "../types/player.hnd" (Player, default_player);
 import "../types/tile.hnd" (Tile, default_tile);
 import "../types/tile_action.hnd" (Teleport);
-import "./board.hnd" (board_size_from_board, get_tile_by_coord, board_from_array);
+import "./board.hnd" (
+  board_size_from_board, get_tile_by_coord, board_from_array
+);
 
 let move_division = 64;
 
