@@ -21,6 +21,7 @@ module Compiler.Wasm.Wit
     packageName,
     worldName,
     interfaceName,
+    fileQualified,
     functionName,
   )
 where
@@ -465,18 +466,22 @@ typeName types name@(TyName named)
 fileQualified :: Maybe FilePath -> String -> String
 fileQualified file name = case file of
   Nothing -> name
-  Just path -> intercalate "-" (map fileWord (splitDirectories (dropExtension path))) <> "-" <> name
+  Just path -> intercalate "-" (concatMap fileWords (splitDirectories (dropExtension path)) <> [name])
   where
     -- A word of a WIT name is lower case letters and digits, and starts with
-    -- a letter.
-    fileWord ".." = "up"
-    fileWord part = case map tidyChar part of
-      first : rest | isAsciiLower first -> first : rest
-      word -> 'f' : word
+    -- a letter, and a hyphen goes only between two words. So each part of
+    -- the path gives the words between the characters a word cannot hold:
+    -- @my_lib@ gives @my@ and @lib@, and a root such as @/@ gives none. A
+    -- path the build could not make relative to its entry is absolute, and
+    -- @/Users/me/io@ is @users-me-io@.
+    fileWords ".." = ["up"]
+    fileWords part = map start (words (map tidyChar part))
+    start word@(first : _) | isAsciiLower first = word
+    start word = 'f' : word
     tidyChar c
       | isAsciiLower c || isDigit c = c
       | isAsciiUpper c = toLower c
-      | otherwise = '-'
+      | otherwise = ' '
 
 functionName :: Operation -> String
 functionName (Operation operation) = kebab operation

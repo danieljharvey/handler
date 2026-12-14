@@ -69,11 +69,28 @@ componentTests :: IO TestTree
 componentTests = do
   tooOld <- wasmTooOld
   case tooOld of
-    Just why -> pure (testGroup "Components" [testCase why (pure ())])
+    Just why -> pure (testGroup "Components" [testCase why (pure ()), witNames])
     Nothing -> do
       entries <- sort <$> listDirectory passingDir
       cases <- traverse one entries
-      pure (testGroup "Components" (catMaybes cases <> [fromTheHost]))
+      pure (testGroup "Components" (catMaybes cases <> [fromTheHost, witNames]))
+
+-- | An effect from another file is named after the file, and the name must
+-- be a WIT identifier: words of lower case letters and digits, each
+-- starting with a letter, one hyphen between two.
+witNames :: TestTree
+witNames =
+  testGroup
+    "WIT names of imported effects"
+    [ testCase "a relative path" $ Wit.fileQualified (Just "lib/io.hnd") "cli" @?= "lib-io-cli",
+      testCase "a folder above the entry" $ Wit.fileQualified (Just "../shared/io.hnd") "cli" @?= "up-shared-io-cli",
+      testCase "an absolute path has no word for its root" $
+        Wit.fileQualified (Just "/Users/Me/Git/app/lib/io.hnd") "cli" @?= "users-me-git-app-lib-io-cli",
+      testCase "an underscore, a dot and a space each end a word, and a word starts with a letter" $
+        Wit.fileQualified (Just "my_lib/v1.2/a b.hnd") "cli" @?= "my-lib-v1-f2-a-b-cli",
+      testCase "a word that starts with a digit" $ Wit.fileQualified (Just "2024/io.hnd") "cli" @?= "f2024-io-cli",
+      testCase "the entry's own effect" $ Wit.fileQualified Nothing "cli" @?= "cli"
+    ]
 
 one :: FilePath -> IO (Maybe TestTree)
 one caseName = do

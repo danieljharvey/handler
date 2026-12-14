@@ -1,10 +1,12 @@
 -- | What a build made, kept on disk by the hash of everything that made it.
 --
--- A key names the compiler, what was asked for, and every unit of the
--- program, so a result found under it is the result a build would make
--- again. Spans are not in a unit's hash, and nothing a build writes depends
--- on where anything is, so an edit to a comment or to whitespace finds what
--- the last build made.
+-- A key names the compiler, what was asked for, every unit of the program,
+-- and the file of each effect and type that came from another file, so a
+-- result found under it is the result a build would make again. Spans are
+-- not in a unit's hash, so an edit to a comment or to whitespace finds what
+-- the last build made. Where an effect's file is, from the entry, names its
+-- WIT interface (Compiler.Wasm.Wit.interfaceName), so the same program
+-- built from another folder is another build.
 --
 -- Nothing in the cache is ever wrong, only unused. See "Where results go" in
 -- the roadmap.
@@ -20,7 +22,7 @@ module Compiler.Cache
   )
 where
 
-import Compiler.Types (Program (..))
+import Compiler.Types (EffectDecl (..), Program (..), TypeDecl (..))
 import Compiler.Unit (UnitHash, hashText, renderHash, splitUnits, testHash, unitHashes)
 import Control.Exception (IOException, try)
 import Control.Monad (forM_, when)
@@ -81,6 +83,10 @@ buildKey compiler output program =
       <> [renderHash entry]
       -- A build checks the tests, so a changed test is a changed build.
       <> map (renderHash . testHash) (pTests program)
+      -- The WIT names an imported effect, and a type it clashes with, after
+      -- its file.
+      <> ["effect file " <> file | Just file <- map edFile (pDecls program)]
+      <> ["type file " <> file | Just file <- map tdFile (pTypes program)]
   where
     (hashes, entry) = unitHashes (splitUnits program)
 

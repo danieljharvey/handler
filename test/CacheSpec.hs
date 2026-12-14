@@ -30,6 +30,8 @@ cacheTests =
         assertBool "key" (key program /= key (T.replace "x * 2" "x * 3" program)),
       testCase "what was asked for is part of the key" $
         assertBool "key" (buildKey "compiler" "wasi" (linked program) /= buildKey "compiler" "component core" (linked program)),
+      testCase "the folder of an imported effect is part of the key" $
+        assertBool "key" (buildKey "compiler" "wasi" (effectFrom "./lib/io.hnd") /= buildKey "compiler" "wasi" (effectFrom "./other/io.hnd")),
       testCase "another compiler has other keys" $
         assertBool "key" (buildKey "compiler" "wasi" (linked program) /= buildKey "another" "wasi" (linked program)),
       testCase "a result is made once and then found" $
@@ -229,6 +231,18 @@ passedRun run = all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False)
 testKeys :: Text -> [UnitHash]
 testKeys source =
   map (resultKey "compiler") (either (error . show) id (prepareTests emptyTypeCache (linked source)))
+
+-- | A program whose effect comes from a file at path.
+effectFrom :: FilePath -> Program Span
+effectFrom path =
+  either (error . show) id $
+    link
+      ( M.fromList
+          [ ("input.hnd", "import \"" <> T.pack path <> "\" (io);\nperform say \"hi\";\n0\n"),
+            (drop 2 path, "export effect io { say: String -> Unit }\n")
+          ]
+      )
+      "input.hnd"
 
 linked :: Text -> Program Span
 linked source = either (error . show) id (link (M.singleton "input.hnd" source) "input.hnd")
