@@ -3219,11 +3219,12 @@ means anything.
 
 ### What is left
 
-- **The editor checks the whole program a unit at a time, keying each.**
-  `analyseKept` calls `typecheckEveryUnit`, which keeps going past an error
-  and so has a walk of its own. It does not take the libraries' checked
-  values the way `runKept` does, and it is most of what an editor's check
-  costs now.
+- **The language server prepares every test on each check.** Done: its
+  walk, `typecheckEveryUnitWith`, takes each library value as its own
+  file's check left it, the way `runKept` does. On the egg, compiled, the
+  walk went from 57 ms to 7 to 21 ms, and a check with each library kept is
+  about 100 ms. Of that, `prepareEachTest` is 76 to 95 ms, and it is what
+  is left to make smaller.
 - **A type edit at the bottom parses every file above it.** Each of their
   units is a hit, but each file is parsed and resolved. An interface that
   held only what a file can reach, not everything below it, would visit
