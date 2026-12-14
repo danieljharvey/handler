@@ -366,7 +366,7 @@ analyse cache files path = go skipLimit text [] []
             current' /= current ->
               go (left - 1) current' (parseDiagnostic err : found) (name <> skipped)
         Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] [] text M.empty M.empty M.empty M.empty M.empty, cache)
-        Right (Linked program asWritten imports _, cache') ->
+        Right (Linked program asWritten imports _ _ _ _, cache') ->
           let (typeErrors, typedUnits, cache'') = typecheckEveryUnit cache' program
               testErrors = [e | Left e <- prepareEachTest cache'' program]
               typed =

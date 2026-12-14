@@ -36,9 +36,11 @@ import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
 import Compiler.Typecheck
   ( CacheStats (..),
+    Imported,
+    TypeCache,
     emptyTypeCache,
     renderTypeError,
-    typecheckCached,
+    typecheckCachedWith,
   )
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
@@ -98,11 +100,11 @@ main = do
     -- The language server, over standard input and output. See "Server".
     ["--lsp"] -> serve >>= \code -> unless (code == 0) exitFailure
     [path] -> do
-      (input, program) <- linkedFor strict path
+      (input, program, linking) <- linkedFor strict path
       key <- keyFor "wasi" program
       cache <- openCache
       module' <- cached cache key $
-        compile input program $ \_ (_, answerType, _) machine ->
+        compile input program linking $ \_ (_, answerType, _) machine ->
           case answerOf (typeTable (pTypes program)) answerType of
             Just answer
               | wasiAnswers (typeTable (pTypes program)) answer ->
@@ -203,12 +205,12 @@ main = do
         Left err -> die (relabel path (renderLoadError (entrySource input) err))
         Right program -> putStr (showUnits program)
     ["--component", dir, path] -> do
-      (input, program) <- linkedFor strict path
+      (input, program, linking) <- linkedFor strict path
       cache <- openCache
       coreKey <- keyFor "component core" program
       worldKey <- keyFor "component world" program
       -- The two come from one build. Whichever misses first makes both.
-      pieces <- once (compile input program (componentPieces path))
+      pieces <- once (compile input program linking (componentPieces path))
       core <- cached cache coreKey (fst <$> pieces)
       world <- cached cache worldKey (snd <$> pieces)
       createDirectoryIfMissing True (dir </> "wit")
@@ -511,11 +513,14 @@ renderIn path source = \case
 compile ::
   Input ->
   Program Span ->
+  (TypeCache, Imported) ->
   (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO a) ->
   IO a
-compile input program use = do
+compile input program (linking, libraries) use = do
   let source = entrySource input
-  let (checked, cache, _) = typecheckCached emptyTypeCache program
+  -- What linking checked of each library is taken as it is, not checked
+  -- or keyed again.
+  let (checked, cache, _, _) = typecheckCachedWith libraries linking program
   (typed, answerType, imports) <- orDie (renderTypeError source) checked
   _ <- orDie (renderTestError source) (prepareTests cache program)
   core <- orDie show (lowerProgram typed)
@@ -528,14 +533,14 @@ compile input program use = do
 -- | The files of a build, and them linked into one program. Each warning
 -- for any file of the build, the entry and every library it imports, goes
 -- to standard error, and with @--strict@ one stops the build.
-linkedFor :: Bool -> FilePath -> IO (Input, Program Span)
+linkedFor :: Bool -> FilePath -> IO (Input, Program Span, (TypeCache, Imported))
 linkedFor strict path = do
   input <- inputFor path
   let files = inputFiles input
       entry = inputEntry input
   case linkEntryWritten emptyTypeCache files entry of
     Left err -> die (relabel path (renderLoadError (entrySource input) err))
-    Right (Linked program written imports libraries, _) -> do
+    Right (Linked {linkedProgram = program, linkedWritten = written, linkedImports = imports, linkedLibraries = libraries, linkedChecked = known}, checked) -> do
       let source = M.findWithDefault mempty entry files
           -- Each library as the link read it, for what it wrote and what
           -- it imports, so none is linked again.
@@ -550,7 +555,7 @@ linkedFor strict path = do
         hPutStrLn stderr (renderPositionIn file text at <> ": warning: " <> message)
       if strict && not (null warned)
         then die ("--strict: " <> show (length warned) <> (if length warned == 1 then " warning" else " warnings") <> ", so nothing is built")
-        else pure (input, program)
+        else pure (input, program, (checked, known))
 
 -- | The key a build of this program is kept under. Linking is all it needs,
 -- so a build found under it skips the typechecker and everything after.

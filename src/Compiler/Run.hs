@@ -47,7 +47,7 @@ import Compiler.Core.Eval
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
-import Compiler.Load (Files, LoadError (..), joinedSource, linkAnyCached, linkCached, linkCachedStats, renderLoadError)
+import Compiler.Load (Files, Linked (..), LoadError (..), joinedSource, linkAnyCached, linkCached, linkEntryWritten, renderLoadError)
 import Compiler.Machine.Eval
   ( MState,
     MStep (..),
@@ -64,6 +64,8 @@ import Compiler.Typecheck
     emptyTypeCache,
     renderTypeError,
     typecheckCached,
+    typecheckCachedWith,
+    unionTypeCache,
   )
 import Compiler.Typecheck.Types (Type, TypeError, Typed (..))
 import Compiler.Types
@@ -152,10 +154,15 @@ run = checked evaluate
 -- checked when it is linked, so the check of the whole program finds them
 -- in the cache. Each of those is a unit checked, not one found.
 runCached :: TypeCache -> Input -> (Outcome, TypeCache, Maybe CacheStats)
-runCached cache input = case loadOutcome (linkCachedStats cache (inputFiles input) (inputEntry input)) of
+runCached cache input = case loadOutcome (linkEntryWritten cache (inputFiles input) (inputEntry input)) of
   Left failed -> (failed, cache, Nothing)
-  Right (program, fromLibraries, linking) ->
-    let (result, cache', whole) = typecheckCached fromLibraries program
+  Right (done, fromLibraries) ->
+    let program = linkedProgram done
+        linking = linkedStats done
+        -- Each library value is taken as its file's check left it. Its
+        -- entry is in what the libraries used, which the next run needs.
+        (result, checkedWhole, whole, _) = typecheckCachedWith (linkedChecked done) fromLibraries program
+        cache' = unionTypeCache checkedWhole (linkedUsed done)
         misses = cacheMisses whole + cacheMisses linking
         stats = CacheStats (max 0 (cacheHits whole + cacheMisses whole - misses)) misses
      in case result of
