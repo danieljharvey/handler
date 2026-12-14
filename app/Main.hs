@@ -24,7 +24,7 @@
 module Main (main) where
 
 import Compiler.Bench (benchPassed, renderBenches, runBenches)
-import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
+import Compiler.Cache (Cache, buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Diagnose (Analysis (..), Diagnostic (..), analyse)
 import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, parseFile, readFiles, relabel, renderLoadError, tidy)
@@ -34,6 +34,7 @@ import Compiler.Print (printProgram)
 import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedBenches, preparedSuite, preparedSuiteCached, emptyKept, render, run, runKept)
 import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), newCases, prepareTests, renderRunsIn, renderTestError, runTestsCachedWith)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
+import Compiler.Trace (Field (..), Tracer, forced, openTracer, traced, tracedWith)
 import Compiler.Typecheck
   ( CacheStats (..),
     Imported,
@@ -100,18 +101,20 @@ main = do
     -- The language server, over standard input and output. See "Server".
     ["--lsp"] -> serve >>= \code -> unless (code == 0) exitFailure
     [path] -> do
-      (input, program, linking) <- linkedFor strict path
-      key <- keyFor "wasi" program
-      cache <- openCache
-      module' <- cached cache key $
-        compile input program linking $ \_ (_, answerType, _) machine ->
-          case answerOf (typeTable (pTypes program)) answerType of
-            Just answer
-              | wasiAnswers (typeTable (pTypes program)) answer ->
-                  pure (B.toLazyByteString (emitModule Wasi answer machine))
-            Just _ ->
-              die "this module cannot say what the answer was. Build a component."
-            Nothing -> die "the program answers with something wasm cannot carry"
+      tracer <- openTracer
+      module' <- traced tracer "build" [("entry", FieldText path), ("output", FieldText "wasi")] $ do
+        (input, program, linking) <- linkedFor tracer strict path
+        key <- traced tracer "cache key" [] (keyFor "wasi" program >>= forced)
+        cache <- openCache
+        cachedTraced tracer "module" cache key $
+          compile tracer input program linking $ \_ (_, answerType, _) machine ->
+            case answerOf (typeTable (pTypes program)) answerType of
+              Just answer
+                | wasiAnswers (typeTable (pTypes program)) answer ->
+                    traced tracer "emit" [] (forcedBytes (B.toLazyByteString (emitModule Wasi answer machine)))
+              Just _ ->
+                die "this module cannot say what the answer was. Build a component."
+              Nothing -> die "the program answers with something wasm cannot carry"
       L.putStr module'
     ["--run", path] -> do
       input <- inputFor path
@@ -205,17 +208,21 @@ main = do
         Left err -> die (relabel path (renderLoadError (entrySource input) err))
         Right program -> putStr (showUnits program)
     ["--component", dir, path] -> do
-      (input, program, linking) <- linkedFor strict path
-      cache <- openCache
-      coreKey <- keyFor "component core" program
-      worldKey <- keyFor "component world" program
-      -- The two come from one build. Whichever misses first makes both.
-      pieces <- once (compile input program linking (componentPieces path))
-      core <- cached cache coreKey (fst <$> pieces)
-      world <- cached cache worldKey (snd <$> pieces)
-      createDirectoryIfMissing True (dir </> "wit")
-      L.writeFile (dir </> "wit" </> "program.wit") world
-      L.writeFile (dir </> "core.wat") core
+      tracer <- openTracer
+      traced tracer "build" [("entry", FieldText path), ("output", FieldText "component")] $ do
+        (input, program, linking) <- linkedFor tracer strict path
+        cache <- openCache
+        (coreKey, worldKey) <-
+          traced tracer "cache key" [] $
+            (,) <$> (keyFor "component core" program >>= forced) <*> (keyFor "component world" program >>= forced)
+        -- The two come from one build. Whichever misses first makes both.
+        pieces <- once (compile tracer input program linking (componentPieces tracer path))
+        core <- cachedTraced tracer "core" cache coreKey (fst <$> pieces)
+        world <- cachedTraced tracer "world" cache worldKey (snd <$> pieces)
+        traced tracer "write" [("bytes", FieldInt (fromIntegral (L.length core + L.length world)))] $ do
+          createDirectoryIfMissing True (dir </> "wit")
+          L.writeFile (dir </> "wit" </> "program.wit") world
+          L.writeFile (dir </> "core.wat") core
     _ ->
       die
         "usage: compiler [--strict] [--run | --watch | --test | --bench | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
@@ -511,20 +518,21 @@ renderIn path source = \case
 -- The effect row of the entry point is what the world is built from, so it
 -- travels with the program.
 compile ::
+  Tracer ->
   Input ->
   Program Span ->
   (TypeCache, Imported) ->
   (Text -> ([Import], Type, Program Span) -> MachineProgram -> IO a) ->
   IO a
-compile input program (linking, libraries) use = do
+compile tracer input program (linking, libraries) use = do
   let source = entrySource input
   -- What linking checked of each library is taken as it is, not checked
   -- or keyed again.
   let (checked, cache, _, _) = typecheckCachedWith libraries linking program
-  (typed, answerType, imports) <- orDie (renderTypeError source) checked
-  _ <- orDie (renderTestError source) (prepareTests cache program)
-  core <- orDie show (lowerProgram typed)
-  machine <- orDie show (lowerMachine core)
+  (typed, answerType, imports) <- traced tracer "typecheck" [] (forced checked >>= orDie (renderTypeError source))
+  _ <- traced tracer "tests" [] (forced (prepareTests cache program) >>= orDie (renderTestError source))
+  core <- traced tracer "lower core" [] (forced (lowerProgram typed) >>= orDie show)
+  machine <- traced tracer "lower machine" [] (forced (lowerMachine core) >>= orDie show)
   use source (imports, answerType, program) machine
   where
     orDie :: (e -> String) -> Either e b -> IO b
@@ -533,12 +541,19 @@ compile input program (linking, libraries) use = do
 -- | The files of a build, and them linked into one program. Each warning
 -- for any file of the build, the entry and every library it imports, goes
 -- to standard error, and with @--strict@ one stops the build.
-linkedFor :: Bool -> FilePath -> IO (Input, Program Span, (TypeCache, Imported))
-linkedFor strict path = do
-  input <- inputFor path
+linkedFor :: Tracer -> Bool -> FilePath -> IO (Input, Program Span, (TypeCache, Imported))
+linkedFor tracer strict path = do
+  input <- tracedWith tracer "read" [] (\i -> [("files", FieldInt (M.size (inputFiles i)))]) (inputFor path)
   let files = inputFiles input
       entry = inputEntry input
-  case linkEntryWritten emptyTypeCache files entry of
+  -- The link checks each library, and its counts are forced here so that
+  -- the check is counted in this span.
+  linked <-
+    tracedWith tracer "link" [] linkFields $
+      forced (linkEntryWritten emptyTypeCache files entry) >>= \case
+        Right (l, c) -> forced (cacheHits (linkedStats l) + cacheMisses (linkedStats l)) >> pure (Right (l, c))
+        failed -> pure failed
+  case linked of
     Left err -> die (relabel path (renderLoadError (entrySource input) err))
     Right (Linked {linkedProgram = program, linkedWritten = written, linkedImports = imports, linkedLibraries = libraries, linkedChecked = known}, checked) -> do
       let source = M.findWithDefault mempty entry files
@@ -550,12 +565,39 @@ linkedFor strict path = do
               let text = M.findWithDefault mempty file files,
               w <- warnings text own items
             ]
-          warned = [(path, source, w) | w <- warnings source written imports] <> fromLibraries
+      warned <-
+        tracedWith tracer "warnings" [] (\w -> [("warnings", FieldInt (length w))]) $
+          forced (let ws = [(path, source, w) | w <- warnings source written imports] <> fromLibraries in length ws `seq` ws)
       forM_ warned $ \(file, text, Warning at message) ->
         hPutStrLn stderr (renderPositionIn file text at <> ": warning: " <> message)
       if strict && not (null warned)
         then die ("--strict: " <> show (length warned) <> (if length warned == 1 then " warning" else " warnings") <> ", so nothing is built")
         else pure (input, program, (checked, known))
+
+-- | The fields of the link's span: how many libraries it read, and how
+-- many of their units it found in the typecheck cache.
+linkFields :: Either LoadError (Linked, TypeCache) -> [(String, Field)]
+linkFields = \case
+  Left _ -> [("ok", FieldBool False)]
+  Right (l, _) ->
+    [ ("libraries", FieldInt (M.size (linkedLibraries l))),
+      ("units_found", FieldInt (cacheHits (linkedStats l))),
+      ("units_checked", FieldInt (cacheMisses (linkedStats l)))
+    ]
+
+-- | 'cached', in a span that says whether the build cache had it. On a
+-- miss, the spans of the build are under this one.
+cachedTraced :: Tracer -> String -> Cache -> UnitHash -> IO L.ByteString -> IO L.ByteString
+cachedTraced tracer name cache key make =
+  fmap fst . tracedWith tracer ("cache " <> name) [] (\(_, hit) -> [("hit", FieldBool hit)]) $ do
+    missed <- newIORef False
+    found <- cached cache key (writeIORef missed True >> make)
+    hit <- not <$> readIORef missed
+    pure (found, hit)
+
+-- | A lazy bytestring, made in full.
+forcedBytes :: L.ByteString -> IO L.ByteString
+forcedBytes bytes = forced (L.length bytes) >> pure bytes
 
 -- | The key a build of this program is kept under. Linking is all it needs,
 -- so a build found under it skips the typechecker and everything after.
@@ -578,10 +620,10 @@ once action = do
 
 -- | The core module and the world, ready to write beside each other.
 componentPieces ::
-  FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
-componentPieces path source (imports, answerType, program) machine = do
+  Tracer -> FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
+componentPieces tracer path source (imports, answerType, program) machine = do
   world <-
-    either (die . renderWitError (renderPositionIn path source)) pure $
+    traced tracer "wit" [] . (>>= either (die . renderWitError (renderPositionIn path source)) (\w -> forced (length w) >> pure w)) . forced $
       witWorld
         (exprAnn (pBody program))
         answerType
@@ -591,7 +633,5 @@ componentPieces path source (imports, answerType, program) machine = do
   answer <-
     maybe (die "the program answers with something wasm cannot carry") pure $
       answerOf (typeTable (pTypes program)) answerType
-  pure
-    ( B.toLazyByteString (emitModule (Component imports) answer machine),
-      B.toLazyByteString (B.stringUtf8 world)
-    )
+  core <- traced tracer "emit" [] (forcedBytes (B.toLazyByteString (emitModule (Component imports) answer machine)))
+  pure (core, B.toLazyByteString (B.stringUtf8 world))
