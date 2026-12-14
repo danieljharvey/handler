@@ -300,7 +300,7 @@ linkAny files entry = fst <$> linkAnyCached emptyTypeCache files entry
 linkAnyCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkAnyCached cache files entry = do
   (done, program, _, _) <- visitAs Printed files (tidy entry) [] (startFrom cache)
-  pure (prune program, doneCache done)
+  pure (program, doneCache done)
 
 -- | A file linked the way 'linkAnyCached' links it, with what an editor
 -- also wants to know of it.
@@ -331,14 +331,14 @@ data Linked = Linked
 linkWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkWritten cache files entry = do
   (done, program, written, items) <- visitAs Printed files (tidy entry) [] (startFrom cache)
-  pure (Linked (prune program) written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
+  pure (Linked program written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
 
 -- | The same for the file a build starts from: 'linkCached', and what
 -- 'linkWritten' adds.
 linkEntryWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkEntryWritten cache files entry = do
   (done, program, written, items) <- visitAs Entry files (tidy entry) [] (startFrom cache)
-  pure (Linked (prune program) written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
+  pure (Linked program written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
 
 -- | A file's own tree, as it was written: the imports still imports, and
 -- nothing renamed. This is what the printer wants, and the parser has to
@@ -384,12 +384,14 @@ data Done = Done
     doneWritten :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])]),
     -- | Only the entries the libraries' checks used. 'doneCache' has those
     -- and every entry it started with.
-    doneUsed :: TypeCache
+    doneUsed :: TypeCache,
+    -- | Each library's own values, as its check resolved them.
+    doneValues :: M.Map FilePath [Value]
   }
 
 -- | No file visited yet.
 startFrom :: TypeCache -> Done
-startFrom cache = Done mempty cache (CacheStats 0 0) mempty [] mempty emptyTypeCache
+startFrom cache = Done mempty cache (CacheStats 0 0) mempty [] mempty emptyTypeCache mempty
 
 -- | Check one file, after every file it imports, and give back what it
 -- defines. The entry gives back its program instead.
@@ -436,11 +438,8 @@ visitAs role files path stack done = do
       -- A library is checked against what it imports, by its interface,
       -- so none of the values below it is in its program. Then each file
       -- is resolved, cut and checked once. The file a build starts from
-      -- has every value, each once, in an order where each comes after
-      -- what it names: one program, for everything after the typecheck.
-      depValues
-        | isEntry = dedupeValues (concatMap (modValues . (doneModules done' M.!)) (reverse (doneOrder done')))
-        | otherwise = []
+      -- gets them after it is resolved: see below.
+      depValues = [] :: [Value]
       -- A library's own code moves to its base before it is resolved and
       -- checked, so its spans are the same here as in every file that
       -- imports it. What it imported is there already.
@@ -461,7 +460,14 @@ visitAs role files path stack done = do
           }
   resolved <- either (Left . (if isEntry then parseFailed else LibraryParse path atBase) . Resolve) Right (resolve flat)
   if isEntry
-    then pure (done', resolved, program, items)
+    then do
+      -- Every library value the file reaches, each once, as its own
+      -- file's check resolved it, in an order where each comes after what
+      -- it names: one program, for everything after the typecheck. None is
+      -- resolved again, and none that nothing reaches is put in.
+      let libraryValues = dedupeValues (concatMap (\file -> M.findWithDefault [] file (doneValues done')) (reverse (doneOrder done')))
+          whole = resolved {pBody = afterBuiltins (reachedValues resolved libraryValues) (pBody resolved)}
+      pure (done', whole, program, items)
     else do
       -- The stack ends at the file the build starts from, and a world names
       -- an imported effect by where its file is from there.
@@ -526,7 +532,8 @@ visitAs role files path stack done = do
               doneImported = doneImported done' <> ownOnly own,
               doneOrder = path : doneOrder done',
               doneWritten = M.insert path (program, items) (doneWritten done'),
-              doneUsed = unionTypeCache cache' (doneUsed done')
+              doneUsed = unionTypeCache cache' (doneUsed done'),
+              doneValues = M.insert path [v | v <- headBindings (pBody asImported), all (`S.member` names) (valueNames v)] (doneValues done')
             },
           resolved,
           program,
@@ -1203,45 +1210,57 @@ publicNames program =
 -- what the entry point reaches
 -------------------------------------------------------------------------------
 
--- | Leave out every binding a library made that nothing reaches. The entry
--- file's own bindings all stay, used or not, the way they always have.
-prune :: Program Span -> Program Span
-prune program = program {pBody = go (pBody program)}
+-- | The library values a program reaches, in the order given. A program's
+-- own bindings all stay, used or not, the way they always have, so what
+-- they name is reached, and so is what its tests name.
+--
+-- Every value names every instance binding placed before it, because a
+-- method call may need any of them. Each library's are placed before the
+-- program's own bindings, so every one is reached.
+reachedValues :: Program Span -> [Value] -> [Value]
+reachedValues program values = filter (any (`S.member` reached) . valueNames) values
   where
-    units = splitUnits program
-    numbered = zip (map UnitId [0 ..]) (unitList units)
-    library unit = any (\case RefValue (Identifier n) -> T.elem '#' n; _ -> False) (unitDefines (unitBody unit))
-    -- What a test names is reached as well, so a test can call what its
-    -- file imports even when nothing else does.
-    tested = foldMap (freeVars . testBody) (pTests program)
-    roots =
-      M.elems (unitEntryUses units)
-        <> concat [M.elems (unitUses unit) | (_, unit) <- numbered, not (library unit)]
-        <> [ unitId
-           | (unitId, unit) <- numbered,
-             RefValue n <- unitDefines (unitBody unit),
-             S.member n tested
-           ]
-    edges = M.fromList [(unitId, M.elems (unitUses unit)) | (unitId, unit) <- numbered]
-    reached = closure S.empty roots
-    closure seen [] = seen
-    closure seen (x : xs)
-      | S.member x seen = closure seen xs
-      | otherwise = closure (S.insert x seen) (M.findWithDefault [] x edges <> xs)
-    dropped =
+    instanceNames =
       S.fromList
-        [ n
-        | (unitId, unit) <- numbered,
-          library unit,
-          not (S.member unitId reached),
-          RefValue n <- unitDefines (unitBody unit)
+        [ held
+        | i <- pInstances program,
+          held <- inDictionary i : map snd (inMethods i)
         ]
-    go e@(Expr at body) = case body of
-      Let n _ _ rest | S.member n dropped -> go rest
-      LetRec group rest | all ((`S.member` dropped) . rbName) group -> go rest
-      Let n said bound rest -> Expr at (Let n said bound (go rest))
-      LetRec group rest -> Expr at (LetRec group (go rest))
-      _ -> e
+    roots =
+      freeVars (pBody program)
+        <> foldMap (freeVars . testBody) (pTests program)
+        <> instanceNames
+    -- What each name's binding names. A group's names all name what the
+    -- whole group does.
+    names =
+      M.fromList
+        [ (name, free)
+        | value <- values,
+          let free = valueFree value,
+          name <- valueNames value
+        ]
+    valueFree = \case
+      ValueLet _ _ bound -> freeVars bound
+      ValueGroup group ->
+        foldMap (\b -> S.delete (rbParam b) (freeVars (rbBody b))) group
+          `S.difference` S.fromList (map rbName group)
+    reached = go S.empty (S.toList roots)
+    go seen [] = seen
+    go seen (n : more)
+      | S.member n seen = go seen more
+      | otherwise = case M.lookup n names of
+          Nothing -> go seen more
+          Just free -> go (S.insert n seen) (S.toList free <> more)
+
+-- | The library values, put after the instance bindings every program has,
+-- which come first, and before everything else.
+afterBuiltins :: [Value] -> Expr Span -> Expr Span
+afterBuiltins values expr@(Expr at body) = case body of
+  Let n said bound rest | S.member n builtinNames -> Expr at (Let n said bound (afterBuiltins values rest))
+  LetRec group rest | all ((`S.member` builtinNames) . rbName) group -> Expr at (LetRec group (afterBuiltins values rest))
+  _ -> foldr wrapValue expr values
+  where
+    builtinNames = S.fromList [held | (i, _) <- builtinInstances, held <- inDictionary i : map snd (inMethods i)]
 
 -------------------------------------------------------------------------------
 -- messages

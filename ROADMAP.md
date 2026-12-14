@@ -2957,8 +2957,8 @@ nothing notices.
 
 ## One graph of bindings across files
 
-Started: steps 1, 2, 3 and 6 below are done, and what "Done when" asks for
-is met. Steps 4, 5 and 7 are not. When this was written, a file is a graph of units, and a build is a graph of
+Started: steps 1 to 6 below are done, and what "Done when" asks for is
+met. Step 7 is not. When this was written, a file is a graph of units, and a build is a graph of
 files. The two do not meet: a library is handed to the file that imports it
 as a whole program, everything below it included. This section is the plan
 to make one graph, of every unit in every file a build reads, and to do all
@@ -3113,8 +3113,19 @@ cache links each file once.
    as it would inside the whole program. The entry gathers every value once,
    in the order the files were visited.
 4. Walk one graph for the typecheck, from the entry and the tests, in place
-   of one walk for each file.
-5. Make the program for Core from the graph, and drop `prune`.
+   of one walk for each file. Done, as far as it needs to go: each file is
+   still walked once, but the check of the whole program takes each library
+   value as its file's check left it, by name, in `importedChecked`, and
+   makes no key for it. The libraries' entries are kept beside the whole
+   check's, for the next run. A build also passes the link's cache to the
+   check, which started from nothing and so checked every unit twice.
+5. Make the program for Core from the graph, and drop `prune`. Done: the
+   entry is resolved without the library values, and gets each it reaches
+   after, as its own file's check resolved it. What it reaches is found
+   from free names: every library instance binding, and what the entry,
+   its tests and those reach. `prune` found the same, because every value
+   names every instance binding placed before it. `--units`, every module
+   and every component of the examples are the same as before.
 6. Find warnings on the graph, and stop linking each library again in
    `linkedFor`. Done for the second half: the link keeps each library as it
    was written, with what each import item brings, in `linkedLibraries`,
@@ -3162,6 +3173,18 @@ a file that has not changed, and is what is left for `--watch` and the
 editor. About half of the `typeKey` time is the check of the whole program
 after the libraries', which finds every unit in the cache. Step 4 is what
 removes it.
+
+**What steps 4 and 5 measured.** The median of 3, or of 5 for a build:
+
+| | After step 6 | After step 4 | After step 5 |
+| --- | ---: | ---: | ---: |
+| 8 × 25, no edit, watch | 41 ms | 32 ms | 31 ms |
+| 8 × 100, no edit, watch | 160 ms | 98 ms | 99 ms |
+| 32 × 25, no edit, watch | 165 ms | 138 ms | 143 ms |
+| 8 × 25, nothing cached, build | 128 ms | 115 ms | 101 ms |
+
+Step 5 is within the noise for `--watch`, which a profile said it would
+be: the second resolve and `prune` were less than a tenth of a run.
 
 **What step 6 measured.** A build, 8 × 25, the median of 5:
 
