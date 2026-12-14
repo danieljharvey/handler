@@ -4766,6 +4766,28 @@ every component came out the same.
 What is left on a hit is starting the process, parsing and linking. It is a
 whole build or nothing: one changed function builds everything again.
 
+### Spans of a build
+
+**`HANDLER_TRACE=path` writes how long each step of a build took.**
+`Compiler.Trace` adds one JSON line to the file for each span when it ends,
+in the form gui's hot host writes to `.build/trace.jsonl`:
+`{"kind":"span","name":…,"id":…,"parent":…,"root":…,"start_us":…,"ms":…,"fields":{…}}`.
+With no `HANDLER_TRACE`, a span writes nothing. `HANDLER_TRACE_PARENT` and
+`HANDLER_TRACE_ROOT` put the compiler's spans under a span of the program
+that runs it.
+
+**A build of a file, and `--component`, have these spans:** `build`, then
+`read` (how many files), `link` (how many libraries, and how many of their
+units the typecheck cache had), `warnings`, `cache key`, and one `cache`
+span for each output with `hit`. On a miss, the build is under it:
+`typecheck`, `tests`, `lower core`, `lower machine`, `wit` and `emit`.
+Last, `write`, with the bytes written.
+
+**A span counts what its step forces.** Most of the compiler is lazy, so
+each step forces its result to weak head normal form, or its bytes in full.
+Work a step leaves for later is counted in the span that forces it: `lower
+core` is small because `lower machine` forces most of it.
+
 ### A world names an effect by its file
 
 **An imported effect's interface is named by the file that declares it.**

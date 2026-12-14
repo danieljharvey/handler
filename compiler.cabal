@@ -85,6 +85,7 @@ library
                     , Compiler.Unit
                     , Compiler.Load
                     , Compiler.Cache
+                    , Compiler.Trace
                     , Compiler.Property
                     , Compiler.Wasm.Embedded
                     , Compiler.Test
