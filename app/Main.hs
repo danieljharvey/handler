@@ -27,7 +27,7 @@ import Compiler.Bench (benchPassed, renderBenches, runBenches)
 import Compiler.Cache (buildKey, cached, compilerIdentity, openCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Diagnose (Analysis (..), Diagnostic (..), analyse)
-import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, linkWritten, parseFile, readFiles, relabel, renderLoadError, tidy)
+import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, parseFile, readFiles, relabel, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
@@ -75,7 +75,7 @@ import Control.Monad (foldM, forM, forM_, unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (mapAccumL, sort)
+import Data.List (sort)
 import Data.Map qualified as M
 import Data.Maybe (isJust)
 import Data.Set qualified as S
@@ -535,18 +535,17 @@ linkedFor strict path = do
       entry = inputEntry input
   case linkEntryWritten emptyTypeCache files entry of
     Left err -> die (relabel path (renderLoadError (entrySource input) err))
-    Right (Linked program written imports, cache) -> do
+    Right (Linked program written imports libraries, _) -> do
       let source = M.findWithDefault mempty entry files
-          -- A library is read as the printer reads it, for what it wrote
-          -- and imports. It linked as part of the entry, so it links again,
-          -- and the cache has its units already.
-          libraryWarnings done file = case linkWritten done files file of
-            Right (Linked _ own items, done') ->
-              let text = M.findWithDefault mempty file files
-               in (done', [(file, text, w) | w <- warnings text own items])
-            Left _ -> (done, [])
-          (_, fromLibraries) = mapAccumL libraryWarnings cache (sort (filter (/= entry) (M.keys files)))
-          warned = [(path, source, w) | w <- warnings source written imports] <> concat fromLibraries
+          -- Each library as the link read it, for what it wrote and what
+          -- it imports, so none is linked again.
+          fromLibraries =
+            [ (file, text, w)
+            | (file, (own, items)) <- M.toList libraries,
+              let text = M.findWithDefault mempty file files,
+              w <- warnings text own items
+            ]
+          warned = [(path, source, w) | w <- warnings source written imports] <> fromLibraries
       forM_ warned $ \(file, text, Warning at message) ->
         hPutStrLn stderr (renderPositionIn file text at <> ": warning: " <> message)
       if strict && not (null warned)

@@ -320,7 +320,10 @@ data Linked = Linked
     -- | Each import item, whether it is written @export import@, and the
     -- name of each thing it brings, as the file writes it. See
     -- "Compiler.Warn", which asks which of them the file uses.
-    linkedImports :: [(ImportItem, Bool, [Text])]
+    linkedImports :: [(ImportItem, Bool, [Text])],
+    -- | The same two for every other file the link read, by its path, so a
+    -- build can warn about each without linking it again.
+    linkedLibraries :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])])
   }
 
 -- | 'linkAnyCached', and the file as it was written, and what each of its
@@ -328,14 +331,14 @@ data Linked = Linked
 linkWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkWritten cache files entry = do
   (done, program, written, items) <- visitAs Printed files (tidy entry) [] (startFrom cache)
-  pure (Linked (prune program) written items, doneCache done)
+  pure (Linked (prune program) written items (doneWritten done), doneCache done)
 
 -- | The same for the file a build starts from: 'linkCached', and what
 -- 'linkWritten' adds.
 linkEntryWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkEntryWritten cache files entry = do
   (done, program, written, items) <- visitAs Entry files (tidy entry) [] (startFrom cache)
-  pure (Linked (prune program) written items, doneCache done)
+  pure (Linked (prune program) written items (doneWritten done), doneCache done)
 
 -- | A file's own tree, as it was written: the imports still imports, and
 -- nothing renamed. This is what the printer wants, and the parser has to
@@ -375,12 +378,15 @@ data Done = Done
     -- | The libraries, the last visited first. A file is visited after
     -- everything it imports, so this reversed is an order in which each
     -- value comes after everything it names.
-    doneOrder :: [FilePath]
+    doneOrder :: [FilePath],
+    -- | Each library as it was written, and what each of its import items
+    -- brings. See 'linkedLibraries'.
+    doneWritten :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])])
   }
 
 -- | No file visited yet.
 startFrom :: TypeCache -> Done
-startFrom cache = Done mempty cache (CacheStats 0 0) mempty []
+startFrom cache = Done mempty cache (CacheStats 0 0) mempty [] mempty
 
 -- | Check one file, after every file it imports, and give back what it
 -- defines. The entry gives back its program instead.
@@ -511,7 +517,8 @@ visitAs role files path stack done = do
               doneCache = unionTypeCache cache' (doneCache done'),
               doneStats = counted,
               doneImported = doneImported done' <> ownOnly own,
-              doneOrder = path : doneOrder done'
+              doneOrder = path : doneOrder done',
+              doneWritten = M.insert path (program, items) (doneWritten done')
             },
           resolved,
           program,
