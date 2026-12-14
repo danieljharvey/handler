@@ -35,7 +35,7 @@ where
 import Compiler.Load (Files, Linked (..), LoadError (..), Visit, importMessage, importPath, importSpan, linkWrittenKept, parseFile, renderLoadError, tidy)
 import Compiler.Print (declaredField, effectSignature, printType, typeDecl)
 import Compiler.Test (prepareEachTest, testErrorMessage, testErrorSpan)
-import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnit)
+import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnitWith)
 import Compiler.Typecheck.Types (Scheme (..), Type (..), TypeError (..), Typed (..))
 import Compiler.Types (ClassDecl (..), Effect (..), EffectDecl (..), Expr (..), ExprF (..), Identifier (..), ImportDecl (..), ImportItem (..), ImportKind (..), Label (..), OpSig (..), Operation (..), Program (..), RecBinding (..), Span (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..), TypeDocs (..), constructors, docLines, memberDoc)
 import Compiler.Warn (Warning (..), warnings)
@@ -373,8 +373,9 @@ analyseKept (cache, visits) files path = go skipLimit text [] []
             current' /= current ->
               go (left - 1) current' (parseDiagnostic err : found) (name <> skipped)
         Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] [] text M.empty M.empty M.empty M.empty M.empty, (cache, visits))
-        Right (Linked program asWritten imports _ _ _ _ visits', cache') ->
-          let (typeErrors, typedUnits, cache'') = typecheckEveryUnit cache' program
+        Right (Linked program asWritten imports _ checked _ _ visits', cache') ->
+          -- Each library value comes as its own file's check left it.
+          let (typeErrors, typedUnits, cache'') = typecheckEveryUnitWith checked cache' program
               testErrors = [e | Left e <- prepareEachTest cache'' program]
               typed =
                 [ Diagnostic (typeErrorSpan e) (typeErrorMessage e)

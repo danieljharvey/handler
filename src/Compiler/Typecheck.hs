@@ -24,6 +24,7 @@ module Compiler.Typecheck
     unionTypeCache,
     typeCacheKeys,
     typecheckEveryUnit,
+    typecheckEveryUnitWith,
     TypedUnit (..),
     renderTypeAlone,
     renderSchemeAlone,
@@ -607,7 +608,13 @@ typecheckOpenCached cache program =
 -- Beside the errors come the units that did check, each with its typed
 -- tree, for an editor that asks what type something has.
 typecheckEveryUnit :: TypeCache -> Program Span -> ([TypeError], [TypedUnit], TypeCache)
-typecheckEveryUnit (TypeCache cache) program =
+typecheckEveryUnit = typecheckEveryUnitWith mempty
+
+-- | 'typecheckEveryUnit', taking each library value as its own file's
+-- check left it, by name, the way 'typecheckCachedWith' does. A library
+-- checked when it was linked, so none of its units has an error to give.
+typecheckEveryUnitWith :: Imported -> TypeCache -> Program Span -> ([TypeError], [TypedUnit], TypeCache)
+typecheckEveryUnitWith imported (TypeCache cache) program =
   (\(errors, typed, used) -> (defaultErrors program <> errors, typed, used)) $
     walk values (pBody program) mempty declInterfaces mempty [] []
   where
@@ -635,11 +642,14 @@ typecheckEveryUnit (TypeCache cache) program =
     holeInterface = hashText "a unit that did not check"
 
     walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces used errors typed =
-      case M.lookup key cache of
-        Just entry ->
+      case known of
+        -- Its own file's check has it, and this is the same unit.
+        Just (checked, interface) -> accept (schemesOf checked) interface used errors (typedOf checked : typed)
+        Nothing -> case M.lookup key cache of
+         Just entry ->
           let checked = shiftChecked start (entryChecked entry)
            in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors (typedOf checked : typed)
-        Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
+         Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
           Left err -> accept (map (const hole) bound) holeInterface used (err : errors) typed
           Right Nothing -> rest
           Right (Just checked) ->
@@ -648,6 +658,7 @@ typecheckEveryUnit (TypeCache cache) program =
       where
         start = spanStart ann
         key = typeKey start unit interfaces
+        known = listToMaybe [c | ref@(RefValue _) <- unitDefines (unitBody unit), Just c <- [M.lookup ref (importedChecked imported)]]
         seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
         rest = finish expr env used errors typed
         (bound, after) = case body of
