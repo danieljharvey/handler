@@ -23,6 +23,9 @@ module Compiler.Load
     linkAnyCached,
     linkWritten,
     linkEntryWritten,
+    linkEntryKept,
+    linkWrittenKept,
+    Visit,
     Linked (..),
     parseFile,
     readFiles,
@@ -44,6 +47,7 @@ import Compiler.Unit
   ( Ref (..),
     Unit (..),
     UnitId (..),
+    UnitHash,
     Units (..),
     freeVars,
     hashText,
@@ -289,7 +293,7 @@ link files entry = fst <$> linkCached emptyTypeCache files entry
 -- build start from it.
 linkCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkCached cache files entry = do
-  (Linked program _ _ _ _ _ _, cache') <- linkEntryWritten cache files entry
+  (Linked program _ _ _ _ _ _ _, cache') <- linkEntryWritten cache files entry
   pure (program, cache')
 
 -- | The same for a file that may be a library, with no expression to run.
@@ -323,22 +327,34 @@ data Linked = Linked
     -- whole program does not look up, and which the next build needs.
     linkedUsed :: TypeCache,
     -- | How many units the libraries' checks found, and how many they did.
-    linkedStats :: CacheStats
+    linkedStats :: CacheStats,
+    -- | Each library as this link visited it, for 'linkEntryKept' next time.
+    linkedVisits :: M.Map FilePath Visit
   }
 
 -- | 'linkAnyCached', and the file as it was written, and what each of its
 -- import items brings.
 linkWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
-linkWritten cache files entry = do
-  (done, program, written, items) <- visitAs Printed files (tidy entry) [] (startFrom cache)
-  pure (Linked program written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
+linkWritten = linkWrittenKept mempty
+
+-- | 'linkWritten', taking as it is each library the link before visited,
+-- when nothing it read has changed. See 'linkedVisits'.
+linkWrittenKept :: M.Map FilePath Visit -> TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
+linkWrittenKept visits cache files entry = do
+  (done, program, written, items) <- visitAs Printed files (tidy entry) [] (startKept visits cache)
+  pure (Linked program written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done) (doneVisited done), doneCache done)
 
 -- | The same for the file a build starts from: 'linkCached', and what
 -- 'linkWritten' adds.
 linkEntryWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
-linkEntryWritten cache files entry = do
-  (done, program, written, items) <- visitAs Entry files (tidy entry) [] (startFrom cache)
-  pure (Linked program written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
+linkEntryWritten = linkEntryKept mempty
+
+-- | 'linkEntryWritten', taking as it is each library the link before
+-- visited, when nothing it read has changed. See 'linkedVisits'.
+linkEntryKept :: M.Map FilePath Visit -> TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
+linkEntryKept visits cache files entry = do
+  (done, program, written, items) <- visitAs Entry files (tidy entry) [] (startKept visits cache)
+  pure (Linked program written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done) (doneVisited done), doneCache done)
 
 -- | A file's own tree, as it was written: the imports still imports, and
 -- nothing renamed. This is what the printer wants, and the parser has to
@@ -386,12 +402,55 @@ data Done = Done
     -- and every entry it started with.
     doneUsed :: TypeCache,
     -- | Each library's own values, as its check resolved them.
-    doneValues :: M.Map FilePath [Value]
+    doneValues :: M.Map FilePath [Value],
+    -- | Each library as the build before visited it, to be taken as it is
+    -- when nothing it read has changed.
+    doneVisits :: M.Map FilePath Visit,
+    -- | Each library as this build visited it, for the build after.
+    doneVisited :: M.Map FilePath Visit
   }
 
 -- | No file visited yet.
 startFrom :: TypeCache -> Done
-startFrom cache = Done mempty cache (CacheStats 0 0) mempty [] mempty emptyTypeCache mempty
+startFrom = startKept mempty
+
+-- | No file visited yet, with what the build before visited.
+startKept :: M.Map FilePath Visit -> TypeCache -> Done
+startKept visits cache = Done mempty cache (CacheStats 0 0) mempty [] mempty emptyTypeCache mempty visits mempty
+
+-- | What visiting a library made, kept for the next build. Its key is of
+-- everything the visit read, so one with the same key would make the same.
+data Visit = Visit
+  { visitKey :: UnitHash,
+    -- | What a file that imports this one reads of it, and of everything
+    -- below it. A body edit changes none of it.
+    visitInterface :: UnitHash,
+    visitModule :: Module,
+    visitOwn :: Imported,
+    visitValues :: [Value],
+    visitWritten :: Program Span,
+    visitItems :: [(ImportItem, Bool, [Text])],
+    -- | The type cache's entries for its units.
+    visitUsed :: TypeCache,
+    -- | How many units its check walked.
+    visitUnits :: Int
+  }
+
+-- | A library's visit, made now or kept from before, put into what the
+-- build has done so far.
+record :: FilePath -> Visit -> CacheStats -> Done -> Done
+record path v stats done =
+  done
+    { doneModules = M.insert path (visitModule v) (doneModules done),
+      doneCache = unionTypeCache (visitUsed v) (doneCache done),
+      doneStats = CacheStats (cacheHits (doneStats done) + cacheHits stats) (cacheMisses (doneStats done) + cacheMisses stats),
+      doneImported = doneImported done <> visitOwn v,
+      doneOrder = path : doneOrder done,
+      doneWritten = M.insert path (visitWritten v, visitItems v) (doneWritten done),
+      doneUsed = unionTypeCache (visitUsed v) (doneUsed done),
+      doneValues = M.insert path (visitValues v) (doneValues done),
+      doneVisited = M.insert path v (doneVisited done)
+    }
 
 -- | Check one file, after every file it imports, and give back what it
 -- defines. The entry gives back its program instead.
@@ -412,133 +471,154 @@ visitAs role files path stack done = do
       importFailed = ImportFailed (labelOf isEntry path) source
   imports <- either (Left . parseFailed) Right (parseImports source)
   (scope, brought, done') <- importScope files path (labelOf isEntry path) source imports (path : stack) done
-  program <- either (Left . parseFailed) Right (parseSyntax (knownIn scope (doneModules done')) source)
-  -- A library binds and runs nothing, and the file a build starts from
-  -- ends in what it runs.
-  let units = splitUnits program
-  case role of
-    Printed -> pure ()
-    Entry -> unless (pEntry program) (Left (importFailed (NoEntry (exprAnn (pBody program)))))
-    Library -> do
-      when (pEntry program) (Left (importFailed (LibraryRuns (exprAnn (unitEntry units)))))
-      case exprBody (unitEntry units) of
-        Lit LUnit | emptySpan (exprAnn (unitEntry units)) -> pure ()
-        _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
-  checkScope importFailed program units scope
-  -- Every file it imports, whatever it names from each. Two imports may
-  -- bring one name from two files, and both files are still linked, so an
-  -- instance in either is in scope.
-  let used = map (doneModules done' M.!) (nub [importPath path (idPath d) | d <- imports])
-  checkCases importFailed program scope (concatMap modTypes used) (doneModules done')
-  checkTypeNames importFailed program scope (concatMap modTypes used) (doneModules done')
-  let depTypes = dedupe tdName (concatMap modTypes used)
-      depEffects = dedupe edName (concatMap modEffects used)
-      depClasses = dedupe cdName (concatMap modClasses used)
-      depInstances = dedupe inMethods (concatMap modInstances used)
-      -- A library is checked against what it imports, by its interface,
-      -- so none of the values below it is in its program. Then each file
-      -- is resolved, cut and checked once. The file a build starts from
-      -- gets them after it is resolved: see below.
-      depValues = [] :: [Value]
-      -- A library's own code moves to its base before it is resolved and
-      -- checked, so its spans are the same here as in every file that
-      -- imports it. What it imported is there already.
-      base = if isEntry then 0 else fileBase path
-      renamed = moveProgram base (renameImported scope program)
-      items = [(it, exported, map fst pairs) | (it, exported, pairs) <- brought]
-      -- An error found after the move is shown against the file at its
-      -- base.
-      atBase = joinSources mempty [(path, base, source)]
-      flat =
-        renamed
-          { pImports = [],
-            pTypes = depTypes <> pTypes renamed,
-            pDecls = depEffects <> pDecls renamed,
-            pClasses = depClasses <> pClasses renamed,
-            pInstances = depInstances <> pInstances renamed,
-            pBody = foldr wrapValue (pBody renamed) depValues
-          }
-  resolved <- either (Left . (if isEntry then parseFailed else LibraryParse path atBase) . Resolve) Right (resolve flat)
-  if isEntry
-    then do
-      -- Every library value the file reaches, each once, as its own
-      -- file's check resolved it, in an order where each comes after what
-      -- it names: one program, for everything after the typecheck. None is
-      -- resolved again, and none that nothing reaches is put in.
-      let libraryValues = dedupeValues (concatMap (\file -> M.findWithDefault [] file (doneValues done')) (reverse (doneOrder done')))
-          whole = resolved {pBody = afterBuiltins (reachedValues resolved libraryValues) (pBody resolved)}
-      pure (done', whole, program, items)
-    else do
-      -- The stack ends at the file the build starts from, and a world names
-      -- an imported effect by where its file is from there.
-      let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
-          reexports = M.fromListWith (<>) [(alias, [export]) | (_, True, pairs) <- brought, (alias, export) <- pairs]
-          -- Each name the file defines, and what it gives the files that
-          -- import it: what it wrote @export@ in front of.
-          public = publicNames program
-          whole = ownModule path fromEntry resolved (length depValues) depTypes depEffects depClasses depInstances depValues
-          made =
-            whole
-              { modExports = M.filter (not . null) (M.mapWithKey (\n -> filter (\e -> S.member (spaceOf e, n) public)) (modExports whole)),
-                modPrivate = S.fromList [(spaceOf e, n) | (n, es) <- M.toList (modExports whole), e <- es, not (S.member (spaceOf e, n) public)]
+  -- The stack ends at the file the build starts from, and a world names
+  -- an imported effect by where its file is from there.
+  let fromEntry = makeRelative (takeDirectory (last (path : stack))) path
+      direct = nub [importPath path (idPath d) | d <- imports]
+      -- Everything a library's visit reads: its text, where it is, and
+      -- what each file it imports gives the files that import it. A file
+      -- it reads through another is in that one's interface.
+      key =
+        hashText . unlines $
+          ["visit", path, fromEntry, T.unpack source]
+            <> [p <> " " <> maybe "?" (renderHash . visitInterface) (M.lookup p (doneVisited done')) | p <- direct]
+  case M.lookup path (doneVisits done') of
+    -- The same file, reading the same things, as the last build visited
+    -- it. Nothing in it is parsed, resolved or checked again.
+    Just before
+      | role == Library,
+        visitKey before == key ->
+          pure (record path before (CacheStats (visitUnits before) 0) done', visitWritten before, visitWritten before, visitItems before)
+    _ -> do
+      program <- either (Left . parseFailed) Right (parseSyntax (knownIn scope (doneModules done')) source)
+      -- A library binds and runs nothing, and the file a build starts from
+      -- ends in what it runs.
+      let units = splitUnits program
+      case role of
+        Printed -> pure ()
+        Entry -> unless (pEntry program) (Left (importFailed (NoEntry (exprAnn (pBody program)))))
+        Library -> do
+          when (pEntry program) (Left (importFailed (LibraryRuns (exprAnn (unitEntry units)))))
+          case exprBody (unitEntry units) of
+            Lit LUnit | emptySpan (exprAnn (unitEntry units)) -> pure ()
+            _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
+      checkScope importFailed program units scope
+      -- Every file it imports, whatever it names from each. Two imports may
+      -- bring one name from two files, and both files are still linked, so an
+      -- instance in either is in scope.
+      let used = map (doneModules done' M.!) (nub [importPath path (idPath d) | d <- imports])
+      checkCases importFailed program scope (concatMap modTypes used) (doneModules done')
+      checkTypeNames importFailed program scope (concatMap modTypes used) (doneModules done')
+      let depTypes = dedupe tdName (concatMap modTypes used)
+          depEffects = dedupe edName (concatMap modEffects used)
+          depClasses = dedupe cdName (concatMap modClasses used)
+          depInstances = dedupe inMethods (concatMap modInstances used)
+          -- A library's own code moves to its base before it is resolved and
+          -- checked, so its spans are the same here as in every file that
+          -- imports it. What it imported is there already.
+          base = if isEntry then 0 else fileBase path
+          renamed = moveProgram base (renameImported scope program)
+          items = [(it, exported, map fst pairs) | (it, exported, pairs) <- brought]
+          -- An error found after the move is shown against the file at its
+          -- base.
+          atBase = joinSources mempty [(path, base, source)]
+          flat =
+            renamed
+              { pImports = [],
+                pTypes = depTypes <> pTypes renamed,
+                pDecls = depEffects <> pDecls renamed,
+                pClasses = depClasses <> pClasses renamed,
+                pInstances = depInstances <> pInstances renamed,
+                -- A library is checked against what it imports, by its
+                -- interface, so none of the values below it is in its program.
+                -- Then each file is resolved, cut and checked once. The file a
+                -- build starts from gets them after it is resolved: see below.
+                pBody = pBody renamed
               }
-      -- A library is checked as a file that imports it sees it: renamed,
-      -- each binding wrapped round the next. So every unit of it is the
-      -- unit an importer checks, and the cache has it for them.
-      asImported <-
-        either (Left . LibraryParse path atBase . Resolve) Right . resolve $
-          resolved
-            { pTypes = modTypes made,
-              pDecls = modEffects made,
-              pClasses = modClasses made,
-              pInstances = modInstances made,
-              pBody = foldr wrapValue (Expr (Span 0 0) (Lit LUnit)) (modValues made),
-              pTests = []
-            }
-      let (checked, cache', stats, own) = typecheckCachedWith (doneImported done') (doneCache done') asImported
-          -- Only what the file defines. The instances every program has
-          -- are units of every program, so none comes from another file:
-          -- one that did would be in scope where its own is placed, and
-          -- give that unit another key.
-          names = S.fromList (concatMap valueNames (modValues made))
-          isOwn = \case
-            RefValue n -> S.member n names
-            _ -> False
-          ownOnly (Imported schemes interfaces checkedValues) =
-            Imported
-              (M.restrictKeys schemes names)
-              (M.filterWithKey (\ref _ -> isOwn ref) interfaces)
-              (M.filterWithKey (\ref _ -> isOwn ref) checkedValues)
-      (_, _, performed) <- either (Left . LibraryType path atBase) Right checked
-      -- A binding may call a function, and the typechecker is what says
-      -- whether the function performs.
-      case performed of
-        [] -> pure ()
-        ((Effect e, _) : _) ->
-          Left (importFailed (LibraryPerforms (firstCall program) (baseName e)))
-      -- The check gives back only the entries it used: the library's own.
-      -- The cache it was given has the entries of the file being built,
-      -- from the build before, which a check that ends with only its own
-      -- would drop. Then a file that imports anything found none of its
-      -- own units next time, and watch mode checked all of it on every
-      -- edit. So both are kept, and the check of the file itself, which
-      -- comes last, gives back what a build used.
-      let counted = CacheStats (cacheHits (doneStats done') + cacheHits stats) (cacheMisses (doneStats done') + cacheMisses stats)
-      pure
-        ( Done
-            { doneModules = M.insert path made {modReexports = reexports} (doneModules done'),
-              doneCache = unionTypeCache cache' (doneCache done'),
-              doneStats = counted,
-              doneImported = doneImported done' <> ownOnly own,
-              doneOrder = path : doneOrder done',
-              doneWritten = M.insert path (program, items) (doneWritten done'),
-              doneUsed = unionTypeCache cache' (doneUsed done'),
-              doneValues = M.insert path [v | v <- headBindings (pBody asImported), all (`S.member` names) (valueNames v)] (doneValues done')
-            },
-          resolved,
-          program,
-          items
-        )
+      resolved <- either (Left . (if isEntry then parseFailed else LibraryParse path atBase) . Resolve) Right (resolve flat)
+      if isEntry
+        then do
+          -- Every library value the file reaches, each once, as its own
+          -- file's check resolved it, in an order where each comes after what
+          -- it names: one program, for everything after the typecheck. None is
+          -- resolved again, and none that nothing reaches is put in.
+          let libraryValues = dedupeValues (concatMap (\file -> M.findWithDefault [] file (doneValues done')) (reverse (doneOrder done')))
+              whole = resolved {pBody = afterBuiltins (reachedValues resolved libraryValues) (pBody resolved)}
+          pure (done', whole, program, items)
+        else do
+          let reexports = M.fromListWith (<>) [(alias, [export]) | (_, True, pairs) <- brought, (alias, export) <- pairs]
+              -- Each name the file defines, and what it gives the files that
+              -- import it: what it wrote @export@ in front of.
+              public = publicNames program
+              whole = ownModule path fromEntry resolved depTypes depEffects depClasses depInstances
+              made =
+                whole
+                  { modExports = M.filter (not . null) (M.mapWithKey (\n -> filter (\e -> S.member (spaceOf e, n) public)) (modExports whole)),
+                    modPrivate = S.fromList [(spaceOf e, n) | (n, es) <- M.toList (modExports whole), e <- es, not (S.member (spaceOf e, n) public)]
+                  }
+          -- A library is checked as a file that imports it sees it: renamed,
+          -- each binding wrapped round the next. So every unit of it is the
+          -- unit an importer checks, and the cache has it for them.
+          asImported <-
+            either (Left . LibraryParse path atBase . Resolve) Right . resolve $
+              resolved
+                { pTypes = modTypes made,
+                  pDecls = modEffects made,
+                  pClasses = modClasses made,
+                  pInstances = modInstances made,
+                  pBody = foldr wrapValue (Expr (Span 0 0) (Lit LUnit)) (modValues made),
+                  pTests = []
+                }
+          let (checked, cache', stats, own) = typecheckCachedWith (doneImported done') (doneCache done') asImported
+              -- Only what the file defines. The instances every program has
+              -- are units of every program, so none comes from another file:
+              -- one that did would be in scope where its own is placed, and
+              -- give that unit another key.
+              names = S.fromList (concatMap valueNames (modValues made))
+              isOwn = \case
+                RefValue n -> S.member n names
+                _ -> False
+              ownOnly (Imported schemes interfaces checkedValues) =
+                Imported
+                  (M.restrictKeys schemes names)
+                  (M.filterWithKey (\ref _ -> isOwn ref) interfaces)
+                  (M.filterWithKey (\ref _ -> isOwn ref) checkedValues)
+          (_, _, performed) <- either (Left . LibraryType path atBase) Right checked
+          -- A binding may call a function, and the typechecker is what says
+          -- whether the function performs.
+          case performed of
+            [] -> pure ()
+            ((Effect e, _) : _) ->
+              Left (importFailed (LibraryPerforms (firstCall program) (baseName e)))
+          -- The check gives back only the entries it used: the library's own.
+          -- The cache it was given has the entries of the file being built,
+          -- from the build before, which a check that ends with only its own
+          -- would drop. Then a file that imports anything found none of its
+          -- own units next time, and watch mode checked all of it on every
+          -- edit. So both are kept, and the check of the file itself, which
+          -- comes last, gives back what a build used.
+          let visit' =
+                Visit
+                  { visitKey = key,
+                    visitInterface =
+                      hashText . unlines $
+                        [ "interface",
+                          show (modExports kept, modReexports kept, modPrivate kept),
+                          show (modTypes kept, modEffects kept, modClasses kept, modInstances kept),
+                          show (M.toList (importedInterfaces (ownOnly own)))
+                        ]
+                          <> [maybe "?" (renderHash . visitInterface) (M.lookup p (doneVisited done')) | p <- direct],
+                    visitModule = kept,
+                    visitOwn = ownOnly own,
+                    visitValues = [v | v <- headBindings (pBody asImported), all (`S.member` names) (valueNames v)],
+                    visitWritten = program,
+                    visitItems = items,
+                    visitUsed = cache',
+                    visitUnits = cacheHits stats + cacheMisses stats
+                  }
+              kept = made {modReexports = reexports}
+          pure (record path visit' stats done', resolved, program, items)
+
 
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.
@@ -827,8 +907,8 @@ dedupeValues = dedupe valueNames
 -- from that changed with every edit to a body below, and so did the key of
 -- every unit that named it, in every file up to the entry. What a caller
 -- needs of a value is in its interface, which the caller's key holds.
-ownModule :: FilePath -> FilePath -> Program Span -> Int -> [TypeDecl] -> [EffectDecl] -> [ClassDecl] -> [InstanceDecl] -> [Value] -> Module
-ownModule place file resolved depCount depTypes depEffects depClasses depInstances depValues =
+ownModule :: FilePath -> FilePath -> Program Span -> [TypeDecl] -> [EffectDecl] -> [ClassDecl] -> [InstanceDecl] -> Module
+ownModule place file resolved depTypes depEffects depClasses depInstances =
   Module
     { modExports = M.fromListWith (<>) [(n, [export]) | (n, export) <- exports],
       modReexports = mempty,
@@ -837,7 +917,7 @@ ownModule place file resolved depCount depTypes depEffects depClasses depInstanc
       modEffects = depEffects <> ownEffects,
       modClasses = depClasses <> ownClasses,
       modInstances = depInstances <> ownInstances,
-      modValues = depValues <> ownValues
+      modValues = ownValues
     }
   where
     units = splitUnits resolved
@@ -936,11 +1016,9 @@ ownModule place file resolved depCount depTypes depEffects depClasses depInstanc
         isOwn (unEffect (edName d))
       ]
 
-    -- The library's own bindings are the ones after what it imported. Every
-    -- binding of a library is a unit, in the order the block has them, so
-    -- the units after the declarations line up with the bindings.
-    -- The instances every program has come first, and are nobody's own.
-    ownBlock = drop (depCount + builtinCount) (headBindings (pBody resolved))
+    -- A library's program has only its own bindings, after the instances
+    -- every program has, which come first and are nobody's own.
+    ownBlock = drop builtinCount (headBindings (pBody resolved))
     ownValues = renameValues globals methodNames (zip ownBlock (zipWith placed firstNames (occurrences firstNames)))
     -- A group is named by its first binding's name.
     firstNames = [n | value <- ownBlock, let n = case valueNames value of (Identifier first : _) -> first; [] -> T.empty]

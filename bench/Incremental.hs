@@ -22,8 +22,9 @@
 --
 -- Two things are timed.
 --
--- * __Watch__: 'runCached' with the type cache from a run of the program
---   before the edit, which is what @--watch@ and the language server do.
+-- * __Watch__: 'runKept' with what a run of the program before the edit
+--   kept, which is what @--watch@ does: the type cache, and each library
+--   as it was visited.
 --   "Checked" is how many units the typechecker did again, as @--watch@
 --   says it.
 -- * __Build__: the compiler, run as a process, building the WASI module with
@@ -33,9 +34,9 @@
 -- > cabal run -v0 incremental -- --compiler $(cabal list-bin -v0 exe:compiler)
 module Main (main) where
 
-import Compiler.Load (linkCached)
-import Compiler.Run (Input (..), Outcome (..), entrySource, render, runCached)
-import Compiler.Typecheck (CacheStats (..), TypeCache, emptyTypeCache, typeCacheKeys)
+import Compiler.Load (Linked (..), linkEntryKept)
+import Compiler.Run (Input (..), Kept (..), Outcome (..), emptyKept, entrySource, render, runKept)
+import Compiler.Typecheck (CacheStats (..), typeCacheKeys)
 import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, replicateM, unless)
 import Data.List (sort)
@@ -139,10 +140,10 @@ input opts change = Input entryName (project opts change)
 
 -- | One run of the program, as @--watch@ makes it, timed. What it printed is
 -- rendered, so the whole build is done inside the clock.
-watchRun :: TypeCache -> Input -> IO (Double, TypeCache, Int, String)
+watchRun :: Kept -> Input -> IO (Double, Kept, Int, String)
 watchRun cache given = do
   started <- getMonotonicTime
-  let (outcome, cache', stats) = runCached cache given
+  let (outcome, cache', stats) = runKept cache given
   shown <- evaluate (forceString (render (entrySource given) outcome))
   misses <- evaluate (maybe (-1) cacheMisses stats)
   ended <- getMonotonicTime
@@ -153,14 +154,15 @@ watchRun cache given = do
 
 -- | Only reading, linking and checking the libraries, timed. This is the
 -- first part of what 'watchRun' times.
-linkRun :: TypeCache -> Input -> IO Double
-linkRun cache given = do
+linkRun :: Kept -> Input -> IO Double
+linkRun (Kept cache visits) given = do
   started <- getMonotonicTime
-  case linkCached cache (inputFiles given) (inputEntry given) of
+  case linkEntryKept visits cache (inputFiles given) (inputEntry given) of
     Left _ -> die "the program would not link"
-    Right (program, cache') -> do
-      _ <- evaluate (length (show (fmap (const ()) program)))
+    Right (done, cache') -> do
+      _ <- evaluate (length (show (fmap (const ()) (linkedProgram done))))
       _ <- evaluate (S.size (typeCacheKeys cache'))
+      _ <- evaluate (M.size (linkedVisits done))
       pure ()
   ended <- getMonotonicTime
   pure (ended - started)
@@ -208,13 +210,13 @@ watchTable opts = do
   let reps = optReps opts
       base = input opts Nothing
   -- The first run of all fills the cache, and is not counted.
-  (_, warm, _, answer) <- watchRun emptyTypeCache base
-  cold <- replicateM reps (watchRun emptyTypeCache base)
+  (_, warm, _, answer) <- watchRun emptyKept base
+  cold <- replicateM reps (watchRun emptyKept base)
   same <- replicateM reps (watchRun warm base)
   let units = checked cold
   printf "### Watch: the type cache in memory\n\n"
   printf "%d units. The program answers %s.\n\n" units (trim answer)
-  coldLink <- replicateM reps (linkRun emptyTypeCache base)
+  coldLink <- replicateM reps (linkRun emptyKept base)
   sameLink <- replicateM reps (linkRun warm base)
   putStrLn "| Edit | Checked | Expected | Link (ms) | Whole run (ms) |"
   putStrLn "| --- | ---: | ---: | ---: | ---: |"

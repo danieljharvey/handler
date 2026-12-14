@@ -23,6 +23,7 @@ module Compiler.Diagnose
   ( Diagnostic (..),
     Analysis (..),
     analyse,
+    analyseKept,
     diagnose,
     typeAt,
     hoverAt,
@@ -31,7 +32,7 @@ module Compiler.Diagnose
   )
 where
 
-import Compiler.Load (Files, Linked (..), LoadError (..), importMessage, importPath, importSpan, linkWritten, parseFile, renderLoadError, tidy)
+import Compiler.Load (Files, Linked (..), LoadError (..), Visit, importMessage, importPath, importSpan, linkWrittenKept, parseFile, renderLoadError, tidy)
 import Compiler.Print (declaredField, effectSignature, printType, typeDecl)
 import Compiler.Test (prepareEachTest, testErrorMessage, testErrorSpan)
 import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnit)
@@ -353,20 +354,26 @@ diagnose cache files path = let (found, cache') = analyse cache files path in (a
 -- of it. Its text is the one in the files given, which an editor fills with
 -- what it has open.
 analyse :: TypeCache -> Files -> FilePath -> (Analysis, TypeCache)
-analyse cache files path = go skipLimit text [] []
+analyse cache files path = let (found, (cache', _)) = analyseKept (cache, mempty) files path in (found, cache')
+
+-- | 'analyse', with each library as the check before visited it, which is
+-- taken as it is when nothing it read has changed. What comes back goes on
+-- to the next check.
+analyseKept :: (TypeCache, M.Map FilePath Visit) -> Files -> FilePath -> (Analysis, (TypeCache, M.Map FilePath Visit))
+analyseKept (cache, visits) files path = go skipLimit text [] []
   where
     entry = tidy path
     text = M.findWithDefault T.empty entry files
 
     go left current found skipped =
-      case linkWritten cache (M.insert entry current files) entry of
+      case linkWrittenKept visits cache (M.insert entry current files) entry of
         Left (EntryFailed err)
           | left > 0,
             Just (current', name) <- skip current (spanStart (parseSpan err)),
             current' /= current ->
               go (left - 1) current' (parseDiagnostic err : found) (name <> skipped)
-        Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] [] text M.empty M.empty M.empty M.empty M.empty, cache)
-        Right (Linked program asWritten imports _ _ _ _, cache') ->
+        Left err -> (Analysis (reverse found <> [loadDiagnostic current err]) [] [] [] text M.empty M.empty M.empty M.empty M.empty, (cache, visits))
+        Right (Linked program asWritten imports _ _ _ _ visits', cache') ->
           let (typeErrors, typedUnits, cache'') = typecheckEveryUnit cache' program
               testErrors = [e | Left e <- prepareEachTest cache'' program]
               typed =
@@ -419,7 +426,7 @@ analyse cache files path = go skipLimit text [] []
               warned
                 | null found = [Diagnostic at message | Warning at message <- warnings current asWritten imports]
                 | otherwise = []
-           in (Analysis (nub (reverse found <> typed <> tested)) warned own declared text variants types cases typeDecls caseTypes, cache'')
+           in (Analysis (nub (reverse found <> typed <> tested)) warned own declared text variants types cases typeDecls caseTypes, (cache'', visits'))
 
     aboutSkipped skipped = \case
       UnboundVariable _ (Identifier name) -> name `elem` skipped

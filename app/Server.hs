@@ -19,7 +19,7 @@
 module Server (serve) where
 
 import Compiler.Diagnose qualified as D
-import Compiler.Load (readFiles, tidy)
+import Compiler.Load (Visit, readFiles, tidy)
 import Compiler.Typecheck (TypeCache, emptyTypeCache)
 import Compiler.Types (Span (..))
 import Control.Lens ((^.))
@@ -35,16 +35,16 @@ import Language.LSP.Protocol.Types
 import Language.LSP.Server
 import Language.LSP.VFS (virtualFileText, virtualFileVersion)
 
--- | The type cache, and for each open file the text that was checked and
--- what checking it found.
+-- | The type cache and each library as it was last visited, and for each
+-- open file the text that was checked and what checking it found.
 data World = World
-  { worldCache :: IORef TypeCache,
+  { worldCache :: IORef (TypeCache, M.Map FilePath Visit),
     worldFiles :: IORef (M.Map NormalizedUri (Text, D.Analysis))
   }
 
 serve :: IO Int
 serve = do
-  cache <- World <$> newIORef emptyTypeCache <*> newIORef M.empty
+  cache <- World <$> newIORef (emptyTypeCache, M.empty) <*> newIORef M.empty
   runServer
     ServerDefinition
       { defaultConfig = (),
@@ -121,7 +121,7 @@ check cache uri = do
         onDisk <- readFiles path
         let files = M.insert (tidy path) text onDisk
         before <- readIORef (worldCache cache)
-        let (analysis, after) = D.analyse before files path
+        let (analysis, after) = D.analyseKept before files path
         writeIORef (worldCache cache) after
         modifyIORef' (worldFiles cache) (M.insert normal (text, analysis))
         pure (map (toLsp text DiagnosticSeverity_Error Nothing) (D.analysisDiagnostics analysis) <> map (toLsp text DiagnosticSeverity_Warning (Just [DiagnosticTag_Unnecessary])) (D.analysisWarnings analysis))

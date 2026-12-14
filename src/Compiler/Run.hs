@@ -11,6 +11,9 @@ module Compiler.Run
     single,
     entrySource,
     runCached,
+    Kept (..),
+    emptyKept,
+    runKept,
     runTests,
     preparedTests,
     preparedTestsCached,
@@ -47,7 +50,7 @@ import Compiler.Core.Eval
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
-import Compiler.Load (Files, Linked (..), LoadError (..), joinedSource, linkAnyCached, linkCached, linkEntryWritten, renderLoadError)
+import Compiler.Load (Files, Linked (..), LoadError (..), Visit, joinedSource, linkAnyCached, linkCached, linkEntryKept, renderLoadError)
 import Compiler.Machine.Eval
   ( MState,
     MStep (..),
@@ -154,8 +157,22 @@ run = checked evaluate
 -- checked when it is linked, so the check of the whole program finds them
 -- in the cache. Each of those is a unit checked, not one found.
 runCached :: TypeCache -> Input -> (Outcome, TypeCache, Maybe CacheStats)
-runCached cache input = case loadOutcome (linkEntryWritten cache (inputFiles input) (inputEntry input)) of
-  Left failed -> (failed, cache, Nothing)
+runCached cache input =
+  let (outcome, Kept cache' _, stats) = runKept (Kept cache mempty) input
+   in (outcome, cache', stats)
+
+-- | What one run keeps for the next: the type cache, and each library as
+-- the run visited it. A library that has not changed, and nothing it reads
+-- has, is then not parsed, resolved or checked again.
+data Kept = Kept TypeCache (M.Map FilePath Visit)
+
+emptyKept :: Kept
+emptyKept = Kept emptyTypeCache mempty
+
+-- | 'runCached', keeping each library as well as the type cache.
+runKept :: Kept -> Input -> (Outcome, Kept, Maybe CacheStats)
+runKept kept@(Kept cache visits) input = case loadOutcome (linkEntryKept visits cache (inputFiles input) (inputEntry input)) of
+  Left failed -> (failed, kept, Nothing)
   Right (done, fromLibraries) ->
     let program = linkedProgram done
         linking = linkedStats done
@@ -165,11 +182,12 @@ runCached cache input = case loadOutcome (linkEntryWritten cache (inputFiles inp
         cache' = unionTypeCache checkedWhole (linkedUsed done)
         misses = cacheMisses whole + cacheMisses linking
         stats = CacheStats (max 0 (cacheHits whole + cacheMisses whole - misses)) misses
+        kept' = Kept cache' (linkedVisits done)
      in case result of
-          Left err -> (Failed (TypeFailed err), cache', Just stats)
+          Left err -> (Failed (TypeFailed err), kept', Just stats)
           Right (typed, _, _) -> case prepareTests cache' program of
-            Left err -> (Failed (TestFailed err), cache', Just stats)
-            Right _ -> (evaluate typed, cache', Just stats)
+            Left err -> (Failed (TestFailed err), kept', Just stats)
+            Right _ -> (evaluate typed, kept', Just stats)
 
 -- | The same, but lowered to Core and run by the Core machine.
 --

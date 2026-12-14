@@ -31,7 +31,7 @@ import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, parse
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedBenches, preparedSuite, preparedSuiteCached, render, run, runCached)
+import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedBenches, preparedSuite, preparedSuiteCached, emptyKept, render, run, runKept)
 import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), newCases, prepareTests, renderRunsIn, renderTestError, runTestsCachedWith)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
 import Compiler.Typecheck
@@ -452,7 +452,7 @@ watch cases path = do
         | otherwise = do
             -- A bad edit must not end the loop, and neither must a
             -- compiler that gives up on one. Report it and wait.
-            let (outcome, cache', stats) = runCached cache input
+            let (outcome, cache', stats) = runKept cache input
             (pretty, colour) <- display
             putStrLn ((if pretty then "👀 " else "-- ") <> path <> maybe "" counted stats)
             printed <- try' $ do
@@ -483,7 +483,7 @@ watch cases path = do
           <> show (cacheMisses stats)
           <> " checked)"
   first <- inputFor path
-  cache <- report emptyTypeCache first
+  cache <- report emptyKept first
   step first cache
 
 -- | 'try' at the one type both callers here need.
