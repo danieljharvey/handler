@@ -2760,7 +2760,8 @@ rest are typed with the entry point, as now.
 ### Where results go
 
 A build is kept there now, whole: see "A build kept whole" below. The
-typecheck cache is still in memory. See "The typecheck, a unit at a time".
+typecheck cache is still in memory. See "The typecheck, a unit at a time",
+and "A store across processes" for the plan to keep it.
 
 A directory of files, each named by its key. Writing one is atomic: write
 it under a temporary name, then rename it. Two compilers then share a
@@ -3230,8 +3231,8 @@ means anything.
   held only what a file can reach, not everything below it, would visit
   fewer. That needs the set of names each file's units can see.
 - **Nothing is kept across processes.** A build parses and checks every
-  file. The type cache and the visits are in memory. See "Whether the type
-  cache goes to disk first" above.
+  file. The type cache and the visits are in memory. See "A store across
+  processes".
 
 **What step 6 measured.** A build, 8 × 25, the median of 5:
 
@@ -3261,8 +3262,118 @@ checked 24 units again. A library now gives only the values it defines.
   "What the back end costs" measured that. A build kept whole may then be
   more than is needed.
 - **Whether the type cache goes to disk first.** Each `--test` and each
-  first `--watch` checks every unit. That is a separate step, and the graph
-  makes it no harder.
+  first `--watch` checks every unit. See "A store across processes": the
+  type cache goes to disk inside each file's visit.
+
+## A store across processes
+
+Not started. `--watch` and the language server keep each library's visit
+and the type cache between runs, in memory. A build, `--test` and the first
+`--watch` start from nothing: they parse, resolve and check every file
+again. This section keeps the same things on disk, so one process starts
+where the last one stopped.
+
+The design is the one Nix uses. Each result is kept under a key of
+everything that made it, and is never changed after it is written. A change
+stops at the first result whose own hash did not change. Nix calls that
+early cutoff, and here the interface hash does it.
+
+### What is there now
+
+| Nix | Here |
+| --- | --- |
+| A store path, keyed by its inputs | A `Visit`, keyed by `visitKey`: the text, the path, the path from the entry, and the interface of each import |
+| An output hash, for early cutoff | `visitInterface`: a body edit does not change it |
+| A derivation's outputs | An `Entry`, keyed by `typeKey`. A test result and a whole build, keyed by the deep hash |
+| `/nix/store`, written once and renamed into place | `Compiler.Cache`: files under `$HANDLER_CACHE`, written under a temporary name and renamed |
+| GC roots | Nothing. `keepNewest` keeps the 5000 files used last |
+
+`Compiler.Cache` is the store already. It keeps a whole build and each
+test's result, as bytes. Three things are missing.
+
+### What is missing
+
+1. **A way to write a `Visit` as bytes.** Nothing in the compiler is
+   serialised now. Add `binary`, which comes with GHC, and derive `Generic`
+   and `Binary` for `Visit`, `Entry`, and what they hold: `Program Span`,
+   `Module`, `Imported`, `Scheme`, `Checked` and the typed trees. Each file
+   starts with a format number. A key holds `compilerIdentity`, so a new
+   compiler never reads what an old one wrote, but the number makes a bad
+   read fail as a miss and not as a crash.
+2. **A root for each file.** The loader does not need to read the disk
+   while it runs. Before a build, read the last visits of each file a root
+   names, and give them to `linkEntryKept` as the map `--watch` keeps.
+   `visitAs` compares the keys already: a match is taken as it is, and a
+   mismatch is parsed and checked again. After the build, write each new
+   visit and update its file's root. The store is then the state of
+   `--watch`, kept on disk.
+3. **The type cache inside the visits.** A unit's `typeKey` is known only
+   while its file is checked, so nothing can look one up before the check.
+   But each `Visit` holds `visitUsed`, the type cache entries of its units.
+   When a file's text changes, its old visit's entries are the warm cache
+   for its new check. An edit to one function in a cold process then
+   checks one unit, as it does in `--watch`. No store of `Entry` files on
+   their own is needed.
+
+### The store's layout
+
+- `$HANDLER_CACHE/visit/<key>`: one `Visit`, never changed after it is
+  written.
+- `$HANDLER_CACHE/root/<hash of the file's path>`: the keys of that file's
+  last few visits, newest first. A root is the only file that is written
+  again. It is written under a temporary name and renamed, as every file is.
+- Each kind of file is in a folder of its own, with a limit of its own.
+  `keepNewest` now counts every name in one folder, so a folder in it
+  would count as a file.
+
+A root keeps a few keys, not one. A file visited from two entries has two
+keys, because `fromEntry` is in the key, and a switch to another branch and
+back should find the first branch's visits.
+
+### Done when
+
+The build table of `just incremental`, 8 × 25. Now a build with no edit is
+90 ms, and about 30 ms of that is the process starting.
+
+- A build with no edit takes 40 ms or less.
+- A body edit at the bottom takes 45 ms or less, and checks 1 unit.
+- A build with nothing cached is no more than 5% slower than now, with the
+  writes.
+- The first `--test` after a build checks no unit.
+- A store that is deleted, filled with bad bytes, or written by another
+  compiler gives the same output as no store.
+
+### The order to build it
+
+1. **Measure a decode first.** A `Visit` holds the parsed program and its
+   checked trees, and a file of 25 lines parses in about 1.8 ms. Encode the
+   visits of the egg, then time a decode of each against a parse and check
+   of the same file. If the decode is not much faster, drop `visitWritten`
+   from what is kept: it is the written program, which only the warnings
+   need, and they can parse the file again.
+2. **`Binary` for `Visit`,** and a test that a decoded visit gives the same
+   build as the visit before it was encoded.
+3. **Visits and roots in `Compiler.Cache`:** `loadVisits` and
+   `storeVisits`, with their own folders and limits.
+4. **A build reads and writes them.** `compile` in `app/Main.hs` calls
+   `linkEntryKept` with the visits from the store. Measure.
+5. **A missed visit gives its entries.** When a file's key changes, the
+   root's last visit for that path puts its `visitUsed` in the type cache.
+   Measure a body edit.
+6. **`--test`, the first `--watch` and the language server** start from the
+   store, and write back to it.
+7. **Collection by roots.** Keep each visit a root names, and the files
+   used last, up to the limit.
+
+### Open questions
+
+- **Whether a whole build is still kept.** `buildKey` hashes every unit of
+  the linked program, so a hit still needs the link. With the visits on
+  disk the link is cheap, and a whole build kept may cost more to write
+  than it saves.
+- **Where a root is from.** A path from the directory the build runs in is
+  what `Files` uses now, so two directories give two roots for one file.
+  See "What path names a value" above.
 
 ## Don't use `String`
 
