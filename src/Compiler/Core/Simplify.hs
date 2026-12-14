@@ -49,8 +49,36 @@ simplify program =
       -- so it counts as read until the next round counts it.
       start <- gets next
       modify (\supplied -> supplied {spent = mempty})
-      body' <- walk mempty mempty (uses body) start body
+      modify (\supplied -> supplied {dropping = mempty})
+      walked <- walk mempty mempty (uses body) start True body
+      dropped <- gets dropping
+      let body' = fst (prune dropped walked)
       if body' == body then pure body else rounds (n - 1) body'
+
+-- | Take out each @let@ of a name in @dropped@ that nothing after it reads,
+-- and give back every name what is left reads. The inner ones go first, as
+-- they did when each was checked as the walk left it. Every binder is
+-- unique, so a name read nowhere in the rest is free nowhere in it.
+--
+-- It is one walk for the round. Checking at each @let@ walked the rest of
+-- the program every time.
+prune :: S.Set Name -> Core Ann -> (Core Ann, S.Set Name)
+prune dropped
+  | S.null dropped = \core -> (core, mempty)
+  | otherwise = go
+  where
+    go (Core ann body) = case body of
+      CLet name bound rest
+        | S.member name dropped ->
+            let (rest', restReads) = go rest
+             in if S.member name restReads
+                  then
+                    let (bound', boundReads) = go bound
+                     in (Core ann (CLet name bound' rest'), boundReads <> restReads)
+                  else (rest', restReads)
+      _ ->
+        let inner = fmap go body
+         in (Core ann (fmap fst inner), S.fromList (readsOf body) <> foldMap snd inner)
 
 -- | A body no bigger than this is copied wherever it is called. One called
 -- once is copied whatever its size, and the original goes.
@@ -65,12 +93,15 @@ data Supplied = Supplied
     -- | A function called once is copied once. Its one call can be inside
     -- something copied many times, and each copy of that would otherwise
     -- copy the function again.
-    spent :: S.Set Name
+    spent :: S.Set Name,
+    -- | Functions copied at their one call, in the top-level chain, to go
+    -- at the end of the round if nothing names them. See 'prune'.
+    dropping :: S.Set Name
   }
 
 -- | Run with names above every name a term has.
 runSupply :: Core a -> Supply b -> b
-runSupply core run = evalState run (Supplied (1 + highest core) mempty)
+runSupply core run = evalState run (Supplied (1 + highest core) mempty mempty)
 
 fresh :: Name -> Supply Name
 fresh name = do
@@ -100,7 +131,12 @@ binders (Core _ body) = here <> concatMap binders (toList body)
 uses :: Core a -> M.Map Name Int
 uses (Core _ body) = M.unionsWith (+) (here : map uses (toList body))
   where
-    here = M.fromListWith (+) [(name, 1) | name <- read' body]
+    here = M.fromListWith (+) [(name, 1) | name <- readsOf body]
+
+-- | The names a node reads itself, not in the terms under it.
+readsOf :: CoreF (Core a) -> [Name]
+readsOf = read'
+  where
     read' = \case
       CAtom atom -> atoms [atom]
       CApp fn arg -> atoms [fn, arg]
@@ -124,34 +160,39 @@ type Known = M.Map Name (Core Ann)
 -- | The name that holds what each operator and field read worked out.
 type Seen = M.Map (Core ()) Name
 
-walk :: Known -> Seen -> M.Map Name Int -> Int -> Core Ann -> Supply (Core Ann)
-walk known seen counts start (Core ann body) = case body of
+-- | @atTail@ says nothing reads what this gives back but the check of
+-- whether a function copied at its one call can go: the rest of the
+-- program's top-level chain of lets. There the check waits for the end of
+-- the round, when 'prune' makes it for every such function in one walk.
+-- Elsewhere a later rule reads the result, so the check is made at once.
+walk :: Known -> Seen -> M.Map Name Int -> Int -> Bool -> Core Ann -> Supply (Core Ann)
+walk known seen counts start atTail (Core ann body) = case body of
   CLet name bound rest -> do
-    bound' <- walk known seen counts start bound
+    bound' <- walk known seen counts start False bound
     bind known seen name bound' rest
   CLetRec group rest
     -- A group only its own bodies call is never called.
-    | all (\(name, _, _) -> nameUnique name < start && readCount name == M.findWithDefault 0 name inside) group -> walk known seen counts start rest
+    | all (\(name, _, _) -> nameUnique name < start && readCount name == M.findWithDefault 0 name inside) group -> walk known seen counts start atTail rest
     -- A group no body of which calls any of it is not recursive at all, so
     -- each function is a plain @let@, which a call can copy. An instance's
     -- methods are a group whether or not they call themselves, and this is
     -- what makes one that does not as cheap as a binding.
     | all (\(name, _, _) -> M.findWithDefault 0 name inside == 0) group ->
-        walk known seen counts start (foldr asLet rest group)
+        walk known seen counts start atTail (foldr asLet rest group)
     -- Functions that do not call each other are groups of their own, each
     -- bound before the ones that call it. An instance's methods are one
     -- group, and fold_left alone in its group is one a call that gives it
     -- a known function can have a copy of.
     | (_ : _ : _) <- components ->
-        walk known seen counts start (foldr (\one after -> Core ann (CLetRec (flattenSCC one) after)) rest components)
+        walk known seen counts start atTail (foldr (\one after -> Core ann (CLetRec (flattenSCC one) after)) rest components)
     | otherwise -> do
-        group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start lambda) group
+        group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start False lambda) group
         -- A function alone in its group is known to the rest, so a call
         -- that gives it a known function can have a copy of its own.
         let known' = case group' of
               [one@(name, _, _)] -> M.insert name (Core ann (CLetRec [one] (Core ann (CAtom (ALit LUnit))))) known
               _ -> known
-        Core ann . CLetRec group' <$> walk known' seen counts start rest
+        Core ann . CLetRec group' <$> walk known' seen counts start atTail rest
   -- A recursive function given a known function, which every call of
   -- itself passes on unchanged: a copy of it with that function in place
   -- of the parameter, so each call of it in the copy is a known call.
@@ -171,7 +212,7 @@ walk known seen counts start (Core ann body) = case body of
         lambda <- freshen (M.singleton param (AVar given)) assign (Core lambdaAnn (CLam next inner))
         case lambda of
           Core _ (CLam next' inner') ->
-            walk known seen counts start $
+            walk known seen counts start atTail $
               Core ann (CLetRec [(copy, next', callsOf self given copy inner')] (Core ann (CAtom (AVar copy))))
           _ -> pure (Core ann body)
   CApp (AVar fn) arg
@@ -190,29 +231,29 @@ walk known seen counts start (Core ann body) = case body of
             modify (\supplied -> supplied {spent = S.insert fn (spent supplied)})
             let assign = instantiate (nameType fn) (atomType arg) (annType ann)
             copy <- freshen (M.singleton param arg) assign lambda
-            walk known seen counts start copy
-          else Core ann <$> traverse (walk known seen counts start) body
+            walk known seen counts start atTail copy
+          else Core ann <$> traverse (walk known seen counts start False) body
   CMatch (AVar subject) arms
     | Just (Core _ (CVariant label payload)) <- M.lookup subject known,
       ((_, bound, chosen) : _) <- [arm | arm@(armLabel, _, _) <- arms, armLabel == label] ->
-        walk known seen counts start (substitute (M.singleton bound payload) chosen)
+        walk known seen counts start atTail (substitute (M.singleton bound payload) chosen)
   CField (AVar record) label
     | Just (Core _ (CRecord fields)) <- M.lookup record known,
       Just atom <- lookup label fields ->
         pure (Core ann (CAtom atom))
-  CIf (ALit (LBool True)) this _ -> walk known seen counts start this
-  CIf (ALit (LBool False)) _ that -> walk known seen counts start that
+  CIf (ALit (LBool True)) this _ -> walk known seen counts start atTail this
+  CIf (ALit (LBool False)) _ that -> walk known seen counts start atTail that
   CPrim op args
     | not (isValuePrim op),
       Just literals <- traverse literal args,
       Just answer <- applyPrim op (map ComparedLit literals) ->
         pure (Core ann (CAtom (ALit answer)))
-  _ -> Core ann <$> traverse (walk known seen counts start) body
+  _ -> Core ann <$> traverse (walk known seen counts start False) body
   where
     -- What a let does once its bound half is simplified.
     bind knownHere seenHere name bound' rest = case coreBody bound' of
       -- A name for an atom is that atom.
-      CAtom atom -> walk knownHere seenHere counts start (substitute (M.singleton name atom) rest)
+      CAtom atom -> walk knownHere seenHere counts start atTail (substitute (M.singleton name atom) rest)
       -- A binding inside the bound half comes first, so what it binds is
       -- known to the rest. It is simplified already, so only the rest is
       -- walked. See 'Compiler.Core.Optimise.flatten'.
@@ -233,7 +274,7 @@ walk known seen counts start (Core ann body) = case body of
           size matched <= small,
           any isVariant (tails bound') -> do
             pushed <- intoTails name matched bound'
-            walk knownHere seenHere counts start (outer pushed)
+            walk knownHere seenHere counts start atTail (outer pushed)
         -- A handler that answers a function of a state, applied straight
         -- away to the first one, holds the state instead.
         | readCount name == 1,
@@ -241,16 +282,16 @@ walk known seen counts start (Core ann body) = case body of
           Just (applied, outer) <- appliedTo name rest,
           CApp _ first <- coreBody applied,
           Just held <- holding handler first ->
-            walk knownHere seenHere counts start (outer (Core (coreAnn applied) (CHandle handled held)))
-        | readCount name == 0 && pure' bound' -> walk knownHere seenHere counts start rest
+            walk knownHere seenHere counts start atTail (outer (Core (coreAnn applied) (CHandle handled held)))
+        | readCount name == 0 && pure' bound' -> walk knownHere seenHere counts start atTail rest
         -- The same operator on the same operands is the answer it gave.
         | worthReusing bound',
           Just earlier <- M.lookup (() <$ bound') seenHere ->
-            walk knownHere seenHere counts start (substitute (M.singleton name (AVar earlier)) rest)
+            walk knownHere seenHere counts start atTail (substitute (M.singleton name (AVar earlier)) rest)
         | otherwise -> do
             let knownThere = if worthKnowing bound' then M.insert name bound' knownHere else knownHere
                 seenThere = if worthReusing bound' then M.insert (() <$ bound') name seenHere else seenHere
-            rest' <- walk knownThere seenThere counts start rest
+            rest' <- walk knownThere seenThere counts start atTail rest
             -- Its one call is a copy now, so nothing else can need it, and
             -- a caller copied later would copy it too.
             --
@@ -261,10 +302,16 @@ walk known seen counts start (Core ann body) = case body of
             -- egg's switch_tiles, given to indexed_map, did that. So it goes
             -- only when nothing after it names it.
             copied <- gets (S.member name . spent)
-            pure $
-              if copied && readCount name == 1 && pure' bound' && not (S.member name (freeVars rest'))
-                then rest'
-                else Core ann (CLet name bound' rest')
+            let goes = copied && readCount name == 1 && pure' bound'
+            if goes && atTail
+              then do
+                modify (\supplied -> supplied {dropping = S.insert name (dropping supplied)})
+                pure (Core ann (CLet name bound' rest'))
+              else
+                pure $
+                  if goes && not (S.member name (freeVars rest'))
+                    then rest'
+                    else Core ann (CLet name bound' rest')
     inside = case body of
       CLetRec group _ -> M.unionsWith (+) [uses lambda | (_, _, lambda) <- group]
       _ -> mempty

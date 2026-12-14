@@ -32,8 +32,11 @@ passFields program = program {cpBody = runSupply body (planned >>= \chosen -> re
   where
     body = cpBody program
     planned = M.fromList . concat <$> traverse plan (groups body)
+    -- How often each name is mentioned, and called, in the whole program:
+    -- one walk, not two for each function.
+    counted = countMentions body
     plan (fn, params, inner)
-      | callsOnly fn body,
+      | callsOnly counted fn,
         slots <- map (fieldsRead fn params inner) (zip [0 ..] params),
         any isJust slots = do
           named <- traverse (traverse (traverse (\(label, ty) -> (,) label <$> fresh (fieldName label ty)))) slots
@@ -58,16 +61,22 @@ lambdas :: Core a -> ([Name], Core a)
 lambdas (Core _ (CLam param inner)) = let (params, innermost) = lambdas inner in (param : params, innermost)
 lambdas other = ([], other)
 
+-- | For each name, how many times it is read, as an atom or as what a
+-- call calls, and how many of those are calls.
+countMentions :: Core a -> M.Map Name (Int, Int)
+countMentions = go mempty
+  where
+    go counts (Core _ body) = foldl go (foldl add counts (here body)) (toList body)
+    here body =
+      [(name, (1, 0)) | AVar name <- atomsOf body] <> case body of
+        CCall callee _ -> [(callee, (1, 1))]
+        _ -> []
+    add counts (name, (m, c)) = M.insertWith (\(m1, c1) (m2, c2) -> let m' = m1 + m2; c' = c1 + c2 in m' `seq` c' `seq` (m', c')) name (m, c) counts
+
 -- | Whether every mention of a function is a call that gives it every
 -- argument.
-callsOnly :: Name -> Core a -> Bool
-callsOnly fn core = mentions fn core == calls core
-  where
-    calls (Core _ body) =
-      (case body of
-        CCall callee _ | callee == fn -> 1
-        _ -> 0)
-        + sum (map calls (toList body))
+callsOnly :: M.Map Name (Int, Int) -> Name -> Bool
+callsOnly counted fn = let (m, c) = M.findWithDefault (0, 0) fn counted in m == c
 
 -- | How many times a name is read, as an atom or as what a call calls.
 mentions :: Name -> Core a -> Int
