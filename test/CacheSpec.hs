@@ -105,6 +105,15 @@ cacheTests =
          in do
               assertEqual "the same file again" (Just 0) (cacheMisses <$> again)
               assertEqual "a comment added" (Just 0) (cacheMisses <$> afterComment),
+      -- A library's units are checked when it is linked, and the check of
+      -- the whole program found them in the cache after that. So a build
+      -- with nothing cached said most of its units came from the cache.
+      testCase "a build with nothing cached checks every unit, the libraries' too" $
+        let input = Input "input.hnd" (M.fromList [("input.hnd", importer), ("lib.hnd", library)])
+            (_, _, stats) = runCached emptyTypeCache input
+         in do
+              assertEqual "from the cache" (Just 0) (cacheHits <$> stats)
+              assertBool "checked" (maybe False ((> 0) . cacheMisses) stats),
       testCase "a property's key follows what it reaches" $
         assertBool "key" (testKeys rare /= testKeys (T.replace "1000000000" "999" rare))
     ]

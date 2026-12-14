@@ -24,8 +24,8 @@
 --
 -- * __Watch__: 'runCached' with the type cache from a run of the program
 --   before the edit, which is what @--watch@ and the language server do.
---   "Checked" is how many units the typechecker did again: the keys the
---   cache has after the run that it did not have before.
+--   "Checked" is how many units the typechecker did again, as @--watch@
+--   says it.
 -- * __Build__: the compiler, run as a process, building the WASI module with
 --   the build cache on disk. The cache keeps a whole build, so any edit
 --   to the code builds everything again. Only given @--compiler@.
@@ -35,7 +35,7 @@ module Main (main) where
 
 import Compiler.Load (linkCached)
 import Compiler.Run (Input (..), Outcome (..), entrySource, render, runCached)
-import Compiler.Typecheck (TypeCache, emptyTypeCache, typeCacheKeys)
+import Compiler.Typecheck (CacheStats (..), TypeCache, emptyTypeCache, typeCacheKeys)
 import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, replicateM, unless)
 import Data.List (sort)
@@ -142,12 +142,9 @@ input opts change = Input entryName (project opts change)
 watchRun :: TypeCache -> Input -> IO (Double, TypeCache, Int, String)
 watchRun cache given = do
   started <- getMonotonicTime
-  let (outcome, cache', _) = runCached cache given
+  let (outcome, cache', stats) = runCached cache given
   shown <- evaluate (forceString (render (entrySource given) outcome))
-  -- The stats 'runCached' gives count only the check of the whole program,
-  -- which finds every library unit that linking checked. A key the cache
-  -- did not have is a unit checked, wherever it was.
-  misses <- evaluate (S.size (typeCacheKeys cache' `S.difference` typeCacheKeys cache))
+  misses <- evaluate (maybe (-1) cacheMisses stats)
   ended <- getMonotonicTime
   case outcome of
     Failed _ -> die ("the program failed:\n" <> shown)

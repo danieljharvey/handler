@@ -20,6 +20,7 @@ module Compiler.Load
     link,
     linkAny,
     linkCached,
+    linkCachedStats,
     linkAnyCached,
     linkWritten,
     linkEntryWritten,
@@ -37,7 +38,7 @@ module Compiler.Load
 where
 
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (TypeCache, emptyTypeCache, renderTypeError, typecheckCached, unionTypeCache)
+import Compiler.Typecheck (CacheStats (..), TypeCache, emptyTypeCache, renderTypeError, typecheckCached, unionTypeCache)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
 import Compiler.Unit
@@ -289,8 +290,15 @@ link files entry = fst <$> linkCached emptyTypeCache files entry
 -- build start from it.
 linkCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkCached cache files entry = do
-  (Linked program _ _, cache') <- linkEntryWritten cache files entry
+  (program, cache', _) <- linkCachedStats cache files entry
   pure (program, cache')
+
+-- | 'linkCached', and how many units checking the libraries found in the
+-- cache and how many it checked.
+linkCachedStats :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache, CacheStats)
+linkCachedStats cache files entry = do
+  (done, program, _, _) <- visitAs Entry files (tidy entry) [] (startFrom cache)
+  pure (prune program, doneCache done, doneStats done)
 
 -- | The same for a file that may be a library, with no expression to run.
 -- Testing one needs everything 'link' gives except that.
@@ -299,7 +307,7 @@ linkAny files entry = fst <$> linkAnyCached emptyTypeCache files entry
 
 linkAnyCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkAnyCached cache files entry = do
-  (done, program, _, _) <- visitAs Printed files (tidy entry) [] (Done mempty cache)
+  (done, program, _, _) <- visitAs Printed files (tidy entry) [] (startFrom cache)
   pure (prune program, doneCache done)
 
 -- | A file linked the way 'linkAnyCached' links it, with what an editor
@@ -319,14 +327,14 @@ data Linked = Linked
 -- import items brings.
 linkWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkWritten cache files entry = do
-  (done, program, written, items) <- visitAs Printed files (tidy entry) [] (Done mempty cache)
+  (done, program, written, items) <- visitAs Printed files (tidy entry) [] (startFrom cache)
   pure (Linked (prune program) written items, doneCache done)
 
 -- | The same for the file a build starts from: 'linkCached', and what
 -- 'linkWritten' adds.
 linkEntryWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkEntryWritten cache files entry = do
-  (done, program, written, items) <- visitAs Entry files (tidy entry) [] (Done mempty cache)
+  (done, program, written, items) <- visitAs Entry files (tidy entry) [] (startFrom cache)
   pure (Linked (prune program) written items, doneCache done)
 
 -- | A file's own tree, as it was written: the imports still imports, and
@@ -338,7 +346,7 @@ parseFile :: Files -> FilePath -> Either LoadError (Program Span)
 -- with no imports had to before it could be printed. A case laid out on
 -- purpose to fail is then left as it is.
 parseFile files path = do
-  (_, _, written, _) <- visitAs Printed files (tidy path) [] (Done mempty emptyTypeCache)
+  (_, _, written, _) <- visitAs Printed files (tidy path) [] (startFrom emptyTypeCache)
   pure written
 
 -- | What a file is being read for.
@@ -357,8 +365,14 @@ data Role
 -- checked once in a build and found in the cache after that.
 data Done = Done
   { doneModules :: M.Map FilePath Module,
-    doneCache :: TypeCache
+    doneCache :: TypeCache,
+    -- | What checking the libraries found in the cache, and what it checked.
+    doneStats :: CacheStats
   }
+
+-- | No file visited yet.
+startFrom :: TypeCache -> Done
+startFrom cache = Done mempty cache (CacheStats 0 0)
 
 -- | Check one file, after every file it imports, and give back what it
 -- defines. The entry gives back its program instead.
@@ -451,7 +465,7 @@ visitAs role files path stack done = do
               pBody = foldr wrapValue (Expr (Span 0 0) (Lit LUnit)) (modValues made),
               pTests = []
             }
-      let (checked, cache', _) = typecheckCached (doneCache done') asImported
+      let (checked, cache', stats) = typecheckCached (doneCache done') asImported
       (_, _, performed) <- either (Left . LibraryType path atBase) Right checked
       -- A binding may call a function, and the typechecker is what says
       -- whether the function performs.
@@ -466,7 +480,8 @@ visitAs role files path stack done = do
       -- own units next time, and watch mode checked all of it on every
       -- edit. So both are kept, and the check of the file itself, which
       -- comes last, gives back what a build used.
-      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) (unionTypeCache cache' (doneCache done')), resolved, program, items)
+      let counted = CacheStats (cacheHits (doneStats done') + cacheHits stats) (cacheMisses (doneStats done') + cacheMisses stats)
+      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) (unionTypeCache cache' (doneCache done')) counted, resolved, program, items)
 
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.
