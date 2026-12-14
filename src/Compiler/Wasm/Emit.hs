@@ -145,10 +145,10 @@ emitModule host answer program =
       <> [stringTable program]
       <> [clauseTable program tables]
       <> [B.stringUtf8 helpers]
-      <> [listFunctions host answer program]
+      <> [listFunctions tables host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
-      <> [hostDispatch host program]
-      <> [entry host answer program]
+      <> [hostDispatch tables host program]
+      <> [entry tables host answer program]
       <> [")"]
   where
     -- Built once here, and shared by every block.
@@ -165,8 +165,8 @@ emitModule host answer program =
 -- can carry. A string leaves as a pointer to eight bytes holding where its
 -- own bytes start and how many there are, which is what the canonical ABI
 -- asks an export for.
-entry :: Host -> Answer -> MachineProgram -> Wat
-entry host answer program =
+entry :: Tables -> Host -> Answer -> MachineProgram -> Wat
+entry tables host answer program =
   unlinesB $
     [ "  (func (export \"run\")" <> result,
       "    (local $answer (ref eq))",
@@ -200,10 +200,10 @@ entry host answer program =
         | Just _ <- witCases (mpTypes program) ty ->
             if flatWidth (mpTypes program) ty > 1
               then throughMemory ty
-              else ["   " <> flatten program ty "(local.get $answer)"]
+              else ["   " <> flatten tables program ty "(local.get $answer)"]
       (_, TString) ->
         [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) TString) <> ")))",
-          "    " <> storeInto program TString "(local.get $answer)" "(local.get $at)",
+          "    " <> storeInto tables program TString "(local.get $answer)" "(local.get $at)",
           "    (local.get $at)"
         ]
       -- A record or a list is wider than one word, so it goes through
@@ -213,7 +213,7 @@ entry host answer program =
       (_, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
     throughMemory wide =
       [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) wide) <> ")))",
-        "    " <> storeInto program wide "(local.get $answer)" "(local.get $at)",
+        "    " <> storeInto tables program wide "(local.get $answer)" "(local.get $at)",
         "    (local.get $at)"
       ]
 
@@ -225,12 +225,12 @@ entry host answer program =
 --
 -- A record becomes its fields, in order, and a string becomes a pointer and
 -- a length. Nothing here touches memory: this is the parameter side.
-flatten :: MachineProgram -> Ty -> Wat -> Wat
-flatten program ty value = foldMap ((" " <>) . snd) (flattenWords program ty value)
+flatten :: Tables -> MachineProgram -> Ty -> Wat -> Wat
+flatten tables program ty value = foldMap ((" " <>) . snd) (flattenWords tables program ty value)
 
 -- | The same, each word with its core type.
-flattenWords :: MachineProgram -> Ty -> Wat -> [(Flat, Wat)]
-flattenWords program ty value = case ty of
+flattenWords :: Tables -> MachineProgram -> Ty -> Wat -> [(Flat, Wat)]
+flattenWords tables program ty value = case ty of
   -- The discriminant, then the case's own words, then zeros up to the width
   -- of the widest case. Which case it is is only known when it runs, so
   -- each case is a branch that gives every word. A word whose type the
@@ -240,14 +240,14 @@ flattenWords program ty value = case ty of
       flats <- flatTypes table ty ->
         [ ( FlatI32,
             byCase
-              program
+              tables
               cases
               value
               (" (result" <> foldMap ((" " <>) . B.string7 . flatName) flats <> ")")
               ( \index label payload ->
-                  let words' = case payloadIn program label payload value of
-                        PayloadFields fields -> concat [flattenWords program fieldType at | (_, fieldType, at) <- fields]
-                        PayloadValue inner -> flattenWords program payload inner
+                  let words' = case payloadIn tables program label payload value of
+                        PayloadFields fields -> concat [flattenWords tables program fieldType at | (_, fieldType, at) <- fields]
+                        PayloadValue inner -> flattenWords tables program payload inner
                    in " (i32.const "
                         <> int index
                         <> ")"
@@ -260,7 +260,7 @@ flattenWords program ty value = case ty of
           -- of these converted does not cross: see 'crosses'.
           <> map (\flat -> (flat, "")) (drop 1 flats)
   TNamed name args ->
-    maybe [] (\inner -> flattenWords program inner value) (expand (mpTypes program) name args)
+    maybe [] (\inner -> flattenWords tables program inner value) (expand (mpTypes program) name args)
   TUnit -> []
   TString -> [(FlatI32, "(call $lowerString " <> value <> ")"), (FlatI32, "(global.get $lastLen)")]
   -- A list's values are written into memory, and it flattens to where and
@@ -268,7 +268,7 @@ flattenWords program ty value = case ty of
   TArray held -> [(FlatI32, "(call " <> lowerList program held <> " " <> value <> ")"), (FlatI32, "(global.get $lastLen)")]
   TRecord fields ->
     concat
-      [ flattenWords program fieldType (fieldOf program name value)
+      [ flattenWords tables program fieldType (fieldOf tables name value)
       | (name, fieldType) <- fields
       ]
   _ -> [(flatOf (scalarOf program ty), unboxAs program ty value)]
@@ -289,8 +289,8 @@ flattenWords program ty value = case ty of
         | otherwise -> word
 
 -- | Write a value into linear memory at an address. This is the result side.
-storeInto :: MachineProgram -> Ty -> Wat -> Wat -> Wat
-storeInto program ty value at = case ty of
+storeInto :: Tables -> MachineProgram -> Ty -> Wat -> Wat -> Wat
+storeInto tables program ty value at = case ty of
   -- The discriminant at the start, and the case's payload where every
   -- case's payload starts.
   _
@@ -301,7 +301,7 @@ storeInto program ty value at = case ty of
               2 -> "i32.store16"
               _ -> "i32.store"
          in byCase
-              program
+              tables
               cases
               value
               ""
@@ -313,13 +313,13 @@ storeInto program ty value at = case ty of
                     <> " (i32.const "
                     <> int index
                     <> "))"
-                    <> case payloadIn program label payload value of
+                    <> case payloadIn tables program label payload value of
                       PayloadFields fields ->
                         mconcat
-                          [ storeInto program fieldType inner ("(i32.add " <> payloadAt <> " (i32.const " <> int offset <> "))")
+                          [ storeInto tables program fieldType inner ("(i32.add " <> payloadAt <> " (i32.const " <> int offset <> "))")
                           | ((_, fieldType, inner), (_, _, offset)) <- zip fields (fieldOffsets table [(l, t) | (l, t, _) <- fields])
                           ]
-                      PayloadValue inner -> storeInto program payload inner payloadAt
+                      PayloadValue inner -> storeInto tables program payload inner payloadAt
               )
   -- A bool is one byte in memory.
   _ | TBool <- scalarOf program ty -> "(i32.store8 " <> at <> " " <> unboxAs program ty value <> ")"
@@ -328,7 +328,7 @@ storeInto program ty value at = case ty of
   TNamed name args ->
     maybe
       ""
-      (\inner -> storeInto program inner value at)
+      (\inner -> storeInto tables program inner value at)
       (expand (mpTypes program) name args)
   TUnit -> ""
   TString ->
@@ -354,9 +354,10 @@ storeInto program ty value at = case ty of
   TRecord fields ->
     mconcat
       [ storeInto
+          tables
           program
           fieldType
-          (fieldOf program name value)
+          (fieldOf tables name value)
           ("(i32.add " <> at <> " (i32.const " <> int offset <> "))")
       | (name, fieldType, offset) <- fieldOffsets (mpTypes program) fields
       ]
@@ -365,8 +366,8 @@ storeInto program ty value at = case ty of
     table = mpTypes program
 
 -- | Read a value back out of linear memory at an address.
-loadFrom :: MachineProgram -> Ty -> Wat -> Wat
-loadFrom program ty at = case ty of
+loadFrom :: Tables -> MachineProgram -> Ty -> Wat -> Wat
+loadFrom tables program ty at = case ty of
   -- The discriminant says which case, and the case is built the way the
   -- program builds one: a flat case holds its record's values after the
   -- tag, and any other case holds its payload there.
@@ -394,7 +395,7 @@ loadFrom program ty at = case ty of
                 let offsets = fieldOffsets table fields
                     field name =
                       fromMaybe "(unreachable)" . listToMaybe $
-                        [ loadFrom program fieldType ("(i32.add " <> payloadAt <> " (i32.const " <> int offset <> "))")
+                        [ loadFrom tables program fieldType ("(i32.add " <> payloadAt <> " (i32.const " <> int offset <> "))")
                         | (found, fieldType, offset) <- offsets,
                           found == name
                         ]
@@ -404,7 +405,7 @@ loadFrom program ty at = case ty of
                       <> tag label
                       <> foldMap ((" " <>) . field) names
                       <> ")"
-              _ -> "(array.new_fixed $Variant 2 " <> tag label <> " " <> loadFrom program payload payloadAt <> ")"
+              _ -> "(array.new_fixed $Variant 2 " <> tag label <> " " <> loadFrom tables program payload payloadAt <> ")"
          in go (zip [0 :: Int ..] cases)
   _ | TBool <- scalarOf program ty -> boxAs program ty ("(i32.load8_u " <> at <> ")")
   _ | TFloat <- scalarOf program ty -> boxAs program ty ("(f64.load " <> at <> ")")
@@ -412,7 +413,7 @@ loadFrom program ty at = case ty of
   TNamed name args ->
     maybe
       "(unreachable)"
-      (\inner -> loadFrom program inner at)
+      (\inner -> loadFrom tables program inner at)
       (expand (mpTypes program) name args)
   TUnit -> boxed 0
   TString ->
@@ -432,9 +433,10 @@ loadFrom program ty at = case ty of
   -- A record holds its fields in label order wherever it came from, so the
   -- host's order is only where to read them.
   TRecord fields ->
-    record (tablesOf program) . sortFields $
+    record tables . sortFields $
       [ ( name,
           loadFrom
+            tables
             program
             fieldType
             ("(i32.add " <> at <> " (i32.const " <> int offset <> "))")
@@ -444,7 +446,6 @@ loadFrom program ty at = case ty of
   _ -> boxAs program ty ("(i32.load " <> at <> ")")
   where
     table = mpTypes program
-    tables = tablesOf program
 
 -- | How a case's payload is reached, given the variant value.
 data Payload
@@ -455,9 +456,9 @@ data Payload
   | -- | Any other case holds one value after the tag.
     PayloadValue Wat
 
-payloadIn :: MachineProgram -> Label -> Ty -> Wat -> Payload
-payloadIn program label payload value =
-  case (M.lookup label (tFlat (tablesOf program)), resolved program payload) of
+payloadIn :: Tables -> MachineProgram -> Label -> Ty -> Wat -> Payload
+payloadIn tables program label payload value =
+  case (M.lookup label (tFlat tables), resolved program payload) of
     (Just names, TRecord fields) ->
       PayloadFields
         [ (name, fieldType, element (1 + fromMaybe 0 (elemIndex name names)))
@@ -471,8 +472,8 @@ payloadIn program label payload value =
 -- | One branch for each case of a variant value, chosen by its tag, and
 -- numbered the way WIT numbers the cases. @result@ is the branches' block
 -- type, or nothing when they leave nothing.
-byCase :: MachineProgram -> [(Label, Ty)] -> Wat -> Wat -> (Int -> Label -> Ty -> Wat) -> Wat
-byCase program cases value result branch = go (zip [0 ..] cases)
+byCase :: Tables -> [(Label, Ty)] -> Wat -> Wat -> (Int -> Label -> Ty -> Wat) -> Wat
+byCase tables cases value result branch = go (zip [0 ..] cases)
   where
     go [] = "(unreachable)"
     go ((index, (label, payload)) : rest) =
@@ -481,7 +482,7 @@ byCase program cases value result branch = go (zip [0 ..] cases)
         <> " (i32.eq "
         <> tagOf value
         <> " (i32.const "
-        <> int (labelNumber (tablesOf program) label)
+        <> int (labelNumber tables label)
         <> ")) (then"
         <> branch index label payload
         <> ") (else "
@@ -526,9 +527,9 @@ spelled program = \case
 -- A list is written by a loop, so it cannot be written in place the way a
 -- record is. The heap that holds it is put back after each call to an
 -- import, with everything else the call wrote.
-listFunctions :: Host -> Answer -> MachineProgram -> Wat
-listFunctions Wasi _ _ = ""
-listFunctions (Component imported) answer program =
+listFunctions :: Tables -> Host -> Answer -> MachineProgram -> Wat
+listFunctions _ Wasi _ _ = ""
+listFunctions tables (Component imported) answer program =
   unlinesB (concatMap pair (nubOn (spelled program) (concatMap held crossing)))
   where
     crossing =
@@ -554,7 +555,7 @@ listFunctions (Component imported) answer program =
               <> "))))",
             "    (block $done (loop $each",
             "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
-            "      " <> storeInto program ty "(array.get $Items (struct.get $Array $items (local.get $a)) (local.get $i))" (at "(local.get $i)"),
+            "      " <> storeInto tables program ty "(array.get $Items (struct.get $Array $items (local.get $a)) (local.get $i))" (at "(local.get $i)"),
             "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
             "      (br $each)))",
             -- Last, because writing a string inside sets it too.
@@ -563,11 +564,11 @@ listFunctions (Component imported) answer program =
             "  (func " <> liftList program ty <> " (param $at i32) (param $n i32) (result (ref eq))",
             "    (local $out (ref $Items)) (local $i i32)",
             "    (if (i32.eqz (local.get $n)) (then (return (call $newArray (array.new_fixed $Items 0) (i32.const 0)))))",
-            "    (local.set $out (array.new $Items " <> loadFrom program ty "(local.get $at)" <> " (local.get $n)))",
+            "    (local.set $out (array.new $Items " <> loadFrom tables program ty "(local.get $at)" <> " (local.get $n)))",
             "    (local.set $i (i32.const 1))",
             "    (block $done (loop $each",
             "      (br_if $done (i32.ge_u (local.get $i) (local.get $n)))",
-            "      (array.set $Items (local.get $out) (local.get $i) " <> loadFrom program ty (at "(local.get $i)") <> ")",
+            "      (array.set $Items (local.get $out) (local.get $i) " <> loadFrom tables program ty (at "(local.get $i)") <> ")",
             "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
             "      (br $each)))",
             "    (call $newArray (local.get $out) (local.get $n)))"
@@ -639,9 +640,9 @@ tablesOf program =
     numbered keys = M.fromList (zip keys [0 ..])
 
 -- | One field of a record value.
-fieldOf :: MachineProgram -> Label -> Wat -> Wat
-fieldOf program name value =
-  "(call $field " <> value <> " (i32.const " <> int (labelNumber (tablesOf program) name) <> "))"
+fieldOf :: Tables -> Label -> Wat -> Wat
+fieldOf tables name value =
+  "(call $field " <> value <> " (i32.const " <> int (labelNumber tables name) <> "))"
 
 -- | What the module needs from outside itself.
 hostSection :: Host -> MachineProgram -> Wat
@@ -675,8 +676,8 @@ hostSection (Component imported) program =
           _ -> " (param i32)"
 
 -- | Send an unhandled operation to the host, by its number.
-hostDispatch :: Host -> MachineProgram -> Wat
-hostDispatch host program =
+hostDispatch :: Tables -> Host -> MachineProgram -> Wat
+hostDispatch tables host program =
   unlinesB $
     ["  (func $host (param $op i32) (param $arg (ref eq)) (result (ref eq))"]
       <> locals host
@@ -756,14 +757,14 @@ hostDispatch host program =
               <> ") "
               <> callImport number sig
               <> ") "
-              <> loadFrom program (opResult sig) ("(i32.const " <> int returnArea <> ")")
+              <> loadFrom tables program (opResult sig) ("(i32.const " <> int returnArea <> ")")
               <> ")"
       1 -> boxAs program (opResult sig) (callImport number sig)
       _ ->
         "(block (result (ref eq)) "
           <> callImport number sig
           <> " "
-          <> loadFrom program (opResult sig) ("(i32.const " <> int returnArea <> ")")
+          <> loadFrom tables program (opResult sig) ("(i32.const " <> int returnArea <> ")")
           <> ")"
     -- A string argument is copied out of the GC heap first. That copy is the
     -- whole cost of the boundary, and there is no instruction that skips it.
@@ -781,9 +782,9 @@ hostDispatch host program =
           " (block (result i32) (local.set $at (call $realloc (i32.const "
             <> int (sizeOf (mpTypes program) ty)
             <> "))) "
-            <> storeInto program ty "(local.get $arg)" "(local.get $at)"
+            <> storeInto tables program ty "(local.get $arg)" "(local.get $at)"
             <> " (local.get $at))"
-      | otherwise = flatten program ty "(local.get $arg)"
+      | otherwise = flatten tables program ty "(local.get $arg)"
 
 importedOperations ::
   [Import] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]

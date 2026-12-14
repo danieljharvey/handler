@@ -48,8 +48,9 @@ import Compiler.Types
   ( Effect (..),
     Identifier (..),
     Import,
+    ImportItem,
     Program,
-    Span,
+    Span (..),
     TyName (..),
     exprAnn,
     pBody,
@@ -64,6 +65,7 @@ import Compiler.Unit
     UnitBody (..),
     UnitHash,
     Units (..),
+    hashText,
     renderHash,
     splitUnits,
     unitDefines,
@@ -77,6 +79,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (foldM, forM, forM_, unless)
 import Data.ByteString.Builder qualified as B
 import Data.ByteString.Lazy qualified as L
+import Data.ByteString.Lazy.Char8 qualified as L8
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.Map qualified as M
@@ -559,20 +562,30 @@ linkedFor tracer strict path = do
       let source = M.findWithDefault mempty entry files
           -- Each library as the link read it, for what it wrote and what
           -- it imports, so none is linked again.
-          fromLibraries =
-            [ (file, text, w)
-            | (file, (own, items)) <- M.toList libraries,
-              let text = M.findWithDefault mempty file files,
-              w <- warnings text own items
+          libraryFiles =
+            [ (file, M.findWithDefault mempty file files, own, items)
+            | (file, (own, items)) <- M.toList libraries
             ]
       warned <-
-        tracedWith tracer "warnings" [] (\w -> [("warnings", FieldInt (length w))]) $
-          forced (let ws = [(path, source, w) | w <- warnings source written imports] <> fromLibraries in length ws `seq` ws)
+        tracedWith tracer "warnings" [] (\w -> [("warnings", FieldInt (length w))]) $ do
+          cache <- openCache
+          compiler <- compilerIdentity
+          ours <- warningsKept cache compiler source written imports
+          theirs <- forM libraryFiles $ \(file, text, own, items) -> map (file,text,) <$> warningsKept cache compiler text own items
+          forced (let ws = [(path, source, w) | w <- ours] <> concat theirs in length ws `seq` ws)
       forM_ warned $ \(file, text, Warning at message) ->
         hPutStrLn stderr (renderPositionIn file text at <> ": warning: " <> message)
       if strict && not (null warned)
         then die ("--strict: " <> show (length warned) <> (if length warned == 1 then " warning" else " warnings") <> ", so nothing is built")
         else pure (input, program, (checked, known))
+
+-- | A file's warnings, from the build cache when its text and what its
+-- imports bring are as they were. Nothing else goes into them.
+warningsKept :: Cache -> String -> Text -> Program Span -> [(ImportItem, Bool, [Text])] -> IO [Warning]
+warningsKept cache compiler text own items = do
+  let key = hashText (unlines ["warnings", compiler, show [map T.unpack brought | (_, _, brought) <- items], T.unpack text])
+  kept <- cached cache key (pure (L8.pack (show [(spanStart at, spanEnd at, message) | Warning at message <- warnings text own items])))
+  pure [Warning (Span from to) message | (from, to, message) <- read (L8.unpack kept)]
 
 -- | The fields of the link's span: how many libraries it read, and how
 -- many of their units it found in the typecheck cache.
