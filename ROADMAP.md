@@ -2957,8 +2957,8 @@ nothing notices.
 
 ## One graph of bindings across files
 
-Started: steps 1 to 6 below are done, and what "Done when" asks for is
-met. Step 7 is not. When this was written, a file is a graph of units, and a build is a graph of
+Done: steps 1 to 7 below, and what "Done when" asks for is met. What is
+left is under "What is left" at the end. When this was written, a file is a graph of units, and a build is a graph of
 files. The two do not meet: a library is handed to the file that imports it
 as a whole program, everything below it included. This section is the plan
 to make one graph, of every unit in every file a build reads, and to do all
@@ -3132,7 +3132,23 @@ cache links each file once.
    and `linkedFor` warns from those. The warnings are still found a file at
    a time, by `Compiler.Warn`, which is fast. The examples and a program of
    four files give the same warnings as before, and the same modules.
-7. Keep the graph between runs in `--watch` and the language server.
+7. Keep the graph between runs in `--watch` and the language server. Done:
+   a library's visit is a `Visit`, kept by a key of everything it reads:
+   its text, its path, where it is from the entry, and the interface of
+   each file it imports. A file's interface is what an importer reads of
+   it: its exports, its declarations and instances, the interfaces of its
+   own values, and the interfaces of the files it imports. A visit with the
+   same key is taken as it is: nothing in the file is parsed, resolved or
+   checked. `runKept` and `analyseKept` take and give them, and `--watch`
+   and the language server keep them.
+
+   **An interface holds the interfaces below it.** A file can name a value
+   from two files down, through an `export import`, and every unit names
+   every instance binding in scope, so what a file reads is not only what
+   its own imports define. So a change to a type at the bottom visits every
+   file above it again, though each unit there is still found in the type
+   cache. A body edit or a comment visits only its own file. `CacheSpec`
+   has a case that fails without it.
 
 Steps 1 and 2 change no structure. They fix how many units an edit
 checks, but not the time, because the time is in linking. Steps 3 to 6 make
@@ -3185,6 +3201,36 @@ removes it.
 
 Step 5 is within the noise for `--watch`, which a profile said it would
 be: the second resolve and `prune` were less than a tenth of a run.
+
+**What step 7 measured.** `--watch`, the median of 3:
+
+| | After step 5 | After step 7 |
+| --- | ---: | ---: |
+| 8 × 25, no edit | 31 ms | 2.7 ms |
+| 8 × 25, a body in layer 0 | 31 ms | 5.3 ms |
+| 8 × 25, a type in layer 0 | 32 ms | 31 ms |
+| 32 × 25, no edit | 143 ms | 8.8 ms |
+| 32 × 25, a body in layer 0 | 143 ms | 12.6 ms |
+| 32 × 25, a type in layer 0 | 143 ms | 147 ms |
+
+The editor's check of the egg, 40 files, in GHCi: 3.5 s with the type cache
+alone, 1.3 s with each library kept. GHCi interprets, so only the ratio
+means anything.
+
+### What is left
+
+- **The editor checks the whole program a unit at a time, keying each.**
+  `analyseKept` calls `typecheckEveryUnit`, which keeps going past an error
+  and so has a walk of its own. It does not take the libraries' checked
+  values the way `runKept` does, and it is most of what an editor's check
+  costs now.
+- **A type edit at the bottom parses every file above it.** Each of their
+  units is a hit, but each file is parsed and resolved. An interface that
+  held only what a file can reach, not everything below it, would visit
+  fewer. That needs the set of names each file's units can see.
+- **Nothing is kept across processes.** A build parses and checks every
+  file. The type cache and the visits are in memory. See "Whether the type
+  cache goes to disk first" above.
 
 **What step 6 measured.** A build, 8 × 25, the median of 5:
 

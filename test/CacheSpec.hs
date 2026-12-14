@@ -5,7 +5,7 @@ module CacheSpec (cacheTests) where
 
 import Compiler.Cache (buildKey, cached, openCache)
 import Compiler.Load (link)
-import Compiler.Run (Input (..), runCached)
+import Compiler.Run (Input (..), Outcome (..), RunError (..), emptyKept, runCached, runKept)
 import Compiler.Test (Check (..), TestRun (..), Verdict (..), prepareTests, resultKey, runTest, runTestCached)
 import Compiler.Typecheck (CacheStats (..), emptyTypeCache)
 import Compiler.Types (Program, Span)
@@ -139,6 +139,39 @@ cacheTests =
             (_, cache, _) = runCached emptyTypeCache input
             (_, _, again) = runCached cache input
          in assertEqual "checked" (Just 0) (cacheMisses <$> again),
+      -- A library a run keeps is taken as it is while nothing it reads
+      -- changes. Each edit here changes something a file above reads, and
+      -- the file above has to see it.
+      testCase "a kept library sees a change to the type of what it imports" $
+        let files = M.fromList [("input.hnd", "import \"./b.hnd\" (four);\nfour 2 + 1\n"), ("b.hnd", "import \"./lib.hnd\" (twice);\nexport let four x = twice (twice x);\n"), ("lib.hnd", library)]
+            input = Input "input.hnd" files
+            (_, kept, _) = runKept emptyKept input
+            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = \"no\";\n" files}
+            (outcome, _, _) = runKept kept edited
+         in assertBool "fails" (failedToCheck outcome),
+      testCase "a kept library sees a change to the type of what it passes on" $
+        let files =
+              M.fromList
+                [ ("input.hnd", "import \"./c.hnd\" (four);\nfour 2\n"),
+                  ("c.hnd", "import \"./b.hnd\" (twice);\nexport let four x = twice x + 1;\n"),
+                  ("b.hnd", "export import \"./lib.hnd\" (twice);\n"),
+                  ("lib.hnd", library)
+                ]
+            input = Input "input.hnd" files
+            (_, kept, _) = runKept emptyKept input
+            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = \"no\";\n" files}
+            (outcome, _, _) = runKept kept edited
+         in assertBool "c.hnd fails to check" (failedToLink outcome),
+      testCase "a kept library gives the answer of its new body" $
+        let files = M.fromList [("input.hnd", "import \"./b.hnd\" (four);\nfour 2\n"), ("b.hnd", "import \"./lib.hnd\" (twice);\nexport let four x = twice (twice x);\n"), ("lib.hnd", library)]
+            input = Input "input.hnd" files
+            (first, kept, _) = runKept emptyKept input
+            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = x * 3;\n" files}
+            (second, _, again) = runKept kept edited
+         in do
+              assertEqual "before" (Just "8") (answerOf first)
+              assertEqual "after" (Just "18") (answerOf second)
+              assertEqual "checked" (Just 1) (cacheMisses <$> again),
       testCase "a property's key follows what it reaches" $
         assertBool "key" (testKeys rare /= testKeys (T.replace "1000000000" "999" rare))
     ]
@@ -171,6 +204,24 @@ library = "export let twice x = x * 2;\n"
 -- | A property that fails only for a big number.
 rare :: Text
 rare = "property \"under a billion\" a: Int -> Unit = perform check { title: \"small\", ok: a < 1000000000 };\n1\n"
+
+failedToCheck :: Outcome -> Bool
+failedToCheck = \case
+  Failed (TypeFailed _) -> True
+  _ -> False
+
+-- | A library that would not check fails the link, before the program
+-- runs. One kept from before it changed would check, and the program would
+-- fail when it ran instead.
+failedToLink :: Outcome -> Bool
+failedToLink = \case
+  Failed (LoadFailed _) -> True
+  _ -> False
+
+answerOf :: Outcome -> Maybe String
+answerOf = \case
+  Succeeded _ answer -> Just answer
+  Failed _ -> Nothing
 
 passedRun :: TestRun -> Bool
 passedRun run = all (\c -> case checkVerdict c of Pass -> True; Fail _ -> False) (runChecks run)
