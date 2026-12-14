@@ -50,7 +50,7 @@ imports.
 | Tests | Case files under `test/cases`, each run on all four machines. |
 | Printing | `compiler --format` writes the tree back out, comments and all. Every case file is in that layout. |
 | Editors | `tree-sitter-handler` is the grammar Neovim reads. `just nvim` installs it. |
-| Files | `import "./list.hnd" (list, Cons, size as count);`. A library binds and runs nothing. What it defines is renamed after its hash. |
+| Files | `import "./list.hnd" (list, Cons, size as count);`. A library binds and runs nothing. A type or an effect it defines is renamed after its hash, and a value after its file and its name. |
 | Warnings | A `let` binding, a type or an import item that nothing the file runs, tests or exports reaches, however far down. `--check` shows them for a file, a build for every file it reads, and the editor as you type. `--strict` makes them fail. See `Compiler.Warn`. |
 | Exports | A library gives only what it writes `export` in front of, and passes on an import only with `export import`. |
 
@@ -3095,12 +3095,13 @@ cache links each file once.
 ### The order to build it
 
 1. Count every check in `CacheStats`, the libraries' too, so `--watch` says
-   what it did and the bench can read it. Small, and the bench can use it
-   instead of counting the keys the cache grew.
+   what it did and the bench can read it. Done: `linkCachedStats` gives the
+   libraries' counts, and `runCached` adds them.
 2. Name a value by its file and its name, not by its hash. Make the deep
    hash on the graph of units for the keys that need it: the build, and a
-   test's result. A body edit at the bottom then checks one unit. A case in
-   `CacheSpec` says so.
+   test's result. Done. The deep hash needed no change: `unitHashes` adds
+   the hash of each unit a unit uses, not of its name. A value's suffix is
+   a hash of its file, its name, and which binding of that name it is.
 3. Give an importer the library's interface, not its program. The schemes
    come from the cache, by the node each name resolves to. Each file is then
    parsed, resolved and checked once.
@@ -3114,6 +3115,21 @@ cache links each file once.
 Steps 1 and 2 change no structure. They fix how many units an edit
 checks, but not the time, because the time is in linking. Steps 3 to 6 make
 a build linear, and that is where the time is.
+
+**What steps 1 and 2 measured.** The same 8 × 25 program, the median of 3:
+
+| Edit | Checked before | Checked after | Watch before | Watch after |
+| --- | ---: | ---: | ---: | ---: |
+| No edit | 0 | 0 | 104 ms | 76 ms |
+| A body in layer 0 | 36 | 1 | 107 ms | 70 ms |
+| A body in layer 3 | 15 | 1 | 102 ms | 77 ms |
+| A type in layer 0 | 36 | 3 | 111 ms | 70 ms |
+| A type in layer 3 | 15 | 3 | 101 ms | 71 ms |
+
+Every count is now the one the plan expects. The time fell by about a
+quarter even with no edit, which the counts do not explain. A name made from
+a deep hash is not shorter than one made from a place, so it is not the
+length of the names. It is not looked into yet.
 
 ### Open questions
 
