@@ -221,3 +221,22 @@ test-suite compiler-test
         temporary,
         tasty-hunit,
         text
+
+-- How much work an edit costs, at each depth of a program of many files.
+-- See bench/Incremental.hs, and `just incremental`.
+benchmark incremental
+    import:           warnings
+    default-language: GHC2024
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   bench
+    main-is:          Incremental.hs
+    -- Each run must do its work again, not share it with the run before.
+    ghc-options:      -fno-full-laziness -fno-cse
+    build-depends:
+        base ^>=4.20.2.0,
+        compiler,
+        containers,
+        filepath,
+        process,
+        temporary,
+        text

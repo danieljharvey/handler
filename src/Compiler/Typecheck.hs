@@ -19,6 +19,7 @@ module Compiler.Typecheck
     TypeCache,
     emptyTypeCache,
     unionTypeCache,
+    typeCacheKeys,
     typecheckEveryUnit,
     TypedUnit (..),
     renderTypeAlone,
@@ -458,6 +459,11 @@ emptyTypeCache = TypeCache mempty
 -- that unit's key, so two caches never disagree about a key.
 unionTypeCache :: TypeCache -> TypeCache -> TypeCache
 unionTypeCache (TypeCache a) (TypeCache b) = TypeCache (M.union a b)
+
+-- | The key of every entry. A key a cache did not have before a build is a
+-- unit the build checked.
+typeCacheKeys :: TypeCache -> S.Set UnitHash
+typeCacheKeys (TypeCache entries) = M.keysSet entries
 
 data Entry = Entry
   { entryChecked :: Checked,

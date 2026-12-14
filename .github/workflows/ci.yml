@@ -37,9 +37,9 @@ jobs:
       # A warning fails the build. Both steps take the same flags, so the
       # test step does not build everything again.
       - name: Build
-        run: cabal build all --enable-tests --ghc-options=-Werror
+        run: cabal build all --enable-tests --enable-benchmarks --ghc-options=-Werror
       - name: Test
-        run: cabal test --enable-tests --ghc-options=-Werror --test-show-details=direct
+        run: cabal test --enable-tests --enable-benchmarks --ghc-options=-Werror --test-show-details=direct
       - name: The grammar parses every case and example
         run: just grammar-check
       - name: The checked-in parser matches the grammar
