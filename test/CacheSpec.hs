@@ -105,6 +105,24 @@ cacheTests =
          in do
               assertEqual "the same file again" (Just 0) (cacheMisses <$> again)
               assertEqual "a comment added" (Just 0) (cacheMisses <$> afterComment),
+      -- A library's units are checked when it is linked, and the check of
+      -- the whole program found them in the cache after that. So a build
+      -- with nothing cached said most of its units came from the cache.
+      testCase "a build with nothing cached checks every unit, the libraries' too" $
+        let input = Input "input.hnd" (M.fromList [("input.hnd", importer), ("lib.hnd", library)])
+            (_, _, stats) = runCached emptyTypeCache input
+         in do
+              assertEqual "from the cache" (Just 0) (cacheHits <$> stats)
+              assertBool "checked" (maybe False ((> 0) . cacheMisses) stats),
+      -- A library's value was named after its unit's hash, which is of
+      -- everything below it. So an edit to its body renamed it, and every
+      -- unit that named it was checked again.
+      testCase "an edit to a library's body checks only that unit" $
+        let input = Input "input.hnd" (M.fromList [("input.hnd", importer), ("lib.hnd", library)])
+            (_, cache, _) = runCached emptyTypeCache input
+            edited = input {inputFiles = M.insert "lib.hnd" (T.replace "x * 2" "x + x" library) (inputFiles input)}
+            (_, _, stats) = runCached cache edited
+         in assertEqual "checked" (Just 1) (cacheMisses <$> stats),
       testCase "a property's key follows what it reaches" $
         assertBool "key" (testKeys rare /= testKeys (T.replace "1000000000" "999" rare))
     ]
