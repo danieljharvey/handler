@@ -136,22 +136,40 @@ instance Semigroup Found where
 instance Monoid Found where
   mempty = Found mempty mempty mempty
 
+-- | One walk of a file: what it finds whatever is read, and, for each
+-- binding whose value counts only once something reads it, what that
+-- value finds.
+data Walked = Walked Found (M.Map Binder Found)
+
+instance Semigroup Walked where
+  Walked a m <> Walked b n = Walked (a <> b) (M.unionWith (<>) m n)
+
+instance Monoid Walked where
+  mempty = Walked mempty M.empty
+
 -- | What the file runs, tests and exports reaches, once nothing more is
--- reached. It starts with no binding read: what an unread value names
--- counts for nothing until something reads the value, and then the walk
--- goes again.
+-- reached. What an unread value names counts for nothing until something
+-- reads the value. The file is walked once, and each value's findings are
+-- kept under its binding, so reading a binding adds what its value finds
+-- without walking the file again.
 reach :: Text -> Program Span -> Found
-reach source program = go S.empty
+reach source program =
+  base <> foldMap (\b -> M.findWithDefault mempty b guarded) (S.toList live)
   where
-    go live =
-      let found = walkFile live
-       in if foundRefs found == live then found else go (foundRefs found)
+    Walked base guarded = walkFile
+    live = close S.empty (S.toList (foundRefs base))
+    -- Each binding read, and each one its value reads, once.
+    close seenSoFar = \case
+      [] -> seenSoFar
+      b : todo
+        | S.member b seenSoFar -> close seenSoFar todo
+        | otherwise -> close (S.insert b seenSoFar) (maybe [] (S.toList . foundRefs) (M.lookup b guarded) <> todo)
 
     exported = S.fromList (pExports program)
 
-    walkFile live =
-      walk live M.empty (pBody program)
-        <> foldMap (\t -> walk live (topsAbove (spanStart (testSpan t))) (testBody t)) (pTests program)
+    walkFile =
+      walk M.empty (pBody program)
+        <> foldMap (\t -> walk (topsAbove (spanStart (testSpan t))) (testBody t)) (pTests program)
 
     -- The file's own bindings a test sees: those above it, the last of
     -- each name.
@@ -163,47 +181,57 @@ reach source program = go S.empty
 
     -- Each name in scope is a binding of the file's, or a parameter, which
     -- is Nothing. A name in none is imported or every program's.
-    walk :: S.Set Binder -> M.Map Identifier (Maybe Binder) -> Expr Span -> Found
-    walk live env (Expr at body) = case body of
+    --
+    -- A value that counts only once read goes under its binding: a value
+    -- the file wrote with @let@ and may be warned about, that does nothing
+    -- but build a value.
+    walk :: M.Map Identifier (Maybe Binder) -> Expr Span -> Walked
+    walk env (Expr at body) = case body of
       Var n@(Identifier v) -> case M.lookup n env of
-        Just (Just binder) -> mempty {foundRefs = S.singleton binder}
+        Just (Just binder) -> always mempty {foundRefs = S.singleton binder}
         Just Nothing -> mempty
         Nothing -> names [v]
-      Lambda p _ inner -> walk live (M.insert p Nothing env) inner
+      Lambda p _ inner -> walk (M.insert p Nothing env) inner
       Let n said bound rest ->
         let binder = (spanStart at, n)
             reported = reportable at n
-            counts = not reported || S.member binder live || not (isValue bound)
-         in (if counts then walk live env bound <> foldMap (names . S.toList . tyNames) said else mempty)
+            value = walk env bound <> foldMap (names . S.toList . tyNames) said
+         in (if not reported || not (isValue bound) then value else under binder value)
               <> seen reported binder
-              <> walk live (M.insert n (Just binder) env) rest
+              <> walk (M.insert n (Just binder) env) rest
       LetRec group rest ->
         let inner = foldr (\b -> M.insert (rbName b) (Just (spanStart at, rbName b))) env group
             one b =
               let binder = (spanStart at, rbName b)
                   reported = reportable at (rbName b)
-               in (if not reported || S.member binder live then walk live (M.insert (rbParam b) Nothing inner) (rbBody b) <> foldMap (names . S.toList . tyNames) (rbSignature b) else mempty)
+                  value = walk (M.insert (rbParam b) Nothing inner) (rbBody b) <> foldMap (names . S.toList . tyNames) (rbSignature b)
+               in (if not reported then value else under binder value)
                     <> seen reported binder
-         in foldMap one group <> walk live inner rest
+         in foldMap one group <> walk inner rest
       Match subject arms ->
-        walk live env subject
+        walk env subject
           <> names [c | Label c <- map armCase arms]
-          <> foldMap (\arm -> walk live (M.insert (armBind arm) Nothing env) (armBody arm)) arms
-      Variant (Label c) payload -> names [c] <> walk live env payload
-      Perform (Effect e) (Operation o) arg -> names [e, o] <> walk live env arg
+          <> foldMap (\arm -> walk (M.insert (armBind arm) Nothing env) (armBody arm)) arms
+      Variant (Label c) payload -> names [c] <> walk env payload
+      Perform (Effect e) (Operation o) arg -> names [e, o] <> walk env arg
       Handle handled handler ->
         let Effect e = hEffect handler
             held = maybe env (\(n, _) -> M.insert n Nothing env) (hState handler)
-         in walk live env handled
+         in walk env handled
               <> names (e : [o | Operation o <- map cOperation (hClauses handler)])
-              <> foldMap (walk live env . snd) (hState handler)
-              <> foldMap (\(n, returned) -> walk live (M.insert n Nothing held) returned) (hReturn handler)
-              <> foldMap (\c -> walk live (M.insert (cParam c) Nothing (M.insert (cContinuation c) Nothing held)) (cBody c)) (hClauses handler)
-      other -> foldMap (walk live env) other
+              <> foldMap (walk env . snd) (hState handler)
+              <> foldMap (\(n, returned) -> walk (M.insert n Nothing held) returned) (hReturn handler)
+              <> foldMap (\c -> walk (M.insert (cParam c) Nothing (M.insert (cContinuation c) Nothing held)) (cBody c)) (hClauses handler)
+      other -> foldMap (walk env) other
       where
-        seen reported binder = if reported then mempty {foundSeen = [(binder, at)]} else mempty
+        seen reported binder = if reported then always mempty {foundSeen = [(binder, at)]} else mempty
 
-    names ns = mempty {foundNames = S.fromList ns}
+    always found = Walked found M.empty
+    -- What a value finds, counted once its binding is read. What it finds
+    -- under bindings of its own stays under those.
+    under binder (Walked found inner) = Walked mempty (M.insertWith (<>) binder found inner)
+
+    names ns = always mempty {foundNames = S.fromList ns}
 
     -- A binding the source wrote with @let@, under a name it can write
     -- that does not start with @_@, and not exported. The parser binds

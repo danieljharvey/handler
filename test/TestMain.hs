@@ -32,16 +32,17 @@ main = do
   units <- unitTests
   -- A property in an example plays the game itself, for a hundred cases,
   -- which takes tens of seconds on the reference machine. So the examples
-  -- may run long, and everything else still has five seconds.
+  -- may run long, and everything else still has fifteen seconds.
   examples <- localOption (mkTimeout 300000000) <$> exampleTests
   -- A test that never ends uses up its fuel on Wasm before the reference
-  -- machine reports it, which takes longer than five seconds.
+  -- machine reports it, which can take longer than fifteen seconds.
   onWasm <- localOption (mkTimeout 60000000) <$> wasmTestTests
-  -- Recursion means a case can fail to stop. Five seconds is far more than
-  -- any of them needs.
+  -- Recursion means a case can fail to stop, so each test has a limit. A
+  -- test that never ends runs its 100000000 steps first, which takes about
+  -- four seconds here and more on a CI runner, so the limit is fifteen.
   defaultMain
     ( localOption
-        (mkTimeout 5000000)
+        (mkTimeout 15000000)
         (tests cases wellFormed components printing units examples onWasm)
     )
 
