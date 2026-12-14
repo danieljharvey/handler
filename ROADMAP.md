@@ -3104,7 +3104,13 @@ cache links each file once.
    a hash of its file, its name, and which binding of that name it is.
 3. Give an importer the library's interface, not its program. The schemes
    come from the cache, by the node each name resolves to. Each file is then
-   parsed, resolved and checked once.
+   parsed, resolved and checked once. Done: a library's program has none of
+   the values below it. `typecheckCachedWith` checks it against an
+   `Imported`, the scheme and the interface of each value other files
+   define, and gives back what its own values add. `splitUnitsWith` gives
+   each imported value a unit below zero, so a key holds its interface just
+   as it would inside the whole program. The entry gathers every value once,
+   in the order the files were visited.
 4. Walk one graph for the typecheck, from the entry and the tests, in place
    of one walk for each file.
 5. Make the program for Core from the graph, and drop `prune`.
@@ -3130,6 +3136,27 @@ Every count is now the one the plan expects. The time fell by about a
 quarter even with no edit, which the counts do not explain. A name made from
 a deep hash is not shorter than one made from a place, so it is not the
 length of the names. It is not looked into yet.
+
+**What step 3 measured.** The median of 3, or of 5 for a build:
+
+| | Before | After |
+| --- | ---: | ---: |
+| 8 × 25, no edit, watch | 76 ms | 41 ms |
+| 8 × 100, no edit, watch | 355 ms | 160 ms |
+| 32 × 25, no edit, watch | 1,163 ms | 165 ms |
+| 8 × 25, nothing cached, build | 433 ms | 240 ms |
+| 8 × 25, no edit, build | 396 ms | 202 ms |
+
+32 × 25 and 8 × 100 have as many units, and now take as long. A profile
+before the step found 45% of the time in `typeKey` and most of the rest in
+hashing: each library hashed and keyed every unit below it.
+
+**The instances every program has are not imported.** A library's check
+gave back every value unit it checked, and those include the instances
+every program has. A library that imported another then had them in scope
+before its own were placed, so its own got other keys, and every build
+checked 24 units again. A library now gives only the values it defines.
+`CacheSpec` checks a chain of two.
 
 ### Open questions
 

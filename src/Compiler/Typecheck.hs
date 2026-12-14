@@ -14,6 +14,8 @@ module Compiler.Typecheck
   ( typecheck,
     typecheckTyped,
     typecheckCached,
+    typecheckCachedWith,
+    Imported (..),
     typecheckOpen,
     typecheckOpenCached,
     TypeCache,
@@ -55,6 +57,7 @@ import Compiler.Unit
     renderHash,
     shiftMadeUp,
     splitUnits,
+    splitUnitsWith,
     unitDefines,
     unitHashes,
   )
@@ -483,6 +486,22 @@ data CacheStats = CacheStats
   }
   deriving (Eq, Show)
 
+-- | What a program names and does not define: values another file defines,
+-- each checked in its own file. Each has its scheme, and the interface a
+-- key holds for it, under the name the whole program knows it by. A unit
+-- that names one is then checked as it would be inside the whole program,
+-- and has the same key.
+data Imported = Imported
+  { importedSchemes :: TypeEnv,
+    importedInterfaces :: M.Map Ref UnitHash
+  }
+
+instance Semigroup Imported where
+  Imported a b <> Imported a' b' = Imported (M.union a a') (M.union b b')
+
+instance Monoid Imported where
+  mempty = Imported mempty mempty
+
 -- | Typecheck a program a unit at a time, taking what it can from the cache.
 --
 -- A value unit is checked alone, in an environment that holds only the
@@ -507,8 +526,19 @@ typecheckCached ::
   Program Span ->
   (Either TypeError (Program Typed, Type, [(Effect, [Ty])]), TypeCache, CacheStats)
 typecheckCached cache program =
-  first3 (fmap (\(body, (answer, imports)) -> (program {pBody = widenInt64 table body, pTests = []}, answer, imports))) $
-    checkUnits cache program $ \ops env expr -> do
+  let (result, cache', stats, _) = typecheckCachedWith mempty cache program
+   in (result, cache', stats)
+
+-- | 'typecheckCached' for a program that names values it does not define,
+-- and what its own values give a file that imports them.
+typecheckCachedWith ::
+  Imported ->
+  TypeCache ->
+  Program Span ->
+  (Either TypeError (Program Typed, Type, [(Effect, [Ty])]), TypeCache, CacheStats, Imported)
+typecheckCachedWith imported cache program =
+  first4 (fmap (\(body, (answer, imports)) -> (program {pBody = widenInt64 table body, pTests = []}, answer, imports))) $
+    checkUnits imported cache program $ \ops env expr -> do
       (body, row) <- infer ops env expr
       closeRow row
       -- What nothing said is a number of another type is an int.
@@ -543,7 +573,7 @@ typecheckOpenCached ::
   Program Span ->
   (Either TypeError (Expr Typed, [Effect]), TypeCache, CacheStats)
 typecheckOpenCached cache program =
-  first3 (fmap (Bifunctor.first (widenInt64 (typeTable (pTypes program))))) $ checkUnits cache program $ \ops env expr -> do
+  dropFourth . first4 (fmap (Bifunctor.first (widenInt64 (typeTable (pTypes program))))) $ checkUnits mempty cache program $ \ops env expr -> do
     (body, row) <- infer ops env expr
     closeRow row
     settleNumbers (const True)
@@ -712,29 +742,37 @@ renderSchemeWith change scheme = case schemeConstraints scheme of
           <> " where "
           <> intercalate ", " [T.unpack (baseName c) <> " " <> M.findWithDefault "?" v typeNames | (TyName c, v) <- constraints]
 
-first3 :: (a -> a') -> (a, b, c) -> (a', b, c)
-first3 f (a, b, c) = (f a, b, c)
+first4 :: (a -> a') -> (a, b, c, d) -> (a', b, c, d)
+first4 f (a, b, c, d) = (f a, b, c, d)
+
+dropFourth :: (a, b, c, d) -> (a, b, c)
+dropFourth (a, b, c, _) = (a, b, c)
 
 -- | The walk both of those share. Each value unit at the head of the block
 -- is checked alone or found in the cache, and what is left, with the
 -- schemes of every unit before it, goes to the last step. The block that
 -- comes back has the units' bindings round what the last step built.
 checkUnits ::
+  Imported ->
   TypeCache ->
   Program Span ->
   (Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, r)) ->
-  (Either TypeError (Expr Typed, r), TypeCache, CacheStats)
-checkUnits (TypeCache cache) program lastStep =
+  (Either TypeError (Expr Typed, r), TypeCache, CacheStats, Imported)
+checkUnits imported (TypeCache cache) program lastStep =
   -- A wrong default is where its type is declared, above every unit, so
   -- it is the error to report. The units are still checked, so the cache
   -- has them once it is put right.
-  case (defaultErrors program, walk values (pBody program) mempty declInterfaces [] mempty (CacheStats 0 0)) of
-    (err : _, (_, used, stats)) -> (Left err, used, stats)
+  case (defaultErrors program, walk values (pBody program) (importedSchemes imported) (declInterfaces <> outsideInterfaces) [] mempty (CacheStats 0 0)) of
+    (err : _, (_, used, stats, _)) -> (Left err, used, stats, mempty)
     ([], checked) -> checked
   where
     table = typeTable (pTypes program)
     ops = declsOf program
-    units = splitUnits program
+    -- Each imported value is a unit below zero, with the interface its own
+    -- file's check gave it.
+    outside = zip (M.toList (importedInterfaces imported)) [UnitId (negate i) | i <- [1 ..]]
+    outsideInterfaces = M.fromList [(unitId, hash) | ((_, hash), unitId) <- outside]
+    units = splitUnitsWith (M.fromList [(ref, unitId) | ((ref, _), unitId) <- outside]) program
     (hashes, _) = unitHashes units
     numbered = zip3 (map UnitId [0 ..]) (unitList units) hashes
     isDecl = \case
@@ -758,7 +796,7 @@ checkUnits (TypeCache cache) program lastStep =
         Just entry ->
           accept (shiftChecked start (entryChecked entry)) entry stats {cacheHits = cacheHits stats + 1}
         Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
-          Left err -> (Left err, TypeCache used, stats)
+          Left err -> (Left err, TypeCache used, stats, mempty)
           Right Nothing -> rest
           Right (Just checked) ->
             let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
@@ -769,7 +807,7 @@ checkUnits (TypeCache cache) program lastStep =
         -- Only what the unit names, so how it is numbered depends on its
         -- key alone.
         seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
-        rest = finish expr env wrappers used stats
+        rest = finish expr env interfaces wrappers used stats
         accept checked entry stats' = case (checked, body) of
           (CheckedLet bound' scheme, Let name said _ letBody) ->
             next
@@ -794,14 +832,28 @@ checkUnits (TypeCache cache) program lastStep =
                 (wrap : wrappers)
                 (M.insert key entry used)
                 stats'
-    walk _ expr env _ wrappers used stats = finish expr env wrappers used stats
+    walk _ expr env interfaces wrappers used stats = finish expr env interfaces wrappers used stats
 
-    finish expr env wrappers used stats =
+    finish expr env interfaces wrappers used stats =
       ( fmap (\(inner, r) -> (foldl' (flip ($)) inner wrappers, r)) $
           runInferFrom (pastSchemes env) table (lastStep ops env expr),
         TypeCache used,
-        stats
+        stats,
+        ownValues env interfaces
       )
+
+    -- What each value unit that stood alone gives a file that imports it.
+    ownValues env interfaces =
+      Imported
+        (M.restrictKeys env (S.fromList [name | (RefValue name, _) <- own]))
+        (M.fromList own)
+      where
+        own =
+          [ (ref, hash)
+          | (unitId, unit) <- values,
+            Just hash <- [M.lookup unitId interfaces],
+            ref@(RefValue _) <- unitDefines (unitBody unit)
+          ]
 
     -- What a unit that names this one can see of it.
     interfaceOf checked =

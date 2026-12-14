@@ -38,7 +38,7 @@ module Compiler.Load
 where
 
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (CacheStats (..), TypeCache, emptyTypeCache, renderTypeError, typecheckCached, unionTypeCache)
+import Compiler.Typecheck (CacheStats (..), Imported (..), TypeCache, emptyTypeCache, renderTypeError, typecheckCachedWith, unionTypeCache)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
 import Compiler.Unit
@@ -267,12 +267,12 @@ data Module = Module
     -- | Its classes and those of everything it imports, renamed.
     modClasses :: [ClassDecl],
     -- | Its instances and those of everything it imports, renamed. An
-    -- instance's methods are bindings in 'modValues', so every instance
-    -- below a file is in scope in it, whether or not it imports the class
-    -- or the type by name.
+    -- instance's methods are bindings in the 'modValues' of the file that
+    -- declares it, so every instance below a file is in scope in it,
+    -- whether or not it imports the class or the type by name.
     modInstances :: [InstanceDecl],
-    -- | Its bindings and those of everything it imports, renamed, each
-    -- after everything it names.
+    -- | Its own bindings, renamed, each after everything it names. Those of
+    -- what it imports are in their own files' modules: see 'doneOrder'.
     modValues :: [Value]
   }
 
@@ -367,12 +367,20 @@ data Done = Done
   { doneModules :: M.Map FilePath Module,
     doneCache :: TypeCache,
     -- | What checking the libraries found in the cache, and what it checked.
-    doneStats :: CacheStats
+    doneStats :: CacheStats,
+    -- | The scheme and the interface of every value the libraries define,
+    -- for the next library's check. Each has a name no other value has, so
+    -- one map holds them all.
+    doneImported :: Imported,
+    -- | The libraries, the last visited first. A file is visited after
+    -- everything it imports, so this reversed is an order in which each
+    -- value comes after everything it names.
+    doneOrder :: [FilePath]
   }
 
 -- | No file visited yet.
 startFrom :: TypeCache -> Done
-startFrom cache = Done mempty cache (CacheStats 0 0)
+startFrom cache = Done mempty cache (CacheStats 0 0) mempty []
 
 -- | Check one file, after every file it imports, and give back what it
 -- defines. The entry gives back its program instead.
@@ -416,7 +424,14 @@ visitAs role files path stack done = do
       depEffects = dedupe edName (concatMap modEffects used)
       depClasses = dedupe cdName (concatMap modClasses used)
       depInstances = dedupe inMethods (concatMap modInstances used)
-      depValues = dedupeValues (concatMap modValues used)
+      -- A library is checked against what it imports, by its interface,
+      -- so none of the values below it is in its program. Then each file
+      -- is resolved, cut and checked once. The file a build starts from
+      -- has every value, each once, in an order where each comes after
+      -- what it names: one program, for everything after the typecheck.
+      depValues
+        | isEntry = dedupeValues (concatMap (modValues . (doneModules done' M.!)) (reverse (doneOrder done')))
+        | otherwise = []
       -- A library's own code moves to its base before it is resolved and
       -- checked, so its spans are the same here as in every file that
       -- imports it. What it imported is there already.
@@ -465,7 +480,16 @@ visitAs role files path stack done = do
               pBody = foldr wrapValue (Expr (Span 0 0) (Lit LUnit)) (modValues made),
               pTests = []
             }
-      let (checked, cache', stats) = typecheckCached (doneCache done') asImported
+      let (checked, cache', stats, own) = typecheckCachedWith (doneImported done') (doneCache done') asImported
+          -- Only what the file defines. The instances every program has
+          -- are units of every program, so none comes from another file:
+          -- one that did would be in scope where its own is placed, and
+          -- give that unit another key.
+          names = S.fromList (concatMap valueNames (modValues made))
+          ownOnly (Imported schemes interfaces) =
+            Imported
+              (M.restrictKeys schemes names)
+              (M.filterWithKey (\ref _ -> case ref of RefValue n -> S.member n names; _ -> False) interfaces)
       (_, _, performed) <- either (Left . LibraryType path atBase) Right checked
       -- A binding may call a function, and the typechecker is what says
       -- whether the function performs.
@@ -481,7 +505,18 @@ visitAs role files path stack done = do
       -- edit. So both are kept, and the check of the file itself, which
       -- comes last, gives back what a build used.
       let counted = CacheStats (cacheHits (doneStats done') + cacheHits stats) (cacheMisses (doneStats done') + cacheMisses stats)
-      pure (Done (M.insert path made {modReexports = reexports} (doneModules done')) (unionTypeCache cache' (doneCache done')) counted, resolved, program, items)
+      pure
+        ( Done
+            { doneModules = M.insert path made {modReexports = reexports} (doneModules done'),
+              doneCache = unionTypeCache cache' (doneCache done'),
+              doneStats = counted,
+              doneImported = doneImported done' <> ownOnly own,
+              doneOrder = path : doneOrder done'
+            },
+          resolved,
+          program,
+          items
+        )
 
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.
