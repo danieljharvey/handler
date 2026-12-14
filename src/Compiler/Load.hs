@@ -20,7 +20,6 @@ module Compiler.Load
     link,
     linkAny,
     linkCached,
-    linkCachedStats,
     linkAnyCached,
     linkWritten,
     linkEntryWritten,
@@ -38,7 +37,7 @@ module Compiler.Load
 where
 
 import Compiler.Report (Colour (Plain), reportAt)
-import Compiler.Typecheck (CacheStats (..), Imported (..), TypeCache, emptyTypeCache, renderTypeError, typecheckCachedWith, unionTypeCache)
+import Compiler.Typecheck (CacheStats (..), Imported (..), TypeCache, checkedOnly, emptyTypeCache, renderTypeError, typecheckCachedWith, unionTypeCache)
 import Compiler.Typecheck.Types (TypeError)
 import Compiler.Types
 import Compiler.Unit
@@ -290,15 +289,8 @@ link files entry = fst <$> linkCached emptyTypeCache files entry
 -- build start from it.
 linkCached :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache)
 linkCached cache files entry = do
-  (program, cache', _) <- linkCachedStats cache files entry
+  (Linked program _ _ _ _ _ _, cache') <- linkEntryWritten cache files entry
   pure (program, cache')
-
--- | 'linkCached', and how many units checking the libraries found in the
--- cache and how many it checked.
-linkCachedStats :: TypeCache -> Files -> FilePath -> Either LoadError (Program Span, TypeCache, CacheStats)
-linkCachedStats cache files entry = do
-  (done, program, _, _) <- visitAs Entry files (tidy entry) [] (startFrom cache)
-  pure (prune program, doneCache done, doneStats done)
 
 -- | The same for a file that may be a library, with no expression to run.
 -- Testing one needs everything 'link' gives except that.
@@ -323,7 +315,15 @@ data Linked = Linked
     linkedImports :: [(ImportItem, Bool, [Text])],
     -- | The same two for every other file the link read, by its path, so a
     -- build can warn about each without linking it again.
-    linkedLibraries :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])])
+    linkedLibraries :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])]),
+    -- | Each library value as its file's check left it, for the check of
+    -- the whole program, which then does not key it again.
+    linkedChecked :: Imported,
+    -- | The entries the libraries' checks used, which the check of the
+    -- whole program does not look up, and which the next build needs.
+    linkedUsed :: TypeCache,
+    -- | How many units the libraries' checks found, and how many they did.
+    linkedStats :: CacheStats
   }
 
 -- | 'linkAnyCached', and the file as it was written, and what each of its
@@ -331,14 +331,14 @@ data Linked = Linked
 linkWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkWritten cache files entry = do
   (done, program, written, items) <- visitAs Printed files (tidy entry) [] (startFrom cache)
-  pure (Linked (prune program) written items (doneWritten done), doneCache done)
+  pure (Linked (prune program) written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
 
 -- | The same for the file a build starts from: 'linkCached', and what
 -- 'linkWritten' adds.
 linkEntryWritten :: TypeCache -> Files -> FilePath -> Either LoadError (Linked, TypeCache)
 linkEntryWritten cache files entry = do
   (done, program, written, items) <- visitAs Entry files (tidy entry) [] (startFrom cache)
-  pure (Linked (prune program) written items (doneWritten done), doneCache done)
+  pure (Linked (prune program) written items (doneWritten done) (checkedOnly (doneImported done)) (doneUsed done) (doneStats done), doneCache done)
 
 -- | A file's own tree, as it was written: the imports still imports, and
 -- nothing renamed. This is what the printer wants, and the parser has to
@@ -381,12 +381,15 @@ data Done = Done
     doneOrder :: [FilePath],
     -- | Each library as it was written, and what each of its import items
     -- brings. See 'linkedLibraries'.
-    doneWritten :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])])
+    doneWritten :: M.Map FilePath (Program Span, [(ImportItem, Bool, [Text])]),
+    -- | Only the entries the libraries' checks used. 'doneCache' has those
+    -- and every entry it started with.
+    doneUsed :: TypeCache
   }
 
 -- | No file visited yet.
 startFrom :: TypeCache -> Done
-startFrom cache = Done mempty cache (CacheStats 0 0) mempty [] mempty
+startFrom cache = Done mempty cache (CacheStats 0 0) mempty [] mempty emptyTypeCache
 
 -- | Check one file, after every file it imports, and give back what it
 -- defines. The entry gives back its program instead.
@@ -492,10 +495,14 @@ visitAs role files path stack done = do
           -- one that did would be in scope where its own is placed, and
           -- give that unit another key.
           names = S.fromList (concatMap valueNames (modValues made))
-          ownOnly (Imported schemes interfaces) =
+          isOwn = \case
+            RefValue n -> S.member n names
+            _ -> False
+          ownOnly (Imported schemes interfaces checkedValues) =
             Imported
               (M.restrictKeys schemes names)
-              (M.filterWithKey (\ref _ -> case ref of RefValue n -> S.member n names; _ -> False) interfaces)
+              (M.filterWithKey (\ref _ -> isOwn ref) interfaces)
+              (M.filterWithKey (\ref _ -> isOwn ref) checkedValues)
       (_, _, performed) <- either (Left . LibraryType path atBase) Right checked
       -- A binding may call a function, and the typechecker is what says
       -- whether the function performs.
@@ -518,7 +525,8 @@ visitAs role files path stack done = do
               doneStats = counted,
               doneImported = doneImported done' <> ownOnly own,
               doneOrder = path : doneOrder done',
-              doneWritten = M.insert path (program, items) (doneWritten done')
+              doneWritten = M.insert path (program, items) (doneWritten done'),
+              doneUsed = unionTypeCache cache' (doneUsed done')
             },
           resolved,
           program,

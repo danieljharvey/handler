@@ -16,6 +16,7 @@ module Compiler.Typecheck
     typecheckCached,
     typecheckCachedWith,
     Imported (..),
+    checkedOnly,
     typecheckOpen,
     typecheckOpenCached,
     TypeCache,
@@ -67,7 +68,7 @@ import Data.ByteString.Builder qualified as B
 import Data.Foldable (foldrM, for_, traverse_)
 import Data.List (intercalate, nub, nubBy, sortOn)
 import Data.Map qualified as M
-import Data.Maybe (isJust, maybeToList)
+import Data.Maybe (isJust, maybeToList, listToMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -493,14 +494,24 @@ data CacheStats = CacheStats
 -- and has the same key.
 data Imported = Imported
   { importedSchemes :: TypeEnv,
-    importedInterfaces :: M.Map Ref UnitHash
+    importedInterfaces :: M.Map Ref UnitHash,
+    -- | Each value as its own file's check left it, with its interface.
+    -- The check of a whole program, which has these values in it, takes
+    -- each from here and does not make its key. See 'checkedOnly'.
+    importedChecked :: M.Map Ref (Checked, UnitHash)
   }
 
 instance Semigroup Imported where
-  Imported a b <> Imported a' b' = Imported (M.union a a') (M.union b b')
+  Imported a b c <> Imported a' b' c' = Imported (M.union a a') (M.union b b') (M.union c c')
 
 instance Monoid Imported where
-  mempty = Imported mempty mempty
+  mempty = Imported mempty mempty mempty
+
+-- | Only the checked values, for the check of a program that has them in
+-- it. Their schemes and interfaces are found where they are placed, so
+-- none of them is outside it.
+checkedOnly :: Imported -> Imported
+checkedOnly imported = mempty {importedChecked = importedChecked imported}
 
 -- | Typecheck a program a unit at a time, taking what it can from the cache.
 --
@@ -762,7 +773,7 @@ checkUnits imported (TypeCache cache) program lastStep =
   -- A wrong default is where its type is declared, above every unit, so
   -- it is the error to report. The units are still checked, so the cache
   -- has them once it is put right.
-  case (defaultErrors program, walk values (pBody program) (importedSchemes imported) (declInterfaces <> outsideInterfaces) [] mempty (CacheStats 0 0)) of
+  case (defaultErrors program, walk values (pBody program) (importedSchemes imported) (declInterfaces <> outsideInterfaces) mempty [] mempty (CacheStats 0 0)) of
     (err : _, (_, used, stats, _)) -> (Left err, used, stats, mempty)
     ([], checked) -> checked
   where
@@ -791,24 +802,28 @@ checkUnits imported (TypeCache cache) program lastStep =
         ]
     values = [(unitId, unit) | (unitId, unit, _) <- numbered, not (isDecl (unitBody unit))]
 
-    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces wrappers used stats =
-      case M.lookup key cache of
-        Just entry ->
-          accept (shiftChecked start (entryChecked entry)) entry stats {cacheHits = cacheHits stats + 1}
-        Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
-          Left err -> (Left err, TypeCache used, stats, mempty)
-          Right Nothing -> rest
-          Right (Just checked) ->
-            let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
-             in accept checked entry stats {cacheMisses = cacheMisses stats + 1}
+    walk ((unitId, unit) : more) expr@(Expr ann body) env interfaces found wrappers used stats =
+      case known of
+        -- Its own file's check has it, and this is the same unit.
+        Just (checked, interface) -> accept id checked interface stats {cacheHits = cacheHits stats + 1}
+        Nothing -> case M.lookup key cache of
+          Just entry ->
+            accept (M.insert key entry) (shiftChecked start (entryChecked entry)) (entryInterface entry) stats {cacheHits = cacheHits stats + 1}
+          Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
+            Left err -> (Left err, TypeCache used, stats, mempty)
+            Right Nothing -> rest
+            Right (Just checked) ->
+              let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
+               in accept (M.insert key entry) checked (entryInterface entry) stats {cacheMisses = cacheMisses stats + 1}
       where
         start = spanStart ann
         key = typeKey start unit interfaces
+        known = listToMaybe [c | ref@(RefValue _) <- unitDefines (unitBody unit), Just c <- [M.lookup ref (importedChecked imported)]]
         -- Only what the unit names, so how it is numbered depends on its
         -- key alone.
         seen = M.restrictKeys env (S.fromList [name | RefValue name <- M.keys (unitUses unit)])
-        rest = finish expr env interfaces wrappers used stats
-        accept checked entry stats' = case (checked, body) of
+        rest = finish expr env interfaces found wrappers used stats
+        accept keep checked interface stats' = case (checked, body) of
           (CheckedLet bound' scheme, Let name said _ letBody) ->
             next
               letBody
@@ -828,30 +843,33 @@ checkUnits imported (TypeCache cache) program lastStep =
                 more
                 letBody
                 env'
-                (M.insert unitId (entryInterface entry) interfaces)
+                (M.insert unitId interface interfaces)
+                (M.insert unitId checked found)
                 (wrap : wrappers)
-                (M.insert key entry used)
+                (keep used)
                 stats'
-    walk _ expr env interfaces wrappers used stats = finish expr env interfaces wrappers used stats
+    walk _ expr env interfaces found wrappers used stats = finish expr env interfaces found wrappers used stats
 
-    finish expr env interfaces wrappers used stats =
+    finish expr env interfaces found wrappers used stats =
       ( fmap (\(inner, r) -> (foldl' (flip ($)) inner wrappers, r)) $
           runInferFrom (pastSchemes env) table (lastStep ops env expr),
         TypeCache used,
         stats,
-        ownValues env interfaces
+        ownValues env interfaces found
       )
 
     -- What each value unit that stood alone gives a file that imports it.
-    ownValues env interfaces =
+    ownValues env interfaces found =
       Imported
-        (M.restrictKeys env (S.fromList [name | (RefValue name, _) <- own]))
-        (M.fromList own)
+        (M.restrictKeys env (S.fromList [name | (RefValue name, _, _) <- own]))
+        (M.fromList [(ref, hash) | (ref, hash, _) <- own])
+        (M.fromList [(ref, (checked, hash)) | (ref, hash, checked) <- own])
       where
         own =
-          [ (ref, hash)
+          [ (ref, hash, checked)
           | (unitId, unit) <- values,
             Just hash <- [M.lookup unitId interfaces],
+            Just checked <- [M.lookup unitId found],
             ref@(RefValue _) <- unitDefines (unitBody unit)
           ]
 
