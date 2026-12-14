@@ -135,3 +135,10 @@ bench-against rev *args:
 	cabal build -v0 exe:compiler
 	node --no-liftoff --no-warnings=ExperimentalWarning bench/run.mjs "$before" {{args}} --save "$dir/before.json" > /dev/null || true
 	node --no-liftoff --no-warnings=ExperimentalWarning bench/run.mjs $(cabal list-bin -v0 exe:compiler) {{args}} --against "$dir/before.json"
+
+# How much work an edit costs, at each depth of a program of many files.
+# `just incremental --layers 16 --width 50` makes a bigger one. See
+# bench/Incremental.hs.
+incremental *args:
+	cabal build -v0 exe:compiler bench:incremental --enable-benchmarks
+	$(cabal list-bin -v0 bench:incremental --enable-benchmarks) --compiler $(cabal list-bin -v0 exe:compiler) {{args}}
