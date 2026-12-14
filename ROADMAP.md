@@ -2955,6 +2955,180 @@ Each unit numbers its own. Nothing after the typechecker unifies, and a
 variable means "any type" to `Compiler.Machine.Rep` whatever its number, so
 nothing notices.
 
+## One graph of bindings across files
+
+Not started. Today a file is a graph of units, and a build is a graph of
+files. The two do not meet: a library is handed to the file that imports it
+as a whole program, everything below it included. This section is the plan
+to make one graph, of every unit in every file a build reads, and to do all
+the work of a build on it.
+
+### What was measured
+
+`just incremental` makes a program of layers, one file each. Each function
+names two in the layer below, and one in each layer is edited. See
+`bench/Incremental.hs`. With 8 layers of 25 functions, 224 units:
+
+| Edit | Units checked | If a key held only interfaces | Watch | Build |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing cached | 224 | 224 | 121 ms | 433 ms |
+| No edit | 0 | 0 | 91 ms | 396 ms |
+| A body in layer 0, the bottom | 36 | 1 | 102 ms | 439 ms |
+| A body in layer 3 | 15 | 1 | 95 ms | 447 ms |
+| A body in layer 7, the top | 1 | 1 | 94 ms | 430 ms |
+| A type in layer 0 | 36 | 3 | 104 ms | 435 ms |
+
+"Watch" is `runCached` with the type cache from the run before, the way
+`--watch` runs. "Build" is `compiler <file>` with the build cache on disk.
+
+With nothing edited, the time grows with depth, not with size:
+
+| Layers × functions | Units | No edit, watch |
+| --- | ---: | ---: |
+| 8 × 100 | 824 | 355 ms |
+| 32 × 25 | 824 | 1,163 ms |
+
+### What is wrong
+
+**A library carries everything below it.** `visitAs` builds a library's
+program from the file and the values of every file it imports, and those
+carry theirs. It resolves that program, cuts it into units, hashes them and
+walks the type cache over all of them. So a file at depth k does the work
+of every file under it, and a build does work that grows with the square of
+its depth. The cache makes each unit a hit, but every hit is still found.
+
+**An imported name holds a deep hash.** `ownModule` renames what a library
+defines after its unit's hash: `size#6c546825056d22de`. That hash is of the
+unit and of every unit it names. A caller's tree holds the name, so an edit
+to a body gives every unit above it a new tree, and a new key, in every file
+up to the entry. Inside one file, names are plain and a key stops at an
+interface, as "Two kinds of key" says it should. Across files it does not.
+
+**A build links each library again for its warnings.** `linkedFor` links
+the entry, then links each file it read once more, each from no modules at
+all. It is not timed alone. But a build whose result is in the cache takes
+about 400 ms, where one link in memory takes about 115 ms and starting the
+process takes 30 ms.
+
+**`--watch` says 0 units were checked after an edit to a library.** The
+library's check is inside `linkCached`, and its `CacheStats` are dropped.
+The check of the whole program, which comes after, finds every unit in the
+cache.
+
+### The graph
+
+**A node is a unit, wherever it is written.** A file is parsed once, and its
+units are cut once. A unit keeps the file it came from, for its spans and
+its messages, and nothing else about the file is in the graph.
+
+**An edge is a name, resolved once.** A name a unit uses is resolved to the
+unit that defines it: one in the same file, or one an import brings. An
+import is an edge between files only while names are resolved. After that
+it is gone.
+
+**A value is named by where it is.** The name a build gives `size` in
+`list.hnd` is the file and the name, not a hash. An edit to its body then
+changes its unit and nothing that names it. The key of a unit that names it
+holds its interface, so a caller is checked again only when the scheme, the
+arity or whether a call can perform changes.
+
+**A type, an effect, a case and an operation keep their hash.** "Two
+declarations written alike are one declaration" is decided, and it needs a
+type to be named by what it is. A type is its own interface, so naming it
+by its hash costs nothing: an edit to a type changes every user's interface
+anyway.
+
+**The deep hash is still made, beside the name.** A test's result and a
+whole build are kept by the deep hash, and they still need it. It is made on
+the graph: a unit's hash and the deep hash of each unit it names. Nothing
+puts it in a tree.
+
+**A cycle is still an error.** Files may not import each other in a cycle,
+so the graph has none across files. A `let rec` group is one unit, as now.
+
+### A build on the graph
+
+1. Parse each file the entry reaches, and cut it into units.
+2. Resolve every name to a node. An error names the file and the place, as
+   an import error does now.
+3. Walk the graph from the entry and from every test. What is not reached
+   is not checked, lowered or emitted. This is `prune` without the program
+   it prunes.
+4. Typecheck the reached nodes in dependency order, each with the schemes of
+   the nodes it names. The key is the unit, its names, and the interface of
+   each node it names. A library unit that performs when it is bound is an
+   error, as now.
+5. Check the entry file's head, from the first unit that is not a value, as
+   one block, as now. Only the entry can have one.
+6. Make one program from the checked nodes in dependency order, for Core
+   and everything after. This is the one pass over the whole build.
+
+Each file is parsed, resolved and checked once, so a build is linear in what
+it reads. A file checked for its own sake, by `--check` or the editor, is a
+build that starts from it.
+
+**Warnings come from the same graph.** A binding nothing reaches is a node
+with no edge into it from a root of its file. Nothing is linked again.
+
+**The graph is kept between runs.** `--watch` and the language server keep
+it with the type cache. A file whose text is the same keeps its nodes. A
+file whose text changed is parsed again, and only the names into it are
+resolved again.
+
+**Counts are of the whole graph.** `CacheStats` counts every node the walk
+checks or finds, in every file.
+
+### Done when
+
+The same bench, the same program:
+
+| Edit | Units checked |
+| --- | ---: |
+| A body, at any depth | 1 |
+| A type, in layer k | 1, and the units that name it |
+| A comment, anywhere | 0 |
+
+And with nothing edited, 32 × 25 takes no more than twice what 8 × 100
+takes, because they have as many units. A build whose result is in the
+cache links each file once.
+
+### The order to build it
+
+1. Count every check in `CacheStats`, the libraries' too, so `--watch` says
+   what it did and the bench can read it. Small, and the bench can use it
+   instead of counting the keys the cache grew.
+2. Name a value by its file and its name, not by its hash. Make the deep
+   hash on the graph of units for the keys that need it: the build, and a
+   test's result. A body edit at the bottom then checks one unit. A case in
+   `CacheSpec` says so.
+3. Give an importer the library's interface, not its program. The schemes
+   come from the cache, by the node each name resolves to. Each file is then
+   parsed, resolved and checked once.
+4. Walk one graph for the typecheck, from the entry and the tests, in place
+   of one walk for each file.
+5. Make the program for Core from the graph, and drop `prune`.
+6. Find warnings on the graph, and stop linking each library again in
+   `linkedFor`.
+7. Keep the graph between runs in `--watch` and the language server.
+
+Steps 1 and 2 change no structure. They fix how many units an edit
+checks, but not the time, because the time is in linking. Steps 3 to 6 make
+a build linear, and that is where the time is.
+
+### Open questions
+
+- **What path names a value.** A path from the directory the build runs in
+  is what `Files` uses now. Two builds from two directories then name a
+  value two ways, and miss in each other's cache. A path from the nearest
+  folder with a marker file would not. Nothing needs it yet.
+- **Whether a whole build should still be kept.** With each unit's check
+  kept, the next cache is of Core and each Wasm function, by the deep hash.
+  "What the back end costs" measured that. A build kept whole may then be
+  more than is needed.
+- **Whether the type cache goes to disk first.** Each `--test` and each
+  first `--watch` checks every unit. That is a separate step, and the graph
+  makes it no harder.
+
 ## Don't use `String`
 
 Started. `String` is a linked list of characters, so it costs a cell for
