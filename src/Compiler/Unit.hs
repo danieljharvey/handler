@@ -28,6 +28,7 @@ module Compiler.Unit
     renameExpr,
     renameBinding,
     splitUnits,
+    splitUnitsWith,
     unitHashes,
     unitDefines,
     freeVars,
@@ -111,7 +112,13 @@ unitDefines = \case
 -- still be a unit, but taking it out would mean rewriting the block around
 -- it, and nothing needs that yet.
 splitUnits :: Program a -> Units a
-splitUnits program = Units (reverse built) entry entryUses
+splitUnits = splitUnitsWith mempty
+
+-- | 'splitUnits', with names the program uses but does not define, each
+-- already given a unit: what a library imports, which was checked in its
+-- own file. Their ids are below zero, so none is a unit of this program.
+splitUnitsWith :: M.Map Ref UnitId -> Program a -> Units a
+splitUnitsWith outside program = Units (reverse built) entry entryUses
   where
     caseTypes =
       Lookups
@@ -126,12 +133,14 @@ splitUnits program = Units (reverse built) entry entryUses
         <> [UnitClass decl | decl <- pClasses program]
     -- Types and effects are in scope everywhere, so they are placed first
     -- and seen by all.
-    (declsBuilt, declScope) = foldl' place ([], M.empty) declUnits
-    place (done, scope) body =
-      let here = UnitId (length done)
+    -- How many are placed is carried beside them, so placing one costs the
+    -- same however many came before.
+    (declsBuilt, declScope) = foldl' place ((0, []), outside) declUnits
+    place ((count, done), scope) body =
+      let here = UnitId count
           unit = Unit body (usesOf caseTypes scope body)
-       in (unit : done, foldr (\ref -> M.insert ref here) scope (unitDefines body))
-    (built, entry, entryScope) = values declsBuilt declScope (pBody program)
+       in ((count + 1, unit : done), foldr (\ref -> M.insert ref here) scope (unitDefines body))
+    ((_, built), entry, entryScope) = values declsBuilt declScope (pBody program)
     entryUses = usesOfExpr caseTypes entryScope entry
 
     values done scope expr@(Expr _ body) = case body of

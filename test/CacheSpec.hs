@@ -123,6 +123,22 @@ cacheTests =
             edited = input {inputFiles = M.insert "lib.hnd" (T.replace "x * 2" "x + x" library) (inputFiles input)}
             (_, _, stats) = runCached cache edited
          in assertEqual "checked" (Just 1) (cacheMisses <$> stats),
+      -- A library that imports another was given the other's units of the
+      -- instances every program has, as if they were imported. So its own
+      -- had other keys, and each build checked them again.
+      testCase "a library that imports another checks nothing the second time" $
+        let input =
+              Input
+                "input.hnd"
+                ( M.fromList
+                    [ ("input.hnd", "import \"./b.hnd\" (four);\nfour 2\n"),
+                      ("b.hnd", "import \"./lib.hnd\" (twice);\nexport let four x = twice (twice x);\n"),
+                      ("lib.hnd", library)
+                    ]
+                )
+            (_, cache, _) = runCached emptyTypeCache input
+            (_, _, again) = runCached cache input
+         in assertEqual "checked" (Just 0) (cacheMisses <$> again),
       testCase "a property's key follows what it reaches" $
         assertBool "key" (testKeys rare /= testKeys (T.replace "1000000000" "999" rare))
     ]
