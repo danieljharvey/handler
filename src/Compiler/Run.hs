@@ -47,7 +47,7 @@ import Compiler.Core.Eval
 import Compiler.Core.Lower (LowerError, lowerProgram, renderLowerError)
 import Compiler.Core.Optimise (optimise)
 import Compiler.Core.Types (CoreProgram, cpBody)
-import Compiler.Load (Files, LoadError (..), joinedSource, linkAnyCached, linkCached, renderLoadError)
+import Compiler.Load (Files, LoadError (..), joinedSource, linkAnyCached, linkCached, linkCachedStats, renderLoadError)
 import Compiler.Machine.Eval
   ( MState,
     MStep (..),
@@ -59,7 +59,7 @@ import Compiler.Machine.Lower (MachineError, lowerMachine, renderMachineError)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Test (Prepared, TestError, TestRun, prepareBenches, prepareTests, renderTestError, runTest)
 import Compiler.Typecheck
-  ( CacheStats,
+  ( CacheStats (..),
     TypeCache,
     emptyTypeCache,
     renderTypeError,
@@ -147,11 +147,17 @@ run = checked evaluate
 -- | 'run', taking what it can of the typecheck from a cache, and giving the
 -- cache back for the next run. A program that does not parse leaves the
 -- cache as it was, so one bad keystroke does not empty it.
+--
+-- The counts are of every unit the build reached. A library's units are
+-- checked when it is linked, so the check of the whole program finds them
+-- in the cache. Each of those is a unit checked, not one found.
 runCached :: TypeCache -> Input -> (Outcome, TypeCache, Maybe CacheStats)
-runCached cache input = case linked cache input of
+runCached cache input = case loadOutcome (linkCachedStats cache (inputFiles input) (inputEntry input)) of
   Left failed -> (failed, cache, Nothing)
-  Right (program, fromLibraries) ->
-    let (result, cache', stats) = typecheckCached fromLibraries program
+  Right (program, fromLibraries, linking) ->
+    let (result, cache', whole) = typecheckCached fromLibraries program
+        misses = cacheMisses whole + cacheMisses linking
+        stats = CacheStats (max 0 (cacheHits whole + cacheMisses whole - misses)) misses
      in case result of
           Left err -> (Failed (TypeFailed err), cache', Just stats)
           Right (typed, _, _) -> case prepareTests cache' program of
