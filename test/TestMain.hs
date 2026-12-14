@@ -11,7 +11,7 @@ module TestMain (main) where
 import BenchSpec (benchTests)
 import CacheSpec (cacheTests)
 import ComponentSpec (componentTests)
-import CoreSpec (freeVarTests)
+import CoreSpec (freeVarTests, joinPointTests)
 import DiagnoseSpec (diagnoseTests)
 import ExamplesSpec (exampleTests)
 import GoldenSpec (goldenTests)
@@ -60,6 +60,7 @@ tests cases wellFormed components printing units examples onWasm =
       -- Each bench runs for about a second, five times at its largest size.
       localOption (mkTimeout 60000000) benchTests,
       freeVarTests,
+      joinPointTests,
       cacheTests,
       diagnoseTests,
       parserTests,
