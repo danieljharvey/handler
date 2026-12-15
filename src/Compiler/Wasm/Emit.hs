@@ -1410,8 +1410,13 @@ emitBody scope indent body = case body of
               <> line ("  " <> setLocal "(ref.i31 (i32.const 0))")
               <> emitBody (bindSlot ty False scope) (indent + 2) chosen
               <> line "  (unreachable)))"
+  -- The tag is read once, into the number half of the slot the arm binds:
+  -- the arm puts its payload in the value half, and nothing else in it
+  -- writes that slot. Read again for each arm, it was two casts, a bounds
+  -- check and an i31 read for every case tried.
   BMatch subject arms ->
-    foldMap (arm (tagOf (operand scope subject))) arms
+    line ("(local.set $r" <> int slot <> " " <> tagOf (operand scope subject) <> ")")
+      <> foldMap (arm ("(local.get $r" <> int slot <> ")")) arms
       <> line "(unreachable)"
     where
       arm tag (name, ty, chosen) =
