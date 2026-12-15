@@ -1081,7 +1081,7 @@ emitBlock tables program (blockId, block) =
       <> ["    (result (ref eq))"]
       -- Every slot has room for a value and a plain number, and for a plain
       -- float in a block that makes one. Only one is used.
-      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> wideLocals index
+      <> [ "    (local $l" <> int index <> " (ref eq)) (local $r" <> int index <> " i32)" <> wideLocals index
          | index <- [0 .. localCount (bBody block) - 1]
          ]
       <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
@@ -1104,7 +1104,7 @@ emitBlock tables program (blockId, block) =
            | (index, ty) <- zip [0 :: Int ..] (bArgs block)
            ]
         <> ["    (result " <> wasmType result <> ")", "    (local $saved i32)"]
-        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> wideLocals index
+        <> [ "    (local $l" <> int index <> " (ref eq)) (local $r" <> int index <> " i32)" <> wideLocals index
            | index <- [0 .. localCount (bBody block) - 1]
            ]
         <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
@@ -2086,7 +2086,7 @@ operand scope = \case
       <> " (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> int index <> "))"
-  OLocal index -> "(ref.as_non_null (local.get $l" <> int index <> "))"
+  OLocal index -> "(local.get $l" <> int index <> ")"
   OArg index -> "(local.get $a" <> int index <> ")"
   -- A clause and a return clause are no closure, so what the handler holds
   -- comes where their self would. See '$ret' and '$perform'.
