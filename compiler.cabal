@@ -73,6 +73,7 @@ library
                     , Compiler.Core.Resume
                     , Compiler.Machine.Types
                     , Compiler.Machine.Rep
+                    , Compiler.Machine.Share
                     , Compiler.Machine.Lower
                     , Compiler.Machine.Eval
                     , Compiler.Wasm.Runtime

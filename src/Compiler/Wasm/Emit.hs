@@ -26,6 +26,7 @@ module Compiler.Wasm.Emit
 where
 
 import Compiler.Machine.Rep (Rep (..), recordLabels, repOf)
+import Compiler.Machine.Share (shareBlocks)
 import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
@@ -133,7 +134,7 @@ wasiAnswers table = go
       _ -> False
 
 emitModule :: Host -> Answer -> MachineProgram -> Wat
-emitModule host answer program =
+emitModule host answer original =
   unlinesB $
     ["(module"]
       <> [hostSection host program]
@@ -152,6 +153,9 @@ emitModule host answer program =
       <> [entry tables host answer program]
       <> [")"]
   where
+    -- The same code made in several places is one block, so one function.
+    -- See "Compiler.Machine.Share".
+    program = shareBlocks original
     -- Built once here, and shared by every block.
     tables = tablesOf program
     -- ref.func needs the function declared, or the module does not validate.
