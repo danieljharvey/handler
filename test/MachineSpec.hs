@@ -24,12 +24,13 @@ import Compiler.Core.Lower (lowerProgram)
 import Compiler.Load (link)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Rep (Rep (..), caseType, fieldType, repOf)
+import Compiler.Machine.Share (shareBlocks)
 import Compiler.Machine.Types
 import Compiler.Run (Input (..))
 import Compiler.Typecheck (typecheckTyped)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Label (..), Lit (..), PrimOp (..), Ty (..), primOperandTypes, primResultType)
-import Data.List (sort)
+import Data.List (nub, sort, (\\))
 import Data.Map qualified as M
 import Data.Maybe (catMaybes, listToMaybe)
 import Data.Text qualified as T
@@ -69,10 +70,25 @@ checkSource input = case link (inputFiles input) (inputEntry input) of
       Left err -> Left ("Core lowering error: " <> show err)
       Right core -> case lowerMachine core of
         Left err -> Left ("machine lowering error: " <> show err)
-        Right machine -> case faults machine <> typeFaults machine of
+        -- The program the emitter writes, with its copies of the same
+        -- block shared, has to be well formed too.
+        Right machine -> case faults machine <> typeFaults machine <> sharedFaults machine of
           [] -> Right ()
           found ->
             Left (unlines found <> "\nin:\n" <> renderMachineProgram machine)
+
+-- | What is wrong once the copies of each block are shared: the same
+-- checks, and a block left that is the same as another but for its name.
+sharedFaults :: MachineProgram -> [String]
+sharedFaults machine =
+  map ("shared: " <>) (faults shared <> typeFaults shared)
+    <> [ "shared: " <> show (length copies) <> " blocks are still the same"
+       | let blocks = [block {bName = ""} | block <- M.elems (mpBlocks shared)],
+         let copies = blocks \\ nub blocks,
+         not (null copies)
+       ]
+  where
+    shared = shareBlocks machine
 
 -- | Everything wrong with the program, so one run reports all of it.
 faults :: MachineProgram -> [String]

@@ -26,6 +26,7 @@ module Compiler.Wasm.Emit
 where
 
 import Compiler.Machine.Rep (Rep (..), recordLabels, repOf)
+import Compiler.Machine.Share (shareBlocks)
 import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
@@ -133,17 +134,18 @@ wasiAnswers table = go
       _ -> False
 
 emitModule :: Host -> Answer -> MachineProgram -> Wat
-emitModule host answer program =
+emitModule host answer original =
   unlinesB $
     ["(module"]
       <> [hostSection host program]
       <> [B.stringUtf8 types]
       <> [literalGlobals program]
       <> [declareFuncs]
-      <> [codeTable program]
-      <> [staticTable program]
       <> [stringTable program]
       <> [clauseTable program tables]
+      -- After the clauses, which define $noEnv: a global's value can only
+      -- read a global defined before it.
+      <> [staticTable program]
       <> [B.stringUtf8 helpers]
       <> [listFunctions tables host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
@@ -151,6 +153,9 @@ emitModule host answer program =
       <> [entry tables host answer program]
       <> [")"]
   where
+    -- The same code made in several places is one block, so one function.
+    -- See "Compiler.Machine.Share".
+    program = shareBlocks original
     -- Built once here, and shared by every block.
     tables = tablesOf program
     -- ref.func needs the function declared, or the module does not validate.
@@ -580,6 +585,13 @@ tagOf value =
     <> value
     <> ") (i32.const 0))))"
 
+-- | The local a match keeps its subject in, cast to a variant once, for a
+-- body whose matches read it. See 'BMatch' in 'emitBody'.
+variantLocal :: Wat -> [Wat]
+variantLocal body
+  | "(local.get $v)" `BS.isInfixOf` BS.toStrict (B.toLazyByteString body) = ["    (local $v (ref $Variant))"]
+  | otherwise = []
+
 -- | What a case that is not laid out flat carries: the one element after
 -- the tag.
 payloadOf :: Wat -> Wat
@@ -821,41 +833,22 @@ blockName (BlockId n) = "$b" <> int n
 -- would be read in place too, but wasmtime looks at every global each time
 -- it collects, and there are hundreds.
 codeRef :: BlockId -> Wat
-codeRef (BlockId n) = "(ref.as_non_null (table.get $code (i32.const " <> int n <> ")))"
-
--- | The table of code, by block number, with each block that has the shared
--- signature in its place. Only those are ever held as a value, and the rest
--- of the table is null.
-codeTable :: MachineProgram -> Wat
-codeTable program =
-  unlinesB $
-    [ "  (table $code " <> int size <> " (ref null $Code))"
-    ]
-      <> [ "  (elem (table $code) (i32.const " <> int n <> ") (ref $Code) (ref.func " <> blockName blockId <> "))"
-         | (blockId@(BlockId n), block) <- M.toList (mpBlocks program),
-           isNothing (bDirect block)
-         ]
-  where
-    size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
+codeRef blockId = "(ref.func " <> blockName blockId <> ")"
 
 -- | The closures that capture nothing, each built once, by the number of
--- its block. Building one is a constant expression, so the table's element
--- segment builds it when the module starts, and a closure made where the
--- code runs is one read.
+-- its block. Building one is a constant expression, so it is an immutable
+-- global's value, and a closure made where the code runs is one read.
 staticTable :: MachineProgram -> Wat
 staticTable program =
-  unlinesB $
-    [ "  (table $static " <> int size <> " (ref null $Closure))"
+  unlinesB
+    [ "  (global $c"
+        <> int n
+        <> " (ref $Closure) (struct.new $Closure (ref.func "
+        <> blockName blockId
+        <> ") (global.get $noEnv)))"
+    | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
     ]
-      <> [ "  (elem (table $static) (i32.const "
-             <> int n
-             <> ") (ref $Closure) (struct.new $Closure (ref.func "
-             <> blockName blockId
-             <> ") (global.get $noEnv)))"
-         | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
-         ]
   where
-    size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
     ofBody body = case body of
       BClosure blockId [] _ rest -> blockId : ofBody rest
       BClosure _ _ _ rest -> ofBody rest
@@ -979,25 +972,25 @@ fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 
 -- | Every string literal, built once when the module starts, by its number.
 -- A string is never written to, so every use can share the one value. Its
--- bytes are a constant expression, so the table's element segment builds
--- it, the way the closures that capture nothing are built.
+-- bytes are a constant expression, so it is an immutable global's value. A
+-- read is a @global.get@: from a table it was a bounds check and a null
+-- check as well.
 stringTable :: MachineProgram -> Wat
 stringTable program =
   unlinesB $
-    ["  (table $strings " <> int (length literals) <> " (ref null $Str))" | not (null literals)]
-      <> [ "  (elem (table $strings) (i32.const "
-             <> int index
-             <> ") (ref $Str) (struct.new $Str (array.new_fixed $Bytes "
-             <> int (BS.length bytes)
-             <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
-             <> ") (i32.const 0) (i32.const "
-             <> int (BS.length bytes)
-             <> (if ascii then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
-             <> " (ref.null $Room)))"
-         | (index, text) <- zip [(0 :: Int) ..] literals,
-           let bytes = TE.encodeUtf8 text,
-           let ascii = BS.all (< 128) bytes
-         ]
+    [ "  (global $s"
+        <> int index
+        <> " (ref $Str) (struct.new $Str (array.new_fixed $Bytes "
+        <> int (BS.length bytes)
+        <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
+        <> ") (i32.const 0) (i32.const "
+        <> int (BS.length bytes)
+        <> (if ascii then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
+        <> " (ref.null $Room)))"
+    | (index, text) <- zip [(0 :: Int) ..] literals,
+      let bytes = TE.encodeUtf8 text,
+      let ascii = BS.all (< 128) bytes
+    ]
   where
     literals = stringLiterals program
 
@@ -1081,13 +1074,15 @@ emitBlock tables program (blockId, block) =
       <> ["    (result (ref eq))"]
       -- Every slot has room for a value and a plain number, and for a plain
       -- float in a block that makes one. Only one is used.
-      <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> wideLocals index
+      <> [ "    (local $l" <> int index <> " (ref eq)) (local $r" <> int index <> " i32)" <> wideLocals index
          | index <- [0 .. localCount (bBody block) - 1]
          ]
-      <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
+      <> variantLocal body
+      <> [body]
       <> ["    (unreachable))"]
       <> maybe [] native (nativeOf program blockId)
   where
+    body = emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)
     -- The direct-style worker, when the function can have one. It is the
     -- same body with no continuation: an answer is returned, as a plain
     -- number when it is an int or a bool.
@@ -1104,11 +1099,14 @@ emitBlock tables program (blockId, block) =
            | (index, ty) <- zip [0 :: Int ..] (bArgs block)
            ]
         <> ["    (result " <> wasmType result <> ")", "    (local $saved i32)"]
-        <> [ "    (local $l" <> int index <> " (ref null eq)) (local $r" <> int index <> " i32)" <> wideLocals index
+        <> [ "    (local $l" <> int index <> " (ref eq)) (local $r" <> int index <> " i32)" <> wideLocals index
            | index <- [0 .. localCount (bBody block) - 1]
            ]
-        <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
+        <> variantLocal nativeBody
+        <> [nativeBody]
         <> ["    (unreachable))"]
+      where
+        nativeBody = emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)
     -- A block that takes one argument can be a closure's code or a frame's,
     -- so it has the one type every such block shares. One that takes all of
     -- a function's arguments is only ever called by name, so its type is
@@ -1410,8 +1408,18 @@ emitBody scope indent body = case body of
               <> line ("  " <> setLocal "(ref.i31 (i32.const 0))")
               <> emitBody (bindSlot ty False scope) (indent + 2) chosen
               <> line "  (unreachable)))"
+  -- The tag is read once, into the number half of the slot the arm binds:
+  -- the arm puts its payload in the value half, and nothing else in it
+  -- writes that slot. Read again for each arm, it was two casts, a bounds
+  -- check and an i31 read for every case tried.
+  --
+  -- The subject is cast to a variant once too, into $v, and each arm reads
+  -- its payload from there. Only one arm runs, and it ends the block, so a
+  -- match inside it setting $v again cannot reach the arms after it.
   BMatch subject arms ->
-    foldMap (arm (tagOf (operand scope subject))) arms
+    line ("(local.set $v (ref.cast (ref $Variant) " <> operand scope subject <> "))")
+      <> line ("(local.set $r" <> int slot <> " (i31.get_u (ref.cast (ref i31) (array.get $Variant (local.get $v) (i32.const 0)))))")
+      <> foldMap (arm ("(local.get $r" <> int slot <> ")")) arms
       <> line "(unreachable)"
     where
       arm tag (name, ty, chosen) =
@@ -1421,7 +1429,7 @@ emitBody scope indent body = case body of
               line ("  " <> setLocal (operand scope subject))
                 <> emitBody (bindHeld ty (HView names) scope) (indent + 2) chosen
             Nothing ->
-              line ("  " <> setLocal (payloadOf (operand scope subject)))
+              line ("  " <> setLocal "(array.get $Variant (local.get $v) (i32.const 1))")
                 <> emitBody (bindSlot ty False scope) (indent + 2) chosen
           <> line "  (unreachable)))"
   BIf condition this that ->
@@ -1584,7 +1592,7 @@ emitBody scope indent body = case body of
     setLocal value = "(local.set $l" <> int slot <> " " <> value <> ")"
     -- A closure that captures nothing is the same every time, so it is
     -- built once, when the module starts. See 'staticTable'.
-    closure (BlockId n) [] = "(ref.as_non_null (table.get $static (i32.const " <> int n <> ")))"
+    closure (BlockId n) [] = "(global.get $c" <> int n <> ")"
     closure blockId captures =
       "(struct.new $Closure " <> codeRef blockId <> " " <> env captures <> ")"
     env = valueArray scope
@@ -2054,7 +2062,7 @@ operand scope = \case
   OLit (LString text) ->
     case M.lookup text (tStrings (scTables scope)) of
       Just index ->
-        "(ref.as_non_null (table.get $strings (i32.const " <> int index <> ")))"
+        "(global.get $s" <> int index <> ")"
       Nothing -> "(unreachable)"
   OLit (LFloat x) -> "(struct.new $Flt " <> floatConst x <> ")"
   OLit (LInt64 n) -> "(struct.new $I64 (i64.const " <> B.string7 (show n) <> "))"
@@ -2081,7 +2089,7 @@ operand scope = \case
       <> " (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
   OEnv index -> "(array.get $Env (local.get $env) (i32.const " <> int index <> "))"
-  OLocal index -> "(ref.as_non_null (local.get $l" <> int index <> "))"
+  OLocal index -> "(local.get $l" <> int index <> ")"
   OArg index -> "(local.get $a" <> int index <> ")"
   -- A clause and a return clause are no closure, so what the handler holds
   -- comes where their self would. See '$ret' and '$perform'.
