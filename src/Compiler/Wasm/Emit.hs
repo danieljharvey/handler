@@ -140,10 +140,11 @@ emitModule host answer program =
       <> [B.stringUtf8 types]
       <> [literalGlobals program]
       <> [declareFuncs]
-      <> [codeTable program]
-      <> [staticTable program]
       <> [stringTable program]
       <> [clauseTable program tables]
+      -- After the clauses, which define $noEnv: a global's value can only
+      -- read a global defined before it.
+      <> [staticTable program]
       <> [B.stringUtf8 helpers]
       <> [listFunctions tables host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
@@ -821,41 +822,22 @@ blockName (BlockId n) = "$b" <> int n
 -- would be read in place too, but wasmtime looks at every global each time
 -- it collects, and there are hundreds.
 codeRef :: BlockId -> Wat
-codeRef (BlockId n) = "(ref.as_non_null (table.get $code (i32.const " <> int n <> ")))"
-
--- | The table of code, by block number, with each block that has the shared
--- signature in its place. Only those are ever held as a value, and the rest
--- of the table is null.
-codeTable :: MachineProgram -> Wat
-codeTable program =
-  unlinesB $
-    [ "  (table $code " <> int size <> " (ref null $Code))"
-    ]
-      <> [ "  (elem (table $code) (i32.const " <> int n <> ") (ref $Code) (ref.func " <> blockName blockId <> "))"
-         | (blockId@(BlockId n), block) <- M.toList (mpBlocks program),
-           isNothing (bDirect block)
-         ]
-  where
-    size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
+codeRef blockId = "(ref.func " <> blockName blockId <> ")"
 
 -- | The closures that capture nothing, each built once, by the number of
--- its block. Building one is a constant expression, so the table's element
--- segment builds it when the module starts, and a closure made where the
--- code runs is one read.
+-- its block. Building one is a constant expression, so it is an immutable
+-- global's value, and a closure made where the code runs is one read.
 staticTable :: MachineProgram -> Wat
 staticTable program =
-  unlinesB $
-    [ "  (table $static " <> int size <> " (ref null $Closure))"
+  unlinesB
+    [ "  (global $c"
+        <> int n
+        <> " (ref $Closure) (struct.new $Closure (ref.func "
+        <> blockName blockId
+        <> ") (global.get $noEnv)))"
+    | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
     ]
-      <> [ "  (elem (table $static) (i32.const "
-             <> int n
-             <> ") (ref $Closure) (struct.new $Closure (ref.func "
-             <> blockName blockId
-             <> ") (global.get $noEnv)))"
-         | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
-         ]
   where
-    size = 1 + maximum (0 : [n | BlockId n <- M.keys (mpBlocks program)])
     ofBody body = case body of
       BClosure blockId [] _ rest -> blockId : ofBody rest
       BClosure _ _ _ rest -> ofBody rest
@@ -979,25 +961,25 @@ fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 
 -- | Every string literal, built once when the module starts, by its number.
 -- A string is never written to, so every use can share the one value. Its
--- bytes are a constant expression, so the table's element segment builds
--- it, the way the closures that capture nothing are built.
+-- bytes are a constant expression, so it is an immutable global's value. A
+-- read is a @global.get@: from a table it was a bounds check and a null
+-- check as well.
 stringTable :: MachineProgram -> Wat
 stringTable program =
   unlinesB $
-    ["  (table $strings " <> int (length literals) <> " (ref null $Str))" | not (null literals)]
-      <> [ "  (elem (table $strings) (i32.const "
-             <> int index
-             <> ") (ref $Str) (struct.new $Str (array.new_fixed $Bytes "
-             <> int (BS.length bytes)
-             <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
-             <> ") (i32.const 0) (i32.const "
-             <> int (BS.length bytes)
-             <> (if ascii then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
-             <> " (ref.null $Room)))"
-         | (index, text) <- zip [(0 :: Int) ..] literals,
-           let bytes = TE.encodeUtf8 text,
-           let ascii = BS.all (< 128) bytes
-         ]
+    [ "  (global $s"
+        <> int index
+        <> " (ref $Str) (struct.new $Str (array.new_fixed $Bytes "
+        <> int (BS.length bytes)
+        <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
+        <> ") (i32.const 0) (i32.const "
+        <> int (BS.length bytes)
+        <> (if ascii then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
+        <> " (ref.null $Room)))"
+    | (index, text) <- zip [(0 :: Int) ..] literals,
+      let bytes = TE.encodeUtf8 text,
+      let ascii = BS.all (< 128) bytes
+    ]
   where
     literals = stringLiterals program
 
@@ -1589,7 +1571,7 @@ emitBody scope indent body = case body of
     setLocal value = "(local.set $l" <> int slot <> " " <> value <> ")"
     -- A closure that captures nothing is the same every time, so it is
     -- built once, when the module starts. See 'staticTable'.
-    closure (BlockId n) [] = "(ref.as_non_null (table.get $static (i32.const " <> int n <> ")))"
+    closure (BlockId n) [] = "(global.get $c" <> int n <> ")"
     closure blockId captures =
       "(struct.new $Closure " <> codeRef blockId <> " " <> env captures <> ")"
     env = valueArray scope
@@ -2059,7 +2041,7 @@ operand scope = \case
   OLit (LString text) ->
     case M.lookup text (tStrings (scTables scope)) of
       Just index ->
-        "(ref.as_non_null (table.get $strings (i32.const " <> int index <> ")))"
+        "(global.get $s" <> int index <> ")"
       Nothing -> "(unreachable)"
   OLit (LFloat x) -> "(struct.new $Flt " <> floatConst x <> ")"
   OLit (LInt64 n) -> "(struct.new $I64 (i64.const " <> B.string7 (show n) <> "))"
