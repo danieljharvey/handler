@@ -37,7 +37,7 @@ import Compiler.Print (declaredField, effectSignature, printType, typeDecl)
 import Compiler.Test (prepareEachTest, testErrorMessage, testErrorSpan)
 import Compiler.Typecheck (TypeCache, TypedUnit (..), renderSchemeWith, renderTypeAlone, typeErrorMessage, typeErrorSpan, typecheckEveryUnitWith)
 import Compiler.Typecheck.Types (Scheme (..), Type (..), TypeError (..), Typed (..))
-import Compiler.Types (ClassDecl (..), Effect (..), EffectDecl (..), Expr (..), ExprF (..), Identifier (..), ImportDecl (..), ImportItem (..), ImportKind (..), Label (..), OpSig (..), Operation (..), Program (..), RecBinding (..), Span (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..), TypeDocs (..), constructors, docLines, memberDoc)
+import Compiler.Types (Arm (..), ClassDecl (..), Clause (..), Effect (..), EffectDecl (..), Expr (..), ExprF (..), Handler (..), Identifier (..), ImportDecl (..), ImportItem (..), ImportKind (..), Label (..), MethodSig (..), OpSig (..), Operation (..), Program (..), RecBinding (..), Span (..), TestDecl (..), Ty (..), TyName (..), TyVar (..), TypeDecl (..), TypeDocs (..), constructors, docLines, importedAs, memberDoc)
 import Compiler.Warn (Warning (..), warnings)
 import Data.Char (isAlphaNum, isUpper)
 import Data.Foldable (toList)
@@ -49,10 +49,18 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Parser (ParseError (..), parseImports, resolveMessage, resolveSpan)
 
--- | Where what is at an offset of a file is defined: the file an import's
--- path names, at its start, or the declaration of a name an import brings,
--- in the file it comes from. Nothing when the offset is on neither, or
--- the file is not there.
+-- | Where what is at an offset of a file is defined.
+--
+-- On an import: the file its path names, at its start, or the declaration
+-- of a name it brings, in the file it comes from.
+--
+-- On a name the code uses: where it is bound. That is the name in its
+-- @let@ or @let rec@, a parameter, what an arm of a match or a clause of a
+-- handler binds, a method in a class the file declares, or, for a name an
+-- import brings, its declaration in the file it comes from. The scope is
+-- the parser's tree, so a name a closer binding shadows goes to that one.
+--
+-- Nothing when the offset is on none of these, or the file is not there.
 --
 -- A name the imported file imports from another, and passes on, is not
 -- declared there, so it goes to the start of that file.
@@ -61,20 +69,29 @@ definitionAt files path offset = do
   source <- M.lookup (tidy path) files
   imports <- either (const Nothing) Just (parseImports source)
   case [(decl, item) | decl <- imports, item <- onItem decl] of
-    ((decl, item) : _) -> do
-      let target = importPath (tidy path) (idPath decl)
-      _ <- M.lookup target files
-      pure (target, maybe 0 (declaredIn target item) (either (const Nothing) Just (parseFile files target)))
+    ((decl, item) : _) -> toItem decl item
     [] -> case [decl | decl <- imports, inside (idPathSpan decl)] of
       (decl : _) -> do
         let target = importPath (tidy path) (idPath decl)
         _ <- M.lookup target files
         pure (target, 0)
-      [] -> Nothing
+      [] -> do
+        program <- parsedAround files path
+        w <- wordAt source offset
+        case useIn source offset w program of
+          Just (Bound at) -> pure (tidy path, at)
+          Just (Free n) -> case [(decl, item) | decl <- imports, item <- idItems decl, importedAs item == n] of
+            ((decl, item) : _) -> toItem decl item
+            [] -> listToMaybe [(tidy path, spanStart (msSpan m)) | c <- pClasses program, cdFile c == Nothing, m <- cdMethods c, msName m == Identifier n]
+          Nothing -> Nothing
   where
     inside (Span from to) = offset >= from && offset < to
     onItem decl = [item | item <- idItems decl, inside (iiSpan item)]
-    declaredIn _ item program =
+    toItem decl item = do
+      let target = importPath (tidy path) (idPath decl)
+      _ <- M.lookup target files
+      pure (target, maybe 0 (declaredIn item) (either (const Nothing) Just (parseFile files target)))
+    declaredIn item program =
       let wanted = iiName item
           types =
             [(KindType, spanStart (tdSpan d)) | d <- pTypes program, unTyName (tdName d) == wanted]
@@ -93,6 +110,103 @@ definitionAt files path offset = do
       Let n _ _ rest -> bindings rest <> [(n, spanStart at)]
       LetRec group rest -> bindings rest <> [(rbName b, spanStart at) | b <- group]
       _ -> []
+
+-- | A file's tree, with each statement that does not parse, or each import
+-- that does not load, replaced by spaces, the way 'analyseKept' does, so an
+-- edit in progress elsewhere does not stop a jump.
+parsedAround :: Files -> FilePath -> Maybe (Program Span)
+parsedAround files path = go skipLimit (M.findWithDefault T.empty entry files)
+  where
+    entry = tidy path
+    go left current = case parseFile (M.insert entry current files) entry of
+      Right program -> Just program
+      Left err
+        | left > 0,
+          Just current' <- without current err,
+          current' /= current ->
+            go (left - 1 :: Int) current'
+      Left _ -> Nothing
+    without current = \case
+      EntryFailed (Syntax at _ _) -> fst <$> skip current (spanStart at)
+      EntryFailed (Resolve err) -> fst <$> skip current (spanStart (resolveSpan err))
+      -- Only the import: the next statement may be the expression the
+      -- file ends in, which 'skip' would take with it.
+      ImportFailed _ _ err -> do
+        imports <- either (const Nothing) Just (parseImports current)
+        Span from to <- listToMaybe [idSpan d | d <- imports, let Span a b = idSpan d, a <= spanStart (importSpan err), spanStart (importSpan err) < b]
+        let (before, rest) = T.splitAt from current
+            (statement, after) = T.splitAt (to - from) rest
+        pure (before <> T.map (\c -> if c == '\n' then c else ' ') statement <> after)
+      _ -> Nothing
+
+-- | What a name under the cursor is: bound in the file, where its binding
+-- writes it, or bound nowhere in it.
+data Use = Bound Int | Free Text
+
+-- | The use of a name at an offset, in the block of a program or one of its
+-- tests, and what binds it. A test sees every binding of the block.
+--
+-- The tree says where a binding starts and not where it writes its name,
+-- so the name is the first word that is it from there: a @let@'s after the
+-- keyword, a parameter's in the head of its @let@, an arm's after its case,
+-- a clause's after its operation. A parameter the parser turned into a
+-- lambda has its body's span, so its head is the binding around it.
+useIn :: Text -> Int -> Text -> Program Span -> Maybe Use
+useIn text offset w program =
+  firstOf (go M.empty 0 (pBody program) : [go top 0 (testBody t) | t <- pTests program])
+  where
+    top = M.fromList (topLevel (pBody program))
+    topLevel (Expr at body) = case body of
+      Let (Identifier n) _ _ rest -> (n, nameAfter (spanStart at) n) : topLevel rest
+      LetRec group rest -> [(n, nameAfter (spanStart at) n) | RecBinding {rbName = Identifier n} <- group] <> topLevel rest
+      _ -> []
+    firstOf = listToMaybe . concatMap toList
+    go scope headAt (Expr at body) = case body of
+      Var (Identifier n)
+        | covers at, written n == w -> Just (maybe (Free (written n)) Bound (M.lookup n scope))
+        | otherwise -> Nothing
+      Lambda (Identifier x) _ inner ->
+        let from = if spanStart at == spanStart (exprAnn inner) then headAt else spanStart at
+         in go (M.insert x (nameAfter from x) scope) headAt inner
+      Let (Identifier n) _ value rest ->
+        firstOf [go scope (spanStart at) value, go (M.insert n (nameAfter (spanStart at) n) scope) headAt rest]
+      LetRec group rest ->
+        let named = [(b, nameAfter (spanStart at) n) | b@RecBinding {rbName = Identifier n} <- group]
+            scope' = M.union (M.fromList [(n, there) | (RecBinding {rbName = Identifier n}, there) <- named]) scope
+         in firstOf $
+              [go (M.insert p (nameAfter there p) scope') there (rbBody b) | (b, there) <- named, let Identifier p = rbParam b]
+                <> [go scope' headAt rest]
+      Match scrutinee arms ->
+        firstOf $
+          go scope headAt scrutinee
+            : [ go (M.insert x (nameAfter (after (spanStart at) c) x) scope) headAt (armBody arm)
+              | arm <- arms,
+                let Label c = armCase arm
+                    Identifier x = armBind arm
+              ]
+      Handle inner handler ->
+        let from = spanStart at
+            state = [(n, e) | Just (Identifier n, e) <- [hState handler]]
+            held = M.fromList [(n, nameAfter from n) | (n, _) <- state]
+            withHeld = M.union held scope
+         in firstOf $
+              [go scope headAt inner]
+                <> [go scope headAt e | (_, e) <- state]
+                <> [go (M.insert n (nameAfter from n) withHeld) headAt e | Just (Identifier n, e) <- [hReturn handler]]
+                <> [ go (M.insert k (nameAfter (p' + T.length p) k) (M.insert p p' withHeld)) headAt (cBody clause)
+                   | clause <- hClauses handler,
+                     let Operation o = cOperation clause
+                         Identifier p = cParam clause
+                         Identifier k = cContinuation clause
+                         p' = nameAfter (after from o) p
+                   ]
+      other -> firstOf (map (go scope headAt) (toList other))
+    covers (Span from to) = from <= offset && offset <= max from to
+    -- Just past the first word that is this one, from an offset.
+    after from x = nameAfter from x + T.length x
+    nameAfter from x = case [from + at | (at, y) <- wordsAt (T.drop from text), y == x] of
+      (found : _) -> found
+      [] -> from
 
 -- | One error: where it is in the file, in characters from its start, and
 -- what it says.

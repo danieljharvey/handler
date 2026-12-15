@@ -15,7 +15,9 @@
 -- only the units it changed.
 --
 -- Go to definition on an import goes to the file its path names, or to
--- where that file declares a name the import brings.
+-- where that file declares a name the import brings. On a name the code
+-- uses, it goes to where that name is bound: in this file, or in the file
+-- an import brings it from. See 'D.definitionAt'.
 module Server (serve) where
 
 import Compiler.Diagnose qualified as D

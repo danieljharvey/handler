@@ -108,7 +108,48 @@ diagnoseTests =
         assertEqual "a type the file passes on goes to its start" (Just ("rooms/office.hnd", 0)) (at "Thing")
         assertEqual "the path from there" (Just ("engine.hnd", 0)) (definitionAt files "rooms/office.hnd" 17)
         assertEqual "a file that is not there" Nothing (at "nowhere")
-        assertEqual "not on an import" Nothing (at "office_room\n"),
+        assertEqual "a use of an imported binding goes to it" (Just ("rooms/office.hnd", start office "let office_room")) (at "office_room\n")
+        assertEqual "not on a name" Nothing (definitionAt files "main.hnd" (T.length entry)),
+      testCase "a name the code uses goes to where it is bound" $ do
+        let source =
+              "let double x = x + x;\n\n"
+                <> "let rec count n = if n == 0 then 0 else count (n - 1);\n\n"
+                <> "let pick o = match o with { Some v -> v, None -> 0 };\n\n"
+                <> "let shadow = \\double -> double 1;\n\n"
+                <> "class Describe a { describe: a -> String }\n\n"
+                <> "instance Describe Bool { describe b = \"yes\" }\n\n"
+                <> "let say y = describe y;\n\n"
+                <> "double (count 3)\n"
+            files = M.fromList [("main.hnd", source)]
+            at prefix = snd <$> definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix source)) + 1)
+            start prefix = Just (T.length (fst (T.breakOn prefix source)))
+        assertEqual "a top-level function" (start "double x") (at "double (count")
+        assertEqual "a recursive one" (start "count n") (at "count 3")
+        assertEqual "inside itself" (start "count n") (at "count (n")
+        assertEqual "a parameter" (start "x = x") (at "x + x")
+        assertEqual "an arm's binder" (start "v -> v") (at "v, None")
+        assertEqual "a lambda's parameter shadows" (start "double -> double") (at "double 1")
+        assertEqual "a class method" (start "describe: a") (at "describe y")
+        assertEqual "not in scope" Nothing (at "String }"),
+      testCase "a name a handler or a lambda binds goes to where it is bound" $ do
+        let source =
+              "effect tasks<s> { fork: { label: String, task: Unit -> s -> s } -> Unit }\n\n"
+                <> "let twice = \\f: (Int -> Int) -> \\n -> f (f n);\n\n"
+                <> "let run start: Int -> Int =\n"
+                <> "  handle twice (\\m -> m) start with tasks {\n"
+                <> "    return x -> x,\n"
+                <> "    fork job k -> job.task () (k ())\n"
+                <> "  };\n\n"
+                <> "run 1\n"
+            files = M.fromList [("main.hnd", source)]
+            at prefix = snd <$> definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix source)) + 1)
+            start prefix = Just (T.length (fst (T.breakOn prefix source)))
+        assertEqual "a lambda's parameter" (start "f: (") (at "f (f")
+        assertEqual "a nested one" (start "n -> f") (at "n);")
+        assertEqual "a parameter in the head" (start "start: Int") (at "start with")
+        assertEqual "what return binds" (start "x -> x") (at "x,\n")
+        assertEqual "what a clause binds" (start "job k") (at "job.task")
+        assertEqual "its continuation" (start "k ->") (at "k ())"),
       testCase "hover on a type, a case or a field shows its declaration and its docs, from another file" $ do
         let engine =
               T.unlines
