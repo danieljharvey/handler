@@ -581,6 +581,13 @@ tagOf value =
     <> value
     <> ") (i32.const 0))))"
 
+-- | The local a match keeps its subject in, cast to a variant once, for a
+-- body whose matches read it. See 'BMatch' in 'emitBody'.
+variantLocal :: Wat -> [Wat]
+variantLocal body
+  | "(local.get $v)" `BS.isInfixOf` BS.toStrict (B.toLazyByteString body) = ["    (local $v (ref $Variant))"]
+  | otherwise = []
+
 -- | What a case that is not laid out flat carries: the one element after
 -- the tag.
 payloadOf :: Wat -> Wat
@@ -1066,10 +1073,12 @@ emitBlock tables program (blockId, block) =
       <> [ "    (local $l" <> int index <> " (ref eq)) (local $r" <> int index <> " i32)" <> wideLocals index
          | index <- [0 .. localCount (bBody block) - 1]
          ]
-      <> [emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)]
+      <> variantLocal body
+      <> [body]
       <> ["    (unreachable))"]
       <> maybe [] native (nativeOf program blockId)
   where
+    body = emitBody (Scope program tables block [] Nothing Nothing) 4 (bBody block)
     -- The direct-style worker, when the function can have one. It is the
     -- same body with no continuation: an answer is returned, as a plain
     -- number when it is an int or a bool.
@@ -1089,8 +1098,11 @@ emitBlock tables program (blockId, block) =
         <> [ "    (local $l" <> int index <> " (ref eq)) (local $r" <> int index <> " i32)" <> wideLocals index
            | index <- [0 .. localCount (bBody block) - 1]
            ]
-        <> [emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)]
+        <> variantLocal nativeBody
+        <> [nativeBody]
         <> ["    (unreachable))"]
+      where
+        nativeBody = emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)
     -- A block that takes one argument can be a closure's code or a frame's,
     -- so it has the one type every such block shares. One that takes all of
     -- a function's arguments is only ever called by name, so its type is
@@ -1396,8 +1408,13 @@ emitBody scope indent body = case body of
   -- the arm puts its payload in the value half, and nothing else in it
   -- writes that slot. Read again for each arm, it was two casts, a bounds
   -- check and an i31 read for every case tried.
+  --
+  -- The subject is cast to a variant once too, into $v, and each arm reads
+  -- its payload from there. Only one arm runs, and it ends the block, so a
+  -- match inside it setting $v again cannot reach the arms after it.
   BMatch subject arms ->
-    line ("(local.set $r" <> int slot <> " " <> tagOf (operand scope subject) <> ")")
+    line ("(local.set $v (ref.cast (ref $Variant) " <> operand scope subject <> "))")
+      <> line ("(local.set $r" <> int slot <> " (i31.get_u (ref.cast (ref i31) (array.get $Variant (local.get $v) (i32.const 0)))))")
       <> foldMap (arm ("(local.get $r" <> int slot <> ")")) arms
       <> line "(unreachable)"
     where
@@ -1408,7 +1425,7 @@ emitBody scope indent body = case body of
               line ("  " <> setLocal (operand scope subject))
                 <> emitBody (bindHeld ty (HView names) scope) (indent + 2) chosen
             Nothing ->
-              line ("  " <> setLocal (payloadOf (operand scope subject)))
+              line ("  " <> setLocal "(array.get $Variant (local.get $v) (i32.const 1))")
                 <> emitBody (bindSlot ty False scope) (indent + 2) chosen
           <> line "  (unreachable)))"
   BIf condition this that ->
