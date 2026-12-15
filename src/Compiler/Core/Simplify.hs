@@ -21,7 +21,8 @@
 --   first is the first answer;
 -- * a @match@ on a name bound to an @if@ or a @match@, which reads the name
 --   and nothing else does, goes into each way out of it, when one of them
---   builds a variant the copy of the match can see.
+--   builds a variant the copy of the match can see. Each arm bigger than a
+--   value is a join point the copies call, not a copy of its own.
 --
 -- Copying a body moves where it runs, not when: the call ran it there, and
 -- so does the copy. A perform in it finds the same handler. Only a function
@@ -96,12 +97,17 @@ data Supplied = Supplied
     spent :: S.Set Name,
     -- | Functions copied at their one call, in the top-level chain, to go
     -- at the end of the round if nothing names them. See 'prune'.
-    dropping :: S.Set Name
+    dropping :: S.Set Name,
+    -- | The join points: the arms a match shares between the ways out of
+    -- a branch it was pushed into, and every copy of one. A call of one is
+    -- not copied unless it is the only call, because those copies are what
+    -- a join point is there to stop. See 'joinArms'.
+    joins :: S.Set Name
   }
 
 -- | Run with names above every name a term has.
 runSupply :: Core a -> Supply b -> b
-runSupply core run = evalState run (Supplied (1 + highest core) mempty mempty)
+runSupply core run = evalState run (Supplied (1 + highest core) mempty mempty mempty)
 
 fresh :: Name -> Supply Name
 fresh name = do
@@ -226,7 +232,8 @@ walk known seen counts start atTail (Core ann body) = case body of
         let methods = case arg of
               AVar given | Just (Core _ (CRecord fields)) <- M.lookup given known -> specialises (CRecord fields)
               _ -> False
-        if size lambda <= small || (readCount fn == 1 && once) || (methods && size lambda <= large)
+        joined <- gets (S.member fn . joins)
+        if (size lambda <= small && not joined) || (readCount fn == 1 && once) || (methods && size lambda <= large && not joined)
           then do
             modify (\supplied -> supplied {spent = S.insert fn (spent supplied)})
             let assign = instantiate (nameType fn) (atomType arg) (annType ann)
@@ -273,8 +280,9 @@ walk known seen counts start atTail (Core ann body) = case body of
           Just (matched, outer) <- matchOn name rest,
           size matched <= small,
           any isVariant (tails bound') -> do
-            pushed <- intoTails name matched bound'
-            walk knownHere seenHere counts start atTail (outer pushed)
+            (shared, matched') <- joinArms (length (tails bound')) matched
+            pushed <- intoTails name matched' bound'
+            walk knownHere seenHere counts start atTail (foldr (\(j, lambda) after -> Core ann (CLet j lambda after)) (outer pushed) shared)
         -- A handler that answers a function of a state, applied straight
         -- away to the first one, holds the state instead.
         | readCount name == 1,
@@ -370,6 +378,43 @@ holding handler first = case (chState handler, chReturn handler) of
       Core _ (CLam param body) ->
         Just one {ccBody = substitute (M.singleton param (AVar state)) body}
       _ -> Nothing
+
+-- | Before a match goes into each way out of a branch, each of its arms
+-- that does more than give back a value becomes a function, bound once
+-- before the branch, and the arm calls it. That function is a join point.
+--
+-- Each way out gets a copy of the match, so without it each got a copy of
+-- every arm. A decoder that can fail in twenty places, matched by a field
+-- read that reports the failure, held twenty copies of the report, and
+-- each copy became its own Wasm functions. With it, the copy in each way
+-- out is a call, and where the way out builds a variant the match then
+-- picks the call with that payload.
+--
+-- One way out has nothing to share, so it keeps the arms.
+joinArms :: Int -> Core Ann -> Supply ([(Name, Core Ann)], Core Ann)
+joinArms ways matched@(Core ann body) = case body of
+  CMatch subject arms
+    | ways > 1 -> do
+        joined <- traverse arm arms
+        pure (concatMap fst joined, Core ann (CMatch subject (map snd joined)))
+  _ -> pure ([], matched)
+  where
+    arm (label, bound, chosen)
+      | size chosen <= joinAbove = pure ([], (label, bound, chosen))
+      | otherwise = do
+          let resultType = annType (coreAnn chosen)
+              fnType = TypeFun (nameType bound) RowEmpty resultType
+          j <- fresh bound {nameHint = "join", nameType = fnType}
+          param <- fresh bound
+          let lambda = Core (coreAnn chosen) {annType = fnType} (CLam param (substitute (M.singleton bound (AVar param)) chosen))
+              call = Core (coreAnn chosen) (CApp (AVar j) (AVar bound))
+          modify (\supplied -> supplied {joins = S.insert j (joins supplied)})
+          pure ([(j, lambda)], (label, bound, call))
+
+-- | An arm no bigger than this is copied into each way out: a call of a
+-- join point is no smaller.
+joinAbove :: Int
+joinAbove = 2
 
 -- | Every way a branch can end.
 tails :: Core a -> [Core a]
@@ -581,6 +626,11 @@ substitute assign (Core ann body) = Core ann $ case body of
 freshen :: M.Map Name Atom -> Subst -> Core Ann -> Supply (Core Ann)
 freshen given assign core = do
   renames <- M.fromList <$> traverse (\name -> (,) name <$> fresh (retype name)) (binders core)
+  -- A copy of a join point is a join point too: copying a function that
+  -- holds one must not let its calls be copied.
+  joined <- gets joins
+  let copiedJoins = S.fromList [copy | (name, copy) <- M.toList renames, S.member name joined]
+  modify (\supplied -> supplied {joins = joins supplied <> copiedJoins})
   let renamed = M.map AVar renames <> M.map retypeAtom given
   pure (retypeAll renames (substitute renamed core))
   where
