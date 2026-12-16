@@ -41,7 +41,7 @@ let rec append_path_list a b: List<PathEntry> -> List<PathEntry> -> List<PathEnt
 
 -- foldMap for a PathList: f on each item, and the answers joined.
 export let fold_map_path_list f xs =
-  fold_right (\x -> \acc -> append_path_list (f x) acc) Nil xs;
+  fold_right (\x acc -> append_path_list (f x) acc) Nil xs;
 
 -- A path is filed under where it ends, which is its head.
 export let item_to_list arr: List<SmallCoord> -> List<PathEntry> =

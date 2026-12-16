@@ -114,8 +114,8 @@ let in_scope body =
   (
     handle body () with vars {
       return x -> \s -> x,
-      bind_var b k -> \s -> k () (Cons { head: b, tail: s }),
-      lookup_var name k -> \s -> k (find_var name s) s
+      bind_var b k -> \s -> (k ()) (Cons { head: b, tail: s }),
+      lookup_var name k -> \s -> (k (find_var name s)) s
     }
   )
     Nil;

@@ -154,7 +154,7 @@ data Type
   | TypeUnit
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
-    TypeFun Type Row Type
+    TypeFun [Type] Row Type
   deriving (Eq, Ord, Show)
 
 -- | A scoped-label row. Duplicates are meaningful: @<read, read | r>@ is not
@@ -285,7 +285,7 @@ applyType subst = go
     go (TypeApply held args) = applyTo (go held) (map go args)
     go (TypeArray held) = TypeArray (go held)
     go TypeUnit = TypeUnit
-    go (TypeFun from row to) = TypeFun (go from) (applyRow subst row) (go to)
+    go (TypeFun from row to) = TypeFun (map go from) (applyRow subst row) (go to)
     -- What a tail is bound to, past every variable that only renames it. A
     -- triangular substitution can rename a tail more than once, so a rename
     -- is followed until it reaches a solution or a variable that has none.
@@ -347,6 +347,9 @@ applyScheme subst scheme =
 -- point at the input the way 'Parser.renderParseError' does.
 data TypeError
   = TypeMismatch Span Type Type
+  | -- | A call that gives a function of known arity another number of
+    -- arguments: how many it takes, how many are given, and its type.
+    WrongArgumentCount Span Int Int Type
   | RowMismatch Span Row Row
   | OccursCheck Span TypeVarId Type
   | RowOccursCheck Span RowVarId Row
@@ -698,6 +701,7 @@ throwType err = Infer $ do
 mapErrorTypes :: (Type -> Type) -> TypeError -> TypeError
 mapErrorTypes f = \case
   TypeMismatch s a b -> TypeMismatch s (f a) (f b)
+  WrongArgumentCount s wanted given t -> WrongArgumentCount s wanted given (f t)
   OccursCheck s v t -> OccursCheck s v (f t)
   NoSuchField s l t -> NoSuchField s l (f t)
   SpreadNotKnown s t -> SpreadNotKnown s (f t)
@@ -815,7 +819,7 @@ fromSurfaceWith arrowRow assign = \case
     held <- maybe freshType pure (M.lookup name assign)
     applyTo held <$> traverse (fromSurfaceWith arrowRow assign) args
   TFun from to ->
-    TypeFun <$> fromSurfaceWith arrowRow assign from <*> arrowRow <*> fromSurfaceWith arrowRow assign to
+    TypeFun <$> traverse (fromSurfaceWith arrowRow assign) from <*> arrowRow <*> fromSurfaceWith arrowRow assign to
 
 -- | What a name stands for, as an inference type, with its arguments put in
 -- for its parameters.

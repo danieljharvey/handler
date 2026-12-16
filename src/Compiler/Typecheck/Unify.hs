@@ -80,12 +80,16 @@ unify ann left right = do
       unifyRowed ann TypeRecord (leftFields, leftTail) (rightFields, rightTail)
     go TypeUnit TypeUnit = pure ()
     go (TypeArray a) (TypeArray b) = unify ann a b
-    go (TypeFun fromA rowA toA) (TypeFun fromB rowB toB) = do
-      unify ann fromA fromB
-      unifyRow ann rowA rowB
-      toA' <- zonkType toA
-      toB' <- zonkType toB
-      unify ann toA' toB'
+    -- A function takes all its parameters at once, so two functions of a
+    -- different number of them are different types.
+    go (TypeFun fromA rowA toA) (TypeFun fromB rowB toB)
+      | length fromA /= length fromB = throwType (TypeMismatch ann (TypeFun fromA rowA toA) (TypeFun fromB rowB toB))
+      | otherwise = do
+          mapM_ (\(a, b) -> do a' <- zonkType a; b' <- zonkType b; unify ann a' b') (zip fromA fromB)
+          unifyRow ann rowA rowB
+          toA' <- zonkType toA
+          toB' <- zonkType toB
+          unify ann toA' toB'
     go a b = throwType (TypeMismatch ann a b)
 
 -- | A variable applied to arguments meets another type.
@@ -327,7 +331,7 @@ occursType var = go
     go TypeUnit = False
     -- A row carries the arguments of every label it has, so a variable can
     -- hide in one. @a := unit -{error<a>}-> unit@ is caught here.
-    go (TypeFun from row to) = go from || goRow row || go to
+    go (TypeFun from row to) = any go from || goRow row || go to
     goRow RowEmpty = False
     goRow (RowVar _) = False
     goRow (RowExtend _ args rest) = any go args || goRow rest

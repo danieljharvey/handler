@@ -187,11 +187,47 @@ escaped name
 
 witKeywords :: [String]
 witKeywords =
-  [ "as", "bool", "borrow", "char", "constructor", "enum", "export", "f32",
-    "f64", "flags", "from", "func", "future", "import", "include", "interface",
-    "list", "map", "option", "own", "package", "record", "resource", "result", "s16",
-    "s32", "s64", "s8", "static", "stream", "string", "tuple", "type", "u16",
-    "u32", "u64", "u8", "use", "variant", "with", "world"
+  [ "as",
+    "bool",
+    "borrow",
+    "char",
+    "constructor",
+    "enum",
+    "export",
+    "f32",
+    "f64",
+    "flags",
+    "from",
+    "func",
+    "future",
+    "import",
+    "include",
+    "interface",
+    "list",
+    "map",
+    "option",
+    "own",
+    "package",
+    "record",
+    "resource",
+    "result",
+    "s16",
+    "s32",
+    "s64",
+    "s8",
+    "static",
+    "stream",
+    "string",
+    "tuple",
+    "type",
+    "u16",
+    "u32",
+    "u64",
+    "u8",
+    "use",
+    "variant",
+    "with",
+    "world"
   ]
 
 -- | One thing a world has to declare before it can be mentioned.
@@ -321,7 +357,7 @@ sameShape table left right = erase mempty left == erase mempty right
       TRecord fields -> TRecord [(field, erase seen ty') | (field, ty') <- fields]
       TVariant cases -> TVariant [(c, erase seen ty') | (c, ty') <- cases]
       TArray held -> TArray (erase seen held)
-      TFun from to -> TFun (erase seen from) (erase seen to)
+      TFun from to -> TFun (map (erase seen) from) (erase seen to)
       other -> other
 
 -- | The interfaces the world imports, with the operations of each.

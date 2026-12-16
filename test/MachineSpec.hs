@@ -125,7 +125,7 @@ faults program =
           <> inBody block bound this
           <> inBody block bound that
       BReturn value -> operand block bound value
-      BTail fn arg -> concatMap (operand block bound) [fn, arg]
+      BTail fn args -> concatMap (operand block bound) (fn : args)
       -- The callee reads the closure's environment, so only the number of
       -- arguments can be wrong here.
       BCall blockId fn args ->

@@ -249,7 +249,7 @@ perform print (double 3);
 sum 10
 ```
 
-A binding takes parameters, so `let f x y = e` is `let f = \x -> \y -> e`.
+A binding takes parameters, so `let f x y = e` is `let f = \x y -> e`.
 An expression before a `;` is a binding too, to a name nothing reads. That
 is what makes `perform print (double 3);` a statement.
 
@@ -609,7 +609,7 @@ record of them, or a variant of them. `<` and `>` still take two ints, because
 ordering a string is a decision and not an operator.
 
 Which type it is has to be known where the comparison is written, the way a
-field read has to know its record. `\x -> \y -> x == y` is rejected. See
+field read has to know its record. `\x y -> x == y` is rejected. See
 `test/cases/failing/type-equality-needs-a-known-type`.
 
 **Three things are refused, and all three for the same reason.** A function
@@ -1193,7 +1193,7 @@ each parameter, so the harness evaluates the property to a closure and
 applies it to each made-up value in turn. Each case has its own step budget.
 
 **The function is a binding in the tree.** The parser makes `property "t" a
-b: s = body` into `let property: s = \a -> \b -> body; property`. The first
+b: s = body` into `let property: s = \a b -> body; property`. The first
 form kept the signature beside the tree, and the loader, which renames an
 imported type in every signature it finds, did not find it: `list<int>` in a
 property did not match the `list` that `reverse` takes. In the tree, every
@@ -1873,7 +1873,7 @@ Each of these was found by the port, and each has a case.
   `test/cases/passing/a-wildcard-arm-covers-the-rest`.
 - **The equality message says a signature fixes it.** A lambda passed to a
   generic function is read before the argument that would type it, so
-  `nub_by (\a -> \b -> a.k == b.k) xs` is refused. Reading the argument
+  `nub_by (\a b -> a.k == b.k) xs` is refused. Reading the argument
   first is not done.
 - **A case or a type a file forgot to import is an error that says where it
   is.** A case name not in scope became a new open variant, and a type name
@@ -3825,9 +3825,9 @@ and 0.36x. `state` has not moved.
 
 **Calls of more than one argument. Done.** `Compiler.Core.Arity` turns a call
 that gives a known function every argument into one `CCall`, and the machine
-gives that function a second entry that takes them all. Every other call
-still goes one argument at a time, so nothing about what a function is
-changes. That entry is the worker: it takes an int or a bool as a plain
+gives that function a second entry that takes them all. A call of a function
+nothing knows now gives every argument in one call too: see "A function
+takes all its arguments at once" below. That entry is the worker: it takes an int or a bool as a plain
 `i32`, and the closure's own entry is the wrapper. `loop` is 0.20x again
 under V8 for it, ten million steps in about 4ms.
 
@@ -3965,6 +3965,55 @@ frames down to it are copied when one does, so the old continuation still
 holds what it held. A capture marks every handler it holds as shared.
 `state-held`, which is `state` with the handler holding the count, is 20ms
 at a million against 79ms for the closure version under V8.
+
+## A function takes all its arguments at once
+
+Every function used to take one argument, so `f a b` was two calls.
+`Compiler.Core.Arity` hid that when the call could see which function it
+called. When it could not, each argument after the first cost a closure, a
+frame and an indirect call. A counter in the emitter showed where that went:
+
+- `bench/programs` made no such call at all.
+- The egg made 469 a tick, almost all from one `indexed_map` in
+  `logic/map.hnd`, whose function is a value.
+- The gui programs made as many calls through `$apply` as known calls, most
+  of them from the prelude's `fold_left` for `Array`.
+
+Currying was in the language by chance, and it made a slow call look the
+same as a fast one. So a function now takes all its arguments at once.
+
+**The language.**
+
+- `A -> B -> C` is a function of two arguments. A function that answers a
+  function has brackets: `A -> (B -> C)`.
+- `\a b -> e` is a lambda of two parameters, and `\a -> \b -> e` is a
+  lambda that answers a lambda. A typed parameter is `\x: T -> e` alone and
+  `\(x: T) y -> e` among others.
+- `let f x y = e` and `let rec f x y = e` take two parameters.
+- `f a b` gives every argument. Too few or too many is a type error that
+  says how many the function takes, and how to write the rest as a lambda,
+  `\y -> f x y`, or the call of what it answers, `(f x) y`.
+- An operation still takes one argument. In a handler that holds a value,
+  `k v s` is a call of two arguments.
+- A class's dictionaries are still passed one at a time, before the
+  function's own arguments.
+
+**The compiler.** `Lambda`, `App` and `RecBinding` hold lists, and so do
+`TFun` and `TypeFun`. Core has `CLam [Name]`, `CApp Atom [Atom]` and a
+`let rec` member with a list of parameters, and `Compiler.Core.Arity` only
+names a call it can see. A closure's block takes every parameter, as an
+entry for direct calls does. In Wasm, `$Code` and `$Closure` are the types
+of one argument, and `$Code<n>` and `$Closure<n>` of `n`. A call of one or
+two arguments of a function nothing knows goes through `$apply` or
+`$apply2`, because a continuation can be either. A call of more casts the
+closure and calls its code. `$apply2` resumes a handler that holds a value
+with the next one in the same call, so the `$Resume` that waited for it is
+gone.
+
+**What it bought.** `bench/programs` is the same within noise under V8 and
+wasmtime, as it should be, since nothing there called a value. The egg's
+native tick, 600 ticks five times, has a median of 0.16ms against 0.24ms,
+and a p90 of 0.24ms against 0.38ms.
 
 ## What the boundary really costs
 

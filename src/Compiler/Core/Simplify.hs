@@ -123,9 +123,9 @@ binders :: Core a -> [Name]
 binders (Core _ body) = here <> concatMap binders (toList body)
   where
     here = case body of
-      CLam param _ -> [param]
+      CLam params _ -> params
       CLet name _ _ -> [name]
-      CLetRec group _ -> concat [[name, param] | (name, param, _) <- group]
+      CLetRec group _ -> concat [name : params | (name, params, _) <- group]
       CMatch _ arms -> [bound | (_, bound, _) <- arms]
       CHandle _ handler ->
         maybe [] (pure . fst) (chState handler)
@@ -145,7 +145,7 @@ readsOf = read'
   where
     read' = \case
       CAtom atom -> atoms [atom]
-      CApp fn arg -> atoms [fn, arg]
+      CApp fn args -> atoms (fn : args)
       CCall fn args -> fn : atoms args
       CPrim _ args -> atoms args
       CRecord fields -> atoms (map snd fields)
@@ -192,52 +192,75 @@ walk known seen counts start atTail (Core ann body) = case body of
     | (_ : _ : _) <- components ->
         walk known seen counts start atTail (foldr (\one after -> Core ann (CLetRec (flattenSCC one) after)) rest components)
     | otherwise -> do
-        group' <- traverse (\(name, param, lambda) -> (,,) name param <$> walk known seen counts start False lambda) group
+        group' <- traverse (\(name, params, lambda) -> (,,) name params <$> walk known seen counts start False lambda) group
         -- A function alone in its group is known to the rest, so a call
         -- that gives it a known function can have a copy of its own.
         let known' = case group' of
               [one@(name, _, _)] -> M.insert name (Core ann (CLetRec [one] (Core ann (CAtom (ALit LUnit))))) known
               _ -> known
         Core ann . CLetRec group' <$> walk known' seen counts start atTail rest
-  -- A recursive function given a known function, which every call of
-  -- itself passes on unchanged: a copy of it with that function in place
-  -- of the parameter, so each call of it in the copy is a known call.
+  -- A recursive function given a known function at a parameter that every
+  -- call of itself passes on unchanged: a copy of it without that
+  -- parameter, the known function in its place, so each call of it in the
+  -- copy is a known call.
   --
   -- A known record counts too. A record of functions is what a class's
   -- methods are when they are passed, and in the copy a field read off it
   -- is the function in that field, so its calls are known calls as well.
-  CApp (AVar fn) (AVar given)
-    | Just (Core _ (CLetRec [(self, param, Core lambdaAnn (CLam next inner))] _)) <- M.lookup fn known,
+  --
+  -- A function of that one parameter, such as one that takes a class's
+  -- dictionary and answers a function, has the function it answers as its
+  -- copy, and the call is that copy.
+  CApp (AVar fn) args
+    | Just (Core _ (CLetRec [(self, params, inner)] _)) <- M.lookup fn known,
       self == fn,
-      Just (Core _ givenBody) <- M.lookup given known,
-      specialises givenBody,
-      passesOn self param inner,
+      length params == length args,
+      length params > 1 || isLambda inner,
+      ((slot, given) : _) <-
+        [ (slot, given)
+        | (slot, AVar given) <- zip [0 ..] args,
+          Just (Core _ givenBody) <- [M.lookup given known],
+          specialises givenBody,
+          passesOn self slot params inner
+        ],
       size inner <= large -> do
-        let assign = instantiate (nameType fn) (nameType given) (annType ann)
-        copy <- fresh fn {nameType = annType ann}
-        lambda <- freshen (M.singleton param (AVar given)) assign (Core lambdaAnn (CLam next inner))
+        let assign = instantiate (nameType fn) (map atomType args) (annType ann)
+            param = params !! slot
+            (kept, body') = case (without slot params, inner) of
+              ([], Core _ (CLam answered answer)) -> (answered, answer)
+              (rest, _) -> (rest, inner)
+            copyType = case nameType fn of
+              TypeFun [_] _ result -> applyOnce assign result
+              TypeFun from row result -> applyOnce assign (TypeFun (without slot from) row result)
+              other -> other
+        copy <- fresh fn {nameType = copyType}
+        lambda <- freshen (M.singleton param (AVar given)) assign (Core ann (CLam kept body'))
         case lambda of
-          Core _ (CLam next' inner') ->
+          Core _ (CLam kept' inner') ->
             walk known seen counts start atTail $
-              Core ann (CLetRec [(copy, next', callsOf self given copy inner')] (Core ann (CAtom (AVar copy))))
+              Core
+                ann
+                ( CLetRec
+                    [(copy, kept', callsOf self slot copy inner')]
+                    (Core ann (callTo copy (without slot args)))
+                )
           _ -> pure (Core ann body)
-  CApp (AVar fn) arg
-    | Just (Core _ (CLam param lambda)) <- M.lookup fn known -> do
+  CApp (AVar fn) args
+    | Just (Core _ (CLam params lambda)) <- M.lookup fn known,
+      length params == length args -> do
         once <- gets (not . S.member fn . spent)
         -- A function given a known record of functions is copied up to the
         -- size a recursive one is, because in the copy each field it reads
         -- is a known function. That is a class's methods passed to it, and
         -- it makes the call cost what a call of the instance's own
         -- function does.
-        let methods = case arg of
-              AVar given | Just (Core _ (CRecord fields)) <- M.lookup given known -> specialises (CRecord fields)
-              _ -> False
+        let methods = or [specialises (CRecord fields) | AVar given <- args, Just (Core _ (CRecord fields)) <- [M.lookup given known]]
         joined <- gets (S.member fn . joins)
         if (size lambda <= small && not joined) || (readCount fn == 1 && once) || (methods && size lambda <= large && not joined)
           then do
             modify (\supplied -> supplied {spent = S.insert fn (spent supplied)})
-            let assign = instantiate (nameType fn) (atomType arg) (annType ann)
-            copy <- freshen (M.singleton param arg) assign lambda
+            let assign = instantiate (nameType fn) (map atomType args) (annType ann)
+            copy <- freshen (M.fromList (zip params args)) assign lambda
             walk known seen counts start atTail copy
           else Core ann <$> traverse (walk known seen counts start False) body
   CMatch (AVar subject) arms
@@ -288,7 +311,7 @@ walk known seen counts start atTail (Core ann body) = case body of
         | readCount name == 1,
           CHandle handled handler <- coreBody bound',
           Just (applied, outer) <- appliedTo name rest,
-          CApp _ first <- coreBody applied,
+          CApp _ [first] <- coreBody applied,
           Just held <- holding handler first ->
             walk knownHere seenHere counts start atTail (outer (Core (coreAnn applied) (CHandle handled held)))
         | readCount name == 0 && pure' bound' -> walk knownHere seenHere counts start atTail rest
@@ -330,8 +353,8 @@ walk known seen counts start atTail (Core ann body) = case body of
         let names = S.fromList [name | (name, _, _) <- group]
          in stronglyConnComp [(one, name, filter (`S.member` names) (M.keys (uses lambda))) | one@(name, _, lambda) <- group]
       _ -> []
-    asLet (name, param, lambda) after =
-      Core ann (CLet name (Core (Ann (annSpan (coreAnn lambda)) (nameType name)) (CLam param lambda)) after)
+    asLet (name, params, lambda) after =
+      Core ann (CLet name (Core (Ann (annSpan (coreAnn lambda)) (nameType name)) (CLam params lambda)) after)
     readCount name
       | nameUnique name >= start = 2
       | otherwise = M.findWithDefault 0 name counts
@@ -365,19 +388,43 @@ appliedTo name rest = case coreBody rest of
 -- the state as soon as it is answered: to the first state by the call
 -- that started the handler, and to the next one by the clause that
 -- resumed, as @k v s@. A held handler runs the body then, with that state.
--- Its @k v@ is a function of the next state too, so a clause that hands
--- @k v@ on unapplied means the same thing.
+-- A held handler's @k@ takes the next state in the same call, @k v s@, so
+-- each use of @k@ has to be @(k v) s@: a call of @k@ whose answer is called
+-- with the state straight away. A clause that does anything else with
+-- @k v@ keeps the handler as it was.
 holding :: CoreHandler (Core Ann) -> Atom -> Maybe (CoreHandler (Core Ann))
 holding handler first = case (chState handler, chReturn handler) of
-  (Nothing, (result, Core _ (CLam state answer))) -> do
+  (Nothing, (result, Core _ (CLam [state] answer))) -> do
     clauses <- traverse (clause state) (chClauses handler)
     pure handler {chState = Just (state, first), chReturn = (result, answer), chClauses = clauses}
   _ -> Nothing
   where
     clause state one = case ccBody one of
-      Core _ (CLam param body) ->
-        Just one {ccBody = substitute (M.singleton param (AVar state)) body}
+      Core _ (CLam [param] body) -> do
+        let k = ccContinuation one
+            k' = case nameType k of
+              TypeFun from _ (TypeFun next row answer) -> k {nameType = TypeFun (from <> next) row answer}
+              other -> k {nameType = other}
+        body' <- heldResumes k k' (substitute (M.singleton param (AVar state)) body)
+        Just one {ccBody = body', ccContinuation = k'}
       _ -> Nothing
+
+-- | A clause body with every @(k v) s@ made @k v s@, or 'Nothing' when
+-- @k@ is used any other way.
+heldResumes :: Name -> Name -> Core Ann -> Maybe (Core Ann)
+heldResumes k k' = go
+  where
+    go core@(Core ann body) = case body of
+      CLet t (Core _ (CApp (AVar fn) [v])) rest
+        | fn == k,
+          M.findWithDefault 0 t (uses rest) == 1 -> case coreBody rest of
+            CApp (AVar t') [next] | t' == t -> Just (Core ann (CApp (AVar k') [v, next]))
+            CLet u (Core boundAnn (CApp (AVar t') [next])) after
+              | t' == t -> Core ann . CLet u (Core boundAnn (CApp (AVar k') [v, next])) <$> go after
+            _ -> Nothing
+      _
+        | k `elem` readsOf body -> Nothing
+        | otherwise -> Core ann <$> traverse go (coreBody core)
 
 -- | Before a match goes into each way out of a branch, each of its arms
 -- that does more than give back a value becomes a function, bound once
@@ -403,11 +450,11 @@ joinArms ways matched@(Core ann body) = case body of
       | size chosen <= joinAbove = pure ([], (label, bound, chosen))
       | otherwise = do
           let resultType = annType (coreAnn chosen)
-              fnType = TypeFun (nameType bound) RowEmpty resultType
+              fnType = TypeFun [nameType bound] RowEmpty resultType
           j <- fresh bound {nameHint = "join", nameType = fnType}
           param <- fresh bound
-          let lambda = Core (coreAnn chosen) {annType = fnType} (CLam param (substitute (M.singleton bound (AVar param)) chosen))
-              call = Core (coreAnn chosen) (CApp (AVar j) (AVar bound))
+          let lambda = Core (coreAnn chosen) {annType = fnType} (CLam [param] (substitute (M.singleton bound (AVar param)) chosen))
+              call = Core (coreAnn chosen) (CApp (AVar j) [AVar bound])
           modify (\supplied -> supplied {joins = S.insert j (joins supplied)})
           pure ([(j, lambda)], (label, bound, call))
 
@@ -491,22 +538,43 @@ large :: Int
 large = 200
 
 -- | Whether a function's body uses its own name only to call itself with
--- its first parameter, so that parameter is the same in every call.
-passesOn :: Name -> Name -> Core a -> Bool
-passesOn self param body = M.findWithDefault 0 self (uses body) == calls body
+-- every argument, the one at this slot its own parameter there, so that
+-- parameter is the same in every call.
+passesOn :: Name -> Int -> [Name] -> Core a -> Bool
+passesOn self slot params body = M.findWithDefault 0 self (uses body) == calls body
   where
     calls (Core _ inner) =
       ( case inner of
-          CApp (AVar fn) (AVar arg) | fn == self && arg == param -> 1
+          CApp (AVar fn) args
+            | fn == self,
+              length args == length params,
+              AVar arg <- args !! slot,
+              arg == params !! slot ->
+                1
           _ -> 0
       )
         + sum (map calls (toList inner))
 
--- | In a copy, each call of the function with the known one is the copy.
-callsOf :: Name -> Name -> Name -> Core a -> Core a
-callsOf self given copy (Core ann inner) = Core ann $ case inner of
-  CApp (AVar fn) (AVar arg) | fn == self && arg == given -> CAtom (AVar copy)
-  other -> callsOf self given copy <$> other
+-- | In a copy, each call of the function is a call of the copy, without the
+-- argument at the slot.
+callsOf :: Name -> Int -> Name -> Core a -> Core a
+callsOf self slot copy (Core ann inner) = Core ann $ case inner of
+  CApp (AVar fn) args | fn == self -> callTo copy (without slot args)
+  other -> callsOf self slot copy <$> other
+
+-- | A call of a copy with what is left of the arguments. With nothing left
+-- the copy is the function the call answered, so the call is the copy.
+callTo :: Name -> [Atom] -> CoreF (Core a)
+callTo copy [] = CAtom (AVar copy)
+callTo copy rest = CApp (AVar copy) rest
+
+isLambda :: Core a -> Bool
+isLambda (Core _ CLam {}) = True
+isLambda _ = False
+
+-- | A list without the element at a position.
+without :: Int -> [a] -> [a]
+without slot xs = take slot xs <> drop (slot + 1) xs
 
 size :: Core a -> Int
 size (Core _ body) = 1 + sum (map size (toList body))
@@ -523,13 +591,13 @@ atomType = \case
     LInt64 _ -> TypeInt64
     LUnit -> TypeUnit
 
--- | The type variables of a function's own type, as the call uses them: its
--- parameter is the argument's type, and its result the call's.
-instantiate :: Type -> Type -> Type -> Subst
-instantiate fnType argType resultType = Subst (go mempty pairs) mempty
+-- | The type variables of a function's own type, as the call uses them:
+-- each parameter is its argument's type, and its result the call's.
+instantiate :: Type -> [Type] -> Type -> Subst
+instantiate fnType argTypes resultType = Subst (go mempty pairs) mempty
   where
     pairs = case fnType of
-      TypeFun param _ result -> [(param, argType), (result, resultType)]
+      TypeFun params _ result -> zip params argTypes <> [(result, resultType)]
       _ -> []
     go assigned [] = assigned
     go assigned ((general, specific) : rest) = case (general, specific) of
@@ -537,7 +605,7 @@ instantiate fnType argType resultType = Subst (go mempty pairs) mempty
         | M.member var assigned -> go assigned rest
         | specific == TypeVar var -> go assigned rest
         | otherwise -> go (M.insert var specific assigned) rest
-      (TypeFun a _ b, TypeFun c _ d) -> go assigned ((a, c) : (b, d) : rest)
+      (TypeFun a _ b, TypeFun c _ d) | length a == length c -> go assigned (zip a c <> ((b, d) : rest))
       (TypeRecord xs _, TypeRecord ys _) -> go assigned (matching xs ys <> rest)
       (TypeVariant xs _, TypeVariant ys _) -> go assigned (matching xs ys <> rest)
       (TypeNamed a as, TypeNamed b bs) | a == b -> go assigned (zip as bs <> rest)
@@ -588,7 +656,7 @@ applyOnce subst = go
       TypeNamed name args -> TypeNamed name (map go args)
       TypeArray held -> TypeArray (go held)
       TypeApply held args -> applyTo (go held) (map go args)
-      TypeFun from row to -> TypeFun (go from) (goRow row) (go to)
+      TypeFun from row to -> TypeFun (map go from) (goRow row) (go to)
       other -> other
     goRow = \case
       RowExtend label args rest -> RowExtend label (map go args) (goRow rest)
@@ -598,7 +666,7 @@ applyOnce subst = go
 substitute :: M.Map Name Atom -> Core a -> Core a
 substitute assign (Core ann body) = Core ann $ case body of
   CAtom atom -> CAtom (atom' atom)
-  CApp fn arg -> CApp (atom' fn) (atom' arg)
+  CApp fn args -> CApp (atom' fn) (map atom' args)
   CCall fn args -> CCall (name' fn) (map atom' args)
   CPrim op args -> CPrim op (map atom' args)
   CRecord fields -> CRecord [(label, atom' atom) | (label, atom) <- fields]
@@ -641,11 +709,11 @@ freshen given assign core = do
     -- Binders are renamed by the map, and every annotation gets the types.
     retypeAll renames (Core ann body) =
       Core ann {annType = applyOnce assign (annType ann)} $ case body of
-        CLam param inner -> CLam (rename param) (retypeAll renames inner)
+        CLam params inner -> CLam (map rename params) (retypeAll renames inner)
         CLet name bound rest -> CLet (rename name) (retypeAll renames bound) (retypeAll renames rest)
         CLetRec group rest ->
           CLetRec
-            [(rename name, rename param, retypeAll renames lambda) | (name, param, lambda) <- group]
+            [(rename name, map rename params, retypeAll renames lambda) | (name, params, lambda) <- group]
             (retypeAll renames rest)
         CMatch subject arms ->
           CMatch subject [(label, rename bound, retypeAll renames chosen) | (label, bound, chosen) <- arms]

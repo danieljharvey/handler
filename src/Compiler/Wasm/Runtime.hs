@@ -23,9 +23,12 @@ import Compiler.Wasm.Floats (floatHelpers)
 -- not. So two equal ints are either two equal i31s or two @$Num@s, and never
 -- one of each.
 --
--- @$Code@ is one signature for every block, so any block can
--- @return_call_ref@ any other. The four registers are its parameters, and
--- only the block that finds a null continuation returns.
+-- @$Code@ is the signature of every block that takes one argument, so any
+-- such block can @return_call_ref@ any other. The four registers are its
+-- parameters, and only the block that finds a null continuation returns.
+-- A closure of more parameters has the same signature with the others after
+-- it: @$Code2@ here, and one for each larger count the program uses from
+-- "Compiler.Wasm.Emit".
 types :: String
 types =
   unlines
@@ -111,15 +114,16 @@ types =
       "                      (result (ref eq))))",
       "    (type $Closure (sub $Value (struct (field $code (ref $Code))",
       "                                       (field $env (ref $Env)))))",
+      "    (type $Code2 (func (param (ref eq)) (param (ref null eq)) (param (ref null eq))",
+      "                       (param (ref $Env)) (param (ref null $Frame)) (param (ref eq))",
+      "                       (result (ref eq))))",
+      "    (type $Closure2 (sub $Value (struct (field $code (ref $Code2))",
+      "                                        (field $env (ref $Env)))))",
       -- A captured continuation is the frames from the head down to the mark
       -- that caught it, the mark included. The search has to find that mark
       -- anyway, and nothing has to count the frames on the way.
       "    (type $Cont (sub $Value (struct (field $head (ref null $Frame))",
       "                                    (field $mark (ref $Mark)))))",
-      -- The continuation of a handler that holds a value, given what to
-      -- resume with and waiting for the value to hold next.
-      "    (type $Resume (sub $Value (struct (field $cont (ref $Cont))",
-      "                                      (field $value (ref eq)))))",
       -- A clause that runs in place answers to the perform's continuation
       -- and is given no captured one. See "Compiler.Core.Resume".
       "    (type $Clause (struct (field $op i32)",
@@ -900,25 +904,12 @@ helpers =
       "  (func $apply (param $fn (ref eq)) (param $arg (ref eq))",
       "        (param $k (ref null $Frame)) (result (ref eq))",
       "    (local $c (ref $Closure))",
-      "    (local $t (ref $Cont))",
-      "    (local $resume (ref $Resume))",
+      -- The continuation of a handler that holds nothing.
       "    (if (ref.test (ref $Cont) (local.get $fn))",
       "      (then",
-      "        (local.set $t (ref.cast (ref $Cont) (local.get $fn)))",
-      -- A handler that holds a value resumes with the next one too, so the
-      -- first argument waits for the second.
-      "        (if (i32.eqz (ref.is_null (struct.get $Mark $state (struct.get $Cont $mark (local.get $t)))))",
-      "          (then (return_call $ret (struct.new $Resume (local.get $t) (local.get $arg)) (local.get $k))))",
       "        (return_call $ret",
       "          (local.get $arg)",
-      "          (call $relink (local.get $t) (local.get $k) (i32.const 0) (ref.null eq)))))",
-      "    (if (ref.test (ref $Resume) (local.get $fn))",
-      "      (then",
-      "        (local.set $resume (ref.cast (ref $Resume) (local.get $fn)))",
-      "        (return_call $ret",
-      "          (struct.get $Resume $value (local.get $resume))",
-      "          (call $relink (struct.get $Resume $cont (local.get $resume)) (local.get $k)",
-      "            (i32.const 1) (local.get $arg)))))",
+      "          (call $relink (ref.cast (ref $Cont) (local.get $fn)) (local.get $k) (i32.const 0) (ref.null eq)))))",
       "    (local.set $c (ref.cast (ref $Closure) (local.get $fn)))",
       "    (return_call_ref $Code",
       "      (local.get $arg)",
@@ -927,6 +918,28 @@ helpers =
       "      (struct.get $Closure $env (local.get $c))",
       "      (local.get $k)",
       "      (struct.get $Closure $code (local.get $c))))",
+      "",
+      -- A call of two arguments of a function nothing knows. A continuation
+      -- of a handler that holds a value takes two: what to resume with, and
+      -- the value to hold next.
+      "  (func $apply2 (param $fn (ref eq)) (param $arg (ref eq)) (param $next (ref eq))",
+      "        (param $k (ref null $Frame)) (result (ref eq))",
+      "    (local $c (ref $Closure2))",
+      "    (if (ref.test (ref $Cont) (local.get $fn))",
+      "      (then",
+      "        (return_call $ret",
+      "          (local.get $arg)",
+      "          (call $relink (ref.cast (ref $Cont) (local.get $fn)) (local.get $k)",
+      "            (i32.const 1) (local.get $next)))))",
+      "    (local.set $c (ref.cast (ref $Closure2) (local.get $fn)))",
+      "    (return_call_ref $Code2",
+      "      (local.get $arg)",
+      "      (local.get $fn)",
+      "      (ref.null eq)",
+      "      (struct.get $Closure2 $env (local.get $c))",
+      "      (local.get $k)",
+      "      (local.get $next)",
+      "      (struct.get $Closure2 $code (local.get $c))))",
       "",
       -- The nearest mark at or below @f@. A frame records it when it is
       -- pushed, and a mark is its own answer.

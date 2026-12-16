@@ -191,7 +191,7 @@ reach source program =
         Just (Just binder) -> always mempty {foundRefs = S.singleton binder}
         Just Nothing -> mempty
         Nothing -> names [v]
-      Lambda p _ inner -> walk (M.insert p Nothing env) inner
+      Lambda params inner -> walk (foldl (\acc (p, _) -> M.insert p Nothing acc) env params) inner
       Let n said bound rest ->
         let binder = (spanStart at, n)
             reported = reportable at n
@@ -204,7 +204,7 @@ reach source program =
             one b =
               let binder = (spanStart at, rbName b)
                   reported = reportable at (rbName b)
-                  value = walk (M.insert (rbParam b) Nothing inner) (rbBody b) <> foldMap (names . S.toList . tyNames) (rbSignature b)
+                  value = walk (foldl (\acc p -> M.insert p Nothing acc) inner (rbParams b)) (rbBody b) <> foldMap (names . S.toList . tyNames) (rbSignature b)
                in (if not reported then value else under binder value)
                     <> seen reported binder
          in foldMap one group <> walk inner rest
@@ -308,7 +308,7 @@ tyNames = \case
   TNamed (TyName n) args -> S.insert n (foldMap tyNames args)
   TVariant cases -> S.fromList [c | (Label c, _) <- cases] <> foldMap (tyNames . snd) cases
   TRecord fields -> foldMap (tyNames . snd) fields
-  TFun from to -> tyNames from <> tyNames to
+  TFun from to -> foldMap tyNames from <> tyNames to
   TArray inner -> tyNames inner
   TApply _ args -> foldMap tyNames args
   TConstrained inner constraints -> S.fromList [c | (TyName c, _) <- constraints] <> tyNames inner

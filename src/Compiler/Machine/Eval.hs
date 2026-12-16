@@ -42,9 +42,6 @@ data MValue
   | MVariant Label MValue
   | MArray (Seq MValue)
   | MCont MKont
-  | -- | A continuation of a handler that holds a value, given what to
-    -- resume with and waiting for the value to hold next.
-    MResume MKont MValue
   deriving (Eq, Ord)
 
 instance Show MValue where
@@ -55,7 +52,6 @@ instance Show MValue where
     "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (MArray values) = "[" <> intercalate ", " (map show (toList values)) <> "]"
   show (MCont _) = "MCont"
-  show MResume {} = "MResume"
 
 -- | A handler, with its captures already taken.
 data MRuntimeHandler = MRuntimeHandler
@@ -182,8 +178,8 @@ machineStep program (MExec body act k) = case body of
     MLit (LBool False) -> MMore (MExec that act k)
     other -> MStuck ("cannot use " <> show other <> " as a bool")
   BReturn operand -> with act operand (\value -> MMore (MRet value k))
-  BTail fn arg -> with act fn $ \fnValue ->
-    with act arg $ \argValue -> applyValue program fnValue argValue k
+  BTail fn args -> with act fn $ \fnValue ->
+    withAll act args $ \values -> applyValue program fnValue values k
   -- The block reads the closure's environment, and the closure is its self.
   BCall blockId fn args -> with act fn $ \fnValue -> withAll act args $ \values ->
     case (fnValue, values) of
@@ -236,17 +232,15 @@ enter program blockId act k = case M.lookup blockId (mpBlocks program) of
   Nothing -> MStuck ("no block " <> show blockId)
   Just block -> MMore (MExec (bBody block) act k)
 
-applyValue :: MachineProgram -> MValue -> MValue -> MKont -> MStep
-applyValue program fnValue argValue k = case fnValue of
-  MClosure blockId env ->
-    enter program blockId (MActivation argValue (Just fnValue) Nothing env mempty mempty Nothing) k
-  -- A handler that holds a value resumes with the next one too, so the
-  -- first argument waits for the second.
-  MCont captured
-    | Just _ <- stateOf captured -> MMore (MRet (MResume captured argValue) k)
-    | otherwise -> MMore (MRet argValue (captured <> k))
-  MResume captured value -> MMore (MRet value (holding argValue captured <> k))
-  other -> MStuck ("cannot apply " <> show other <> ", it is not a function")
+-- | Call a value with every argument it takes.
+applyValue :: MachineProgram -> MValue -> [MValue] -> MKont -> MStep
+applyValue program fnValue values k = case (fnValue, values) of
+  (MClosure blockId env, first : rest) ->
+    enter program blockId (MActivation first (Just fnValue) Nothing env mempty (Seq.fromList rest) Nothing) k
+  -- A handler that holds a value resumes with the next one as well.
+  (MCont captured, [value, next]) | Just _ <- stateOf captured -> MMore (MRet value (holding next captured <> k))
+  (MCont captured, [value]) | Nothing <- stateOf captured -> MMore (MRet value (captured <> k))
+  _ -> MStuck ("cannot call " <> show fnValue <> " with " <> show (length values) <> " arguments")
 
 -- | A clause and a return clause are no closure, so what they would read as
 -- themselves is free. What the handler holds goes there, as 'OState'.

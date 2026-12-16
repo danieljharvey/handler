@@ -56,7 +56,7 @@ renameBlock renames block = block {bBody = body (bBody block)}
       BMatch subject arms -> BMatch (operand subject) [(label, ty, body chosen) | (label, ty, chosen) <- arms]
       BIf condition this that -> BIf (operand condition) (body this) (body that)
       BReturn value -> BReturn (operand value)
-      BTail fn arg -> BTail (operand fn) (operand arg)
+      BTail fn args -> BTail (operand fn) (map operand args)
       BCall blockId fn args -> BCall (to blockId) (operand fn) (operands args)
       BPerform effect operation arg -> BPerform effect operation (operand arg)
       BPureCall blockId fn args ty after rest -> BPureCall (to blockId) (operand fn) (operands args) ty (frame after) (body rest)

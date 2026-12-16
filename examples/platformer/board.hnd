@@ -23,7 +23,7 @@ let char_at s i: String -> Int -> String = take (drop s i) 1;
 export let layer width height tiles turns: Int -> Int -> String -> String -> Board =
   indexed_map
     (
-      \x -> \y -> \u -> (
+      \x y u -> (
         let i = y * width + x;
         Cell {
           tile: decode_tile (char_at tiles i),
@@ -98,13 +98,7 @@ export let night_layer level: LevelData -> Board =
 -- begin, since this has none left.
 export let without_starts b: Board -> Board =
   indexed_map
-    (
-      \x -> \y -> \c -> match c.tile with {
-        PlayerStart -> sky,
-        Enemy -> sky,
-        _ -> c
-      }
-    )
+    (\x y c -> match c.tile with { PlayerStart -> sky, Enemy -> sky, _ -> c })
     b;
 test "a layer reads its characters" =
   (

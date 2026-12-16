@@ -1,4 +1,4 @@
 -- == at a type nothing settles is Eq of that type, which a binding around
 -- it takes. Here there is no binding: the lambda is what the program
 -- answers, so nothing says what x and y are.
-\x -> \y -> x == y
+\x y -> x == y

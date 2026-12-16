@@ -81,11 +81,11 @@ let rec rows_text rows: List<List<String>> -> String =
 
 let render gs: GameState -> String =
   (
-    let cells = indexed_map (\x -> \y -> \t -> tile_text t) gs.board;
+    let cells = indexed_map (\x y t -> tile_text t) gs.board;
     let drawn =
       fold_left
         (
-          \g -> \p -> set
+          \g p -> set
             g
             (nearest (total_x p.coords))
             (nearest (total_y p.coords))

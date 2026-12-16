@@ -1,20 +1,21 @@
 -- \s: T -> body gives the parameter a type, so a spread knows its record
 -- where nothing else says. A type with an arrow in it goes in brackets. A
--- lambda checked against an arrow takes its parameter from it, so a
--- lambda in a field or an argument needs no type.
+-- lambda of more parameters puts each typed one in brackets with its type,
+-- \(f: T) n -> body. A lambda checked against an arrow takes its
+-- parameters from it, so a lambda in a field or an argument needs no type.
 type State = { done: Int, name: String }
 
 effect tasks<s> { fork: { label: String, task: Unit -> s -> s } -> Unit }
 
 let bump = \s: State -> { ...s, done: s.done + 1 };
 
-let twice = \f: (Int -> Int) -> \n -> f (f n);
+let twice = \(f: Int -> Int) n -> f (f n);
 
 let load state: State -> State =
   (
     perform fork {
       label: "slow",
-      task: \u -> \s: State -> { ...s, done: s.done + 10 }
+      task: \u (s: State) -> { ...s, done: s.done + 10 }
     };
     state
   );

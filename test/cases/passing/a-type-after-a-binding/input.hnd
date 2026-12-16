@@ -17,4 +17,4 @@ let _none = Red;
 
 test "flips" = perform equal { title: "red", got: flip Green, want: Red };
 
-pick (\l -> \n -> match flip l with { Red -> n, Green -> 2 })
+pick (\l n -> match flip l with { Red -> n, Green -> 2 })

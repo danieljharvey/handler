@@ -46,8 +46,8 @@ import Compiler.Types
 import Compiler.Unit
   ( Ref (..),
     Unit (..),
-    UnitId (..),
     UnitHash,
+    UnitId (..),
     Units (..),
     freeVars,
     hashText,
@@ -619,7 +619,6 @@ visitAs role files path stack done = do
               kept = made {modReexports = reexports}
           pure (record path visit' stats done', resolved, program, items)
 
-
 -- | What a message calls a file. The one a build starts from is @input@,
 -- the way it always has been, wherever it is.
 labelOf :: Bool -> FilePath -> String
@@ -839,12 +838,12 @@ signatureNames (Expr at body) = here <> foldMap signatureNames body
   where
     here = case body of
       Let _ (Just said) _ _ -> [(n, at) | n <- tyNames' said]
-      Lambda _ (Just said) _ -> [(n, at) | n <- tyNames' said]
+      Lambda params _ -> [(n, at) | (_, Just said) <- params, n <- tyNames' said]
       LetRec group _ -> [(n, at) | Just said <- map rbSignature group, n <- tyNames' said]
       _ -> []
     tyNames' = \case
       TNamed n args -> n : concatMap tyNames' args
-      TFun from to -> tyNames' from <> tyNames' to
+      TFun from to -> concatMap tyNames' from <> tyNames' to
       TArray inner -> tyNames' inner
       TApply _ args -> concatMap tyNames' args
       TRecord fields -> concatMap (tyNames' . snd) fields
@@ -1082,7 +1081,7 @@ renameValues globals methods = go methods
               [ b
                   { rbName = suffixed (rbName b),
                     rbSignature = renameTy globals mempty <$> rbSignature b,
-                    rbBody = renameFree (M.delete (rbParam b) env') (renameExpr globals (rbBody b))
+                    rbBody = renameFree (foldr M.delete env' (rbParams b)) (renameExpr globals (rbBody b))
                   }
               | b <- group
               ]
@@ -1153,7 +1152,7 @@ renameTy r params = go
       TNamed n args -> TNamed (look (rTypes r) n) (map go args)
       TRecord fields -> TRecord [(f, go t) | (f, t) <- fields]
       TVariant cases -> TVariant [(look (rCases r) c, go t) | (c, t) <- cases]
-      TFun from to -> TFun (go from) (go to)
+      TFun from to -> TFun (map go from) (go to)
       TArray inner -> TArray (go inner)
       TApply v args -> TApply v (map go args)
       -- A constraint names a class, which an import renames as a type.
@@ -1224,12 +1223,12 @@ renameFree env e@(Expr at body)
   | M.null env = e
   | otherwise = Expr at $ case body of
       Var n -> Var (look env n)
-      Lambda p said inner -> Lambda p said (renameFree (M.delete p env) inner)
+      Lambda params inner -> Lambda params (renameFree (foldr (M.delete . fst) env params) inner)
       Let n said bound rest -> Let n said (renameFree env bound) (renameFree (M.delete n env) rest)
       LetRec group rest ->
         let inner = foldr (M.delete . rbName) env group
          in LetRec
-              [b {rbBody = renameFree (M.delete (rbParam b) inner) (rbBody b)} | b <- group]
+              [b {rbBody = renameFree (foldr M.delete inner (rbParams b)) (rbBody b)} | b <- group]
               (renameFree inner rest)
       Match subject arms ->
         Match
@@ -1320,7 +1319,7 @@ reachedValues program values = filter (any (`S.member` reached) . valueNames) va
     valueFree = \case
       ValueLet _ _ bound -> freeVars bound
       ValueGroup group ->
-        foldMap (\b -> S.delete (rbParam b) (freeVars (rbBody b))) group
+        foldMap (\b -> foldr S.delete (freeVars (rbBody b)) (rbParams b)) group
           `S.difference` S.fromList (map rbName group)
     reached = go S.empty (S.toList roots)
     go seen [] = seen

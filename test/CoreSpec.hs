@@ -91,7 +91,7 @@ capturedBy = hints (\core -> maybe mempty id (captured core))
 
 captured :: Core a -> Maybe (S.Set Name)
 captured (Core _ body) = case body of
-  CLam param lambdaBody -> Just (freeVarsOfLambda param lambdaBody)
+  CLam params lambdaBody -> Just (freeVarsOfLambda params lambdaBody)
   -- The instances every program has come first, and are not the program's.
   CLetRec group letBody | any (\(name, _, _) -> '@' `elem` nameHint name) group -> captured letBody
   CLet name _ letBody | '@' `elem` nameHint name -> captured letBody

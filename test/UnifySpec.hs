@@ -69,7 +69,7 @@ typeTests =
           ( do
               a <- freshType
               row <- freshRow
-              unify noSpan (TypeFun a row TypeUnit) (TypeFun TypeInt RowEmpty TypeUnit)
+              unify noSpan (TypeFun [a] row TypeUnit) (TypeFun [TypeInt] RowEmpty TypeUnit)
               zonkType a
           )
           @?= Right TypeInt,
@@ -79,13 +79,13 @@ typeTests =
           ( do
               a <- freshType
               row <- freshRow
-              unify noSpan a (TypeFun a row TypeUnit)
+              unify noSpan a (TypeFun [a] row TypeUnit)
           )
           @?= Left
             ( OccursCheck
                 noSpan
                 (TypeVarId 0)
-                (TypeFun (TypeVar (TypeVarId 0)) (RowVar (RowVarId 1)) TypeUnit)
+                (TypeFun [TypeVar (TypeVarId 0)] (RowVar (RowVarId 1)) TypeUnit)
             )
     ]
 

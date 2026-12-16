@@ -22,8 +22,8 @@ let run first =
   (
     handle body () with state {
       return x -> \s -> x * 1000 + s,
-      get u k -> \s -> k s s,
-      put v k -> \s -> (let r = k () v; r + s),
+      get u k -> \s -> (k s) s,
+      put v k -> \s -> (let r = (k ()) v; r + s),
       bump u k -> \s -> (let _w = perform say s; apply (k ()) (s + 5))
     }
   )
@@ -34,9 +34,9 @@ let twice =
     let h =
       handle perform get () with state {
         return x -> \s -> x + s,
-        get u k -> \s -> k s s,
-        put v k -> \s -> k () v,
-        bump u k -> \s -> k () s
+        get u k -> \s -> (k s) s,
+        put v k -> \s -> (k ()) v,
+        bump u k -> \s -> (k ()) s
       };
     h 1 + h 2
   );

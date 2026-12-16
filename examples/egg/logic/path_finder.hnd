@@ -111,7 +111,12 @@ let iterate_path_list path_map items: Grid<Bool> -> List<PathEntry> -> List<Path
   (
     let found = found_numbers path_map (concat (list_to_items items));
     fold_map_path_list
-      (item_list_to_new_list_by path_map (on_a_path path_map found))
+      (
+        \xs -> item_list_to_new_list_by
+          path_map
+          (\c -> on_a_path path_map found c)
+          xs
+      )
       (list_to_items items)
   );
 

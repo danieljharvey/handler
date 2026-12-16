@@ -165,16 +165,19 @@ useIn text offset w program =
       Var (Identifier n)
         | covers at, written n == w -> Just (maybe (Free (written n)) Bound (M.lookup n scope))
         | otherwise -> Nothing
-      Lambda (Identifier x) _ inner ->
+      Lambda params inner ->
         let from = if spanStart at == spanStart (exprAnn inner) then headAt else spanStart at
-         in go (M.insert x (nameAfter from x) scope) headAt inner
+            scope' = foldl (\acc (Identifier x, _) -> M.insert x (nameAfter from x) acc) scope params
+         in go scope' headAt inner
       Let (Identifier n) _ value rest ->
         firstOf [go scope (spanStart at) value, go (M.insert n (nameAfter (spanStart at) n) scope) headAt rest]
       LetRec group rest ->
         let named = [(b, nameAfter (spanStart at) n) | b@RecBinding {rbName = Identifier n} <- group]
             scope' = M.union (M.fromList [(n, there) | (RecBinding {rbName = Identifier n}, there) <- named]) scope
          in firstOf $
-              [go (M.insert p (nameAfter there p) scope') there (rbBody b) | (b, there) <- named, let Identifier p = rbParam b]
+              [ go (foldl (\acc (Identifier p) -> M.insert p (nameAfter there p) acc) scope' (rbParams b)) there (rbBody b)
+              | (b, there) <- named
+              ]
                 <> [go scope' headAt rest]
       Match scrutinee arms ->
         firstOf $
@@ -257,7 +260,7 @@ typeAt analysis offset
         | Just name <- M.lookup (S.fromList (map fst cases)) (analysisVariants analysis) -> TypeNamed name []
       TypeVariant cases tailVar -> TypeVariant [(l, named t) | (l, t) <- cases] tailVar
       TypeRecord fields tailVar -> TypeRecord [(l, named t) | (l, t) <- fields] tailVar
-      TypeFun from row to -> TypeFun (named from) row (named to)
+      TypeFun from row to -> TypeFun (map named from) row (named to)
       TypeNamed name args -> TypeNamed name (map named args)
       TypeArray held -> TypeArray (named held)
       TypeApply held args -> TypeApply (named held) (map named args)
@@ -293,7 +296,7 @@ typeAt analysis offset
               _ -> Nothing
     -- The n-th argument of a function type.
     argument n = \case
-      TypeFun from _ to -> if n == 0 then Just from else argument (n - 1) to
+      TypeFun from _ _ -> listToMaybe (drop n from)
       _ -> Nothing
     inHead u = case [spanStart (typedSpan (exprAnn tree)) | tree <- typedUnitTrees u] of
       [] -> False

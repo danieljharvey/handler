@@ -49,7 +49,7 @@ export let works_switches k: EnemyKind -> Bool = k == Drifter;
 export let blades_of night first b: Bool -> Int -> Board -> List<Blade> =
   map_with_index
     (
-      \i -> \at -> match at.value.tile with {
+      \i at -> match at.value.tile with {
         Enemy k ->
           Blade {
             x: at.x * cell_size + (cell_size - blade_size) / 2,

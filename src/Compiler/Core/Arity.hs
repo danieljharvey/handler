@@ -1,25 +1,13 @@
--- | Calls that supply every argument at once.
+-- | Calls of a function whose definition is known.
 --
--- @let rec loop n acc = ..@ is a function of one argument that answers
--- another, so @loop (n - 1) (acc + 1)@ is two applications. The first builds
--- a closure only for the second to enter it. When the call can see which
--- function it is calling, and gives it every argument it takes, the closure
--- is not needed: this pass turns the two applications into one 'CCall'.
+-- Every call gives a function every argument it takes, so a call needs no
+-- closure for the arguments it has not had yet. When the call can see which
+-- function it is calling, it can also name its code: this pass turns
+-- @f a b@ into a 'CCall', so it is direct and its arguments can be plain
+-- numbers, rather than a call through @$apply@ to whatever a value turns out
+-- to hold.
 --
--- A function of one argument is called the same way. There is no closure to
--- save, but the call names its code, so it is direct and its argument can be
--- a plain number, rather than a call through '$apply' to whatever a value
--- turns out to hold.
---
--- A function's arity is how many lambdas its definition starts with, one
--- straight inside the other. A @let@ between two of them stops the count,
--- because then the first application does work of its own.
---
--- The rewrite moves the first application later, to where the last one is.
--- That is safe because applying a function of more than one argument to its
--- first only builds a closure. It performs nothing and it cannot fail, so no
--- program can tell when it happened. The arguments are atoms, and every name
--- is unique, so each one means the same thing at the later place.
+-- A function's arity is how many parameters its lambda takes.
 module Compiler.Core.Arity (saturate, arity, arities, called, pureFunctions, pureUnder) where
 
 import Compiler.Core.Types
@@ -56,24 +44,21 @@ called core@(Core _ body) = here <> foldMap called (children core)
 pureFunctions :: Core a -> S.Set Name
 pureFunctions program = go (M.keysSet bodies)
   where
-    known = arities program
     bodies = M.fromList (definitions program)
     go candidates =
-      let kept = M.keysSet (M.filter (pureUnder known candidates) (M.restrictKeys bodies candidates))
+      let kept = M.keysSet (M.filter (pureUnder candidates) (M.restrictKeys bodies candidates))
        in if kept == candidates then candidates else go kept
 
--- | Whether running a term can perform nothing, given the arity of every
--- known function and which of them are pure. See 'pureFunctions'.
-pureUnder :: M.Map Name Int -> S.Set Name -> Core a -> Bool
-pureUnder known candidates = go
+-- | Whether running a term can perform nothing, given which known functions
+-- are pure. A call of a function nothing knows may perform. See
+-- 'pureFunctions'.
+pureUnder :: S.Set Name -> Core a -> Bool
+pureUnder candidates = go
   where
     go (Core _ body) = case body of
       CPerform {} -> False
       CAnswerHolding {} -> False
       CHandle {} -> False
-      -- Applying a function of more than one argument to its first only
-      -- builds a closure.
-      CApp (AVar fn) _ -> maybe False (> 1) (M.lookup fn known)
       CApp _ _ -> False
       CCall fn _ -> fn `S.member` candidates
       CLam {} -> True
@@ -85,16 +70,14 @@ definitions :: Core a -> [(Name, Core a)]
 definitions core@(Core _ body) = here <> concatMap definitions (children core)
   where
     here = case body of
-      CLetRec group _ -> [(name, innermost lambdaBody) | (name, _, lambdaBody) <- group]
-      CLet name bound _ | arity bound >= 1 -> [(name, innermost bound)]
+      CLetRec group _ -> [(name, lambdaBody) | (name, _, lambdaBody) <- group]
+      CLet name (Core _ (CLam _ inner)) _ -> [(name, inner)]
       _ -> []
-    innermost (Core _ (CLam _ inner)) = innermost inner
-    innermost other = other
 
--- | How many lambdas a term starts with.
+-- | How many parameters a term takes, if it is a lambda.
 arity :: Core a -> Int
 arity (Core _ body) = case body of
-  CLam _ inner -> 1 + arity inner
+  CLam params _ -> length params
   _ -> 0
 
 -- | Every function, by name, with how many arguments it takes. Names are
@@ -103,7 +86,7 @@ arities :: Core a -> M.Map Name Int
 arities core@(Core _ body) = here <> foldMap arities (children core)
   where
     here = case body of
-      CLetRec group _ -> mconcat [function name (1 + arity lambdaBody) | (name, _, lambdaBody) <- group]
+      CLetRec group _ -> mconcat [function name (length params) | (name, params, _) <- group]
       CLet name bound _ -> function name (arity bound)
       _ -> mempty
     function name n
@@ -114,67 +97,9 @@ rewrite :: M.Map Name Int -> Core a -> Core a
 rewrite known = go
   where
     go core@(Core ann body) = case body of
-      CLet t bound rest
-        | CApp (AVar fn) first <- coreBody bound,
-          Just n <- M.lookup fn known,
-          n >= 2,
-          uses t rest == 1,
-          Just rest' <- chase fn n [first] t rest ->
-            go rest'
-      -- One argument is every argument.
-      CApp (AVar fn) arg
-        | M.lookup fn known == Just 1 -> Core ann (CCall fn [arg])
+      CApp (AVar fn) args
+        | M.lookup fn known == Just (length args) -> Core ann (CCall fn args)
       _ -> Core ann (go <$> coreBody core)
-
-    -- Follow the one place @t@ is used. @args@ is what has been supplied so
-    -- far, in order, and @t@ is what a call with only those would answer.
-    chase fn n args t (Core ann body) = case body of
-      CApp (AVar t') next
-        | t' == t, length args + 1 == n -> Just (Core ann (CCall fn (args <> [next])))
-      CLet x bound rest
-        | CApp (AVar t') next <- coreBody bound,
-          t' == t ->
-            if length args + 1 == n
-              then Just (Core ann (CLet x (Core (coreAnn bound) (CCall fn (args <> [next]))) rest))
-              else
-                if uses x rest == 1
-                  then chase fn n (args <> [next]) x rest
-                  else Nothing
-        | uses t bound == 0 -> Core ann . CLet x bound <$> chase fn n args t rest
-      CLetRec group rest
-        | all (\(_, _, lambdaBody) -> uses t lambdaBody == 0) group -> Core ann . CLetRec group <$> chase fn n args t rest
-      -- One branch uses it, so that is the branch it moves into.
-      CIf condition this that
-        | uses t this == 0 -> Core ann . CIf condition this <$> chase fn n args t that
-        | uses t that == 0 -> (\this' -> Core ann (CIf condition this' that)) <$> chase fn n args t this
-      CMatch subject arms -> case break (\(_, _, armBody) -> uses t armBody > 0) arms of
-        (before, (label, bound, armBody) : after)
-          | all (\(_, _, other) -> uses t other == 0) after ->
-              (\armBody' -> Core ann (CMatch subject (before <> [(label, bound, armBody')] <> after)))
-                <$> chase fn n args t armBody
-        _ -> Nothing
-      _ -> Nothing
-
--- | How many times a name is read.
-uses :: Name -> Core a -> Int
-uses name core@(Core _ body) = here + sum (map (uses name) (children core))
-  where
-    here = case body of
-      CAtom atom -> atom' atom
-      CApp fn arg -> atom' fn + atom' arg
-      CCall fn args -> (if fn == name then 1 else 0) + sum (map atom' args)
-      CPrim _ atoms -> sum (map atom' atoms)
-      CRecord fields -> sum (map (atom' . snd) fields)
-      CField record _ -> atom' record
-      CVariant _ payload -> atom' payload
-      CMatch subject _ -> atom' subject
-      CIf condition _ _ -> atom' condition
-      CPerform _ _ arg -> atom' arg
-      CAnswerHolding _ value next -> atom' value + atom' next
-      CHandle _ handler -> maybe 0 (atom' . snd) (chState handler)
-      _ -> 0
-    atom' (AVar other) | other == name = 1
-    atom' _ = 0
 
 -- | The terms directly inside one, handler clauses included.
 children :: Core a -> [Core a]

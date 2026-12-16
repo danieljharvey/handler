@@ -29,7 +29,7 @@ import Data.Text qualified as T
 -- return value from evaluation
 data Value a
   = VLit Lit
-  | VClosure (Env a) Identifier (Expr a)
+  | VClosure (Env a) [Identifier] (Expr a)
   | -- | A function that can call itself. It carries its own name, so applying
     -- it binds every name of its group, this one included, to a value like
     -- this one. Nothing is mutated, which is what keeps a multi-shot resume
@@ -41,9 +41,6 @@ data Value a
   | VVariant Label (Value a)
   | VArray (Seq (Value a))
   | VCont (Kont a)
-  | -- | A continuation of a handler that holds a value, given what to
-    -- resume with but not yet the value to hold next.
-    VResume (Kont a) (Value a)
   deriving (Eq, Ord)
 
 instance Show (Value a) where
@@ -55,14 +52,16 @@ instance Show (Value a) where
     "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (VArray values) = "[" <> intercalate ", " (map show (toList values)) <> "]"
   show (VCont _) = "VCont"
-  show VResume {} = "VResume"
 
 newtype Env a = Env (M.Map Identifier (Value a))
   deriving newtype (Eq, Ord, Show)
 
 data Frame a
-  = FArg (Env a) (Expr a)
-  | FFun (Value a)
+  = -- | The function of a call is evaluating, and these are its arguments.
+    FCallee (Env a) [Expr a]
+  | -- | One argument of a call is evaluating. Hold the function, the
+    -- arguments already done, in reverse, and the ones still to run.
+    FArgs (Value a) [Value a] (Env a) [Expr a]
   | FLet Identifier (Env a) (Expr a)
   | -- | Where the perform is written, so a host can say where an answer
     -- came from.
@@ -135,7 +134,6 @@ renderValue (VRecord fields) =
   "{" <> intercalate ", " [T.unpack name <> ": " <> renderValue v | (Label name, v) <- fields] <> "}"
 renderValue (VArray values) = "[" <> intercalate ", " (map renderValue (toList values)) <> "]"
 renderValue (VCont _) = "<continuation>"
-renderValue VResume {} = "<continuation>"
 
 -- | What @==@ compares a value as. A closure and a continuation have no
 -- compared form, which is what the typechecker already said about them, so
@@ -174,13 +172,6 @@ step (Apply val (FMark handler henv held : k)) =
     Nothing -> More (Apply val k)
     Just (identifier, body) ->
       More (Eval body (envWithBinding identifier val (withHeld handler held henv)) k)
--- A handler that holds a value resumes with the next one too, so the first
--- argument only waits for the second.
-step (Apply val (FFun (VCont captured) : k))
-  | holdsValue captured = More (Apply (VResume captured val) k)
-  | otherwise = More (Apply val (captured <> k))
-step (Apply next (FFun (VResume captured val) : k)) =
-  More (Apply val (holding next captured <> k))
 step (Eval (Expr ann (Perform effect operation arg)) env k) =
   More (Eval arg env (FPerform ann effect operation : k))
 step (Apply val (FPerform ann effect operation : k)) =
@@ -193,25 +184,17 @@ step (Apply val (FPerform ann effect operation : k)) =
               val
               (envWithBinding (cContinuation clause) (VCont captured) (withHeld' captured henv))
        in More (Eval (cBody clause) env rest)
-step (Eval (Expr _ (Lambda identifier _ body)) env k) =
-  More (Apply (VClosure env identifier body) k)
-step (Eval (Expr _ (App fn arg)) env k) =
-  More (Eval fn env (FArg env arg : k))
-step (Apply fnVal (FArg env arg : k)) =
-  More (Eval arg env (FFun fnVal : k))
-step (Apply argVal (FFun (VClosure cenv identifier body) : k)) =
-  More (Eval body (envWithBinding identifier argVal cenv) k)
--- The group is bound first, so a parameter of the same name shadows it.
-step (Apply argVal (FFun (VRecClosure cenv group index) : k))
-  | Just b <- lookupAt index group =
-      More
-        ( Eval
-            (rbBody b)
-            (envWithBinding (rbParam b) argVal (bindGroup cenv group))
-            k
-        )
-step (Apply _ (FFun other : _)) =
-  Stuck (ExpectedFunctionValue other)
+step (Eval (Expr _ (Lambda params body)) env k) =
+  More (Apply (VClosure env (map fst params) body) k)
+-- The function first, then each argument, left to right.
+step (Eval (Expr _ (App fn args)) env k) =
+  More (Eval fn env (FCallee env args : k))
+step (Apply fnVal (FCallee env args : k)) = case args of
+  (first : rest) -> More (Eval first env (FArgs fnVal [] env rest : k))
+  [] -> callValue fnVal [] k
+step (Apply argVal (FArgs fnVal done env rest : k)) = case rest of
+  (next : more) -> More (Eval next env (FArgs fnVal (argVal : done) env more : k))
+  [] -> callValue fnVal (reverse (argVal : done)) k
 step (Eval (Expr _ (Let identifier _ bound body)) env k) =
   More (Eval bound env (FLet identifier env body : k))
 step (Apply val (FLet identifier env body : k)) =
@@ -258,6 +241,25 @@ step (Apply val (FIf env this that : k)) =
     VLit (LBool True) -> More (Eval this env k)
     VLit (LBool False) -> More (Eval that env k)
     other -> Stuck (ExpectedBoolValue other)
+
+-- | Call a function with every argument it takes.
+callValue :: Value a -> [Value a] -> Kont a -> Step a
+callValue fnVal args k = case fnVal of
+  VClosure cenv params body
+    | length params == length args ->
+        More (Eval body (bindAll (zip params args) cenv) k)
+  -- The group is bound first, so a parameter of the same name shadows it.
+  VRecClosure cenv group index
+    | Just b <- lookupAt index group,
+      length (rbParams b) == length args ->
+        More (Eval (rbBody b) (bindAll (zip (rbParams b) args) (bindGroup cenv group)) k)
+  -- A handler that holds a value resumes with the next one as well.
+  VCont captured
+    | holdsValue captured, [val, next] <- args -> More (Apply val (holding next captured <> k))
+    | not (holdsValue captured), [val] <- args -> More (Apply val (captured <> k))
+  other -> Stuck (ExpectedFunctionValue other)
+  where
+    bindAll pairs env = foldl (\acc (name, val) -> envWithBinding name val acc) env pairs
 
 -- | Run an operator on its operands, all of them values now.
 runPrim :: PrimOp -> [Value a] -> Kont a -> Step a

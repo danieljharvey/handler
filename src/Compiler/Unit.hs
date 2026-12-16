@@ -205,7 +205,7 @@ usesOf caseTypes scope = \case
               usesOfParts
                 caseTypes
                 inner
-                (S.delete (rbParam binding) (freeVars (rbBody binding)))
+                (foldr S.delete (freeVars (rbBody binding)) (rbParams binding))
                 (mentions (rbBody binding))
                 <> resolve scope (S.map RefType (foldMap tyNames (rbSignature binding)))
           )
@@ -242,12 +242,13 @@ usesOfParts caseTypes scope free (effects, cases, types) =
       <> S.map RefEffect effects
       <> S.map RefType (types <> S.fromList (M.elems (M.restrictKeys (lookupCases caseTypes) cases)))
   where
-    -- Which instance a use of a method or of a binding with a constraint
-    -- needs is only known once it is typechecked, and nothing written says
-    -- which bindings have a constraint. So everything uses every instance
-    -- in scope. That is more than it needs, and it keeps every key right
-    -- whichever is chosen: an instance that changes changes the key of
-    -- everything after it.
+
+-- Which instance a use of a method or of a binding with a constraint
+-- needs is only known once it is typechecked, and nothing written says
+-- which bindings have a constraint. So everything uses every instance
+-- in scope. That is more than it needs, and it keeps every key right
+-- whichever is chosen: an instance that changes changes the key of
+-- everything after it.
 
 -- | Keep the names some unit binds, with the unit that binds them.
 resolve :: M.Map Ref UnitId -> S.Set Ref -> M.Map Ref UnitId
@@ -264,7 +265,7 @@ mentions (Expr _ body) =
       Variant label _ -> (mempty, S.singleton label, mempty)
       Match _ arms -> (mempty, S.fromList (map armCase arms), mempty)
       Let _ signature _ _ -> (mempty, mempty, foldMap tyNames signature)
-      Lambda _ said _ -> (mempty, mempty, foldMap tyNames said)
+      Lambda params _ -> (mempty, mempty, foldMap (foldMap tyNames . snd) params)
       LetRec group _ -> (mempty, mempty, foldMap (foldMap tyNames . rbSignature) group)
       _ -> mempty
 
@@ -274,7 +275,7 @@ tyNames = \case
   TRecord fields -> foldMap (tyNames . snd) fields
   TVariant cases -> foldMap (tyNames . snd) cases
   TNamed name args -> S.insert name (foldMap tyNames args)
-  TFun from to -> tyNames from <> tyNames to
+  TFun from to -> foldMap tyNames from <> tyNames to
   TArray inner -> tyNames inner
   TInt -> mempty
   TBool -> mempty
@@ -292,14 +293,14 @@ tyNames = \case
 freeVars :: Expr a -> S.Set Identifier
 freeVars (Expr _ body) = case body of
   Var name -> S.singleton name
-  Lambda param _ inner -> S.delete param (freeVars inner)
+  Lambda params inner -> foldr (S.delete . fst) (freeVars inner) params
   Let name _ bound rest -> freeVars bound <> S.delete name (freeVars rest)
   -- Every name of the group is in scope in every body and in the rest. Each
   -- parameter is in scope in its own body alone.
   LetRec group rest ->
     foldr
       (S.delete . rbName)
-      (foldMap (\b -> S.delete (rbParam b) (freeVars (rbBody b))) group <> freeVars rest)
+      (foldMap (\b -> foldr S.delete (freeVars (rbBody b)) (rbParams b)) group <> freeVars rest)
       group
   Match subject arms ->
     freeVars subject <> foldMap (\arm -> S.delete (armBind arm) (freeVars (armBody arm))) arms
@@ -482,7 +483,7 @@ shiftMadeUp by = \case
 bodyIds :: UnitBody a -> [Identifier]
 bodyIds = \case
   UnitValue name _ bound -> name : exprIds bound
-  UnitGroup group -> concat [rbName b : rbParam b : exprIds (rbBody b) | b <- group]
+  UnitGroup group -> concat [rbName b : rbParams b <> exprIds (rbBody b) | b <- group]
   _ -> []
 
 exprIds :: Expr a -> [Identifier]
@@ -490,9 +491,9 @@ exprIds (Expr _ body) = here <> foldMap exprIds body
   where
     here = case body of
       Var name -> [name]
-      Lambda param _ _ -> [param]
+      Lambda params _ -> map fst params
       Let name _ _ _ -> [name]
-      LetRec group _ -> concat [[rbName b, rbParam b] | b <- group]
+      LetRec group _ -> concat [rbName b : rbParams b | b <- group]
       Match _ arms -> map armBind arms
       Handle _ handler ->
         foldMap (pure . fst) (hState handler)
@@ -508,15 +509,15 @@ renameBody rename = \case
 
 renameBinding :: (Identifier -> Identifier) -> RecBinding (Expr a) -> RecBinding (Expr a)
 renameBinding rename b =
-  b {rbName = rename (rbName b), rbParam = rename (rbParam b), rbBody = renameExpr rename (rbBody b)}
+  b {rbName = rename (rbName b), rbParams = map rename (rbParams b), rbBody = renameExpr rename (rbBody b)}
 
 renameExpr :: (Identifier -> Identifier) -> Expr a -> Expr a
 renameExpr rename (Expr ann body) = Expr ann $ case fmap (renameExpr rename) body of
   Var name -> Var (rename name)
-  Lambda param said inner -> Lambda (rename param) said inner
+  Lambda params inner -> Lambda [(rename param, said) | (param, said) <- params] inner
   Let name signature bound rest -> Let (rename name) signature bound rest
   LetRec group rest ->
-    LetRec [b {rbName = rename (rbName b), rbParam = rename (rbParam b)} | b <- group] rest
+    LetRec [b {rbName = rename (rbName b), rbParams = map rename (rbParams b)} | b <- group] rest
   Match subject arms -> Match subject [arm {armBind = rename (armBind arm)} | arm <- arms]
   Handle handled handler ->
     Handle
@@ -581,8 +582,8 @@ encodeExpr ann (Expr at body) =
   ann at <> case body of
     Var n -> B.char7 'v' <> encIdent n
     Lit l -> B.char7 'l' <> encText (T.pack (show l))
-    Lambda param said inner -> B.char7 'f' <> encIdent param <> encOptional encTy said <> go inner
-    App fn arg -> B.char7 'a' <> go fn <> go arg
+    Lambda params inner -> B.char7 'f' <> encList (\(param, said) -> encIdent param <> encOptional encTy said) params <> go inner
+    App fn args -> B.char7 'a' <> go fn <> encList go args
     Record fields -> B.char7 'r' <> encList (\(l, e) -> encLabel l <> go e) fields
     Spread base fields -> B.char7 's' <> go base <> encList (\(l, e) -> encLabel l <> go e) fields
     Field e l -> B.char7 'd' <> go e <> encLabel l
@@ -610,7 +611,7 @@ encodeExpr ann (Expr at body) =
 
 encBinding :: (a -> B.Builder) -> RecBinding (Expr a) -> B.Builder
 encBinding ann b =
-  encIdent (rbName b) <> encOptional encTy (rbSignature b) <> encIdent (rbParam b) <> encodeExpr ann (rbBody b)
+  encIdent (rbName b) <> encOptional encTy (rbSignature b) <> encList encIdent (rbParams b) <> encodeExpr ann (rbBody b)
 
 encTy :: Ty -> B.Builder
 encTy = \case
@@ -626,7 +627,7 @@ encTy = \case
   TNamed (TyName n) args -> B.char7 'n' <> encText n <> encList encTy args
   TVar v -> B.char7 'a' <> encTyVar v
   TApply v args -> B.char7 'p' <> encTyVar v <> encList encTy args
-  TFun from to -> B.char7 'f' <> encTy from <> encTy to
+  TFun from to -> B.char7 'f' <> encList encTy from <> encTy to
   TArray inner -> B.char7 'l' <> encTy inner
   TConstrained inner constraints ->
     B.char7 'w' <> encTy inner <> encList (\(TyName c, v) -> encText c <> encTyVar v) constraints

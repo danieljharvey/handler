@@ -35,6 +35,7 @@ import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.State.Strict (State, gets, modify', runState)
 import Data.Foldable (traverse_)
 import Data.Map qualified as M
+import Data.Maybe (listToMaybe)
 import Data.Set qualified as S
 
 -- | How the block being built reaches each name it can see.
@@ -53,6 +54,8 @@ data MachineError
   | -- | A call with every argument names a function that has no entry for
     -- them. "Compiler.Core.Arity" and this file disagree about arity.
     NoDirectEntry Name
+  | -- | A lambda with no parameters, which nothing makes.
+    NoParameters
   deriving (Eq, Ord, Show)
 
 renderMachineError :: MachineError -> String
@@ -61,6 +64,8 @@ renderMachineError = \case
     "internal error: " <> show name <> " is not reachable from its block"
   NoDirectEntry name ->
     "internal error: " <> show name <> " is called with every argument but has no entry for that"
+  NoParameters ->
+    "internal error: a lambda takes no parameters"
 
 data Build = Build
   { buildNext :: Int,
@@ -86,7 +91,7 @@ newtype Lower a = Lower (ExceptT MachineError (State Build) a)
 -- Core the Core machine runs, and the oracle is not moved by it.
 lowerMachine :: CoreProgram Ann -> Either MachineError MachineProgram
 lowerMachine original =
-  case run (lowerBody (Ctx mempty 0 False) (cpBody program) >>= emit "main" TypeUnit []) of
+  case run (lowerBody (Ctx mempty 0 False) (cpBody program) >>= emit "main" [TypeUnit] []) of
     (Left err, _) -> Left err
     (Right entry, build) ->
       Right
@@ -104,11 +109,19 @@ lowerMachine original =
         (Build 0 mempty mempty (called (cpBody program)) (pureFunctions (cpBody program)) mempty mempty)
 
 -- | Store a finished block and hand back its name.
-emit :: String -> Type -> [Type] -> Body -> Lower BlockId
-emit name param env body = do
+emit :: String -> [Type] -> [Type] -> Body -> Lower BlockId
+emit name params env body = do
   blockId <- reserve
-  store blockId Block {bName = name, bParam = param, bArgs = [], bDirect = Nothing, bEnv = env, bBody = body}
+  let (param, args) = case params of
+        first : rest -> (first, rest)
+        [] -> (TypeUnit, [])
+  store blockId Block {bName = name, bParam = param, bArgs = args, bDirect = Nothing, bEnv = env, bBody = body}
   pure blockId
+
+-- | Where a block finds each of its parameters: the first is 'OParam' and
+-- the rest are 'OArg'.
+paramOperands :: [Name] -> M.Map Name Operand
+paramOperands params = M.fromList (zip params (OParam : map OArg [0 ..]))
 
 -- | Take the next block name without building anything for it yet.
 --
@@ -153,12 +166,11 @@ reserveDirect fn = do
 --
 -- @extra@ is what the function reaches without its environment: itself, and
 -- in a recursive group the other members, the way their closures do.
-buildDirect :: M.Map Name Operand -> [Name] -> Name -> Name -> Core Ann -> BlockId -> Lower ()
-buildDirect extra captured fn param lambdaBody blockId = do
-  let (rest, inner) = lambdas lambdaBody
-      names =
+buildDirect :: M.Map Name Operand -> [Name] -> Name -> [Name] -> Core Ann -> BlockId -> Lower ()
+buildDirect extra captured fn params inner blockId = do
+  let names =
         M.unions
-          [ M.fromList ((param, OParam) : zip rest (map OArg [0 ..])),
+          [ paramOperands params,
             extra,
             M.fromList (zip captured (map OEnv [0 ..]))
           ]
@@ -168,15 +180,12 @@ buildDirect extra captured fn param lambdaBody blockId = do
     blockId
     Block
       { bName = "all_" <> nameHint fn,
-        bParam = nameType param,
-        bArgs = map nameType rest,
+        bParam = maybe TypeUnit nameType (listToMaybe params),
+        bArgs = map nameType (drop 1 params),
         bDirect = Just (Direct (annType (coreAnn inner)) isPure),
         bEnv = map nameType captured,
         bBody = body
       }
-  where
-    lambdas (Core _ (CLam name body)) = let (more, inner) = lambdas body in (name : more, inner)
-    lambdas core = ([], core)
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -186,18 +195,18 @@ buildDirect extra captured fn param lambdaBody blockId = do
 --
 -- @captured@ is what the new block reads from outside, in the order that
 -- fixes its environment layout. @extra@ is what it reaches without an
--- environment: its parameter, its continuation, or itself. @param@ is the
--- name its parameter is bound to.
+-- environment: its parameters, its continuation, or itself. @params@ are
+-- the names its parameters are bound to.
 buildBlock ::
   Bool ->
   Ctx ->
   String ->
-  Name ->
+  [Name] ->
   [Name] ->
   M.Map Name Operand ->
   Core Ann ->
   Lower (BlockId, [Operand])
-buildBlock overflow ctx name param captured extra body = do
+buildBlock overflow ctx name params captured extra body = do
   captures <- traverse (nameOperand ctx) captured
   let inner =
         Ctx
@@ -206,24 +215,27 @@ buildBlock overflow ctx name param captured extra body = do
             ctxOverflow = overflow
           }
   lowered <- lowerBody inner body
-  blockId <- emit name (nameType param) (map nameType captured) lowered
+  blockId <- emit name (map nameType params) (map nameType captured) lowered
   pure (blockId, captures)
 
 -- | The block of a lambda.
 --
 -- Like a frame block, it is built once however many copies of the code that
 -- makes the closure there are.
-makeClosure :: Ctx -> Name -> Core Ann -> Lower (BlockId, [Operand])
-makeClosure ctx param lambdaBody = do
-  existing <- Lower (gets (M.lookup param . buildClosures))
+-- It takes every parameter at once. The first names the block, since names
+-- are unique.
+makeClosure :: Ctx -> [Name] -> Core Ann -> Lower (BlockId, [Operand])
+makeClosure _ [] _ = Lower (throwError NoParameters)
+makeClosure ctx params@(key : _) lambdaBody = do
+  existing <- Lower (gets (M.lookup key . buildClosures))
   case existing of
     Just blockId -> (,) blockId <$> traverse (nameOperand ctx) free
     Nothing -> do
-      made@(blockId, _) <- buildBlock False ctx ("lam_" <> nameHint param) param free (M.singleton param OParam) lambdaBody
-      Lower (modify' (\build -> build {buildClosures = M.insert param blockId (buildClosures build)}))
+      made@(blockId, _) <- buildBlock False ctx ("lam_" <> nameHint key) params free (paramOperands params) lambdaBody
+      Lower (modify' (\build -> build {buildClosures = M.insert key blockId (buildClosures build)}))
       pure made
   where
-    free = S.toList (freeVarsOfLambda param lambdaBody)
+    free = S.toList (freeVarsOfLambda params lambdaBody)
 
 -- | The blocks of a recursive group, and the one environment they share.
 --
@@ -236,7 +248,7 @@ makeClosure ctx param lambdaBody = do
 -- The names are taken before any body is built, because each body names the
 -- others. A member that a call gives every argument gets that entry too, in
 -- the same environment. A group written twice, once in place, is built once.
-makeGroup :: Ctx -> [(Name, Name, Core Ann)] -> Lower ([BlockId], [Operand])
+makeGroup :: Ctx -> [(Name, [Name], Core Ann)] -> Lower ([BlockId], [Operand])
 makeGroup ctx group = do
   captures <- traverse (nameOperand ctx) captured
   existing <- Lower (gets (\build -> traverse (\name -> M.lookup name (buildClosures build)) names))
@@ -249,19 +261,19 @@ makeGroup ctx group = do
       let siblings = M.fromList (zip names (map OCode blockIds))
       mapM_ (one siblings) (zip blockIds group)
       sequence_
-        [ buildDirect (M.insert name OSelf siblings) captured name param lambdaBody direct
-        | (Just direct, (name, param, lambdaBody)) <- zip directs group
+        [ buildDirect (M.insert name OSelf siblings) captured name params lambdaBody direct
+        | (Just direct, (name, params, lambdaBody)) <- zip directs group
         ]
       pure (blockIds, captures)
   where
     names = [name | (name, _, _) <- group]
     captured = S.toList (freeVarsOfGroup group)
-    one siblings (blockId, (name, param, lambdaBody)) = do
+    one siblings (blockId, (name, params, lambdaBody)) = do
       let inner =
             Ctx
               { ctxNames =
                   M.unions
-                    [ M.singleton param OParam,
+                    [ paramOperands params,
                       M.singleton name OSelf,
                       siblings,
                       M.fromList (zip captured (map OEnv [0 ..]))
@@ -274,8 +286,8 @@ makeGroup ctx group = do
         blockId
         Block
           { bName = "rec_" <> nameHint name,
-            bParam = nameType param,
-            bArgs = [],
+            bParam = maybe TypeUnit nameType (listToMaybe params),
+            bArgs = map nameType (drop 1 params),
             bDirect = Nothing,
             bEnv = map nameType captured,
             bBody = lowered
@@ -308,7 +320,7 @@ makeFrame overflow ctx name rest = do
     Just blockId -> (,) blockId <$> traverse (nameOperand ctx) captured
     Nothing -> do
       made@(blockId, _) <-
-        buildBlock overflow ctx ("k_" <> nameHint name) name captured (M.singleton name OParam) rest
+        buildBlock overflow ctx ("k_" <> nameHint name) [name] captured (M.singleton name OParam) rest
       Lower (modify' (\build -> build {buildFrames = M.insert name blockId (buildFrames build)}))
       pure made
   where
@@ -327,7 +339,7 @@ lowerHandler ctx handler = do
             False
             ctx
             ("k_" <> nameHint name)
-            name
+            [name]
             (S.toList (S.delete held (S.delete name (freeVars rest))))
             (M.fromList [(name, OParam), (held, OState)])
             rest
@@ -351,7 +363,7 @@ lowerClause ctx held clause = do
       False
       ctx
       ("op_" <> nameHint (ccParam clause))
-      (ccParam clause)
+      [ccParam clause]
       (S.toList free)
       extra
       (ccBody clause)
@@ -378,8 +390,8 @@ lowerBody ctx (Core ann core) = case core of
   CPrim op atoms -> do
     operands <- traverse (atomOperand ctx) atoms
     pure (BPrim op operands (annType ann) returned)
-  CLam param lambdaBody -> do
-    (blockId, captures) <- makeClosure ctx param lambdaBody
+  CLam params lambdaBody -> do
+    (blockId, captures) <- makeClosure ctx params lambdaBody
     pure (BClosure blockId captures (annType ann) returned)
   -- One closure per member, each over the same captured values. They are
   -- built one after another, and none of them reads another, so the order
@@ -390,7 +402,7 @@ lowerBody ctx (Core ann core) = case core of
         bound = foldl (flip bindLocal) ctx names
     rest <- lowerBody bound letBody
     pure (foldr (\(blockId, name) -> BClosure blockId captures (nameType name)) rest (zip blockIds names))
-  CApp fn arg -> BTail <$> atomOperand ctx fn <*> atomOperand ctx arg
+  CApp fn args -> BTail <$> atomOperand ctx fn <*> traverse (atomOperand ctx) args
   CCall fn args -> do
     direct <- Lower (gets (M.lookup fn . buildEntries))
     case direct of
@@ -451,10 +463,10 @@ lowerLet ctx name bound rest = case coreBody bound of
   CVariant field payload -> do
     operand <- atomOperand ctx payload
     BVariant field operand (nameType name) <$> lowerBody (bindLocal name ctx) rest
-  CLam param lambdaBody -> do
+  CLam params lambdaBody -> do
     direct <- reserveDirect name
-    (blockId, captures) <- makeClosure ctx param lambdaBody
-    traverse_ (buildDirect mempty (S.toList (freeVarsOfLambda param lambdaBody)) name param lambdaBody) direct
+    (blockId, captures) <- makeClosure ctx params lambdaBody
+    traverse_ (buildDirect mempty (S.toList (freeVarsOfLambda params lambdaBody)) name params lambdaBody) direct
     BClosure blockId captures (nameType name) <$> lowerBody (bindLocal name ctx) rest
   -- A call that cannot perform may come straight back, so the rest is
   -- written in place as well as in its own block.
