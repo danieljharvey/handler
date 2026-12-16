@@ -66,21 +66,23 @@ data Atom
 data CoreF e
   = -- | Hand back an atom.
     CAtom Atom
-  | -- | A lambda allocates, so it is not an atom.
-    CLam Name e
+  | -- | A lambda allocates, so it is not an atom. It takes every parameter
+    -- at once; there is at least one.
+    CLam [Name] e
   | -- | The only sequencing form. Every intermediate result gets a name.
     CLet Name e e
   | -- | A group of functions that can call each other, each as a name, its
-    -- parameter and its body. A group of one can call itself.
+    -- parameters and its body. A group of one can call itself.
     --
     -- Closure conversion in phase 4 turns these into ordinary closures over
     -- one shared environment, each of which knows the code block of every
     -- other. No closure holds another, so there is no cycle to tie.
-    CLetRec [(Name, Name, e)] e
-  | CApp Atom Atom
-  | -- | A function of several arguments, given all of them at once. The
-    -- name is bound to a run of that many lambdas. "Compiler.Core.Arity"
-    -- makes these; lowering never does.
+    CLetRec [(Name, [Name], e)] e
+  | -- | A call with every argument the function takes.
+    CApp Atom [Atom]
+  | -- | A call of a function whose definition is known, by its name, with
+    -- every argument. "Compiler.Core.Arity" makes these; lowering never
+    -- does.
     CCall Name [Atom]
   | CPrim PrimOp [Atom]
   | -- | The fields are in label order by the time they get here, so nothing

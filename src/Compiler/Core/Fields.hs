@@ -16,7 +16,7 @@ module Compiler.Core.Fields (passFields) where
 
 import Compiler.Core.Simplify (Supply, fresh, runSupply)
 import Compiler.Core.Types
-import Compiler.Typecheck.Types (Row (..), Type (..))
+import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types (Label)
 import Data.Foldable (toList)
 import Data.List (nub)
@@ -54,12 +54,8 @@ groups :: Core Ann -> [(Name, [Name], Core Ann)]
 groups (Core _ body) = here <> concatMap groups (toList body)
   where
     here = case body of
-      CLetRec group _ -> [(fn, param : params, inner) | (fn, param, lambda) <- group, let (params, inner) = lambdas lambda]
+      CLetRec group _ -> group
       _ -> []
-
-lambdas :: Core a -> ([Name], Core a)
-lambdas (Core _ (CLam param inner)) = let (params, innermost) = lambdas inner in (param : params, innermost)
-lambdas other = ([], other)
 
 -- | For each name, how many times it is read, as an atom or as what a
 -- call calls, and how many of those are calls.
@@ -82,14 +78,15 @@ callsOnly counted fn = let (m, c) = M.findWithDefault (0, 0) fn counted in m == 
 mentions :: Name -> Core a -> Int
 mentions name (Core _ body) = here + sum (map (mentions name) (toList body))
   where
-    here = length [() | AVar other <- atomsOf body, other == name] + case body of
-      CCall callee _ | callee == name -> 1
-      _ -> 0
+    here =
+      length [() | AVar other <- atomsOf body, other == name] + case body of
+        CCall callee _ | callee == name -> 1
+        _ -> 0
 
 atomsOf :: CoreF e -> [Atom]
 atomsOf = \case
   CAtom atom -> [atom]
-  CApp fn arg -> [fn, arg]
+  CApp fn args -> fn : args
   CCall _ args -> args
   CPrim _ args -> args
   CRecord fields -> map snd fields
@@ -114,17 +111,20 @@ fieldsRead fn params inner (slot, param)
     read' = nub (fields inner)
     fieldReads = length (fields inner)
     fields (Core ann body) =
-      (case body of
-        CField (AVar record) label | record == param -> [(label, annType ann)]
-        _ -> [])
+      ( case body of
+          CField (AVar record) label | record == param -> [(label, annType ann)]
+          _ -> []
+      )
         <> concatMap fields (toList body)
     handedOn = passes inner
     passes (Core _ body) =
-      (case body of
-        CCall callee args
-          | callee == fn, length args == length params ->
-              length [() | (i, AVar arg) <- zip [0 ..] args, arg == param, i == slot]
-        _ -> 0)
+      ( case body of
+          CCall callee args
+            | callee == fn,
+              length args == length params ->
+                length [() | (i, AVar arg) <- zip [0 ..] args, arg == param, i == slot]
+          _ -> 0
+      )
         + sum (map passes (toList body))
 
 -- | The fields that stand in for a parameter that changed, inside its
@@ -143,33 +143,21 @@ rewrite plan types standing (Core ann body) = case body of
   _ -> Core ann <$> traverse (rewrite plan types standing) body
   where
     retyped fn = maybe fn (\ty -> fn {nameType = ty}) (M.lookup fn types)
-    one (fn, param, lambda) = case M.lookup fn plan of
-      Nothing -> (,,) fn param <$> rewrite plan types standing lambda
+    one (fn, params, inner) = case M.lookup fn plan of
+      Nothing -> (,,) fn params <$> rewrite plan types standing inner
       Just slots -> do
-        let (params, inner) = lambdas lambda
-            standing' =
+        let standing' =
               standing
-                <> M.fromList [(p, [(label, AVar name) | (label, name) <- named]) | (p, Just named) <- zip (param : params) slots]
+                <> M.fromList [(p, [(label, AVar name) | (label, name) <- named]) | (p, Just named) <- zip params slots]
         inner' <- rewrite plan types standing' inner
-        let params' = concat [maybe [p] (map snd) slot | (p, slot) <- zip (param : params) slots]
-            (first, others) = case params' of
-              p : ps -> (p, ps)
-              [] -> (param, [])
-            lambda' = foldr (\p acc -> Core (coreAnn lambda) {annType = TypeFun (nameType p) RowEmpty (annType (coreAnn acc))} (CLam p acc)) inner' others
-        pure (retyped fn, first, lambda')
+        let params' = concat [maybe [p] (map snd) slot | (p, slot) <- zip params slots]
+        pure (retyped fn, params', inner')
 
 -- | A function's type with each parameter that changed in place of its
--- fields. The last of them has the arrow the parameter had, so the effects
--- of the call stay where they were.
+-- fields.
 newType :: Type -> [Maybe [(Label, Name)]] -> Type
-newType ty [] = ty
-newType (TypeFun from row to) (slot : slots) = case slot of
-  Nothing -> TypeFun from row (newType to slots)
-  Just named ->
-    foldr
-      (\(isLast, (_, name)) acc -> TypeFun (nameType name) (if isLast then row else RowEmpty) acc)
-      (newType to slots)
-      (zip (map (== length named) [1 ..]) named)
+newType (TypeFun from row to) slots =
+  TypeFun (concat [maybe [p] (map (nameType . snd)) slot | (p, slot) <- zip from slots]) row to
 newType ty _ = ty
 
 -- | A call that passes the fields of each record that changed, read at the

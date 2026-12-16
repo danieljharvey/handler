@@ -19,9 +19,9 @@ instance Foldable Id {
 
 -- And a second Traversable.
 let count xs: f<t<Int>> -> Int where Foldable f, Foldable t =
-  fold_left (\n -> \inner -> n + fold_left (\m -> \x -> m + 1) 0 inner) 0 xs;
+  fold_left (\n inner -> n + fold_left (\m x -> m + 1) 0 inner) 0 xs;
 
-let sum xs: t<Int> -> Int where Foldable t = fold_left (\a -> \b -> a + b) 0 xs;
+let sum xs: t<Int> -> Int where Foldable t = fold_left (\a b -> a + b) 0 xs;
 
 -- Too large to copy into each call, and used at Array with Option and at
 -- Option with Id, so its dictionaries stay parameters at run time.

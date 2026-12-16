@@ -85,7 +85,8 @@ fixes spreads with no other change.
 ## 2. A type on a lambda's argument
 
 **Done.** `\s: State -> body`. A type with an arrow in it goes in
-brackets: `\f: (Int -> Int) -> body`.
+brackets: `\f: (Int -> Int) -> body`. A lambda of more parameters puts each
+typed one in brackets: `\(f: Int -> Int) n -> body`.
 
 
 **The problem.** No syntax gives a lambda's argument a type:

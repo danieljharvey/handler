@@ -15,6 +15,7 @@
 (recursive_binding name: (name) @local.definition.function)
 (recursive_binding parameter: (name) @local.definition.parameter)
 (lambda parameter: (name) @local.definition.parameter)
+(typed_parameter parameter: (name) @local.definition.parameter)
 (property_declaration parameter: (name) @local.definition.parameter)
 (bench_declaration parameter: (name) @local.definition.parameter)
 (case_pattern payload: (name) @local.definition.var)

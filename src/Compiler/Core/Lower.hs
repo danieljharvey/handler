@@ -85,6 +85,16 @@ binder ann index = case drop index (typedBinders ann) of
   (ty : _) -> pure ty
   [] -> throwLower (MissingBinderType (typedSpan ann))
 
+-- | Rename a lambda's parameters, in order. A later one of the same name
+-- hides an earlier one.
+bindInOrder :: Scope -> [(Identifier, Type)] -> Lower ([Name], Scope)
+bindInOrder scope = \case
+  [] -> pure ([], scope)
+  ((identifier, ty) : rest) -> do
+    (name, inner) <- bind scope identifier ty
+    (names, final) <- bindInOrder inner rest
+    pure (name : names, final)
+
 -- | Rename several binders at once, into one scope every body then sees.
 bindAll :: Scope -> [(Identifier, Type)] -> Lower ([Name], Scope)
 bindAll scope identifiers = do
@@ -111,9 +121,10 @@ lower scope (Expr typed body) = case body of
   Var identifier -> case M.lookup identifier scope of
     Nothing -> throwLower (UnboundInLowering span' identifier)
     Just name -> pure (Core ann (CAtom (AVar name)))
-  Lambda identifier _ lambdaBody -> do
-    (name, inner) <- bind scope identifier =<< binder typed 0
-    Core ann . CLam name <$> lower inner lambdaBody
+  Lambda params lambdaBody -> do
+    types <- traverse (binder typed) [0 .. length params - 1]
+    (names, inner) <- bindInOrder scope (zip (map fst params) types)
+    Core ann . CLam names <$> lower inner lambdaBody
   -- The bound expression is lowered in the outer scope, so a let does not
   -- see its own name.
   Let identifier _ bound letBody -> do
@@ -123,20 +134,24 @@ lower scope (Expr typed body) = case body of
   -- Every name of the group is bound before any body is lowered, so each
   -- body sees all of them. The parameter is bound after the names, so a
   -- parameter of the same name shadows one. That is what the machine does.
-  -- The binders come as each function and then its parameter.
+  -- The binders come as each function and then its parameters.
   LetRec group letBody -> do
-    selves <- traverse (\index -> binder typed (2 * index)) [0 .. length group - 1]
+    let starts = scanl (\at b -> at + 1 + length (rbParams b)) 0 group
+    selves <- traverse (binder typed) (take (length group) starts)
     (names, outer) <- bindAll scope (zip (map rbName group) selves)
-    lowered <- traverse (recBinding outer) (zip3 [0 ..] names group)
+    lowered <- traverse (recBinding outer) (zip3 starts names group)
     Core ann . CLetRec lowered <$> lower outer letBody
     where
-      recBinding outer (index, name, b) = do
-        (param, inner) <- bind outer (rbParam b) =<< binder typed (2 * index + 1)
-        (,,) name param <$> lower inner (rbBody b)
-  App fn arg -> do
+      recBinding outer (start, name, b) = do
+        types <- traverse (binder typed) [start + 1 .. start + length (rbParams b)]
+        (params, inner) <- bindInOrder outer (zip (rbParams b) types)
+        (,,) name params <$> lower inner (rbBody b)
+  -- The function, then each argument, left to right.
+  App fn args -> do
     (fnAtom, wrapFn) <- atomise scope fn
-    (argAtom, wrapArg) <- atomise scope arg
-    pure (wrapFn (wrapArg (Core ann (CApp fnAtom argAtom))))
+    lowered <- traverse (atomise scope) args
+    let wraps = foldr ((.) . snd) id lowered
+    pure (wrapFn (wraps (Core ann (CApp fnAtom (map fst lowered)))))
   Prim op operands -> do
     lowered <- traverse (atomise scope) operands
     let wraps = foldr ((.) . snd) id lowered

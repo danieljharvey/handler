@@ -39,8 +39,7 @@ let check_collision a b: Player -> Player -> Bool =
     a && is_collidable b && not (just_split a) && not (just_split b);
 
 -- zipWithIndex in the original: each item with where it is.
-let zip_with_index items =
-  map_with_index (\i -> \x -> { index: i, value: x }) items;
+let zip_with_index items = map_with_index (\i x -> { index: i, value: x }) items;
 
 -- Every pair of items where the first comes before the second. The original
 -- asks for Eq, and never uses it.
@@ -67,7 +66,7 @@ let collided_pairs players: List<Player> -> List<Pair<Player>> =
 let in_pair c p: Player -> Pair<Player> -> Bool = c == p.first || c == p.second;
 
 let in_pairs pairs p: List<Pair<Player>> -> Player -> Bool =
-  any_of pairs (in_pair p);
+  any_of pairs (\pair -> in_pair p pair);
 
 let remove_collided pairs players: List<Pair<Player>> -> List<Player> -> List<Player> =
   filter (\p -> not (in_pairs pairs p)) players;

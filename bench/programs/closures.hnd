@@ -7,5 +7,5 @@ type List<a> = < Nil : Unit, Cons : { head : a, tail : List<a> } >
 let rec map f xs = match xs with { Nil -> Nil, Cons c -> Cons { head: f c.head, tail: map f c.tail } };
 let rec fold f acc xs = match xs with { Nil -> acc, Cons c -> fold f (f acc c.head) c.tail };
 let four = Cons { head: 1, tail: Cons { head: 2, tail: Cons { head: 3, tail: Cons { head: 4, tail: Nil } } } };
-let rec rounds n acc = if n == 0 then acc else rounds (n - 1) (acc + fold (\a -> \b -> a + b) 0 (map (\x -> x * 2) four) / 20);
+let rec rounds n acc = if n == 0 then acc else rounds (n - 1) (acc + fold (\a b -> a + b) 0 (map (\x -> x * 2) four) / 20);
 rounds {{N}} 0

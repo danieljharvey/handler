@@ -63,13 +63,13 @@ import Compiler.Unit
     unitDefines,
     unitHashes,
   )
-import Control.Monad (foldM, foldM_, unless, when)
+import Control.Monad (foldM, foldM_, replicateM, unless, when, zipWithM)
 import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString.Builder qualified as B
 import Data.Foldable (foldrM, for_, traverse_)
 import Data.List (intercalate, nub, nubBy, sortOn)
 import Data.Map qualified as M
-import Data.Maybe (isJust, maybeToList, listToMaybe)
+import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -221,7 +221,7 @@ surfaceVars = \case
   TUnit -> mempty
   TVar var -> S.singleton var
   TApply var args -> S.insert var (foldMap surfaceVars args)
-  TFun from to -> surfaceVars from <> surfaceVars to
+  TFun from to -> foldMap surfaceVars from <> surfaceVars to
 
 -------------------------------------------------------------------------------
 -- schemes
@@ -336,7 +336,7 @@ typeFree = \case
   TypeUnit -> mempty
   -- A row carries the arguments of every label it has, so a type variable
   -- can be free inside one.
-  TypeFun from row to -> typeFree from <> typeFreeOfRow row <> typeFree to
+  TypeFun from row to -> foldMap typeFree from <> typeFreeOfRow row <> typeFree to
 
 typeFreeOfRow :: Row -> S.Set TypeVarId
 typeFreeOfRow = \case
@@ -361,7 +361,7 @@ rowFreeOfType = \case
   TypeArray held -> rowFreeOfType held
   TypeUnit -> mempty
   TypeFun from row to ->
-    rowFreeOfType from <> rowFreeOfRow row <> rowFreeOfType to
+    foldMap rowFreeOfType from <> rowFreeOfRow row <> rowFreeOfType to
 
 -- | The row variables a row has, counting the ones inside its arguments.
 rowFreeOfRow :: Row -> S.Set RowVarId
@@ -646,15 +646,15 @@ typecheckEveryUnitWith imported (TypeCache cache) program =
         -- Its own file's check has it, and this is the same unit.
         Just (checked, interface) -> accept (schemesOf checked) interface used errors (typedOf checked : typed)
         Nothing -> case M.lookup key cache of
-         Just entry ->
-          let checked = shiftChecked start (entryChecked entry)
-           in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors (typedOf checked : typed)
-         Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
-          Left err -> accept (map (const hole) bound) holeInterface used (err : errors) typed
-          Right Nothing -> rest
-          Right (Just checked) ->
-            let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
+          Just entry ->
+            let checked = shiftChecked start (entryChecked entry)
              in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors (typedOf checked : typed)
+          Nothing -> case runInferFrom (pastSchemes seen) table (checkUnit ops seen body) of
+            Left err -> accept (map (const hole) bound) holeInterface used (err : errors) typed
+            Right Nothing -> rest
+            Right (Just checked) ->
+              let entry = Entry (shiftChecked (negate start) checked) (interfaceOf checked)
+               in accept (schemesOf checked) (entryInterface entry) (M.insert key entry used) errors (typedOf checked : typed)
       where
         start = spanStart ann
         key = typeKey start unit interfaces
@@ -737,7 +737,7 @@ quietType ty = plain
   where
     plain = quiet ty
     quiet = \case
-      TypeFun from row to -> TypeFun (quiet from) (quietRow row) (quiet to)
+      TypeFun from row to -> TypeFun (map quiet from) (quietRow row) (quiet to)
       TypeRecord fields tailVar -> TypeRecord [(label, quiet t) | (label, t) <- fields] tailVar
       TypeVariant cases tailVar -> TypeVariant [(label, quiet t) | (label, t) <- cases] tailVar
       TypeNamed name args -> TypeNamed name (map quiet args)
@@ -1146,7 +1146,7 @@ canonicalScheme (Scheme _ _ ty constraints) =
       TypeNamed name args -> TypeNamed name (map renameType args)
       TypeApply held args -> TypeApply (renameType held) (map renameType args)
       TypeArray held -> TypeArray (renameType held)
-      TypeFun from row to -> TypeFun (renameType from) (renameRow row) (renameType to)
+      TypeFun from row to -> TypeFun (map renameType from) (renameRow row) (renameType to)
       other -> other
     renameRow = \case
       RowVar old -> RowVar (M.findWithDefault old old rowVars)
@@ -1163,7 +1163,7 @@ schemeRefs = S.toList . go . schemeType
       TypeArray held -> go held
       TypeRecord fields _ -> foldMap (go . snd) fields
       TypeVariant cases _ -> foldMap (go . snd) cases
-      TypeFun from row to -> go from <> goRow row <> go to
+      TypeFun from row to -> foldMap go from <> goRow row <> go to
       _ -> mempty
     goRow = \case
       RowExtend label args rest -> S.insert (RefEffect label) (foldMap go args <> goRow rest)
@@ -1338,13 +1338,13 @@ infer ops env (Expr ann body) = case body of
   -- so the lambda itself gets a fresh open row.
   -- A type written on the parameter is what it has, with a fresh variable
   -- for each name it writes.
-  Lambda identifier said lambdaBody -> do
-    param <- maybe freshType (fmap snd . openSignature) said
-    (lambdaBody', row) <- infer ops (M.insert identifier (mono param) env) lambdaBody
+  Lambda params lambdaBody -> do
+    types <- traverse (\(_, said) -> maybe freshType (fmap snd . openSignature) said) params
+    (lambdaBody', row) <- infer ops (bindParams params types env) lambdaBody
     (,)
-      (node ann (TypeFun param row (typeOf lambdaBody')) [param] (Lambda identifier said lambdaBody'))
+      (node ann (TypeFun types row (typeOf lambdaBody')) types (Lambda params lambdaBody'))
       <$> freshRow
-  App fn arg -> inferApp ops env ann fn arg
+  App fn args -> inferApp ops env ann fn args
   -- The fields run left to right, as written, but the type sorts them, so
   -- @{x = 1, y = 2}@ and @{y = 2, x = 1}@ are the same record.
   Record fields -> do
@@ -1967,13 +1967,13 @@ inferGroup ops env group = do
   -- One arrow for each binding, and every name in scope in every body.
   -- That is what makes the group mutual rather than a run of separate
   -- bindings.
-  arrows <- traverse (const recArrow) group
+  arrows <- traverse (recArrow . length . rbParams) group
   let known =
         foldr
           (\(b, (_, _, _, self)) -> M.insert (rbName b) (mono self))
           env
           (zip group arrows)
-  typedSaid <- for (zip group arrows) $ \(b, (paramType, lambdaRow, resultType, self)) -> do
+  typedSaid <- for (zip group arrows) $ \(b, (paramTypes, lambdaRow, resultType, self)) -> do
     let at = exprAnn (rbBody b)
     -- A signature goes in before the body is read, so the parameter and the
     -- result are known inside it. The arrow is ours, so unifying is all it
@@ -1985,7 +1985,7 @@ inferGroup ops env group = do
           | otherwise = openSignature
     said <- traverse opening (rbSignature b)
     for_ said $ \(_, declared) -> unify at declared self
-    let inner = M.insert (rbParam b) (mono paramType) known
+    let inner = bindParams [(param, ()) | param <- rbParams b] paramTypes known
     (body', bodyRow) <- case said of
       Nothing -> infer ops inner (rbBody b)
       Just _ -> checkAgainst ops inner resultType (rbBody b)
@@ -2001,13 +2001,13 @@ inferGroup ops env group = do
   let schemes = [scheme {schemeConstraints = constraints} | scheme <- general]
   for_ (zip group arrows) $ \(b, (_, _, _, self)) ->
     when (isInstanceBinding (rbName b)) (pureMethod (exprAnn (rbBody b)) (rbName b) self)
-  pure (typed, concat [[self, paramType] | (paramType, _, _, self) <- arrows], schemes)
+  pure (typed, concat [self : paramTypes | (paramTypes, _, _, self) <- arrows], schemes)
   where
-    recArrow = do
-      paramType <- freshType
+    recArrow n = do
+      paramTypes <- replicateM n freshType
       resultType <- freshType
       lambdaRow <- freshRow
-      pure (paramType, lambdaRow, resultType, TypeFun paramType lambdaRow resultType)
+      pure (paramTypes, lambdaRow, resultType, TypeFun paramTypes lambdaRow resultType)
 
 -- | Whether a binding holds a method of an instance. Only those have an @\@@
 -- in their names.
@@ -2027,7 +2027,7 @@ pureMethod ann held ty = do
         row' <- zonkRow row
         case row' of
           RowExtend {} -> throwType (MethodPerforms ann held row')
-          _ -> go from >> go to
+          _ -> mapM_ go from >> go to
       _ -> pure ()
 
 -- | What serves each use that needs an instance. The uses written in the
@@ -2229,7 +2229,7 @@ type Members = M.Map Identifier [(Identifier, TyName, TypeVarId)]
 elaborateWith :: Decls -> Plan -> Members -> Expr Typed -> Infer (Expr Typed)
 elaborateWith ops plan members (Expr ann body) = case body of
   Var name -> useOf ops plan members ann name
-  Lambda param said inner -> Expr ann . Lambda param said <$> go (M.delete param members) inner
+  Lambda params inner -> Expr ann . Lambda params <$> go (foldr (M.delete . fst) members params) inner
   Let name said bound rest -> do
     bound' <- elaborateBinding ops plan members (name, typedSpan (exprAnn bound)) bound
     rest' <- go (M.delete name members) rest
@@ -2267,8 +2267,9 @@ elaborateBinding ops plan members key bound = do
     Just params -> foldrM (takeOne ops (typedSpan (exprAnn bound))) bound' params
 
 -- | A group's bindings, each taking the group's dictionaries before its
--- own parameter, and the types the group binds: each function, then its
--- first parameter.
+-- own parameters, and the types the group binds: each function, then its
+-- parameters. A binding takes the first dictionary as its parameter, and
+-- answers a lambda for each of the rest, around the function as it was.
 elaborateGroup ::
   Decls ->
   Plan ->
@@ -2280,31 +2281,32 @@ elaborateGroup ops plan members group binders = case group of
   (first : _)
     | Just params@((d1, cls1, v1) : rest) <- M.lookup (rbName first, typedSpan (exprAnn (rbBody first))) (planTakes plan) -> do
         let inside = foldr (\b -> M.insert (rbName b) params) members group
-            pairs = pairsOf binders
-        built <- for (zip group pairs) $ \(b, (self, paramType)) -> do
+            chunks = chunksOf (map (length . rbParams) group) binders
+        built <- for (zip group chunks) $ \(b, (self, paramTypes)) -> do
           body <- elaborateWith ops plan inside (rbBody b)
           let at = typedSpan (exprAnn body)
-          -- The function as it was, given its own parameter, behind the
+          -- The function as it was, given its own parameters, behind the
           -- dictionaries after the first.
-          own <- Expr (Typed at self [paramType]) . Lambda (rbParam b) Nothing <$> pure body
+          let own = Expr (Typed at self paramTypes) (Lambda [(param, Nothing) | param <- rbParams b] body)
           wrapped <- foldrM (takeOne ops at) own rest
           firstType <- dictionaryType ops cls1 (TypeVar v1)
-          ty <- foldrM (\(_, cls, v) acc -> (\d -> TypeFun d RowEmpty acc) <$> dictionaryType ops cls (TypeVar v)) self params
-          pure (b {rbParam = d1, rbBody = wrapped}, [ty, firstType])
+          ty <- foldrM (\(_, cls, v) acc -> (\d -> TypeFun [d] RowEmpty acc) <$> dictionaryType ops cls (TypeVar v)) self params
+          pure (b {rbParams = [d1], rbBody = wrapped}, [ty, firstType])
         pure (map fst built, concatMap snd built)
   _ -> do
     let inside = foldr (M.delete . rbName) members group
     built <- traverse (\b -> (\body -> b {rbBody = body}) <$> elaborateWith ops plan inside (rbBody b)) group
     pure (built, binders)
   where
-    pairsOf (a : b : more) = (a, b) : pairsOf more
-    pairsOf _ = []
+    -- Each binding's function, then its parameters.
+    chunksOf (n : ns) (self : more) = (self, take n more) : chunksOf ns (drop n more)
+    chunksOf _ _ = []
 
 -- | A lambda for one dictionary, around what a binding binds.
 takeOne :: Decls -> Span -> (Identifier, TyName, TypeVarId) -> Expr Typed -> Infer (Expr Typed)
 takeOne ops at (param, cls, v) inner = do
   d <- dictionaryType ops cls (TypeVar v)
-  pure (Expr (Typed at (TypeFun d RowEmpty (typeOf inner)) [d]) (Lambda param Nothing inner))
+  pure (Expr (Typed at (TypeFun [d] RowEmpty (typeOf inner)) [d]) (Lambda [(param, Nothing)] inner))
 
 -- | The uses one place in the source made, once. A @_@ arm is copied for
 -- each case it covers, with the same spans, so a use in it is found once
@@ -2362,10 +2364,10 @@ apply fn dict =
   let result = case typedType (exprAnn fn) of
         TypeFun _ _ to -> to
         other -> other
-   in Expr (Typed unwritten result []) (App fn dict)
+   in Expr (Typed unwritten result []) (App fn [dict])
 
 takes :: Type -> Type -> Type
-takes d acc = TypeFun d RowEmpty acc
+takes d acc = TypeFun [d] RowEmpty acc
 
 -- | The last call of a chain the dictionaries add is what was written, so
 -- it has the written span and the hover finds it.
@@ -2416,9 +2418,8 @@ dictionaryType :: Decls -> TyName -> Type -> Infer Type
 dictionaryType ops cls at = case M.lookup cls (declClasses ops) of
   -- Eq's is == at the type, which only a superclass's field holds.
   _ | cls == cdName eqClass -> do
-    inner <- freshRow
-    outer <- freshRow
-    pure (TypeFun at outer (TypeFun at inner TypeBool))
+    row <- freshRow
+    pure (TypeFun [at, at] row TypeBool)
   Nothing -> throwType (UnknownType (Span 0 0) cls)
   Just (param, methods, supers) -> do
     fields <- for methods $ \(method, written) -> do
@@ -2478,19 +2479,19 @@ checkAgainst ops env expected e@(Expr ann body) = do
   case body of
     -- A lambda takes what the arrow says it takes, before its body is read.
     -- A type it writes has to agree.
-    Lambda identifier said lambdaBody -> do
+    Lambda params lambdaBody -> do
       shape <- arrowOf wanted
       case shape of
-        Just (param, result) -> do
-          for_ said $ \ty -> do
+        Just (types, result) | length types == length params -> do
+          for_ (zip params types) $ \((_, said), param) -> for_ said $ \ty -> do
             (_, written) <- openSignature ty
             unify ann written param
           (lambdaBody', bodyRow) <-
-            checkAgainst ops (M.insert identifier (mono param) env) result lambdaBody
+            checkAgainst ops (bindParams params types env) result lambdaBody
           (,)
-            (node ann (TypeFun param bodyRow (typeOf lambdaBody')) [param] (Lambda identifier said lambdaBody'))
+            (node ann (TypeFun types bodyRow (typeOf lambdaBody')) types (Lambda params lambdaBody'))
             <$> freshRow
-        Nothing -> infer ops env e
+        _ -> infer ops env e
     -- A record written where a record type with a name goes is one of that
     -- type, as though it were written by the name.
     Record fields
@@ -2548,7 +2549,7 @@ checkAgainst ops env expected e@(Expr ann body) = do
     arrowOf ty = do
       ty' <- zonkType ty
       case ty' of
-        TypeFun param _ result -> pure (Just (param, result))
+        TypeFun params _ result -> pure (Just (params, result))
         TypeNamed found args ->
           unfold found args >>= maybe (pure Nothing) arrowOf
         _ -> pure Nothing
@@ -2568,25 +2569,37 @@ envTypeFree env = do
 -- The function's type is taken apart by hand when it is already an arrow, so
 -- a mismatched argument is reported at the argument and not at the whole
 -- application.
-inferApp :: Decls -> TypeEnv -> Span -> Expr Span -> Expr Span -> Infer (Expr Typed, Row)
-inferApp ops env ann fn arg = do
+--
+-- A call gives every argument the function takes, so a function whose arity
+-- is known and is not the number given is an error here, which says so.
+inferApp :: Decls -> TypeEnv -> Span -> Expr Span -> [Expr Span] -> Infer (Expr Typed, Row)
+inferApp ops env ann fn args = do
   (fn', fnRow) <- infer ops env fn
   fnType' <- zonkType (typeOf fn')
-  -- What the function takes is what the argument is checked against.
-  (arg', argRow) <- case fnType' of
-    TypeFun param _ _ -> checkAgainst ops env param arg
-    _ -> infer ops env arg
+  -- What the function takes is what each argument is checked against.
+  typedArgs <- case fnType' of
+    TypeFun params _ _
+      | length params == length args -> zipWithM (checkAgainst ops env) params args
+      | otherwise -> throwType (WrongArgumentCount ann (length params) (length args) fnType')
+    _ -> traverse (infer ops env) args
   result <- freshType
   row <- freshRow
   case fnType' of
-    TypeFun param callRow returned -> do
-      unify (exprAnn arg) param (typeOf arg')
+    TypeFun params callRow returned -> do
+      for_ (zip3 args typedArgs params) $ \(arg, (arg', _), param) ->
+        unify (exprAnn arg) param (typeOf arg')
       unifyRow ann callRow row
       unify ann returned result
-    other -> unify (exprAnn fn) other (TypeFun (typeOf arg') row result)
+    other -> unify (exprAnn fn) other (TypeFun (map (typeOf . fst) typedArgs) row result)
   unifyRow ann fnRow row
-  unifyRow ann argRow row
-  pure (node ann result [] (App fn' arg'), row)
+  traverse_ (unifyRow ann row . snd) typedArgs
+  pure (node ann result [] (App fn' (map fst typedArgs)), row)
+
+-- | The environment with each parameter of a lambda bound to its type. A
+-- later parameter of the same name hides an earlier one.
+bindParams :: [(Identifier, a)] -> [Type] -> TypeEnv -> TypeEnv
+bindParams params types env =
+  foldl (\acc ((name, _), ty) -> M.insert name (mono ty) acc) env (zip params types)
 
 -- | The handle rule.
 --
@@ -2670,11 +2683,11 @@ inferClause ops env assign residual answer heldType clause =
     Just info -> do
       (own, param, result) <-
         instantiateOp (\name -> TypeRigid name <$> freshTypeVar) assign info
-      continuation <- case heldType of
-        Nothing -> pure (TypeFun result residual answer)
-        Just held -> do
-          waits <- freshRow
-          pure (TypeFun result waits (TypeFun held residual answer))
+      -- A handler that holds a value resumes with the next one as well, in
+      -- the same call: @k v s@.
+      let continuation = case heldType of
+            Nothing -> TypeFun [result] residual answer
+            Just held -> TypeFun [result, held] residual answer
       let bound =
             M.insert (cParam clause) (mono param)
               . M.insert (cContinuation clause) (mono continuation)
@@ -2710,7 +2723,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeNamed _ args -> foldMap rigidsOf args
       TypeApply held args -> rigidsOf held <> foldMap rigidsOf args
       TypeArray held -> rigidsOf held
-      TypeFun from row to -> rigidsOf from <> rigidsOfRow row <> rigidsOf to
+      TypeFun from row to -> foldMap rigidsOf from <> rigidsOfRow row <> rigidsOf to
     rigidsOfRow row = case row of
       RowExtend _ args rest -> foldMap rigidsOf args <> rigidsOfRow rest
       _ -> mempty
@@ -2726,6 +2739,7 @@ renderTypeError source err =
 typeErrorSpan :: TypeError -> Span
 typeErrorSpan = \case
   TypeMismatch s _ _ -> s
+  WrongArgumentCount s _ _ _ -> s
   RowMismatch s _ _ -> s
   OccursCheck s _ _ -> s
   RowOccursCheck s _ _ -> s
@@ -2760,7 +2774,19 @@ typeErrorMessage :: TypeError -> String
 typeErrorMessage = \case
   TypeMismatch _ left right ->
     let (a, b) = renderBoth left right
-     in "cannot match " <> a <> " with " <> b <> rigidNote (rigidIn left <> rigidIn right)
+     in "cannot match " <> a <> " with " <> b <> rigidNote (rigidIn left <> rigidIn right) <> arityNote left right
+  WrongArgumentCount _ wanted given ty ->
+    "this function takes "
+      <> argumentCount wanted
+      <> ", and "
+      <> show given
+      <> (if given == 1 then " is" else " are")
+      <> " given here: "
+      <> renderOne ty
+      <> ". A function takes all its arguments at once. "
+      <> if given < wanted
+        then "To give it fewer, write a lambda for the rest, such as \\y -> f x y."
+        else "To call the function it answers, put the call in brackets, such as (f x) y."
   IfWithoutElse _ got ->
     "an if with no else gives () when its condition is false, so its then has to give () too, and this gives "
       <> renderOne got
@@ -2907,7 +2933,7 @@ typeErrorMessage = \case
   where
     typeRigids = \case
       TypeRigid v _ -> [v]
-      TypeFun from _ to -> typeRigids from <> typeRigids to
+      TypeFun from _ to -> foldMap typeRigids from <> typeRigids to
       TypeNamed _ args -> concatMap typeRigids args
       TypeApply held args -> typeRigids held <> concatMap typeRigids args
       TypeArray held -> typeRigids held
@@ -2923,6 +2949,23 @@ typeErrorMessage = \case
         ". The operation says "
           <> T.unpack name
           <> " is any type, so the clause cannot choose one"
+
+-- | "one argument", "2 arguments".
+argumentCount :: Int -> String
+argumentCount 1 = "one argument"
+argumentCount n = show n <> " arguments"
+
+-- | What to say when two function types differ in how many arguments they
+-- take, which is easy to miss in two long types.
+arityNote :: Type -> Type -> String
+arityNote (TypeFun a _ _) (TypeFun b _ _)
+  | length a /= length b =
+      ". One is a function of "
+        <> argumentCount (length a)
+        <> " and the other of "
+        <> argumentCount (length b)
+        <> ", and a function takes all its arguments at once"
+arityNote _ _ = ""
 
 -- | One type on its own.
 renderOne :: Type -> String
@@ -2984,10 +3027,15 @@ renderType names@(Names typeNames _) = \case
     renderType names held <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeArray held -> "Array<" <> renderType names held <> ">"
   TypeUnit -> "Unit"
+  -- Every parameter, then the answer. A function in either place is in
+  -- brackets, since an arrow chain is one function of every parameter.
   TypeFun from row to ->
-    renderAtom names from <> arrow names row <> renderType names to
+    concatMap (\param -> renderAtom names param <> " -> ") (init from)
+      <> renderAtom names (last from)
+      <> arrow names row
+      <> renderAtom names to
 
--- | An arrow on the left of an arrow needs brackets.
+-- | A function inside an arrow chain needs brackets.
 renderAtom :: Names -> Type -> String
 renderAtom names ty = case ty of
   TypeFun {} -> "(" <> renderType names ty <> ")"
@@ -3034,7 +3082,7 @@ typeVarsInOrder = \case
   TypeArray held -> typeVarsInOrder held
   TypeUnit -> []
   TypeFun from row to ->
-    typeVarsInOrder from <> typeVarsOfRowInOrder row <> typeVarsInOrder to
+    concatMap typeVarsInOrder from <> typeVarsOfRowInOrder row <> typeVarsInOrder to
 
 typeVarsOfRowInOrder :: Row -> [TypeVarId]
 typeVarsOfRowInOrder = \case
@@ -3060,7 +3108,7 @@ rowVarsOfTypeInOrder = \case
   TypeArray held -> rowVarsOfTypeInOrder held
   TypeUnit -> []
   TypeFun from row to ->
-    rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to
+    concatMap rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to
 
 rowVarsInOrder :: Row -> [RowVarId]
 rowVarsInOrder = \case

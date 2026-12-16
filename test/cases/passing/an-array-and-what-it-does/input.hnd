@@ -7,8 +7,9 @@ let ys: Array<Int> = push (set xs 1 99) 40;
 
 let or_zero o = match o with { Some n -> n, None -> 0 };
 
--- A built-in function is a value, so it can be given part of its operands.
-let at = get ys;
+-- A built-in function is a value, and a lambda can give it part of its
+-- operands.
+let at i = get ys i;
 
 let rec sum_from xs i =
   match get xs i with { Some n -> n + sum_from xs (i + 1), None -> 0 };

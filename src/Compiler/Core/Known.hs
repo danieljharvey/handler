@@ -56,14 +56,14 @@ walk reached scope (Core ann body) = case body of
     case coreBody bound' of
       CAtom atom -> walk reached scope (substitute (M.singleton name atom) rest)
       _ -> Core ann . CLet name bound' <$> walk reached (S.insert name scope) rest
-  CLam param inner -> Core ann . CLam param <$> walk mempty (S.insert param scope) inner
+  CLam params inner -> Core ann . CLam params <$> walk mempty (scope <> S.fromList params) inner
   CLetRec group rest -> do
     let names = S.fromList [name | (name, _, _) <- group]
         scope' = scope <> names
         entry = entered names reached group rest
     group' <-
       traverse
-        (\(name, param, lambda) -> (,,) name param <$> enter entry (S.insert param scope') lambda)
+        (\(name, params, lambda) -> (,,) name params <$> walk entry (scope' <> S.fromList params) lambda)
         group
     Core ann . CLetRec group' <$> walk reached scope' rest
   CMatch subject arms ->
@@ -77,24 +77,14 @@ walk reached scope (Core ann body) = case body of
     pure (Core ann (CHandle inner' handler'))
   _ -> Core ann <$> traverse (walk reached scope) body
 
--- | The run of lambdas a recursive function starts with is entered by a
--- call that gives every argument, and what is under them sees the handlers
--- the calls see.
-enter :: Reached -> S.Set Name -> Core Ann -> Supply (Core Ann)
-enter reached scope (Core ann body) = case body of
-  CLam param inner -> Core ann . CLam param <$> enter reached (S.insert param scope) inner
-  _ -> walk reached scope (Core ann body)
-
 -- | The handlers every call of a group sees, its own calls of itself
 -- included.
-entered :: S.Set Name -> Reached -> [(Name, Name, Core Ann)] -> Core Ann -> Reached
+entered :: S.Set Name -> Reached -> [(Name, [Name], Core Ann)] -> Core Ann -> Reached
 entered names reached group rest = settle (meets (calls names reached rest))
   where
     settle guess =
-      let next = meets (guess : concat [calls names guess (afterLambdas lambda) | (_, _, lambda) <- group])
+      let next = meets (guess : concat [calls names guess lambda | (_, _, lambda) <- group])
        in if M.keys next == M.keys guess then guess else settle next
-    afterLambdas (Core _ (CLam _ inner)) = afterLambdas inner
-    afterLambdas other = other
 
 -- | What each mention of one of the names sees. A mention that is not the
 -- function of a call giving every argument sees nothing known.
@@ -118,7 +108,7 @@ mentioned body = [name | AVar name <- atoms]
   where
     atoms = case body of
       CAtom atom -> [atom]
-      CApp fn arg -> [fn, arg]
+      CApp fn args -> fn : args
       CCall fn args -> AVar fn : args
       CPrim _ args -> args
       CRecord fields -> map snd fields

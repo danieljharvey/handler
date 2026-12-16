@@ -47,7 +47,7 @@ export let indexed_map f g: (Int -> Int -> a -> b) -> Grid<a> -> Grid<b> =
     width: g.width,
     height: g.height,
     cells: indexed_map_array
-      (\i -> \value -> f (i % g.width) (i / g.width) value)
+      (\i value -> f (i % g.width) (i / g.width) value)
       g.cells
   };
 

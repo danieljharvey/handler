@@ -1,4 +1,4 @@
-[error]: cannot match Int with Int -{e}-> Int
+[error]: this function takes 2 arguments, and 1 is given here: Int -> Int -{e}-> Int. A function takes all its arguments at once. To give it fewer, write a lambda for the rest, such as \y -> f x y.
      ╭──▶ input@6:14-6:17
      │
    6 │   get u k -> k s + 1,

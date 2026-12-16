@@ -203,9 +203,13 @@ locateSpan label whole span'@(Span start end) =
 data ExprF e
   = Var Identifier
   | Lit Lit
-  | -- | @\\x -> body@, or @\\x: T -> body@ with the type of its parameter.
-    Lambda Identifier (Maybe Ty) e
-  | App e e
+  | -- | @\\x y -> body@: a function of every parameter it names, each with
+    -- the type written for it, if any. It takes them all at once. There is
+    -- no currying: @\\x -> \\y -> body@ is a function of one parameter
+    -- that answers another.
+    Lambda [(Identifier, Maybe Ty)] e
+  | -- | @f a b@: a call with every argument the function takes.
+    App e [e]
   | -- | @{ x = 1, y = 2 }@. The fields stay in the order they were written,
     -- so their effects run left to right.
     Record [(Label, e)]
@@ -284,7 +288,8 @@ data Handler e = Handler
 data RecBinding e = RecBinding
   { rbName :: Identifier,
     rbSignature :: Maybe Ty,
-    rbParam :: Identifier,
+    -- | Every parameter, in order. There is at least one.
+    rbParams :: [Identifier],
     rbBody :: e
   }
   deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
@@ -504,7 +509,7 @@ substituteTy assign = go
       TVariant cases -> TVariant [(label, go ty) | (label, ty) <- cases]
       TNamed name args -> TNamed name (map go args)
       TArray held -> TArray (go held)
-      TFun from to -> TFun (go from) (go to)
+      TFun from to -> TFun (map go from) (go to)
       TConstrained ty constraints -> TConstrained (go ty) constraints
       other -> other
 
@@ -757,7 +762,7 @@ ordClass =
         [ MethodSig
             { msSpan = Span 0 0,
               msName = Identifier "compare",
-              msType = TFun (TVar (TyVar "a")) (TFun (TVar (TyVar "a")) (TNamed (tdName orderingType) []))
+              msType = TFun [TVar (TyVar "a"), TVar (TyVar "a")] (TNamed (tdName orderingType) [])
             }
         ],
       cdFile = Nothing
@@ -809,7 +814,7 @@ ordInstances =
             around
               rest
               ( LetRec
-                  [RecBinding held Nothing x (node (Lambda y Nothing (node (body (node (Var x)) (node (Var y))))))]
+                  [RecBinding held Nothing [x, y] (node (body (node (Var x)) (node (Var y))))]
                   (around rest (Let dictionary Nothing (node (Record [(Label "compare", node (Var held))])) rest))
               )
        in (decl, group)
@@ -937,7 +942,10 @@ data Ty
     -- type that still takes them, such as @List@, which is what a class
     -- like @Functor@ is over.
     TApply TyVar [Ty]
-  | TFun Ty Ty
+  | -- | @A -> B -> C@: a function of every parameter before the last
+    -- arrow, all at once. @A -> (B -> C)@ is a function of one parameter
+    -- that answers a function.
+    TFun [Ty] Ty
   | -- | @a -> String where Describe a@: a signature and the constraints it
     -- writes, each a class and the variable it is for. Only a binding's
     -- signature is one, and only at its top.

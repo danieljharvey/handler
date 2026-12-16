@@ -34,16 +34,15 @@ let rec fold_left f start xs =
     Cons { head, tail } -> fold_left f (f start head) tail
   };
 
-let append xs ys =
-  fold_right (\x -> \rest -> Cons { head: x, tail: rest }) ys xs;
+let append xs ys = fold_right (\x rest -> Cons { head: x, tail: rest }) ys xs;
 
 let concat xss = fold_right append Nil xss;
 
 let concat_map f xs = concat (map f xs);
 
-export let size xs = fold_left (\n -> \x -> n + 1) 0 xs;
+export let size xs = fold_left (\n x -> n + 1) 0 xs;
 
-let reverse xs = fold_left (\done -> \x -> Cons { head: x, tail: done }) Nil xs;
+let reverse xs = fold_left (\done x -> Cons { head: x, tail: done }) Nil xs;
 
 let first xs = match xs with { Nil -> None, Cons { head, tail } -> Some head };
 
@@ -96,7 +95,7 @@ let map_with_index f xs = map_from f 0 xs;
 let present xs =
   fold_right
     (
-      \o -> \rest -> match o with {
+      \o rest -> match o with {
         Some held -> Cons { head: held, tail: rest },
         None -> rest
       }
@@ -169,7 +168,7 @@ let nub_by same xs =
   reverse (
     fold_left
       (
-        \seen -> \x -> if any_of seen (\y -> same y x) then
+        \seen x -> if any_of seen (\y -> same y x) then
           seen
         else
           Cons { head: x, tail: seen }
@@ -208,12 +207,12 @@ test "map, filter and the folds" =
     };
     perform equal {
       title: "fold_left",
-      got: fold_left (\a -> \x -> a * 10 + x) 0 xs,
+      got: fold_left (\a x -> a * 10 + x) 0 xs,
       want: 1234
     };
     perform equal {
       title: "fold_right",
-      got: fold_right (\x -> \a -> a * 10 + x) 0 xs,
+      got: fold_right (\x a -> a * 10 + x) 0 xs,
       want: 4321
     }
   );
@@ -272,12 +271,12 @@ test "ranges, zips and sorting" =
     perform equal { title: "an empty range", got: range 3 2, want: Nil };
     perform equal {
       title: "zip_with",
-      got: zip_with (\a -> \b -> a + b) (three 1 2 3) (two 10 20),
+      got: zip_with (\a b -> a + b) (three 1 2 3) (two 10 20),
       want: two 11 22
     };
     perform equal {
       title: "map_with_index",
-      got: map_with_index (\i -> \x -> i * x) (three 5 5 5),
+      got: map_with_index (\i x -> i * x) (three 5 5 5),
       want: three 0 5 10
     };
     perform equal {
@@ -287,16 +286,16 @@ test "ranges, zips and sorting" =
     };
     perform equal {
       title: "sort_by",
-      got: sort_by (\a -> \b -> a < b) (three 3 1 2),
+      got: sort_by (\a b -> a < b) (three 3 1 2),
       want: three 1 2 3
     };
     perform equal {
       title: "sort_by keeps order",
-      got: sort_by (\a -> \b -> a.k < b.k) (
-        three
-          { k: 1, v: "a" }
-          { k: 0, v: "b" }
-          { k: 1, v: "c" }
+      got: sort_by (\a b -> a.k < b.k) (
+        three { k: 1, v: "a" } { k: 0, v: "b" } {
+          k: 1,
+          v: "c"
+        }
       ),
       want: three { k: 0, v: "b" } { k: 1, v: "a" } { k: 1, v: "c" }
     }
@@ -318,12 +317,12 @@ test "split_at and merge" =
     };
     perform equal {
       title: "merge",
-      got: merge (\a -> \b -> a < b) (two 1 4) (three 2 3 5),
+      got: merge (\a b -> a < b) (two 1 4) (three 2 3 5),
       want: Cons { head: 1, tail: Cons { head: 2, tail: three 3 4 5 } }
     };
     perform equal {
       title: "sort_by, longer",
-      got: sort_by (\a -> \b -> a < b) (
+      got: sort_by (\a b -> a < b) (
         Cons {
           head: 5,
           tail: Cons { head: 1, tail: three 4 2 3 }
@@ -362,7 +361,7 @@ property "append adds the sizes" xs ys: List<Int> -> List<Int> -> Unit =
 -- A sort keeps every element, and puts each one no later than the next.
 property "a sort is in order and keeps every element" xs: List<Int> -> Unit =
   (
-    let sorted = sort_by (\a -> \b -> a <= b) xs;
+    let sorted = sort_by (\a b -> a <= b) xs;
     let rec ordered ys =
       match ys with {
         Cons c ->

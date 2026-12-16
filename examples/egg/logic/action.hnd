@@ -72,7 +72,7 @@ let check_player_tile_action p board s o: Player -> Grid<Tile> -> Score -> Outco
 let check_all_player_tile_actions gs: GameState -> GameState =
   fold_right
     (
-      \p -> \state -> (
+      \p state -> (
         let tile_return =
           check_player_tile_action p state.board state.score state.outcome;
         {
@@ -100,7 +100,7 @@ let check_all_tiles_below_player gs: GameState -> GameState =
   {
     ...gs,
     board: fold_right
-      (\p -> \board -> check_tile_below_player board p)
+      (\p board -> check_tile_below_player board p)
       gs.board
       gs.players
   };

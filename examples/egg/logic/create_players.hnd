@@ -31,7 +31,7 @@ let create_player i c t: Int -> Coord -> PlayerType -> Player =
 let create_player_from_tile i item: Int -> GenericRenderItem<Tile> -> Option<Player> =
   match item.value.create_player with {
     Some kind ->
-      map (create_player i (create_coord item.x item.y)) (
+      map (\t -> create_player i (create_coord item.x item.y) t) (
         get_player_type_by_kind
           kind
       ),

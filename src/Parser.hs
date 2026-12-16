@@ -427,7 +427,7 @@ surfaceTyVars = \case
   TApply v args -> S.insert v (foldMap surfaceTyVars args)
   TNamed _ args -> foldMap surfaceTyVars args
   TArray held -> surfaceTyVars held
-  TFun from to -> surfaceTyVars from <> surfaceTyVars to
+  TFun from to -> foldMap surfaceTyVars from <> surfaceTyVars to
   TRecord fields -> foldMap (surfaceTyVars . snd) fields
   TVariant cases -> foldMap (surfaceTyVars . snd) cases
   TConstrained ty constraints -> surfaceTyVars ty <> S.fromList (map snd constraints)
@@ -448,7 +448,7 @@ spellTy = \case
   TNamed (TyName n) [] -> T.unpack (baseName n)
   TNamed (TyName n) args -> T.unpack (baseName n) <> "<" <> intercalate ", " (map spellTy args) <> ">"
   TArray held -> "Array<" <> spellTy held <> ">"
-  TFun from to -> "(" <> spellTy from <> " -> " <> spellTy to <> ")"
+  TFun from to -> "(" <> intercalate " -> " (map spellTy (from <> [to])) <> ")"
   TRecord fields -> "{ " <> intercalate ", " [T.unpack l <> ": " <> spellTy t | (Label l, t) <- fields] <> " }"
   TVariant cases -> "< " <> intercalate ", " [T.unpack l <> ": " <> spellTy t | (Label l, t) <- cases] <> " >"
   TConstrained ty constraints ->
@@ -868,10 +868,20 @@ signatureParser = do
       var <- typeParamParser
       pure (cls, var)
 
+-- | @A -> B -> C@ is one function of two parameters. A function that
+-- answers a function writes the answer in brackets: @A -> (B -> C)@.
 typeParser :: Parser Ty
-typeParser = do
-  from <- atomTypeParser
-  option from (TFun from <$> (symbol "->" *> typeParser))
+typeParser = atomTypeParser >>= arrowsAfter
+
+-- | The arrows after a type's first part, if there are any: @A -> B -> C@
+-- is a function of two arguments, and @A -> (B -> C)@ one of one argument
+-- that answers a function.
+arrowsAfter :: Ty -> Parser Ty
+arrowsAfter first = do
+  rest <- many (symbol "->" *> atomTypeParser)
+  pure $ case rest of
+    [] -> first
+    _ -> TFun (first : init rest) (last rest)
 
 atomTypeParser :: Parser Ty
 atomTypeParser =
@@ -1089,20 +1099,20 @@ typeDeclParser = do
             Just (placed, closing) -> do
               let variant = TVariant [held | (_, held) <- placed]
                   members = [(member, from) | (from, (Label member, _)) <- placed]
-              to <- optional (symbol "->" *> typeParser)
-              pure $ case to of
-                Nothing -> (variant, [], Just (members, closing))
-                Just result -> (TFun variant result, [], Nothing)
+              whole <- arrowsAfter variant
+              pure $ case whole of
+                TFun {} -> (whole, [], Nothing)
+                _ -> (variant, [], Just (members, closing))
         Just (fields, closing) -> do
           let record = TRecord [(label, ty) | (_, label, ty, _) <- fields]
               defaults = [(label, value) | (_, label, _, Just value) <- fields]
               members = [(member, from) | (from, Label member, _, _) <- fields]
-          to <- optional (symbol "->" *> typeParser)
-          case to of
-            Nothing -> pure (record, defaults, Just (members, closing))
-            Just result
-              | null defaults -> pure (TFun record result, [], Nothing)
+          whole <- arrowsAfter record
+          case whole of
+            TFun {}
+              | null defaults -> pure (whole, [], Nothing)
               | otherwise -> failAt at defaultsOnlyHere
+            _ -> pure (record, defaults, Just (members, closing))
     listed open close one = do
       _ <- symbol open
       entries <- one `sepEndBy` symbol ","
@@ -1264,12 +1274,10 @@ instanceParser = do
       pure (cls, var)
     method ty = do
       held <- identifier
-      rbParam <- identifier
-      more <- many identifier
+      rbParams <- some identifier
       _ <- symbol "="
-      body <- exprParser
-      let nested param inner = Expr (exprAnn inner) (Lambda param Nothing inner)
-      pure (held, RecBinding {rbName = instanceBinding held ty, rbSignature = Nothing, rbParam, rbBody = foldr nested body more})
+      rbBody <- exprParser
+      pure (held, RecBinding {rbName = instanceBinding held ty, rbSignature = Nothing, rbParams, rbBody})
 
 opSigParser :: Parser OpSig
 opSigParser = do
@@ -1444,7 +1452,7 @@ checkedMatch ann subject arms = case last arms of
 -- has the type the others have.
 never :: Span -> Expr Span
 never ann =
-  Expr ann (LetRec [RecBinding loop Nothing unit (at (App (at (Var loop)) (at (Var unit))))] (at (App (at (Var loop)) (at (Lit LUnit)))))
+  Expr ann (LetRec [RecBinding loop Nothing [unit] (at (App (at (Var loop)) [at (Var unit)]))] (at (App (at (Var loop)) [at (Lit LUnit)])))
   where
     at = Expr ann
     loop = madeUp "never" ann
@@ -1489,7 +1497,7 @@ armStep held entry@(_, _, payload, body) rest = case payload of
               ( Let
                   miss
                   Nothing
-                  (Expr at (Lambda (madeUp "unit" at) Nothing rest))
+                  (Expr at (Lambda [(madeUp "unit" at, Nothing)] rest))
                   (tryPattern miss held p body)
               )
   Just p
@@ -1990,7 +1998,7 @@ tryPattern miss held pattern success = case pattern of
               ]
           )
   where
-    missed ann = Expr ann (App (Expr ann (Var miss)) (Expr ann (Lit LUnit)))
+    missed ann = Expr ann (App (Expr ann (Var miss)) [Expr ann (Lit LUnit)])
     bindField ann (label, inner) rest =
       let mark = patternSpan inner
        in Expr ann (Let (binderOf inner) Nothing (Expr mark (Field (Expr mark (Var held)) label)) rest)
@@ -2073,16 +2081,27 @@ letNotHere = do
   setOffset start
   fancyFailure (S.singleton (M.ErrorCustom LetNeedsBrackets))
 
--- | @\\x -> body@, or @\\x: T -> body@
+-- | @\\x -> body@, @\\x y -> body@, or with types: @\\x: T -> body@ for one
+-- parameter, @\\(x: T) y -> body@ for several.
+--
+-- A lambda takes every parameter it names at once. @\\x -> \\y -> body@ is
+-- a lambda of one parameter that answers another lambda.
 lambdaParser :: Parser (Expr Span)
 lambdaParser = spanned $ do
   _ <- symbol "\\"
-  arg <- identifier
-  -- A type with an arrow in it goes in brackets, or its arrow would be
-  -- read as the lambda's: @\\f: (Int -> Int) -> f 1@.
-  said <- optional (symbol ":" *> atomTypeParser)
+  params <- typedOne <|> some param
   _ <- symbol "->"
-  Lambda arg said <$> exprParser
+  Lambda params <$> exprParser
+  where
+    -- A type with an arrow in it goes in brackets, or its arrow would be
+    -- read as the lambda's: @\\f: (Int -> Int) -> f 1@.
+    typedOne = try $ do
+      arg <- identifier
+      said <- symbol ":" *> atomTypeParser
+      pure [(arg, Just said)]
+    param =
+      ((,Nothing) <$> identifier)
+        <|> try (between (symbol "(") (symbol ")") ((,) <$> identifier <*> (Just <$> (symbol ":" *> typeParser))))
 
 -------------------------------------------------------------------------------
 -- blocks
@@ -2241,9 +2260,9 @@ testParser = do
       body <- exprParser
       end <- getOffset
       let at = Span start end
-          nested param inner = Expr (exprAnn inner) (Lambda param Nothing inner)
+          lambda = Expr (exprAnn body) (Lambda [(param, Nothing) | param <- params] body)
           named = Identifier word
-          bound = Expr at (Let named signature (foldr nested body params) (Expr at (Var named)))
+          bound = Expr at (Let named signature lambda (Expr at (Var named)))
       pure (TestDecl at title (kindOf params) bound)
 
 -- | @let x = e@, @let f x y = e@, or @let rec f x y = e@. Each one may say
@@ -2267,26 +2286,25 @@ letBindingParser = do
       signature <- optional (symbol ":" *> signatureParser)
       _ <- symbol "="
       bound <- exprParser
-      pure (Let var signature (foldr nested bound params))
+      pure (Let var signature (if null params then bound else nested params bound))
     Just () -> do
       first <- recBindingParser
       group <- many (keyword "and" *> recBindingParser)
       pure (LetRec (first : group))
   where
-    -- @let f x y = e@ is @let f = \x -> \y -> e@. A made-up lambda takes the
+    -- @let f x y = e@ is @let f = \x y -> e@. A made-up lambda takes the
     -- span of the body it wraps.
-    nested param body = Expr (exprAnn body) (Lambda param Nothing body)
+    nested params body = Expr (exprAnn body) (Lambda [(param, Nothing) | param <- params] body)
 
-    -- @f x y : t = e@, one binding of a @let rec@ group. The first parameter
-    -- is the one the closure takes, and the rest are lambdas inside it.
+    -- @f x y : t = e@, one binding of a @let rec@ group. It takes every
+    -- parameter it names at once.
     recBindingParser = do
       rbName <- identifier
-      rbParam <- identifier
-      more <- many identifier
+      rbParams <- some identifier
       rbSignature <- optional (symbol ":" *> signatureParser)
       _ <- symbol "="
-      body <- exprParser
-      pure RecBinding {rbName, rbSignature, rbParam, rbBody = foldr nested body more}
+      rbBody <- exprParser
+      pure RecBinding {rbName, rbSignature, rbParams, rbBody}
 
 -- | @handle expr with console { return x -> x, print_int i k -> k () }@
 --
@@ -2456,15 +2474,16 @@ operatorSymbol :: Text -> Parser ()
 operatorSymbol op =
   lexeme (try (string op *> notFollowedBy (oneOf ("=<>-+*/&|" :: String))))
 
--- | One or more atoms. Application goes to the left. Each App node spans
--- from the start of the function to the end of the argument.
+-- | One or more atoms: the function, then every argument it takes. The App
+-- node spans from the start of the function to the end of the last
+-- argument.
 applicationParser :: Parser (Expr Span)
 applicationParser = do
   first <- try (spanned (Lit . LFloat <$> negativeFloat)) <|> spanned (Lit . LInt <$> negativeInteger) <|> atomParser
-  foldl apply first <$> many atomParser
-  where
-    apply fn arg =
-      Expr (mergeSpan (exprAnn fn) (exprAnn arg)) (App fn arg)
+  args <- many atomParser
+  pure $ case args of
+    [] -> first
+    _ -> Expr (mergeSpan (exprAnn first) (exprAnn (last args))) (App first args)
 
 -- | An atom, then any number of @.field@ suffixes.
 --
@@ -2620,7 +2639,7 @@ resolve program = do
   traverse_
     (\(at, v) -> Left (AppliedVariable at v))
     ( [(tdSpan t, v) | t <- types, Just v <- [appliedVariable (tdType t)]]
-        <> [(opSpan sig, v) | d <- referred, sig <- edOps d, Just v <- [appliedVariable (TFun (opParam sig) (opResult sig))]]
+        <> [(opSpan sig, v) | d <- referred, sig <- edOps d, Just v <- [appliedVariable (TFun [opParam sig] (opResult sig))]]
     )
   classes <- resolveClasses table
   -- A built-in type's instance of a built-in class is every program's, so
@@ -2837,7 +2856,7 @@ resolve program = do
     -- method, by its name as written, and one for each superclass's.
     dictionaryTy byName cls ty = case M.lookup cls byName of
       -- Eq's is == at the type: it is compared there, and nothing reads it.
-      _ | cls == cdName eqClass -> TFun ty (TFun ty TBool)
+      _ | cls == cdName eqClass -> TFun [ty, ty] TBool
       Nothing -> TRecord []
       Just c ->
         TRecord
@@ -2862,7 +2881,7 @@ resolve program = do
       | sup == cdName eqClass =
           let x = Identifier "$x"
               y = Identifier "$y"
-           in Expr at (Lambda x Nothing (Expr at (Lambda y Nothing (Expr at (Prim PEq [Expr at (Var x), Expr at (Var y)])))))
+           in Expr at (Lambda [(x, Nothing), (y, Nothing)] (Expr at (Prim PEq [Expr at (Var x), Expr at (Var y)])))
       | otherwise = Expr at (Var (superName sup))
 
     -- The signatures go on the groups the instances are, which are in the
@@ -2890,7 +2909,7 @@ resolve program = do
         | TyVar spelled `S.member` held -> ty
         | M.member (TyName spelled) table -> TNamed (TyName spelled) []
       TNamed found args -> TNamed found (map (refer table held) args)
-      TFun from to -> TFun (refer table held from) (refer table held to)
+      TFun from to -> TFun (map (refer table held) from) (refer table held to)
       TArray inner -> TArray (refer table held inner)
       TApply v args -> TApply v (map (refer table held) args)
       TRecord fields -> TRecord [(f, refer table held t) | (f, t) <- fields]
@@ -2987,9 +3006,9 @@ resolve program = do
             <$> traverse (signature (upTo ann value)) said
             <*> walk value
             <*> walk letBody
-        walkF ann (Lambda param said lambdaBody) =
-          Lambda param
-            <$> traverse (signature (upTo ann lambdaBody)) said
+        walkF ann (Lambda params lambdaBody) =
+          Lambda
+            <$> traverse (\(param, said) -> (,) param <$> traverse (signature (upTo ann lambdaBody)) said) params
             <*> walk lambdaBody
         walkF ann (LetRec group letBody) =
           LetRec <$> traverse recBinding group <*> walk letBody
@@ -3046,9 +3065,9 @@ fillDefaults defaults = fill
       Nothing -> Identifier n
     madeNames e = nub [n | Identifier n <- S.toList (boundIn e), "$" `T.isPrefixOf` n]
     boundIn (Expr _ body) = case body of
-      Lambda x _ inner -> S.insert x (boundIn inner)
+      Lambda params inner -> S.fromList (map fst params) <> boundIn inner
       Let x _ value rest -> S.insert x (boundIn value <> boundIn rest)
-      LetRec group rest -> S.fromList (concat [[rbName b, rbParam b] | b <- group]) <> foldMap (boundIn . rbBody) group <> boundIn rest
+      LetRec group rest -> S.fromList (concat [rbName b : rbParams b | b <- group]) <> foldMap (boundIn . rbBody) group <> boundIn rest
       Match subject arms -> boundIn subject <> foldMap (\arm -> S.insert (armBind arm) (boundIn (armBody arm))) arms
       Handle inner handler ->
         boundIn inner
@@ -3069,12 +3088,12 @@ builtins bound (Expr ann body) = Expr ann $ case body of
     | not (S.member v bound),
       Just op <- M.lookup v builtinFunctions ->
         builtinFunction op
-  Lambda x said inner -> Lambda x said (builtins (S.insert x bound) inner)
+  Lambda params inner -> Lambda params (builtins (bound <> S.fromList (map fst params)) inner)
   Let x said value rest -> Let x said (go value) (builtins (S.insert x bound) rest)
   LetRec group rest ->
     let inner = bound <> S.fromList (map rbName group)
      in LetRec
-          [b {rbBody = builtins (S.insert (rbParam b) inner) (rbBody b)} | b <- group]
+          [b {rbBody = builtins (inner <> S.fromList (rbParams b)) (rbBody b)} | b <- group]
           (builtins inner rest)
   Match subject arms ->
     Match (go subject) [arm {armBody = builtins (S.insert (armBind arm) bound) (armBody arm)} | arm <- arms]
@@ -3098,7 +3117,8 @@ builtins bound (Expr ann body) = Expr ann $ case body of
     builtinFunction op =
       let params = [Identifier ("operand" <> T.pack (show n)) | n <- [1 .. maybe 0 length (primOperandTypes op)]]
           at = Expr ann
-       in exprBody (foldr (\x inner -> at (Lambda x Nothing inner)) (at (Prim op (map (at . Var) params))) params)
+          prim = at (Prim op (map (at . Var) params))
+       in if null params then exprBody prim else Lambda [(x, Nothing) | x <- params] prim
 
 -- | The names a block binds before its first statement that is not a
 -- binding, each with where its binding starts.
@@ -3142,7 +3162,7 @@ declaredTypes types = do
         | TyVar spelled `S.member` held -> ty
         | TyName spelled `S.member` declared -> TNamed (TyName spelled) []
       TNamed found args -> TNamed found (map (referenced held) args)
-      TFun from to -> TFun (referenced held from) (referenced held to)
+      TFun from to -> TFun (map (referenced held) from) (referenced held to)
       TArray inner -> TArray (referenced held inner)
       TApply v args -> TApply v (map (referenced held) args)
       TRecord fields -> TRecord [(f, referenced held t) | (f, t) <- fields]
@@ -3164,7 +3184,7 @@ declaredTypes types = do
             | otherwise -> case expand table found args of
                 Just body -> walk (S.insert found seen) wanted body
                 Nothing -> Right ()
-          TFun from to -> walk seen wanted from >> walk seen wanted to
+          TFun from to -> mapM_ (walk seen wanted) from >> walk seen wanted to
           -- A field or a case guards what is inside it, and so does an
           -- array, which may be empty.
           TArray _ -> Right ()
@@ -3208,7 +3228,7 @@ checkAritiesFor meant table at whole = do
           | length params /= length args ->
               Left (TypeArity at found (length params) (length args))
           | otherwise -> mapM_ go args
-      TFun from to -> go from >> go to
+      TFun from to -> mapM_ go from >> go to
       TArray inner -> go inner
       TRecord fields -> mapM_ (go . snd) fields
       TVariant cases -> mapM_ (go . snd) cases
@@ -3223,7 +3243,7 @@ applications = \case
   TApply v args -> M.unionsWith (<>) (M.singleton v (S.singleton (length args)) : map applications args)
   TNamed _ args -> M.unionsWith (<>) (map applications args)
   TArray held -> applications held
-  TFun from to -> M.unionWith (<>) (applications from) (applications to)
+  TFun from to -> M.unionsWith (<>) (applications to : map applications from)
   TRecord fields -> M.unionsWith (<>) (map (applications . snd) fields)
   TVariant cases -> M.unionsWith (<>) (map (applications . snd) cases)
   TConstrained inner _ -> applications inner

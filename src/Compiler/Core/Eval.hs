@@ -4,9 +4,9 @@
 -- program, and @Compiler.steps@ stays the reference forever.
 --
 -- Core is in A-normal form, so this machine needs two frames where the
--- surface one needs five. @FArg@ and @FFun@ held a half-evaluated
--- application and @FPerform@ held an effect while its argument ran. With
--- atomic operands there is nothing to hold.
+-- surface one needs more. @FCallee@ and @FArgs@ hold a half-evaluated call
+-- and @FPerform@ holds an effect while its argument runs. With atomic
+-- operands there is nothing to hold.
 module Compiler.Core.Eval
   ( CoreValue (..),
     CoreEnv (..),
@@ -29,17 +29,14 @@ import Data.Text qualified as T
 
 data CoreValue a
   = CVLit Lit
-  | CVClosure (CoreEnv a) Name (Core a)
+  | CVClosure (CoreEnv a) [Name] (Core a)
   | -- | Carries its whole group, so applying it can bind every name of the
     -- group. The int says which binding of the group this value is.
-    CVRecClosure (CoreEnv a) [(Name, Name, Core a)] Int
+    CVRecClosure (CoreEnv a) [(Name, [Name], Core a)] Int
   | CVRecord [(Label, CoreValue a)]
   | CVVariant Label (CoreValue a)
   | CVArray (Seq (CoreValue a))
   | CVCont (CoreKont a)
-  | -- | A continuation of a handler that holds a value, given what to
-    -- resume with and waiting for the value to hold next.
-    CVResume (CoreKont a) (CoreValue a)
   deriving (Eq, Ord)
 
 instance Show (CoreValue a) where
@@ -51,7 +48,6 @@ instance Show (CoreValue a) where
     "{" <> intercalate ", " [T.unpack name <> ": " <> show v | (Label name, v) <- fields] <> "}"
   show (CVArray values) = "[" <> intercalate ", " (map show (toList values)) <> "]"
   show (CVCont _) = "CVCont"
-  show CVResume {} = "CVResume"
 
 newtype CoreEnv a = CoreEnv (M.Map Name (CoreValue a))
   deriving newtype (Eq, Ord, Show)
@@ -112,19 +108,17 @@ coreStep :: CoreState a -> CoreStep a
 coreStep (CoreApply value []) = CoreDone value
 coreStep (CoreEval (Core _ body) env k) = case body of
   CAtom atom -> withAtom env atom (\value -> CoreMore (CoreApply value k))
-  CLam name lambdaBody -> CoreMore (CoreApply (CVClosure env name lambdaBody) k)
+  CLam names lambdaBody -> CoreMore (CoreApply (CVClosure env names lambdaBody) k)
   CLet name bound letBody -> CoreMore (CoreEval bound env (CFLet name env letBody : k))
   -- Making the closures performs nothing, so there is no frame and no step.
   CLetRec group letBody -> CoreMore (CoreEval letBody (bindGroup env group) k)
-  -- Both operands are atoms, so an application needs no frame at all.
-  CApp fn arg ->
+  -- Every operand is an atom, so a call needs no frame at all.
+  CApp fn args ->
     withAtom env fn $ \fnValue ->
-      withAtom env arg $ \argValue ->
-        applyValue fnValue argValue k
-  -- Every argument is there, so the lambdas are entered one inside the
-  -- other with nothing built in between.
+      withAtoms env args $ \values ->
+        applyValue fnValue values k
   CCall fn args -> withAtom env (AVar fn) $ \fnValue ->
-    withAtoms env args $ \values -> applyAll fnValue values k
+    withAtoms env args $ \values -> applyValue fnValue values k
   CPrim op atoms -> primStep env op atoms k
   -- Every field is an atom, so a record is built in one step.
   CRecord fields -> withAtoms env (map snd fields) $ \values ->
@@ -191,43 +185,35 @@ withAtoms _ [] use = use []
 withAtoms env (atom : rest) use =
   withAtom env atom (\value -> withAtoms env rest (use . (value :)))
 
-applyValue :: CoreValue a -> CoreValue a -> CoreKont a -> CoreStep a
-applyValue fnValue argValue k = case fnValue of
-  CVClosure cenv name body -> CoreMore (CoreEval body (bind name argValue cenv) k)
+-- | Call a function with every argument it takes.
+applyValue :: CoreValue a -> [CoreValue a] -> CoreKont a -> CoreStep a
+applyValue fnValue values k = case fnValue of
+  CVClosure cenv names body
+    | length names == length values -> CoreMore (CoreEval body (bindAll names values cenv) k)
   -- The group is bound first, so a parameter of the same name shadows it.
   CVRecClosure cenv group index
-    | ((_, param, body) : _) <- drop index group ->
-        CoreMore (CoreEval body (bind param argValue (bindGroup cenv group)) k)
-  -- A handler that holds a value resumes with the next one too, so the
-  -- first argument waits for the second.
+    | ((_, params, body) : _) <- drop index group,
+      length params == length values ->
+        CoreMore (CoreEval body (bindAll params values (bindGroup cenv group)) k)
+  -- A handler that holds a value resumes with the next one as well.
   CVCont captured
-    | holdsValue captured -> CoreMore (CoreApply (CVResume captured argValue) k)
-    | otherwise -> CoreMore (CoreApply argValue (captured <> k))
-  CVResume captured value -> CoreMore (CoreApply value (holding argValue captured <> k))
-  other -> CoreStuck ("cannot apply " <> show other <> ", it is not a function")
-
--- | Apply a function to every argument it takes. Its body is that many
--- lambdas, so each argument binds the next one's parameter.
-applyAll :: CoreValue a -> [CoreValue a] -> CoreKont a -> CoreStep a
-applyAll fnValue values k = case (fnValue, values) of
-  (CVClosure cenv name body, value : rest) -> enter (bind name value cenv) body rest
-  (CVRecClosure cenv group index, value : rest)
-    | ((_, param, body) : _) <- drop index group ->
-        enter (bind param value (bindGroup cenv group)) body rest
-  _ -> CoreStuck ("cannot call " <> show fnValue <> " with every argument")
+    | holdsValue captured, [value, next] <- values -> CoreMore (CoreApply value (holding next captured <> k))
+    | not (holdsValue captured), [value] <- values -> CoreMore (CoreApply value (captured <> k))
+  other -> CoreStuck ("cannot call " <> show other <> " with " <> show (length values) <> " arguments")
   where
-    enter env body [] = CoreMore (CoreEval body env k)
-    enter env (Core _ (CLam name inner)) (value : rest) = enter (bind name value env) inner rest
-    enter _ _ _ = CoreStuck "called with more arguments than it takes"
+    bindAll names vals env = foldl (\acc (name, value) -> bind name value acc) env (zip names vals)
 
 primStep :: CoreEnv a -> PrimOp -> [Atom] -> CoreKont a -> CoreStep a
 primStep env op atoms k =
-  withAtoms env atoms $ \values -> if isValuePrim op then arrayStep values else case traverse compared values of
-    Left other -> CoreStuck (wrongOperand other)
-    Right operands -> case applyPrim op operands of
-      Just answer -> CoreMore (CoreApply (CVLit answer) k)
-      Nothing ->
-        CoreStuck (show op <> " cannot take " <> show (length operands) <> " operands")
+  withAtoms env atoms $ \values ->
+    if isValuePrim op
+      then arrayStep values
+      else case traverse compared values of
+        Left other -> CoreStuck (wrongOperand other)
+        Right operands -> case applyPrim op operands of
+          Just answer -> CoreMore (CoreApply (CVLit answer) k)
+          Nothing ->
+            CoreStuck (show op <> " cannot take " <> show (length operands) <> " operands")
   where
     compared (CVLit lit) = Right (ComparedLit lit)
     compared (CVRecord fields) =
@@ -290,7 +276,7 @@ bind name value (CoreEnv env) = CoreEnv (M.insert name value env)
 
 -- | Bind every name of a recursive group, each to a closure over the same
 -- environment. No value holds another, so there is no cycle to tie.
-bindGroup :: CoreEnv a -> [(Name, Name, Core a)] -> CoreEnv a
+bindGroup :: CoreEnv a -> [(Name, [Name], Core a)] -> CoreEnv a
 bindGroup env group =
   foldr
     (\(index, (name, _, _)) -> bind name (CVRecClosure env group index))

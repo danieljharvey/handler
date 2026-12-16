@@ -355,12 +355,24 @@ module.exports = grammar({
 
     // \s: State -> body says what the parameter is. A type with an arrow
     // goes in brackets, so the lambda's own arrow is not read as part of it.
+    // A lambda of more parameters takes them all at once, \a b -> body, and
+    // a typed one among them goes in brackets with its type.
     lambda: $ => seq(
       '\\',
-      field('parameter', $.name),
-      optional(seq(':', field('type', $._atom_type))),
+      choice(
+        seq(field('parameter', $.name), ':', field('type', $._atom_type)),
+        repeat1(choice(field('parameter', $.name), $.typed_parameter)),
+      ),
       '->',
       $._expression,
+    ),
+
+    typed_parameter: $ => seq(
+      '(',
+      field('parameter', $.name),
+      ':',
+      field('type', $._type),
+      ')',
     ),
 
     // The else may be left out, and then goes with the nearest if.

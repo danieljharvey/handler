@@ -294,8 +294,8 @@ test "each way gives the same answer" =
     };
     perform equal {
       title: "fold, by Foldable",
-      got: fold_left (\a -> \b -> a + area b) 0 (boxes 100 Nil),
-      want: list_fold (\a -> \b -> a + area b) 0 (boxes 100 Nil)
+      got: fold_left (\a b -> a + area b) 0 (boxes 100 Nil),
+      want: list_fold (\a b -> a + area b) 0 (boxes 100 Nil)
     };
     perform equal {
       title: "traverse, by Traversable",
@@ -376,13 +376,13 @@ bench "a map with a constraint" n =
 bench "a fold by hand" n =
   perform check {
     title: "runs",
-    ok: list_fold (\a -> \b -> a + area b) 0 (boxes n Nil) >= 0
+    ok: list_fold (\a b -> a + area b) 0 (boxes n Nil) >= 0
   };
 
 bench "a fold by Foldable" n =
   perform check {
     title: "runs",
-    ok: fold_left (\a -> \b -> a + area b) 0 (boxes n Nil) >= 0
+    ok: fold_left (\a b -> a + area b) 0 (boxes n Nil) >= 0
   };
 
 bench "a traverse by hand" n =

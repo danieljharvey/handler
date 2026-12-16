@@ -86,12 +86,12 @@ test "map" =
     };
     perform equal {
       title: "indexed_map",
-      got: indexed_map (\i -> \x -> i + x) [10, 10, 10, 10, 10],
+      got: indexed_map (\i x -> i + x) [10, 10, 10, 10, 10],
       want: [10, 11, 12, 13, 14]
     };
     perform equal {
       title: "zip_with stops at the shorter",
-      got: zip_with (\a -> \b -> a ++ b) ["a", "b", "c"] ["x", "y"],
+      got: zip_with (\a b -> a ++ b) ["a", "b", "c"] ["x", "y"],
       want: ["ax", "by"]
     }
   );
@@ -100,17 +100,17 @@ test "fold and traverse" =
     let half n = if n % 2 == 0 then Some (n / 2) else None;
     perform equal {
       title: "fold_left goes from the first",
-      got: fold_left (\acc -> \x -> acc * 10 + x) 0 [1, 2, 3],
+      got: fold_left (\acc x -> acc * 10 + x) 0 [1, 2, 3],
       want: 123
     };
     perform equal {
       title: "fold_right goes from the last",
-      got: fold_right (\x -> \acc -> acc * 10 + x) 0 [1, 2, 3],
+      got: fold_right (\x acc -> acc * 10 + x) 0 [1, 2, 3],
       want: 321
     };
     perform equal {
       title: "an empty fold",
-      got: fold_left (\a -> \b -> a + b) 7 [],
+      got: fold_left (\a b -> a + b) 7 [],
       want: 7
     };
     perform equal {

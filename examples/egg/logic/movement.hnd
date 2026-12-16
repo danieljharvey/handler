@@ -89,7 +89,7 @@ let correct_map_overflow size c: BoardSize -> Coord -> Coord =
   { ...c, x: modulo c.x size.width, y: modulo c.y size.height };
 
 let correct_player_map_overflow board p: Grid<Tile> -> Player -> Player =
-  map_coords (correct_map_overflow (board_size_from_board board)) p;
+  map_coords (\c -> correct_map_overflow (board_size_from_board board) c) p;
 
 let check_floor_below_player board p: Grid<Tile> -> Player -> Player =
   (
@@ -125,7 +125,7 @@ let is_other_teleport c item: Coord -> GenericRenderItem<Tile> -> Bool =
   item.value.action == Teleport && not (eq_ints c item.x item.y);
 
 let get_all_teleports c board: Coord -> Grid<Tile> -> List<GenericRenderItem<Tile>> =
-  filter (is_other_teleport c) (to_indexed board);
+  filter (\item -> is_other_teleport c item) (to_indexed board);
 
 let check_movement_tile board p: Grid<Tile> -> Player -> Player =
   if p.last_action == Some Teleported then
@@ -162,7 +162,7 @@ let move_player board time_passed p: Grid<Tile> -> Int -> Player -> Player =
   );
 
 export let move_players board i players: Grid<Tile> -> Int -> List<Player> -> List<Player> =
-  map (move_player board i) players;
+  map (\p -> move_player board i p) players;
 
 -- The spec's fixtures.
 let bg_tile: Tile = { ...default_tile, background: true, breakable: false };

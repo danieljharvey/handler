@@ -139,7 +139,7 @@ heads = go True
       LetRec group rest ->
         let names = map rbName group
             free =
-              foldMap (\b -> S.delete (rbParam b) (freeVars (rbBody b))) group
+              foldMap (\b -> foldr S.delete (freeVars (rbBody b)) (rbParams b)) group
                 `S.difference` S.fromList names
          in Head (spanStart at) names free units (\inner -> Expr at (LetRec group inner))
               : go units rest
@@ -225,17 +225,17 @@ prepare cache program test = do
       _ -> Right ()
     shaped (name, t) = either (Left . PropertyParameter (testSpan test) (testTitle test) name) Right (shapeOf table t)
     arguments = \case
-      TypeFun from _ to -> from : arguments to
+      TypeFun from _ _ -> from
       _ -> []
-    -- What applying the function may perform: every effect on its arrows.
+    -- What calling the function may perform: every effect on its arrow.
     arrowEffects = \case
-      TypeFun _ row to -> rowEffects row <> arrowEffects to
+      TypeFun _ row _ -> rowEffects row
       _ -> []
     rowEffects = \case
       RowExtend e _ rest -> e : rowEffects rest
       _ -> []
     lambdas e = case exprBody e of
-      Lambda param Nothing inner -> let (more, core) = lambdas inner in (param : more, core)
+      Lambda bound inner | all (null . snd) bound -> (map fst bound, inner)
       _ -> ([], e)
     -- A method names no binding: which instance it means is only known once
     -- it is typechecked. So a name that is a method reaches every instance
@@ -442,8 +442,8 @@ failing (checks, end) = not (all passes checks) || not (finished end)
       Finished -> True
       _ -> False
 
--- | Run a test's block, applied to these arguments one after another, and
--- what each check said.
+-- | Run a test's block, applied to these arguments, and what each check
+-- said.
 runCase :: Expr Span -> [Value Span] -> ([Check], End)
 runCase body = go stepBudget [] (Eval body (Env mempty) [])
   where
@@ -451,9 +451,10 @@ runCase body = go stepBudget [] (Eval body (Env mempty) [])
     go 0 done _ _ = finish done OutOfSteps
     go budget done state pending = case step state of
       More next -> go (budget - 1) done next pending
+      -- The block is a function of every argument, given all at once.
       Done value -> case pending of
-        (arg : more) -> go (budget - 1) done (Apply arg [FFun value]) more
         [] -> finish done Finished
+        _ -> go (budget - 1) done (Apply (last pending) [FArgs value (reverse (init pending)) (Env mempty) []]) []
       Stuck err -> finish done (Stopped (show err))
       Blocked at _ (Operation operation) value k ->
         case checked operation value of
@@ -941,7 +942,7 @@ harnessProgram effect program slots = do
         [] -> rest
       Cases (Plan params table _) cs ->
         let named = Identifier "property"
-            apply args = foldl (\f (shape, a) -> node (App f (writtenAs table shape a))) (node (Var named)) (zip (map snd params) args)
+            apply args = node (App (node (Var named)) [writtenAs table shape a | (shape, a) <- zip (map snd params) args])
             one (n, (_, args)) more = andThen (start n) (andThen (apply args) more)
          in node (Let named Nothing (rewrite (testBody decl)) (foldr one rest (zip mine cs)))
       -- @let rec bench u = (let test = perform size 0; if test < 0 then ()
@@ -963,7 +964,7 @@ harnessProgram effect program slots = do
                         ( If
                             (node (Prim PLess [node (Var size), node (Lit (LInt 0))]))
                             unit
-                            (andThen (node (App (node (Var named)) (node (Var size)))) (node (App (node (Var loop)) unit)))
+                            (andThen (node (App (node (Var named)) [node (Var size)])) (node (App (node (Var loop)) [unit])))
                         )
                     )
                 )
@@ -972,7 +973,7 @@ harnessProgram effect program slots = do
                   named
                   Nothing
                   (rewrite (testBody decl))
-                  (node (LetRec [RecBinding loop Nothing (Identifier "_") again] (andThen (node (App (node (Var loop)) unit)) rest)))
+                  (node (LetRec [RecBinding loop Nothing [Identifier "_"] again] (andThen (node (App (node (Var loop)) [unit])) rest)))
               )
     -- A check is a report of its verdict and title, and an equal is the
     -- same of whether the two are ==. The record is bound to test, which no

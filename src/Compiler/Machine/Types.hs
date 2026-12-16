@@ -113,7 +113,7 @@ data Body
   | -- | Hand the value to the current continuation.
     BReturn Operand
   | -- | A call in tail position. It needs no frame.
-    BTail Operand Operand
+    BTail Operand [Operand]
   | -- | A call in tail position of a function whose code is known, with
     -- every argument it takes. The block is that function's entry for all of
     -- them at once, and the operand is its closure, which the block reads its
@@ -154,8 +154,9 @@ data Block = Block
     bName :: String,
     -- | What 'OParam' holds. The entry block is entered with a unit.
     bParam :: Type,
-    -- | What each 'OArg' holds. Only a block that takes every argument of a
-    -- function at once has any.
+    -- | What each 'OArg' holds: the parameters after the first, of a
+    -- closure's block or of an entry that takes every argument. A frame or a
+    -- clause has none.
     bArgs :: [Type],
     -- | Whether this is such a block. It is only ever entered by a 'BCall',
     -- never through a closure or a frame, so its signature is its own. A
@@ -243,7 +244,7 @@ renderBody indent body = case body of
       <> line "else"
       <> renderBody (indent + 2) that
   BReturn operand -> line ("return " <> renderOperand operand)
-  BTail fn arg -> line ("tail " <> renderOperand fn <> " " <> renderOperand arg)
+  BTail fn args -> line ("tail " <> renderOperand fn <> concatMap ((" " <>) . renderOperand) args)
   BCall blockId fn args ->
     line ("call " <> show blockId <> " " <> renderOperand fn <> " " <> unwords (map renderOperand args))
   BJoin _ bound (frame, captures) rest ->

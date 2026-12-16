@@ -46,7 +46,7 @@ export let rotate_board turn board: Clockwise -> Grid<a> -> Grid<a> =
     let size = board_size_from_board board;
     indexed_map
       (
-        \x -> \y -> \a -> (
+        \x y a -> (
           let from = rotation_source size (create_coord x y) turn;
           with_default a (get board from.x from.y)
         )
@@ -83,7 +83,7 @@ let switch_tile old_id new_id t: Int -> Int -> Tile -> Tile =
   );
 
 export let switch_tiles old_id new_id board: Int -> Int -> Grid<Tile> -> Grid<Tile> =
-  indexed_map (\x -> \y -> \t -> switch_tile old_id new_id t) board;
+  indexed_map (\x y t -> switch_tile old_id new_id t) board;
 
 let board_size = BoardSize { width: 10, height: 10 };
 

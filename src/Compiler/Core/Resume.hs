@@ -22,7 +22,7 @@
 -- no handler of its own.
 module Compiler.Core.Resume (resumeInPlace) where
 
-import Compiler.Core.Arity (arities, pureFunctions, pureUnder)
+import Compiler.Core.Arity (pureFunctions, pureUnder)
 import Compiler.Core.Free (freeVars)
 import Compiler.Core.Types
 import Data.Set qualified as S
@@ -31,7 +31,7 @@ resumeInPlace :: CoreProgram a -> CoreProgram a
 resumeInPlace program = program {cpBody = go (cpBody program)}
   where
     body = cpBody program
-    pure' = pureUnder (arities body) (pureFunctions body)
+    pure' = pureUnder (pureFunctions body)
     go (Core ann term) = case term of
       CHandle handleBody handler ->
         Core ann (CHandle (go handleBody) (handler' handler))
@@ -49,15 +49,13 @@ resumeInPlace program = program {cpBody = go (cpBody program)}
       Nothing -> tailResume k
       Just _ -> tailHeld (chEffect handler) k
 
-    -- @k v s@ is @let t = k v in t s@, maybe with pure lets between. In
-    -- place it answers @v@ and leaves the handler holding @s@.
+    -- @k v s@ in place answers @v@ and leaves the handler holding @s@.
     tailHeld effect k (Core ann term) = case term of
-      CLet t bound rest
-        | CApp (AVar k') value <- coreBody bound,
-          k' == k,
+      CApp (AVar k') [value, next]
+        | k' == k,
           not (mentions k value),
-          untouched k rest ->
-            finish effect t value rest
+          not (mentions k next) ->
+            Just (Core ann (CAnswerHolding effect value next))
       CLet name bound rest
         | untouched k bound, pure' bound -> Core ann . CLet name bound <$> tailHeld effect k rest
       CLetRec group rest
@@ -72,17 +70,10 @@ resumeInPlace program = program {cpBody = go (cpBody program)}
             Core ann . CMatch subject
               <$> traverse (\(label, bound, armBody) -> (,,) label bound <$> tailHeld effect k armBody) arms
       _ -> Nothing
-    finish effect t value (Core ann term) = case term of
-      CApp (AVar t') next
-        | t' == t, not (mentions t next) -> Just (Core ann (CAnswerHolding effect value next))
-      CLet name bound rest
-        | untouched t bound, pure' bound -> Core ann . CLet name bound <$> finish effect t value rest
-      _ -> Nothing
-
     -- The body with every resume turned into an answer, if every way
     -- through it ends in one and nothing else names the continuation.
     tailResume k (Core ann term) = case term of
-      CApp (AVar k') value
+      CApp (AVar k') [value]
         | k' == k, not (mentions k value) -> Just (Core ann (CAtom value))
       CLet name bound rest
         | untouched k bound, pure' bound -> Core ann . CLet name bound <$> tailResume k rest

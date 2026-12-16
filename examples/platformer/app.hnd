@@ -368,7 +368,7 @@ let edit_step held a: Input -> App -> App =
 let encode b: Board -> { tiles: String, turns: String } =
   fold_left
     (
-      \acc -> \c -> {
+      \acc c -> {
         tiles: acc.tiles ++ encode_tile c.tile,
         turns: acc.turns ++ show c.turn
       }

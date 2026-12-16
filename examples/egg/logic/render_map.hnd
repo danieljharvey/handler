@@ -43,7 +43,7 @@ let get_player_coord_list rmap p: Grid<Bool> -> Player -> List<Coord> =
     (range (p.coords.x - 1) (p.coords.x + 1));
 
 let add_player_to_render_map p rmap: Player -> Grid<Bool> -> Grid<Bool> =
-  fold_right (\c -> \marked -> set marked c.x c.y true) rmap (
+  fold_right (\c marked -> set marked c.x c.y true) rmap (
     get_player_coord_list
       rmap
       p
@@ -97,7 +97,7 @@ let add_players size p: BoardSize -> Player -> List<Player> =
 
 -- when a player is on the edge of the map, add a duplicate on other side for rendering
 export let add_edge_players board players: Grid<Tile> -> List<Player> -> List<Player> =
-  concat_map (add_players (board_size_from_board board)) players;
+  concat_map (\p -> add_players (board_size_from_board board) p) players;
 test "RenderMap" =
   (
     let test_board = empty_board 3;

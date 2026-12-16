@@ -18,7 +18,7 @@ import Data.Set qualified as S
 freeVars :: Core a -> S.Set Name
 freeVars (Core _ body) = case body of
   CAtom atom -> ofAtom atom
-  CLam param lambdaBody -> S.delete param (freeVars lambdaBody)
+  CLam params lambdaBody -> freeVarsOfLambda params lambdaBody
   CLet name bound letBody ->
     freeVars bound <> S.delete name (freeVars letBody)
   -- Every name of the group is in scope in every body and in the rest. Each
@@ -29,8 +29,8 @@ freeVars (Core _ body) = case body of
       (foldMap ofBinding group <> freeVars letBody)
       [name | (name, _, _) <- group]
     where
-      ofBinding (_, param, lambdaBody) = S.delete param (freeVars lambdaBody)
-  CApp fn arg -> ofAtom fn <> ofAtom arg
+      ofBinding (_, params, lambdaBody) = freeVarsOfLambda params lambdaBody
+  CApp fn args -> ofAtom fn <> foldMap ofAtom args
   CCall fn args -> S.insert fn (foldMap ofAtom args)
   CPrim _ atoms -> foldMap ofAtom atoms
   CRecord fields -> foldMap (ofAtom . snd) fields
@@ -45,20 +45,21 @@ freeVars (Core _ body) = case body of
   CAnswerHolding _ value next -> ofAtom value <> ofAtom next
   CHandle handleBody handler -> freeVars handleBody <> ofHandler handler
 
--- | What a lambda must capture: everything its body uses but the parameter.
-freeVarsOfLambda :: Name -> Core a -> S.Set Name
-freeVarsOfLambda param lambdaBody = S.delete param (freeVars lambdaBody)
+-- | What a lambda must capture: everything its body uses but the
+-- parameters.
+freeVarsOfLambda :: [Name] -> Core a -> S.Set Name
+freeVarsOfLambda params lambdaBody = foldr S.delete (freeVars lambdaBody) params
 
 -- | What a whole recursive group needs from outside itself.
 --
 -- No name of the group is captured. Each closure knows the code block of
 -- every other, and they share one environment, so phase 4 builds a sibling
 -- from the code it names and the environment it already has.
-freeVarsOfGroup :: [(Name, Name, Core a)] -> S.Set Name
+freeVarsOfGroup :: [(Name, [Name], Core a)] -> S.Set Name
 freeVarsOfGroup group =
   foldr S.delete (foldMap ofBinding group) [name | (name, _, _) <- group]
   where
-    ofBinding (_, param, lambdaBody) = freeVarsOfLambda param lambdaBody
+    ofBinding (_, params, lambdaBody) = freeVarsOfLambda params lambdaBody
 
 ofAtom :: Atom -> S.Set Name
 ofAtom (ALit _) = mempty

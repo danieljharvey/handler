@@ -339,7 +339,6 @@ renderCoreValue (CVRecord fields) =
     <> "}"
 renderCoreValue (CVArray values) = "[" <> intercalate ", " (map renderCoreValue (toList values)) <> "]"
 renderCoreValue (CVCont _) = "<continuation>"
-renderCoreValue CVResume {} = "<continuation>"
 
 renderMachineValue :: MValue -> String
 renderMachineValue (MLit lit) = show lit
@@ -352,7 +351,6 @@ renderMachineValue (MRecord fields) =
     <> "}"
 renderMachineValue (MArray values) = "[" <> intercalate ", " (map renderMachineValue (toList values)) <> "]"
 renderMachineValue (MCont _) = "<continuation>"
-renderMachineValue MResume {} = "<continuation>"
 
 renderRunError :: Text -> RunError -> String
 renderRunError source = \case

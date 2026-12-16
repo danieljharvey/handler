@@ -51,16 +51,16 @@ instance Traversable List {
 }
 
 export let append xs ys =
-  fold_right (\x -> \rest -> Cons { head: x, tail: rest }) ys xs;
+  fold_right (\x rest -> Cons { head: x, tail: rest }) ys xs;
 
 export let concat xss = fold_right append Nil xss;
 
 export let concat_map f xs = concat (map f xs);
 
-export let size xs = fold_left (\n -> \x -> n + 1) 0 xs;
+export let size xs = fold_left (\n x -> n + 1) 0 xs;
 
 export let reverse xs =
-  fold_left (\done -> \x -> Cons { head: x, tail: done }) Nil xs;
+  fold_left (\done x -> Cons { head: x, tail: done }) Nil xs;
 
 export let first xs =
   match xs with { Nil -> None, Cons { head, tail } -> Some head };
@@ -114,7 +114,7 @@ export let map_with_index f xs = map_from f 0 xs;
 export let present xs =
   fold_right
     (
-      \o -> \rest -> match o with {
+      \o rest -> match o with {
         Some held -> Cons { head: held, tail: rest },
         None -> rest
       }
@@ -192,7 +192,7 @@ export let nub_by same xs =
   reverse (
     fold_left
       (
-        \seen -> \x -> if any_of seen (\y -> same y x) then
+        \seen x -> if any_of seen (\y -> same y x) then
           seen
         else
           Cons { head: x, tail: seen }
@@ -231,12 +231,12 @@ test "map, filter and the folds" =
     };
     perform equal {
       title: "fold_left",
-      got: fold_left (\a -> \x -> a * 10 + x) 0 xs,
+      got: fold_left (\a x -> a * 10 + x) 0 xs,
       want: 1234
     };
     perform equal {
       title: "fold_right",
-      got: fold_right (\x -> \a -> a * 10 + x) 0 xs,
+      got: fold_right (\x a -> a * 10 + x) 0 xs,
       want: 4321
     }
   );
@@ -295,12 +295,12 @@ test "ranges, zips and sorting" =
     perform equal { title: "an empty range", got: range 3 2, want: Nil };
     perform equal {
       title: "zip_with",
-      got: zip_with (\a -> \b -> a + b) (three 1 2 3) (two 10 20),
+      got: zip_with (\a b -> a + b) (three 1 2 3) (two 10 20),
       want: two 11 22
     };
     perform equal {
       title: "map_with_index",
-      got: map_with_index (\i -> \x -> i * x) (three 5 5 5),
+      got: map_with_index (\i x -> i * x) (three 5 5 5),
       want: three 0 5 10
     };
     perform equal {
@@ -311,7 +311,7 @@ test "ranges, zips and sorting" =
     perform equal { title: "sort", got: sort (three 3 1 2), want: three 1 2 3 };
     perform equal {
       title: "sort_by keeps order",
-      got: sort_by (\a -> \b -> compare a.k b.k) (
+      got: sort_by (\a b -> compare a.k b.k) (
         three
           { k: 1, v: "a" }
           { k: 0, v: "b" }

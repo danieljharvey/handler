@@ -25,10 +25,9 @@ let tile_from_json tile_map json: Table<Int, Tile> -> JsonTile -> Tile =
 
 -- Ragged rows are no board, the way Matrix.fromArray says.
 let create_board tile_map json: Table<Int, Tile> -> List<List<JsonTile>> -> Option<Grid<Tile>> =
-  map (\g -> indexed_map (\x -> \y -> \t -> tile_from_json tile_map t) g) (
-    from_rows
-      json
-  );
+  map
+    (\g -> indexed_map (\x y t -> tile_from_json tile_map t) g)
+    (from_rows json);
 
 let check_width_and_height board bs: Grid<Tile> -> BoardSize -> Option<BoardSize> =
   if bs.width == board.width && bs.height == board.height then Some bs else None;

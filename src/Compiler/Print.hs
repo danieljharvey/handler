@@ -64,7 +64,7 @@ import Data.Char (isSpace)
 import Data.Foldable (toList)
 import Data.List (intercalate, sortOn)
 import Data.Map qualified as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -215,14 +215,12 @@ testDecl env t = case testKind t of
   where
     function word count
       | Let _ said bound _ <- exprBody (testBody t) =
-          let (params, core) = takeLambdas count bound
-           in header env word (unwords (title : map (spell env) params)) said False 0 core <> ";"
+          let (params, core) = lambdas bound
+           in if length params == count
+                then header env word (unwords (title : map (spell env) params)) said False 0 core <> ";"
+                else header env "test" title Nothing False 0 (testBody t) <> ";"
       | otherwise = header env "test" title Nothing False 0 (testBody t) <> ";"
     title = literalText (LString (T.pack (testTitle t)))
-    takeLambdas 0 e = ([], e)
-    takeLambdas n e = case exprBody e of
-      Lambda param Nothing inner -> let (params, core) = takeLambdas (n - 1 :: Int) inner in (param : params, core)
-      _ -> ([], e)
 
 -- | @import "./list.hnd" (list, Cons, length as size);@, with @export@ in
 -- front when it passes them on.
@@ -428,8 +426,10 @@ printType col level ty = case ty of
   TVariant [] -> "<>"
   TRecord fields -> group col (listShape fieldText col "{" "}" fields)
   TVariant cases -> group col (listShape caseText col "<" ">" cases)
+  -- Every parameter, then the answer. A function in either place is in
+  -- brackets, because an arrow chain is one function of every parameter.
   TFun from to ->
-    wrapType (level > 0) (printType col 1 from <> " -> " <> printType col 0 to)
+    wrapType (level > 0) (concatMap (\param -> printType col 1 param <> " -> ") from <> printType col 1 to)
   TConstrained inner constraints ->
     printType col level inner
       <> " where "
@@ -569,13 +569,13 @@ instanceDecl env home decl bindings = group home shape
             <> pad home
             <> "}"
     method flat col b =
-      let (params, core) = lambdas (rbBody b)
+      let (params, core) = (rbParams b, rbBody b)
           Identifier name = maybe (rbName b) snd (M.lookup (rbName b) (envInstances env))
-       in header env (T.unpack name) (unwords (spell env (rbParam b) : map (spell env) params)) Nothing flat col core
+       in header env (T.unpack name) (unwords (map (spell env) params)) Nothing flat col core
 
 -- | @let rec f x y = e@, or a group joined by @and@, with the opening word
 -- given, which may start with @export@. A recursive binding
--- always has one parameter.
+-- always has at least one parameter.
 --
 -- @and@ starts a line of its own when the group does not fit, because a
 -- reader looks for the name of each binding at the left.
@@ -592,10 +592,10 @@ recursiveBinding env flat home word bindings = case bindings of
       [] | flat -> " " <> one "and" b
       said -> "\n" <> leadLines home said <> pad home <> one "and" b
     one opening b =
-      let (params, core) = lambdas (rbBody b)
+      let (params, core) = (rbParams b, rbBody b)
           names =
             unwords
-              (spell env (rbName b) : spell env (rbParam b) : map (spell env) params)
+              (spell env (rbName b) : map (spell env) params)
        in header env opening names (rbSignature b) flat home core
 
 -- | @\<lead> \<names> = \<body>@, with the body on the next line when it is
@@ -621,17 +621,12 @@ header env opening names said flat home core
             <> pad (home + 2)
             <> expr env False (home + 2) (home + 2) 0 core
 
--- | The parameters a chain of lambdas names, and what is under them.
+-- | The parameters a lambda names, when none says its type, and what is
+-- under them. A lambda inside it is a function it answers, not more
+-- parameters.
 lambdas :: Expr Span -> ([Identifier], Expr Span)
 lambdas e = case exprBody e of
-  Lambda param Nothing body -> let (params, core) = lambdas body in (param : params, core)
-  _ -> ([], e)
-
--- | The same, for a chain of lambdas written alone, where a parameter may
--- say its type.
-typedLambdas :: Expr Span -> ([(Identifier, Maybe Ty)], Expr Span)
-typedLambdas e = case exprBody e of
-  Lambda param said body -> let (params, core) = typedLambdas body in ((param, said) : params, core)
+  Lambda params body | all (isNothing . snd) params -> (map fst params, body)
   _ -> ([], e)
 
 -------------------------------------------------------------------------------
@@ -672,11 +667,14 @@ expr env flat home col level e = case exprBody e of
           (level > 6)
           home
           (opening <> expr env flat home (indented col level opening) 7 argument)
-  App {} ->
-    let (fn, arguments) = spine e
+  App fn arguments ->
+    let -- A call of what a call answers keeps its brackets: @(f x) y@.
+        fnLevel = case exprBody fn of
+          App {} -> 7
+          _ -> 6
         shape inner
           | inner =
-              let rendered = expr env True home col 6 fn
+              let rendered = expr env True home col fnLevel fn
                in rendered
                     <> concatMap (\one -> " " <> expr env True home col 7 one) arguments
           | otherwise =
@@ -686,10 +684,10 @@ expr env flat home col level e = case exprBody e of
         hugged =
           front <> " " <> expr env False home (after col front + 1) 7 (last arguments)
         front =
-          expr env True home col 6 fn
+          expr env True home col fnLevel fn
             <> concatMap (\one -> " " <> expr env True home col 7 one) (init arguments)
         eachOwnLine =
-          expr env False home col 6 fn
+          expr env False home col fnLevel fn
             <> concatMap
               ( \one ->
                   "\n"
@@ -740,10 +738,15 @@ expr env flat home col level e = case exprBody e of
                 <> opening
                 <> expr env False at (at + length opening) (here + 1) operand
      in wrap (level > here) home (breakable flat col shape)
-  Lambda {} ->
-    let (params, core) = typedLambdas e
-        arrows = concatMap arrow params
-        arrow (param, said) = "\\" <> spell env param <> maybe "" (\ty -> ": " <> printType col 1 ty) said <> " -> "
+  Lambda params core ->
+    let -- One parameter may say its type plainly; among several, one that
+        -- says it is in brackets.
+        arrows = case params of
+          [(param, said)] -> "\\" <> spell env param <> maybe "" (\ty -> ": " <> printType col 1 ty) said <> " -> "
+          _ -> "\\" <> unwords (map one params) <> " -> "
+        one (param, said) = case said of
+          Nothing -> spell env param
+          Just ty -> "(" <> spell env param <> ": " <> printType col 0 ty <> ")"
      in wrap
           (level > 0)
           home
@@ -805,13 +808,6 @@ asShortCircuit e = case exprBody e of
     (_, Lit (LBool False)) -> Just ("&&", andLevel, left, this)
     _ -> Nothing
   _ -> Nothing
-
--- | An application, as the function and every argument it is given.
-spine :: Expr Span -> (Expr Span, [Expr Span])
-spine e = case exprBody e of
-  App fn argument ->
-    let (head', arguments) = spine fn in (head', arguments <> [argument])
-  _ -> (e, [])
 
 -- | A run of operators that bind equally, as the first operand and the rest
 -- with the operator that brought each one.
@@ -931,7 +927,7 @@ endsOpen e = case exprBody e of
   If _ _ that -> case exprBody that of
     Lit LUnit -> True
     _ -> endsOpen that
-  Lambda _ _ inner -> endsOpen inner
+  Lambda _ inner -> endsOpen inner
   _ -> False
 
 matchShape :: Env -> Int -> Int -> Expr Span -> [(String, Expr Span)] -> Bool -> String
@@ -1040,7 +1036,7 @@ asTestedArm env held body = do
 asCaseTestedArm :: Env -> Identifier -> Expr Span -> Maybe (String, Expr Span, Expr Span)
 asCaseTestedArm env held body = do
   Let miss@(Identifier missName) Nothing thunk inner <- Just (exprBody body)
-  Lambda _ Nothing rest <- Just (exprBody thunk)
+  Lambda [(_, Nothing)] rest <- Just (exprBody thunk)
   if made missName then Just () else Nothing
   (shape, taken) <- Just (readShape env miss held inner)
   -- What is left is the arm's own body, so nothing made up reads it.
@@ -1098,7 +1094,7 @@ readShape env miss held e
   where
     Identifier heldName = held
     missed failure = case exprBody failure of
-      App function argument
+      App function [argument]
         | Var found <- exprBody function,
           found == miss,
           Lit LUnit <- exprBody argument ->
@@ -1639,15 +1635,15 @@ namesOf e = here <> foldMap namesOf (toList (exprBody e))
   where
     here = case exprBody e of
       Var (Identifier name) -> S.singleton name
-      Lambda (Identifier param) _ _ -> S.singleton param
+      Lambda params _ -> S.fromList [param | (Identifier param, _) <- params]
       Let (Identifier held) _ _ _ -> S.singleton held
       LetRec bindings _ ->
         S.fromList
           ( concat
-              [ [self, param]
+              [ self : [param | Identifier param <- params]
               | RecBinding
                   { rbName = Identifier self,
-                    rbParam = Identifier param
+                    rbParams = params
                   } <-
                   bindings
               ]

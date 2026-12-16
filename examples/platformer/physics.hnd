@@ -531,7 +531,7 @@ export let overlap ax ay bx by: Int -> Int -> Int -> Int -> Bool =
 let block_x b boxes x y dx: Board -> List<Spot> -> Int -> Int -> Int -> Int =
   fold_left
     (
-      \rx -> \s -> (
+      \rx s -> (
         let bx = nearest s.x rx (b.width * cell_size);
         let by = nearest s.y y (b.height * cell_size);
         if overlap rx y bx by then
@@ -552,7 +552,7 @@ let block_x b boxes x y dx: Board -> List<Spot> -> Int -> Int -> Int -> Int =
 let block_y b boxes x y dy: Board -> List<Spot> -> Int -> Int -> Int -> Int =
   fold_left
     (
-      \ry -> \s -> (
+      \ry s -> (
         let bx = nearest s.x x (b.width * cell_size);
         let by = nearest s.y ry (b.height * cell_size);
         if overlap x ry bx by then
@@ -572,7 +572,7 @@ let box_dir b boxes x y dx dy: Board -> List<Spot> -> Int -> Int -> Int -> Int -
     let py = y + dy * unit;
     fold_left
       (
-        \found -> \s -> found || overlap
+        \found s -> found || overlap
           px
           py
           (nearest s.x px (b.width * cell_size))
@@ -703,16 +703,16 @@ export let crush b e: Board -> Egg -> Board =
     let side =
       if e.vx > 0 then
         fold_left
-          (\b1 -> \gy -> crush_at b1 (cell_of (e.x + e.vx + egg_size - 1)) gy)
+          (\b1 gy -> crush_at b1 (cell_of (e.x + e.vx + egg_size - 1)) gy)
           b
           rows
       else if e.vx < 0 then
-        fold_left (\b1 -> \gy -> crush_at b1 (cell_of (e.x + e.vx)) gy) b rows
+        fold_left (\b1 gy -> crush_at b1 (cell_of (e.x + e.vx)) gy) b rows
       else
         b;
     if e.vy > 0 then
       fold_left
-        (\b1 -> \gx -> crush_at b1 gx (cell_of (e.y + e.vy + egg_size)))
+        (\b1 gx -> crush_at b1 gx (cell_of (e.y + e.vy + egg_size)))
         side
         columns
     else
@@ -723,12 +723,7 @@ export let crush b e: Board -> Egg -> Board =
 -- is none.
 export let floor_row row gap: Int -> Int -> Board =
   indexed_map
-    (
-      \x -> \y -> \c -> if y == row && x != gap then
-        Cell { tile: Ground, turn: 0 }
-      else
-        c
-    )
+    (\x y c -> if y == row && x != gap then Cell { tile: Ground, turn: 0 } else c)
     (repeat 30 16 sky);
 
 let rec run n held b e: Int -> Input -> Board -> Egg -> Egg =
@@ -892,12 +887,7 @@ test "a float egg glides further off a ledge" =
   (
     let b =
       indexed_map
-        (
-          \x -> \y -> \c -> if y == 6 && x < 6 then
-            Cell { tile: Ground, turn: 0 }
-          else
-            c
-        )
+        (\x y c -> if y == 6 && x < 6 then Cell { tile: Ground, turn: 0 } else c)
         (floor_row 13 (-1));
     let normal = landed_past 600 b (egg_at 2 5 Normal);
     let float = landed_past 600 b (egg_at 2 5 Float);
@@ -970,7 +960,7 @@ test "a bigger drop gives a bigger bounce" =
 -- A board of sky with ground in these cells.
 let board_of cells: List<{ x: Int, y: Int }> -> Board =
   fold_left
-    (\b -> \c -> set_cell b c.x c.y (Cell { tile: Ground, turn: 0 }))
+    (\b c -> set_cell b c.x c.y (Cell { tile: Ground, turn: 0 }))
     (repeat 30 16 sky)
     cells;
 

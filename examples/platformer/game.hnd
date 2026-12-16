@@ -159,7 +159,7 @@ export let goal_angle g: Direction -> Int =
 export let from_layers day night: Board -> Board -> Game =
   (
     let eggs =
-      map_with_index (\i -> \e -> { ...e, id: i }) (
+      map_with_index (\i e -> { ...e, id: i }) (
         append (eggs_of false day) (
           eggs_of
             true
@@ -401,7 +401,7 @@ let touch g: Game -> Game =
         _ -> g1
       };
     let under = cells_under e;
-    let after = fold_left (\g1 -> \at -> one at g1) g under;
+    let after = fold_left (\g1 at -> one at g1) g under;
     let on_switch =
       any_of under (
         \at -> match (cell_at g.board at.x at.y).tile with {
@@ -429,7 +429,7 @@ let touch g: Game -> Game =
 let other_teleporter b c here: Board -> Colour -> { x: Int, y: Int } -> Option<{ x: Int, y: Int }> =
   fold_left
     (
-      \found -> \at -> match at.value.tile with {
+      \found at -> match at.value.tile with {
         Teleport t ->
           if t == c && (at.x != here.x || at.y != here.y) then
             match found with {
@@ -529,9 +529,9 @@ let night_door g: Game -> Game =
 let plates_held g: Game -> Switched =
   fold_left
     (
-      \held -> \e -> fold_left
+      \held e -> fold_left
         (
-          \h -> \at -> match (cell_at g.board at.x at.y).tile with {
+          \h at -> match (cell_at g.board at.x at.y).tile with {
             Plate c -> if flipped h c then h else flip h c,
             _ -> h
           }
@@ -542,10 +542,10 @@ let plates_held g: Game -> Switched =
     (
       fold_left
         (
-          \h -> \b -> if works_switches b.kind then
+          \h b -> if works_switches b.kind then
             fold_left
               (
-                \h1 -> \at -> match (cell_at g.board at.x at.y).tile with {
+                \h1 at -> match (cell_at g.board at.x at.y).tile with {
                   Plate c -> if flipped h1 c then h1 else flip h1 c,
                   _ -> h1
                 }
@@ -657,7 +657,7 @@ let check_deaths g: Game -> Game =
           show_layer s.head.night {
             ...g,
             spray: fold_left
-              (\s1 -> \e -> shatter (e.x + egg_size / 2) (e.y + egg_size / 2) s1)
+              (\s1 e -> shatter (e.x + egg_size / 2) (e.y + egg_size / 2) s1)
               g.spray
               dead,
             active: s.head,
@@ -888,7 +888,7 @@ export let egg_targets g w h: Game -> Int -> Int -> List<Target> =
             )
         )
       )
-      (filter (takeable g) g.waiting)
+      (filter (\e -> takeable g e) g.waiting)
   );
 
 -- A press takes the nearest egg or badge within reach of it.
@@ -1012,7 +1012,7 @@ let confine b ex ey: Board -> Int -> Int -> Confinement =
         base: b,
         grid: indexed_map
           (
-            \x -> \y -> \c -> match get reach (y * b.width + x) with {
+            \x y c -> match get reach (y * b.width + x) with {
               Some true -> c,
               _ -> Cell { tile: Ground, turn: 0 }
             }
@@ -1149,7 +1149,7 @@ let step_blades g: Game -> Game =
                 else
                   fold_left
                     (
-                      \s -> \at -> match (cell_at g1.board at.x at.y).tile with {
+                      \s at -> match (cell_at g1.board at.x at.y).tile with {
                         Switch c -> flip s c,
                         _ -> s
                       }
@@ -1235,7 +1235,7 @@ export let step held g0: Input -> Game -> Game =
 -- A board 30 by 16 with ground along row 13, and these tiles put on it.
 let place cells: List<{ x: Int, y: Int, tile: Tile }> -> Board =
   fold_left
-    (\b -> \c -> set_cell b c.x c.y (Cell { tile: c.tile, turn: 0 }))
+    (\b c -> set_cell b c.x c.y (Cell { tile: c.tile, turn: 0 }))
     (floor_row 13 (-1))
     cells;
 
@@ -2240,7 +2240,7 @@ test "a night egg is a badge once the night has been seen" =
 -- A board of sky with these cells on it, each with its turn.
 let turned cells: List<{ x: Int, y: Int, tile: Tile, turn: Int }> -> Board =
   fold_left
-    (\b -> \c -> set_cell b c.x c.y (Cell { tile: c.tile, turn: c.turn }))
+    (\b c -> set_cell b c.x c.y (Cell { tile: c.tile, turn: c.turn }))
     (repeat 30 16 sky)
     cells;
 

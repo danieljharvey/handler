@@ -93,7 +93,7 @@ let display n gs: Int -> GameState -> Unit =
         (
           add_edge_players board (
             map
-              (player_for_render gs.rotate_angle size)
+              (\p -> player_for_render gs.rotate_angle size p)
               gs.players
           )
         );

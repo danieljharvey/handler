@@ -102,6 +102,7 @@
 (binding parameter: (name) @variable.parameter)
 (recursive_binding parameter: (name) @variable.parameter)
 (lambda parameter: (name) @variable.parameter)
+(typed_parameter parameter: (name) @variable.parameter)
 
 ; A handler clause binds its payload and the continuation.
 (operation_clause

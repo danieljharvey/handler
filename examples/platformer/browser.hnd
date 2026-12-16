@@ -205,7 +205,7 @@ let not_sky at: Indexed<Cell> -> Bool =
 let palette_squares =
   indexed_map
     (
-      \i -> \t -> Square {
+      \i t -> Square {
         x: i % palette_cols,
         y: i / palette_cols,
         img: image t,
@@ -238,7 +238,7 @@ let badge_of g t: Game -> Target -> List<Badge> =
   };
 
 let badges_of g view: Game -> { w: Int, h: Int } -> List<Badge> =
-  concat_map (badge_of g) (egg_targets g view.w view.h);
+  concat_map (\t -> badge_of g t) (egg_targets g view.w view.h);
 
 -- The hold ring, round the egg the finger is on, where the view shows it.
 let hold_of g view a: Game -> { w: Int, h: Int } -> App -> Option<HoldRing> =
@@ -278,7 +278,11 @@ let draw view a: { w: Int, h: Int } -> App -> Scene =
       else
         [],
       blades: if playing then
-        from_list (map_with_index (blade_sprite g.view) (live_blades g))
+        from_list (
+          map_with_index
+            (\i b -> blade_sprite g.view i b)
+            (live_blades g)
+        )
       else
         [],
       bits: if playing then from_list (map fleck_of g.spray.bits) else [],

@@ -131,9 +131,9 @@ export let read_fingers held g fingers: Input -> Game -> List<Finger> -> Gesture
           }
         )
         (filter (\t -> t.fresh) (to_list held.touches));
-    let all = map (moved held) (append fingers landed);
-    let jump = any_of all (tapped held);
-    let taken = take_first (filter (still_down held) all);
+    let all = map (\f -> moved held f) (append fingers landed);
+    let jump = any_of all (\f -> tapped held f);
+    let taken = take_first (filter (\f -> still_down held f) all);
     Gestures {
       fingers: map (\f -> { ...f, since: f.since + 1 }) taken.fingers,
       jump: jump,

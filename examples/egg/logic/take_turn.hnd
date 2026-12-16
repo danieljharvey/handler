@@ -99,7 +99,7 @@ let do_rotate gs turn: GameState -> Clockwise -> GameState =
       ...gs,
       rotations: gs.rotations + 1,
       board: rotate_board turn gs.board,
-      players: map (rotate_player board_size turn) gs.players,
+      players: map (\p -> rotate_player board_size turn p) gs.players,
       rotate_angle: change_render_angle gs.rotate_angle turn,
       render_angle: 0,
       current: Playing
@@ -124,7 +124,7 @@ let to_collectable_score t: Tile -> Int =
   };
 
 let count_collectables board: Grid<Tile> -> Int =
-  fold_right (\item -> \total -> total + to_collectable_score item.value) 0 (
+  fold_right (\item total -> total + to_collectable_score item.value) 0 (
     to_indexed
       board
   );

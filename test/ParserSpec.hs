@@ -84,7 +84,7 @@ parserTests =
       testCase "A minus after an operand takes away" $
         "x -1" `parsesTo` e (Prim PSub [e (Var (Identifier "x")), e (Lit (LInt 1))]),
       testCase "A negative argument is in brackets" $
-        "f (-1)" `parsesTo` e (App (e (Var (Identifier "f"))) (e (Lit (LInt (-1))))),
+        "f (-1)" `parsesTo` e (App (e (Var (Identifier "f"))) [e (Lit (LInt (-1)))]),
       testCase "An if with no else gives ()" $
         "if a then b"
           `parsesTo` e (If (e (Var (Identifier "a"))) (e (Var (Identifier "b"))) (e (Lit LUnit))),
@@ -104,20 +104,30 @@ parserTests =
         "x" `parsesTo` e (Var (Identifier "x")),
       testCase "Lambda" $
         "\\x -> x"
-          `parsesTo` e (Lambda (Identifier "x") Nothing (e (Var (Identifier "x")))),
+          `parsesTo` e (Lambda [(Identifier "x", Nothing)] (e (Var (Identifier "x")))),
+      testCase "A lambda takes every parameter at once" $
+        "\\x y -> x"
+          `parsesTo` e (Lambda [(Identifier "x", Nothing), (Identifier "y", Nothing)] (e (Var (Identifier "x")))),
       testCase "Application" $
         "(\\x -> x) 10"
           `parsesTo` e
             ( App
-                (e (Lambda (Identifier "x") Nothing (e (Var (Identifier "x")))))
-                (e (Lit (LInt 10)))
+                (e (Lambda [(Identifier "x", Nothing)] (e (Var (Identifier "x")))))
+                [e (Lit (LInt 10))]
             ),
-      testCase "Application goes to the left" $
+      testCase "An application gives every argument at once" $
         "f 1 2"
           `parsesTo` e
             ( App
-                (e (App (e (Var (Identifier "f"))) (e (Lit (LInt 1)))))
-                (e (Lit (LInt 2)))
+                (e (Var (Identifier "f")))
+                [e (Lit (LInt 1)), e (Lit (LInt 2))]
+            ),
+      testCase "A bracketed application is applied again" $
+        "(f 1) 2"
+          `parsesTo` e
+            ( App
+                (e (App (e (Var (Identifier "f"))) [e (Lit (LInt 1))]))
+                [e (Lit (LInt 2))]
             ),
       testCase "Let" $
         "let x = 1; x"
@@ -147,7 +157,7 @@ parserTests =
                             cParam = Identifier "x",
                             cContinuation = Identifier "k",
                             cBody =
-                              e (App (e (Var (Identifier "k"))) (e (Lit (LInt 42))))
+                              e (App (e (Var (Identifier "k"))) [e (Lit (LInt 42))])
                           }
                       ]
                   }
@@ -159,21 +169,21 @@ parserTests =
                 [ RecBinding
                     { rbName = Identifier "f",
                       rbSignature = Nothing,
-                      rbParam = Identifier "x",
+                      rbParams = [Identifier "x"],
                       rbBody = e (Var (Identifier "x"))
                     }
                 ]
                 (e (Var (Identifier "f")))
             ),
-      testCase "A second parameter becomes a nested lambda" $
+      testCase "A recursive binding takes every parameter at once" $
         "let rec f x y = y; f"
           `parsesTo` e
             ( LetRec
                 [ RecBinding
                     { rbName = Identifier "f",
                       rbSignature = Nothing,
-                      rbParam = Identifier "x",
-                      rbBody = e (Lambda (Identifier "y") Nothing (e (Var (Identifier "y"))))
+                      rbParams = [Identifier "x", Identifier "y"],
+                      rbBody = e (Var (Identifier "y"))
                     }
                 ]
                 (e (Var (Identifier "f")))
@@ -185,14 +195,14 @@ parserTests =
                 [ RecBinding
                     { rbName = Identifier "f",
                       rbSignature = Nothing,
-                      rbParam = Identifier "x",
+                      rbParams = [Identifier "x"],
                       rbBody =
-                        e (App (e (Var (Identifier "g"))) (e (Var (Identifier "x"))))
+                        e (App (e (Var (Identifier "g"))) [e (Var (Identifier "x"))])
                     },
                   RecBinding
                     { rbName = Identifier "g",
                       rbSignature = Nothing,
-                      rbParam = Identifier "y",
+                      rbParams = [Identifier "y"],
                       rbBody = e (Var (Identifier "y"))
                     }
                 ]
@@ -213,7 +223,7 @@ parserTests =
                             cParam = Identifier "x",
                             cContinuation = Identifier "k",
                             cBody =
-                              e (App (e (Var (Identifier "k"))) (e (Lit (LInt 42))))
+                              e (App (e (Var (Identifier "k"))) [e (Lit (LInt 42))])
                           }
                       ]
                   }
@@ -255,7 +265,7 @@ spanTests =
           @?= Just (Span 148 152)
     ]
   where
-    appArgument (Expr _ (App _ arg)) = Just arg
+    appArgument (Expr _ (App _ [arg])) = Just arg
     appArgument _ = Nothing
     spanOfFailure (Left (Resolve err)) = Just (resolveSpan err)
     spanOfFailure _ = Nothing
@@ -292,7 +302,7 @@ declarationTests =
         fmap
           resultTypes
           (parseProgram "effect f { g : Int -> Int -> Unit } 1")
-          @?= Right [TFun TInt TUnit]
+          @?= Right [TFun [TInt] TUnit]
     ]
   where
     allOps program = [o | d <- declared program, o <- edOps d]

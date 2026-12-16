@@ -3,8 +3,9 @@
 -- | The defunctionalised machine, written as a WasmGC module.
 --
 -- This is a transcription. Every block of "Compiler.Machine.Types" becomes
--- one Wasm function of the single @$Code@ type, so any block can
--- @return_call_ref@ any other and the native stack never grows. The registers
+-- one Wasm function. A block of one argument has the @$Code@ type, and one
+-- of @n@ arguments the @$Code<n>@ type, so a block can @return_call_ref@
+-- another and the native stack never grows. The registers
 -- a block reads are its parameters, its locals are Wasm locals, and its
 -- environment is a GC array read by index.
 --
@@ -42,6 +43,7 @@ import Data.Foldable (toList)
 import Data.List (elemIndex, nub, sort)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -139,6 +141,7 @@ emitModule host answer original =
     ["(module"]
       <> [hostSection host program]
       <> [B.stringUtf8 types]
+      <> [arityTypes program]
       <> [literalGlobals program]
       <> [declareFuncs]
       <> [stringTable program]
@@ -835,6 +838,54 @@ blockName (BlockId n) = "$b" <> int n
 codeRef :: BlockId -> Wat
 codeRef blockId = "(ref.func " <> blockName blockId <> ")"
 
+-- | How many arguments a closure's code takes.
+arityOf :: MachineProgram -> BlockId -> Int
+arityOf program blockId = maybe 1 ((1 +) . length . bArgs) (M.lookup blockId (mpBlocks program))
+
+-- | The closure type and the code type for a count of arguments. One
+-- argument is @$Closure@ and @$Code@, as frames and clauses use.
+closureType, codeType :: Int -> Wat
+closureType 1 = "$Closure"
+closureType n = "$Closure" <> int n
+codeType 1 = "$Code"
+codeType n = "$Code" <> int n
+
+-- | The code and closure types for each count of arguments over two that
+-- the program uses, by a closure or by a call. The runtime has two's.
+arityTypes :: MachineProgram -> Wat
+arityTypes program =
+  unlinesB
+    [ "  (type "
+        <> codeType n
+        <> " (func (param (ref eq)) (param (ref null eq)) (param (ref null eq)) (param (ref $Env)) (param (ref null $Frame))"
+        <> mconcat (replicate (n - 1) " (param (ref eq))")
+        <> " (result (ref eq))))\n  (type "
+        <> closureType n
+        <> " (sub $Value (struct (field $code (ref "
+        <> codeType n
+        <> ")) (field $env (ref $Env)))))"
+    | n <- S.toList counts,
+      n > 2
+    ]
+  where
+    counts =
+      S.fromList [1 + length (bArgs block) | block <- M.elems (mpBlocks program), isNothing (bDirect block)]
+        <> S.fromList (foldMap (tails . bBody) (M.elems (mpBlocks program)))
+    tails body = case body of
+      BTail _ args -> [length args]
+      BClosure _ _ _ rest -> tails rest
+      BPrim _ _ _ rest -> tails rest
+      BRecord _ _ rest -> tails rest
+      BField _ _ _ rest -> tails rest
+      BVariant _ _ _ rest -> tails rest
+      BMatch _ arms -> foldMap (\(_, _, chosen) -> tails chosen) arms
+      BIf _ this that -> tails this <> tails that
+      BPush _ _ rest -> tails rest
+      BMark _ rest -> tails rest
+      BPureCall _ _ _ _ _ rest -> tails rest
+      BJoin _ bound _ rest -> tails bound <> tails rest
+      _ -> []
+
 -- | The closures that capture nothing, each built once, by the number of
 -- its block. Building one is a constant expression, so it is an immutable
 -- global's value, and a closure made where the code runs is one read.
@@ -843,7 +894,11 @@ staticTable program =
   unlinesB
     [ "  (global $c"
         <> int n
-        <> " (ref $Closure) (struct.new $Closure (ref.func "
+        <> " (ref "
+        <> closureType (arityOf program blockId)
+        <> ") (struct.new "
+        <> closureType (arityOf program blockId)
+        <> " (ref.func "
         <> blockName blockId
         <> ") (global.get $noEnv)))"
     | blockId@(BlockId n) <- nub (foldMap (ofBody . bBody) (M.elems (mpBlocks program)))
@@ -890,7 +945,7 @@ allOperands program = foldMap (ofBody . bBody) (M.elems (mpBlocks program))
       BIf condition this that ->
         ofOperand condition <> ofBody this <> ofBody that
       BReturn value -> ofOperand value
-      BTail fn arg -> foldMap ofOperand [fn, arg]
+      BTail fn args -> foldMap ofOperand (fn : args)
       BCall _ fn args -> foldMap ofOperand (fn : args)
       BPerform _ _ arg -> ofOperand arg
       BPush _ captures rest -> foldMap ofOperand captures <> ofBody rest
@@ -1107,12 +1162,12 @@ emitBlock tables program (blockId, block) =
         <> ["    (unreachable))"]
       where
         nativeBody = emitBody (Scope program tables block [] (Just result) Nothing) 4 (bBody block)
-    -- A block that takes one argument can be a closure's code or a frame's,
-    -- so it has the one type every such block shares. One that takes all of
-    -- a function's arguments is only ever called by name, so its type is
-    -- whatever its parameters make it.
+    -- A closure's code, a frame's or a clause's has the type every block of
+    -- its count of arguments shares, so a call can reach it through the
+    -- closure. An entry for direct calls is only ever called by name, so its
+    -- type is whatever its parameters make it.
     typeUse
-      | isNothing (bDirect block) = " (type $Code)"
+      | isNothing (bDirect block) = " (type " <> codeType (1 + length (bArgs block)) <> ")"
       | otherwise = ""
     -- The worker half of worker/wrapper: an entry that takes every argument
     -- takes a number as a number. The closure's own entry is the wrapper.
@@ -1443,7 +1498,9 @@ emitBody scope indent body = case body of
   BReturn value -> case scNative scope of
     Nothing -> line ("(return_call $ret " <> operand scope value <> " (local.get $k))")
     Just result -> line ("(return " <> asResult result value <> ")")
-  BTail fn arg ->
+  -- A call of a function nothing knows. One of one or two arguments may be
+  -- a continuation, so the runtime looks. One of more is a closure.
+  BTail fn [arg] ->
     line
       ( "(return_call $apply "
           <> operand scope fn
@@ -1451,6 +1508,39 @@ emitBody scope indent body = case body of
           <> operand scope arg
           <> " (local.get $k))"
       )
+  BTail fn [arg, next] ->
+    line
+      ( "(return_call $apply2 "
+          <> operand scope fn
+          <> " "
+          <> operand scope arg
+          <> " "
+          <> operand scope next
+          <> " (local.get $k))"
+      )
+  BTail fn (arg : rest) ->
+    let n = 1 + length rest
+        cast = "(ref.cast (ref " <> closureType n <> ") " <> operand scope fn <> ")"
+     in line
+          ( "(return_call_ref "
+              <> codeType n
+              <> " "
+              <> operand scope arg
+              <> " "
+              <> operand scope fn
+              <> " (ref.null eq) (struct.get "
+              <> closureType n
+              <> " $env "
+              <> cast
+              <> ") (local.get $k)"
+              <> mconcat [" " <> operand scope given | given <- rest]
+              <> " (struct.get "
+              <> closureType n
+              <> " $code "
+              <> cast
+              <> "))"
+          )
+  BTail _ [] -> line "(unreachable)"
   -- The callee is known, so this is a direct call and not one through
   -- '$apply'. It reads its environment from the closure, which is also its
   -- self.
@@ -1594,7 +1684,7 @@ emitBody scope indent body = case body of
     -- built once, when the module starts. See 'staticTable'.
     closure (BlockId n) [] = "(global.get $c" <> int n <> ")"
     closure blockId captures =
-      "(struct.new $Closure " <> codeRef blockId <> " " <> env captures <> ")"
+      "(struct.new " <> closureType (arityOf program blockId) <> " " <> codeRef blockId <> " " <> env captures <> ")"
     env = valueArray scope
     -- A call of an entry that takes every argument. The callee says which
     -- of its parameters are numbers.
@@ -1608,7 +1698,7 @@ emitBody scope indent body = case body of
           <> " "
           <> operand scope fn
           <> " (ref.null eq) "
-          <> closureEnv fn
+          <> closureEnv callee fn
           <> " "
           <> continuation
           <> mconcat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
@@ -1625,7 +1715,7 @@ emitBody scope indent body = case body of
           <> " "
           <> operand scope fn
           <> " "
-          <> closureEnv fn
+          <> closureEnv callee fn
           <> " "
           <> depth
           <> mconcat [" " <> argument callee ty given | (ty, given) <- zip (bArgs callee) rest]
@@ -1633,11 +1723,13 @@ emitBody scope indent body = case body of
       _ -> "(unreachable)"
     -- The environment a closure holds. A block's own closure holds the one
     -- the block was entered with, so a call of itself passes that on.
-    closureEnv = \case
+    closureEnv callee = \case
       OSelf -> "(local.get $env)"
       -- Every member of a group holds the environment this block holds.
       OCode _ -> "(local.get $env)"
-      fn -> "(struct.get $Closure $env (ref.cast (ref $Closure) " <> operand scope fn <> "))"
+      fn ->
+        let ty = closureType (1 + length (bArgs callee))
+         in "(struct.get " <> ty <> " $env (ref.cast (ref " <> ty <> ") " <> operand scope fn <> "))"
     asJoined = plainOperand scope
     asResult = plainOperand scope
     argument callee ty given = plainOperand scope (fromMaybe RRef (rawParam program callee ty)) given
@@ -1711,7 +1803,7 @@ bodyOperands body = here <> foldMap bodyOperands (bodies body)
       BMatch subject _ -> [subject]
       BIf condition _ _ -> [condition]
       BReturn value -> [value]
-      BTail fn arg -> [fn, arg]
+      BTail fn args -> fn : args
       BCall _ fn args -> fn : args
       BPerform _ _ arg -> [arg]
       BPush _ captures _ -> captures
@@ -2084,7 +2176,9 @@ operand scope = \case
   -- A member of a recursive group. Every member takes the same environment,
   -- so this is the one this block already holds.
   OCode blockId ->
-    "(struct.new $Closure "
+    "(struct.new "
+      <> closureType (arityOf (scProgram scope) blockId)
+      <> " "
       <> codeRef blockId
       <> " (local.get $env))"
   OCont -> "(ref.as_non_null (local.get $cont))"
