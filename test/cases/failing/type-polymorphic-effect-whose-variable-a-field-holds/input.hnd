@@ -1,0 +1,7 @@
+-- k is held by the One case, so each k crosses differently, and the
+-- operation is still polymorphic.
+type Held<k> = < One: k, Many: Array<Held<k>> >
+
+effect sink { show: Held<k> -> Int }
+
+perform show (One 3)

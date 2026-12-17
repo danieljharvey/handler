@@ -1,0 +1,6 @@
+[error]: the effect sink is polymorphic, so it cannot be an import
+     ╭──▶ input@7:1-7:21
+     │
+   7 │ perform show (One 3)
+     • ┬───────────────────
+─────╯

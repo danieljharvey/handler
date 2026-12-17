@@ -1,0 +1,13 @@
+package handler:program;
+
+interface sink {
+  type labelled-unit = s32;
+  record rec-name-items { name: string, items: list<labelled-unit> }
+  variant labelled-node-unit { label(string), group(rec-name-items) }
+  discard: func(v: tuple<labelled-unit, list<labelled-node-unit>>);
+}
+
+world program {
+  import sink;
+  export run: func() -> s32;
+}

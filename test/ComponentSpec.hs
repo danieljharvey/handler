@@ -394,15 +394,18 @@ fromTheHost =
     , testCase "an Int64 goes to the host as an i64 and comes back as one" $ do
         answer <- componentWith (Just [widen]) (single (T.pack widenProgram))
         answer @?= Right "true"
-    , testCase "a tree goes to the host as a pool, each child before its parent" $ do
+    , testCase "a tree goes to the host as a pool, each node before its children" $ do
         answer <- componentWith (Just [walk, total]) (single (T.pack totalProgram))
-        answer @?= Right "4345"
+        answer @?= Right "50345"
+    , testCase "a tree that grows its pool while a node is written goes to the host" $ do
+        answer <- componentWith (Just [leaves, sumOf]) (single (T.pack bigProgram))
+        answer @?= Right "12706112"
     , testCase "a tree comes back from the host as a pool" $ do
         answer <- componentWith (Just [grow]) (single (T.pack growProgram))
         answer @?= Right "34"
     , testCase "a tree is the answer as a pool" $ do
         answer <- componentWith Nothing (single (T.pack (treeType <> "Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } }")))
-        answer @?= Right "(4, [leaf(1), leaf(2), leaf(3), node({left: 1, right: 2}), node({left: 0, right: 3})])"
+        answer @?= Right "(0, [node({left: 1, right: 2}), leaf(1), node({left: 3, right: 4}), leaf(2), leaf(3)])"
     ]
   where
     treeType = "type Tree = < Leaf: Int, Node: { left: Tree, right: Tree } >\n"
@@ -413,8 +416,9 @@ fromTheHost =
     -- tree-node is leaf(0) or node(1): the discriminant is one byte, and
     -- the payload starts at 4, a leaf's number or a node's left then right.
     -- So a node is twelve bytes. The host walks from the root, a leaf is its
-    -- number, and a node is its left times ten and its right. The nodes are
-    -- 3, 4, the node of those, 5, and the root last, at 4: so 4000 + 345.
+    -- number, and a node is its left times ten and its right. The root is
+    -- first, at 0, then the node of 3 and 4, 3, 4, and 5: five nodes, so
+    -- 50000 + 0 + 345.
     walk =
       unlines
         [ "  (func $walk (param $i i32) (param $base i32) (result i32)",
@@ -432,7 +436,33 @@ fromTheHost =
         "pool"
         "total"
         "(param i32 i32 i32) (result i32)"
-        "(i32.add (i32.mul (local.get 0) (i32.const 1000)) (call $walk (local.get 0) (local.get 1)))"
+        "(i32.add (i32.add (i32.mul (local.get 2) (i32.const 10000)) (i32.mul (local.get 0) (i32.const 1000))) (call $walk (local.get 0) (local.get 1)))"
+    -- A tree six deep: 127 nodes, so the pool grows from 16 to 32, 64 and
+    -- 128 while the nodes above are still being written. The leaves are
+    -- 64 to 127, which add up to 6112.
+    bigProgram =
+      treeType
+        <> "effect pool { sum: Tree -> Int }\n"
+        <> "let rec make d k: Int -> Int -> Tree = if d == 0 then Leaf k else Node { left: make (d - 1) (k * 2), right: make (d - 1) (k * 2 + 1) };\n"
+        <> "perform sum (make 6 1)"
+    leaves =
+      unlines
+        [ "  (func $leaves (param $i i32) (param $base i32) (result i32)",
+          "    (local $at i32)",
+          "    (local.set $at (i32.add (local.get $base) (i32.mul (local.get $i) (i32.const 12))))",
+          "    (if (result i32) (i32.eqz (i32.load8_u (local.get $at)))",
+          "      (then (i32.load (i32.add (local.get $at) (i32.const 4))))",
+          "      (else (i32.add",
+          "        (call $leaves (i32.load (i32.add (local.get $at) (i32.const 4))) (local.get $base))",
+          "        (call $leaves (i32.load (i32.add (local.get $at) (i32.const 8))) (local.get $base))))))"
+        ]
+    -- How many nodes, times 100000, and the leaves added up.
+    sumOf =
+      export
+        "pool"
+        "sum"
+        "(param i32 i32 i32) (result i32)"
+        "(i32.add (i32.mul (local.get 2) (i32.const 100000)) (call $leaves (local.get 0) (local.get 1)))"
     growProgram =
       treeType
         <> "effect pool { grow: Unit -> Tree }\n"

@@ -353,7 +353,7 @@ crosses plain = go mempty
 -- > variant tree-node { leaf(s32), node(rec-left-right) }
 -- > send: func(v: tuple<tree, list<tree-node>>);
 --
--- A child goes in before its parent, so an index points back in its list.
+-- A node goes in before its children, so the root is the first node.
 -- A type that holds another that mentions itself, or two types that each
 -- mention the other, is the same: one pool for each type, and an index
 -- may point into any of them.

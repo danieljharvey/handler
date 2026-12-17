@@ -195,13 +195,17 @@ effectEnv decls = M.fromList [(edName decl, edParams decl) | decl <- decls]
 -- A parameter does not count. @error<e>@ is answered by the row, so its
 -- argument is a real type by the time the world is written, and
 -- 'boundaryCheck' is what says the argument is settled.
-polymorphicEffects :: [EffectDecl] -> S.Set Effect
-polymorphicEffects decls =
+--
+-- A variable that only a parameter that holds nothing takes ('realVars')
+-- does not count: @frame: Widget<k> -> Unit@ sends the same thing whatever
+-- @k@ is.
+polymorphicEffects :: TypeTable -> [EffectDecl] -> S.Set Effect
+polymorphicEffects table decls =
   S.fromList
     [ edName decl
     | decl <- decls,
       sig <- edOps decl,
-      let free = surfaceVars (opParam sig) <> surfaceVars (opResult sig),
+      let free = realVars table (opParam sig) <> realVars table (opResult sig),
       not (S.null (free `S.difference` S.fromList (edParams decl)))
     ]
 
@@ -564,7 +568,7 @@ typecheckCachedWith imported cache program =
       body' <- expandSpreads (fmap (zonkTyped subst) elaborated)
       pure (body', (applyType subst (typeOf body), imports))
   where
-    polymorphic = polymorphicEffects (pDecls program)
+    polymorphic = polymorphicEffects table (pDecls program)
     boundaryCheck polymorphic' (label, args)
       | S.member label polymorphic' = throwType (PolymorphicBoundaryEffect bodyAnn label)
       | otherwise = case traverse toSurface args of

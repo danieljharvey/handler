@@ -179,7 +179,7 @@ prepare cache program test = do
       -- in the block, and only linking makes a name with a @#@, and their
       -- spans are in another file, so where they start says nothing here.
       imported h = all (\name@(Identifier n) -> T.elem '#' n || name `elem` everyProgramHas) (headNames h)
-      above = [one | one@(_, h) <- all', imported h || headStart h < spanStart (testSpan test)]
+      above = [one | one@(_, h) <- all', imported h || isAbove h test]
       -- The binding a name reaches from a place: the last one above it that
       -- binds the name.
       reaches place name =
@@ -910,13 +910,20 @@ harnessModuleWith effect program slots = do
   answer <- maybe (Left "the harness answers with something wasm cannot carry") Right (answerOf (typeTable (pTypes harness)) answerType)
   pure (L.toStrict (B.toLazyByteString (emitModule (Component imports) answer machine)))
 
+-- | Whether a binding is above a test. An instance's dictionary is made
+-- where the statement after the instance starts, which is the test's own
+-- start when the test comes next. No binding that is written in the file
+-- starts where a test starts, so one that starts there is above it.
+isAbove :: Head -> TestDecl Span -> Bool
+isAbove h test = headStart h <= spanStart (testSpan test)
+
 -- | The program the module is built from. See 'harnessModule'.
 harnessProgram :: EffectDecl -> Program Span -> [(TestDecl Span, Work, [Int])] -> Either String (Program Span)
 harnessProgram effect program slots = do
   let prefix = takeWhile headIsUnit (heads (pBody program))
       -- Where a test goes: after every binding above it, as 'prepare'
       -- counts them.
-      after decl = length (takeWhile (\h -> imported h || headStart h < spanStart (testSpan decl)) prefix)
+      after decl = length (takeWhile (\h -> imported h || isAbove h decl) prefix)
       imported h = all (\name@(Identifier n) -> T.elem '#' n || name `elem` everyProgramHas) (headNames h)
       end = Expr (Span 0 0) (Lit (LInt 0))
       runnersAt i rest = foldr run rest [(decl, work, mine) | (decl, work, mine) <- slots, after decl == i]

@@ -1,0 +1,18 @@
+-- An instance's dictionary is made where the statement after the instance
+-- starts. Here that is the test, which still finds it, though get is above
+-- the instance and the test names no value of K.
+class Dec a { dec: String -> Option<a> }
+
+let get name: String -> Option<k> where Dec k = dec name;
+
+type K = < A, B >
+
+instance Dec K { dec s = if s == "a" then Some A else None }
+
+test "a test right after an instance" =
+  (
+    let x: Option<K> = get "a";
+    perform equal { title: "get finds A", got: x, want: Some A }
+  );
+
+match get "b" with { Some A -> 1, Some B -> 2, None -> 0 }

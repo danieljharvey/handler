@@ -1,0 +1,23 @@
+-- A type parameter that nothing in the type holds says nothing about what
+-- crosses, so an operation that is polymorphic only in such a parameter
+-- can be an import. Here nothing in Labelled holds k: a key type that only
+-- the program checks. Each value crosses the same way, whatever k is.
+type Labelled<k> =
+  < Label: String, Group: { name: String, items: Array<Labelled<k>> } >
+
+type Key = < Up, Down >
+
+effect sink { discard: Labelled<k> -> Unit }
+
+let label name: String -> Labelled<k> = Label name;
+
+let typed: Labelled<Key> =
+  Group { name: "keys", items: [label "up", label "down"] };
+
+let plain: Labelled<String> = label "one";
+
+perform discard typed;
+
+perform discard plain;
+
+2
