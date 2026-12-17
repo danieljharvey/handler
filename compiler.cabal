@@ -61,6 +61,7 @@ library
     -- Modules exported by the library.
     exposed-modules:  Compiler
                     , Compiler.Types
+                    , Compiler.Utf8
                     , Compiler.Core.Types
                     , Compiler.Core.Lower
                     , Compiler.Core.Eval

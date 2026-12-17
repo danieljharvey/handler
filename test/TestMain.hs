@@ -10,6 +10,7 @@ module TestMain (main) where
 
 import BenchSpec (benchTests)
 import CacheSpec (cacheTests)
+import Compiler.Utf8 (useUtf8)
 import ComponentSpec (componentTests)
 import CoreSpec (freeVarTests, joinPointTests)
 import DiagnoseSpec (diagnoseTests)
@@ -25,6 +26,7 @@ import WasmTestsSpec (wasmTestTests)
 
 main :: IO ()
 main = do
+  useUtf8
   cases <- goldenTests
   wellFormed <- machineTests
   components <- componentTests

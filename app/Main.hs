@@ -71,6 +71,7 @@ import Compiler.Unit
     unitDefines,
     unitHashes,
   )
+import Compiler.Utf8 (useUtf8)
 import Compiler.Warn (Warning (..), warnings)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
@@ -99,6 +100,7 @@ import Text.Read (readMaybe)
 
 main :: IO ()
 main = do
+  useUtf8
   (strict, (cases, args)) <- fmap casesFrom . strictFrom <$> getArgs
   case args of
     -- The language server, over standard input and output. See "Server".
