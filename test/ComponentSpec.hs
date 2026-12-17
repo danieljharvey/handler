@@ -34,7 +34,7 @@ import Compiler.Types
     showFloat,
     typeTable,
   )
-import Compiler.Wasm.Abi (flatName, flatTypes, paramTypes)
+import Compiler.Wasm.Abi (boundaryTy, flatName, flatTypes, paramTypes, withNodes)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
 import Compiler.Wasm.Wit qualified as Wit
 import Compiler.Wasm.Wit
@@ -394,8 +394,63 @@ fromTheHost =
     , testCase "an Int64 goes to the host as an i64 and comes back as one" $ do
         answer <- componentWith (Just [widen]) (single (T.pack widenProgram))
         answer @?= Right "true"
+    , testCase "a tree goes to the host as a pool, each child before its parent" $ do
+        answer <- componentWith (Just [walk, total]) (single (T.pack totalProgram))
+        answer @?= Right "4345"
+    , testCase "a tree comes back from the host as a pool" $ do
+        answer <- componentWith (Just [grow]) (single (T.pack growProgram))
+        answer @?= Right "34"
+    , testCase "a tree is the answer as a pool" $ do
+        answer <- componentWith Nothing (single (T.pack (treeType <> "Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } }")))
+        answer @?= Right "(4, [leaf(1), leaf(2), leaf(3), node({left: 1, right: 2}), node({left: 0, right: 3})])"
     ]
   where
+    treeType = "type Tree = < Leaf: Int, Node: { left: Tree, right: Tree } >\n"
+    totalProgram =
+      treeType
+        <> "effect pool { total: Tree -> Int }\n"
+        <> "perform total (Node { left: Node { left: Leaf 3, right: Leaf 4 }, right: Leaf 5 })"
+    -- tree-node is leaf(0) or node(1): the discriminant is one byte, and
+    -- the payload starts at 4, a leaf's number or a node's left then right.
+    -- So a node is twelve bytes. The host walks from the root, a leaf is its
+    -- number, and a node is its left times ten and its right. The nodes are
+    -- 3, 4, the node of those, 5, and the root last, at 4: so 4000 + 345.
+    walk =
+      unlines
+        [ "  (func $walk (param $i i32) (param $base i32) (result i32)",
+          "    (local $at i32)",
+          "    (local.set $at (i32.add (local.get $base) (i32.mul (local.get $i) (i32.const 12))))",
+          "    (if (result i32) (i32.eqz (i32.load8_u (local.get $at)))",
+          "      (then (i32.load (i32.add (local.get $at) (i32.const 4))))",
+          "      (else (i32.add",
+          "        (i32.mul (call $walk (i32.load (i32.add (local.get $at) (i32.const 4))) (local.get $base)) (i32.const 10))",
+          "        (call $walk (i32.load (i32.add (local.get $at) (i32.const 8))) (local.get $base))))))"
+        ]
+    -- The root, then where the pool is and how many nodes it has.
+    total =
+      export
+        "pool"
+        "total"
+        "(param i32 i32 i32) (result i32)"
+        "(i32.add (i32.mul (local.get 0) (i32.const 1000)) (call $walk (local.get 0) (local.get 1)))"
+    growProgram =
+      treeType
+        <> "effect pool { grow: Unit -> Tree }\n"
+        <> "let rec f t: Tree -> Int = match t with { Leaf n -> n, Node n -> f n.left * 10 + f n.right };\n"
+        <> "f (perform grow ())"
+    -- Three nodes at 512: leaf 3, leaf 4, and a node of those two. The
+    -- tuple at 300 is the root, 2, then where the nodes are and how many.
+    grow =
+      export
+        "pool"
+        "grow"
+        "(result i32)"
+        ( "(i32.store8 (i32.const 512) (i32.const 0)) (i32.store (i32.const 516) (i32.const 3))"
+            <> " (i32.store8 (i32.const 524) (i32.const 0)) (i32.store (i32.const 528) (i32.const 4))"
+            <> " (i32.store8 (i32.const 536) (i32.const 1)) (i32.store (i32.const 540) (i32.const 0)) (i32.store (i32.const 544) (i32.const 1))"
+            <> " (i32.store (i32.const 300) (i32.const 2)) (i32.store (i32.const 304) (i32.const 512)) (i32.store (i32.const 308) (i32.const 3))"
+            <> " (i32.const 300)"
+        )
     eventProgram =
       unlines
         [ "type Event = < Key: String, Click: { x: Int, y: Int }, Quiet >",
@@ -518,8 +573,11 @@ handWritten functions = unlines (init (lines (hostModule mempty [])) <> function
 -- __receives__ a string has to find room for it. The side that sends one
 -- does not: our component writes the bytes into its own memory and hands
 -- over a pointer.
+--
+-- A type that mentions itself crosses as a tuple of it and its pools, as
+-- 'boundaryTy' says, so that is what the host takes and gives.
 hostModule :: TypeTable -> [(String, [OpSig])] -> String
-hostModule table needed =
+hostModule plain needed =
   unlines $
     [ "(module",
       "  (memory (export \"memory\") 1)",
@@ -543,13 +601,15 @@ hostModule table needed =
              <> "#"
              <> functionName (opName sig)
              <> "\")"
-             <> concatMap (\flat -> " (param " <> flatName flat <> ")") (paramTypes table (opParam sig))
-             <> answers table (opResult sig)
+             <> concatMap (\flat -> " (param " <> flatName flat <> ")") (paramTypes table (boundaryTy table (opParam sig)))
+             <> answers table (boundaryTy table (opResult sig))
              <> ")"
          | (interface, ops) <- needed,
            sig <- ops
          ]
       <> [")"]
+  where
+    table = withNodes plain
 
 -- | What the stub answers with.
 --

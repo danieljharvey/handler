@@ -265,15 +265,60 @@ by name, so keep the operation's name.
 
 ## 11. Recursive types across the boundary
 
-**The problem.** A recursive type, such as a widget tree, cannot be a WIT
-type. `lib/ui.hnd` flattens each view into an array of nodes, where each
-node names its children by index.
+**Done.** A type that mentions itself crosses as a pool of its nodes. See
+`withNodes` and `boundaryTy` in `Compiler.Wasm.Abi`, and `poolFunctions`
+in `Compiler.Wasm.Emit`.
 
-This is now cheap: since `push` writes in place, `flatten` takes 71 ms for
-100,000 nodes. So this item is the least urgent.
+```
+type Tree = < Leaf: Int, Node: { left: Tree, right: Tree } >
+```
 
-**The change.** Lower a recursive type to a flat list and indices in the
-WIT, and lift it back in the program, as `flatten` does by hand.
+```wit
+type tree = s32;
+record rec-left-right { left: tree, right: tree }
+variant tree-node { leaf(s32), node(rec-left-right) }
+send: func(v: tuple<tree, list<tree-node>>);
+```
+
+- A node has the same cases or fields as its type. Where the type holds
+  one of these types, the node holds an `s32`: an index into that type's
+  pool.
+- A value crosses as a tuple: the value, with each such type in it as an
+  index, then one list of nodes for each type it reaches. Two types that
+  mention each other, or a tree that holds another tree, get one pool each.
+- A child goes into its pool before its parent, so the root is the last
+  node and an index always points back.
+- A node is first written to a place of its own, then copied into the pool,
+  because its children can grow the pool and move it.
+- A node that comes back is read from its index. An index past the end of
+  its pool traps.
+
+**What it saved.** A tree of 87,381 nodes, sent to an import under V8,
+median of seven frames:
+
+| | Time |
+| --- | --- |
+| `flatten` by hand, then the copy of its array | 11.7 ms |
+| The tree as a pool | 2.0 ms |
+
+At 349,525 nodes it was 55.7 ms against 7.8 ms. Most of the old cost was
+`flatten` itself: the copy of its array took 1.5 ms of the 11.7 ms.
+
+**What does not cross.**
+
+- A type that makes a new type each time it mentions itself, such as
+  `Nested<a> = < Flat: a, Deeper: Nested<Array<a>> >`. Each type needs a
+  pool, so it would need pools without end. See
+  `test/cases/passing/a-type-that-makes-a-new-type-each-time-does-not-cross`.
+- A named record that mentions itself, as the payload of a case. A case
+  that carries a record holds the record's values after its tag, so there
+  is no record value to put in the pool. A record written in the case, or
+  a variant, crosses.
+
+**What was there before.** A recursive type, such as a widget tree, could
+not cross. `lib/ui.hnd` flattens each view into an array of nodes, where
+each node names its children by index. It still does, and it still changes
+each key to a string, which an effect at the entry point needs.
 
 ## Already fixed
 

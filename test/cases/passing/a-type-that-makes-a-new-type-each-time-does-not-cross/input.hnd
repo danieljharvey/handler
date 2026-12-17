@@ -1,0 +1,11 @@
+-- Nested<Int> holds a Nested<Array<Int>>, which holds a
+-- Nested<Array<Array<Int>>>, and so on. Each is a type of its own, so it
+-- would need a pool of its own, without end. It does not cross. The
+-- program still runs.
+type Nested<a> = < Flat: a, Deeper: Nested<Array<a>> >
+
+effect sink { discard: Nested<Int> -> Unit }
+
+perform discard (Deeper (Flat [1, 2]));
+
+1

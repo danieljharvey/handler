@@ -32,7 +32,7 @@ import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type (..))
 import Compiler.Types
-import Compiler.Wasm.Abi (Flat (..), alignOf, crosses, discriminantSize, fieldOffsets, flatName, flatTypes, flatWidth, nameVariants, paramTypes, payloadOffset, sizeOf, spills, witCases)
+import Compiler.Wasm.Abi (Flat (..), alignOf, boundaryTy, crosses, discriminantSize, fieldOffsets, flatName, flatTypes, flatWidth, nameVariants, nodeName, paramTypes, payloadOffset, pooled, poolsIn, sizeOf, spills, witCases, withNodes)
 import Compiler.Wasm.Host (memory, returnArea, wasi)
 import Compiler.Wasm.Runtime (helpers, types)
 import Compiler.Wasm.Wit (functionName, interfaceName, packageName)
@@ -157,8 +157,10 @@ emitModule host answer original =
       <> [")"]
   where
     -- The same code made in several places is one block, so one function.
-    -- See "Compiler.Machine.Share".
-    program = shareBlocks original
+    -- See "Compiler.Machine.Share". A type that mentions itself crosses as
+    -- a pool of nodes, so the table has a node type for each. See
+    -- 'withNodes'.
+    program = (shareBlocks original) {mpTypes = withNodes (mpTypes original)}
     -- Built once here, and shared by every block.
     tables = tablesOf program
     -- ref.func needs the function declared, or the module does not validate.
@@ -192,16 +194,26 @@ entry tables host answer program =
     -- number and prints a string instead of handing one over.
     result
       | host == Wasi = " (result i32)"
-      | otherwise = case flatTypes (mpTypes program) answer of
+      | otherwise = case flatTypes (mpTypes program) crossing of
           [] -> ""
           -- One word comes straight back, whatever it is.
-          [one] | isNothing (witCases (mpTypes program) answer) -> " (result " <> B.string7 (flatName one) <> ")"
+          [one] | isNothing (witCases (mpTypes program) crossing) -> " (result " <> B.string7 (flatName one) <> ")"
           _ -> " (result i32)"
+    crossing = boundaryTy (mpTypes program) answer
     body = case (host, answer) of
       (Wasi, TString) ->
         ["    (call $printString (local.get $answer))", "    (i32.const 0)"]
       (Wasi, _) -> ["    " <> unboxAs program answer "(local.get $answer)"]
       (_, TUnit) -> []
+      -- An answer that holds a type that mentions itself is a tuple of it
+      -- and its pools, which goes through memory.
+      (_, ty)
+        | not (null (poolsIn (mpTypes program) ty)) ->
+            [ "    (call $resetPools)",
+              "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) crossing) <> ")))",
+              "    " <> storePooled tables program ty "(local.get $answer)" "(local.get $at)",
+              "    (local.get $at)"
+            ]
       -- A variant of one word, such as an enum, comes straight back. A
       -- wider one goes through memory, the way a record does.
       (_, ty)
@@ -239,6 +251,9 @@ flatten tables program ty value = foldMap ((" " <>) . snd) (flattenWords tables 
 -- | The same, each word with its core type.
 flattenWords :: Tables -> MachineProgram -> Ty -> Wat -> [(Flat, Wat)]
 flattenWords tables program ty value = case ty of
+  -- A type that mentions itself is an index: its node goes into its pool.
+  TNamed name args
+    | pooled table name -> [(FlatI32, "(call " <> lowerNode program name args <> " " <> value <> ")")]
   -- The discriminant, then the case's own words, then zeros up to the width
   -- of the widest case. Which case it is is only known when it runs, so
   -- each case is a branch that gives every word. A word whose type the
@@ -299,6 +314,11 @@ flattenWords tables program ty value = case ty of
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: Tables -> MachineProgram -> Ty -> Wat -> Wat -> Wat
 storeInto tables program ty value at = case ty of
+  -- An index into a pool. Writing the node can grow the pool, but nothing
+  -- here writes into a pool, and the heap only moves forward, so @at@ is
+  -- still where it was.
+  TNamed name args
+    | pooled table name -> "(i32.store " <> at <> " (call " <> lowerNode program name args <> " " <> value <> "))"
   -- The discriminant at the start, and the case's payload where every
   -- case's payload starts.
   _
@@ -376,6 +396,9 @@ storeInto tables program ty value at = case ty of
 -- | Read a value back out of linear memory at an address.
 loadFrom :: Tables -> MachineProgram -> Ty -> Wat -> Wat
 loadFrom tables program ty at = case ty of
+  -- An index into a pool, and the node there is built.
+  TNamed name args
+    | pooled table name -> "(call " <> liftNode program name args <> " (i32.load " <> at <> "))"
   -- The discriminant says which case, and the case is built the way the
   -- program builds one: a flat case holds its record's values after the
   -- tag, and any other case holds its payload there.
@@ -514,6 +537,9 @@ liftList program held = "$liftList_" <> B.stringUtf8 (spelled program held)
 -- | A type as part of a WAT name, with every declared name looked up.
 spelled :: MachineProgram -> Ty -> String
 spelled program = \case
+  TNamed name@(TyName named) args
+    | pooled (mpTypes program) name ->
+        "idx<" <> T.unpack named <> concatMap (\arg -> "." <> spelled program arg) args <> ">"
   ty
     | Just cases <- witCases (mpTypes program) ty ->
         "var<" <> concatMap (\(Label name, held) -> T.unpack name <> ":" <> spelled program held <> ".") cases <> ">"
@@ -538,16 +564,38 @@ spelled program = \case
 listFunctions :: Tables -> Host -> Answer -> MachineProgram -> Wat
 listFunctions _ Wasi _ _ = ""
 listFunctions tables (Component imported) answer program =
-  unlinesB (concatMap pair (nubOn (spelled program) (concatMap held crossing)))
+  unlinesB
+    ( concatMap pair (nubOn (spelled program) (concatMap held (crossing <> nodes)))
+        <> concatMap (poolFunctions tables program) pools
+        <> resetPools
+    )
   where
     crossing =
       answer : concat [[opParam sig, opResult sig] | (_, _, _, sig) <- importedOperations imported program]
+    -- Every type that mentions itself that crosses, and the node of each,
+    -- whose lists need writing as well.
+    pools = nubOn (\(name, args) -> spelled program (TNamed name args)) (concatMap (poolsIn (mpTypes program)) crossing)
+    nodes = [TNamed (nodeName name) args | (name, args) <- pools]
+    resetPools
+      | null pools = []
+      | otherwise =
+          ["  (func $resetPools"]
+            <> concat
+              [ [ "    (global.set " <> poolGlobal "Base" program name args <> " (i32.const 0))",
+                  "    (global.set " <> poolGlobal "Len" program name args <> " (i32.const 0))",
+                  "    (global.set " <> poolGlobal "Cap" program name args <> " (i32.const 0))"
+                ]
+              | (name, args) <- pools
+              ]
+            <> ["  )"]
     held = \case
+      TNamed name _ | pooled (mpTypes program) name -> []
       ty | Just cases <- witCases (mpTypes program) ty -> concatMap (held . snd) cases
       TNamed name args -> maybe [] held (expand (mpTypes program) name args)
       TArray inner -> held inner <> [inner]
       TRecord fields -> concatMap (held . snd) fields
       _ -> []
+    nubOn :: (a -> String) -> [a] -> [a]
     nubOn key = M.elems . M.fromList . map (\ty -> (key ty, ty))
     pair ty =
       let size = sizeOf (mpTypes program) ty
@@ -581,6 +629,125 @@ listFunctions tables (Component imported) answer program =
             "      (br $each)))",
             "    (call $newArray (local.get $out) (local.get $n)))"
           ]
+
+-- | The functions and globals of the pool of a type that mentions itself.
+--
+-- A pool is where a type's nodes go on their way out, one after another,
+-- and where the host's nodes are on their way in. 'Compiler.Wasm.Abi' says
+-- what crosses.
+--
+-- Writing a node writes its children first, and each of them can grow the
+-- pool, which moves it. So a node is written somewhere of its own first,
+-- and copied into the pool once its children are in. Its children are in
+-- before it, so an index points back.
+poolFunctions :: Tables -> MachineProgram -> (TyName, [Ty]) -> [Wat]
+poolFunctions tables program (name, args) =
+  [ "  (global " <> global "Base" <> " (mut i32) (i32.const 0))",
+    "  (global " <> global "Len" <> " (mut i32) (i32.const 0))",
+    "  (global " <> global "Cap" <> " (mut i32) (i32.const 0))",
+    "  (func " <> lowerNode program name args <> " (param $node (ref eq)) (result i32)",
+    "    (local $at i32) (local $i i32) (local $new i32)",
+    "    (local.set $at (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const " <> int align <> ") (i32.const " <> int size <> ")))",
+    "    " <> storeInto tables program node "(local.get $node)" "(local.get $at)",
+    "    (local.set $i (global.get " <> global "Len" <> "))",
+    -- Full: twice the room, or sixteen nodes to start with.
+    "    (if (i32.eq (local.get $i) (global.get " <> global "Cap" <> ")) (then",
+    "      (global.set " <> global "Cap" <> " (select (i32.const 16) (i32.shl (local.get $i) (i32.const 1)) (i32.eqz (local.get $i))))",
+    "      (local.set $new (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const " <> int align <> ") (i32.mul (global.get " <> global "Cap" <> ") (i32.const " <> int size <> "))))",
+    "      (memory.copy (local.get $new) (global.get " <> global "Base" <> ") (i32.mul (local.get $i) (i32.const " <> int size <> ")))",
+    "      (global.set " <> global "Base" <> " (local.get $new))))",
+    "    (memory.copy " <> slot "(local.get $i)" <> " (local.get $at) (i32.const " <> int size <> "))",
+    "    (global.set " <> global "Len" <> " (i32.add (local.get $i) (i32.const 1)))",
+    "    (local.get $i))",
+    -- An index the host gave that is past the end is a trap, not a read
+    -- of whatever is there.
+    "  (func " <> liftNode program name args <> " (param $i i32) (result (ref eq))",
+    "    (if (i32.ge_u (local.get $i) (global.get " <> global "Len" <> ")) (then (unreachable)))",
+    "    " <> loadFrom tables program node (slot "(local.get $i)") <> ")"
+  ]
+  where
+    node = TNamed (nodeName name) args
+    size = sizeOf (mpTypes program) node
+    align = alignOf (mpTypes program) node
+    global part = poolGlobal part program name args
+    slot index = "(i32.add (global.get " <> global "Base" <> ") (i32.mul " <> index <> " (i32.const " <> int size <> ")))"
+
+-- | The function that puts a value's node into its pool and gives its
+-- index, and the one that builds the value at an index.
+lowerNode :: MachineProgram -> TyName -> [Ty] -> Wat
+lowerNode program name args = "$lowerNode_" <> B.stringUtf8 (spelled program (TNamed name args))
+
+liftNode :: MachineProgram -> TyName -> [Ty] -> Wat
+liftNode program name args = "$liftNode_" <> B.stringUtf8 (spelled program (TNamed name args))
+
+-- | Where a pool starts, how many nodes it has, and how many it has room
+-- for.
+poolGlobal :: Wat -> MachineProgram -> TyName -> [Ty] -> Wat
+poolGlobal part program name args = "$pool" <> part <> "_" <> B.stringUtf8 (spelled program (TNamed name args))
+
+-- | Write a value that holds types that mention themselves, as the tuple
+-- 'boundaryTy' makes: the value first, which fills the pools, and then
+-- where each pool is and how many nodes it has.
+storePooled :: Tables -> MachineProgram -> Ty -> Wat -> Wat -> Wat
+storePooled tables program ty value at = case tupleOffsets program ty of
+  (start : offsets) ->
+    storeInto tables program ty value (offset start)
+      <> mconcat
+        [ "(i32.store "
+            <> offset at'
+            <> " (global.get "
+            <> poolGlobal "Base" program name args
+            <> "))(i32.store "
+            <> offset (at' + 4)
+            <> " (global.get "
+            <> poolGlobal "Len" program name args
+            <> "))"
+        | ((name, args), at') <- zip (poolsIn (mpTypes program) ty) offsets
+        ]
+  [] -> ""
+  where
+    offset n = "(i32.add " <> at <> " (i32.const " <> int n <> "))"
+
+-- | Read the same back: where each pool is first, then the value, whose
+-- nodes are read out of them.
+loadPooled :: Tables -> MachineProgram -> Ty -> Wat -> Wat
+loadPooled tables program ty at = case tupleOffsets program ty of
+  (start : offsets) ->
+    "(block (result (ref eq))"
+      <> mconcat
+        [ " (global.set "
+            <> poolGlobal "Base" program name args
+            <> " (i32.load "
+            <> offset at'
+            <> ")) (global.set "
+            <> poolGlobal "Len" program name args
+            <> " (i32.load "
+            <> offset (at' + 4)
+            <> "))"
+        | ((name, args), at') <- zip (poolsIn (mpTypes program) ty) offsets
+        ]
+      <> " "
+      <> loadFrom tables program ty (offset start)
+      <> ")"
+  [] -> "(unreachable)"
+  where
+    offset n = "(i32.add " <> at <> " (i32.const " <> int n <> "))"
+
+-- | The same as words: the value's, then a pointer and a length for each
+-- pool. Operands are read left to right, so the pools are full by then.
+flattenPooled :: Tables -> MachineProgram -> Ty -> Wat -> Wat
+flattenPooled tables program ty value =
+  flatten tables program ty value
+    <> mconcat
+      [ " (global.get " <> poolGlobal "Base" program name args <> ") (global.get " <> poolGlobal "Len" program name args <> ")"
+      | (name, args) <- poolsIn (mpTypes program) ty
+      ]
+
+-- | Where each part of the tuple 'boundaryTy' makes starts.
+tupleOffsets :: MachineProgram -> Ty -> [Int]
+tupleOffsets program ty = case boundaryTy (mpTypes program) ty of
+  TRecord fields -> [at | (_, _, at) <- fieldOffsets (mpTypes program) fields]
+  _ -> []
 
 tagOf :: Wat -> Wat
 tagOf value =
@@ -684,8 +851,8 @@ hostSection (Component imported) program =
     -- parameter becomes two. A result too wide for one value comes back
     -- through a pointer the caller supplies, so it is a parameter as well.
     signature sig =
-      foldMap (\flat -> " (param " <> B.string7 (flatName flat) <> ")") (paramTypes (mpTypes program) (opParam sig))
-        <> case flatTypes (mpTypes program) (opResult sig) of
+      foldMap (\flat -> " (param " <> B.string7 (flatName flat) <> ")") (paramTypes (mpTypes program) (boundaryTy (mpTypes program) (opParam sig)))
+        <> case flatTypes (mpTypes program) (boundaryTy (mpTypes program) (opResult sig)) of
           [] -> ""
           [one] -> " (result " <> B.string7 (flatName one) <> ")"
           _ -> " (param i32)"
@@ -741,11 +908,13 @@ hostDispatch tables host program =
         -- to where it was, and a program can cross as often as it likes.
         Just sig ->
           [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
-            "      (local.set $mark (global.get $heap))",
-            "      (local.set $answer " <> importCall number sig <> ")",
-            "      (global.set $heap (local.get $mark))",
-            "      (return (ref.as_non_null (local.get $answer)))))"
+            "      (local.set $mark (global.get $heap))"
           ]
+            <> ["      (call $resetPools)" | not (null (poolsIn (mpTypes program) (opParam sig)))]
+            <> [ "      (local.set $answer " <> importCall number sig <> ")",
+                 "      (global.set $heap (local.get $mark))",
+                 "      (return (ref.as_non_null (local.get $answer)))))"
+               ]
     locals Wasi = []
     locals Component {} = ["    (local $mark i32) (local $answer (ref null eq)) (local $at i32)"]
     end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
@@ -755,7 +924,16 @@ hostDispatch tables host program =
     -- Three shapes of answer. One word comes straight back. Anything wider
     -- is written into the return area, so the call runs first and the value
     -- is read out of memory afterwards. Unit is nothing at all.
-    importCall number sig = case flatWidth (mpTypes program) (opResult sig) of
+    importCall number sig
+      -- A tuple of the value and its pools is always wider than a word.
+      | not (null (poolsIn (mpTypes program) (opResult sig))) =
+          "(block (result (ref eq)) "
+            <> callImport number sig
+            <> " "
+            <> loadPooled tables program (opResult sig) ("(i32.const " <> int returnArea <> ")")
+            <> ")"
+      | otherwise = importCallPlain number sig
+    importCallPlain number sig = case flatWidth (mpTypes program) (opResult sig) of
       0 ->
         "(block (result (ref eq)) "
           <> callImport number sig
@@ -788,18 +966,23 @@ hostDispatch tables host program =
         <> int number
         <> argument (opParam sig)
         <> mconcat
-          [" (i32.const " <> int returnArea <> ")" | flatWidth (mpTypes program) (opResult sig) > 1]
+          [" (i32.const " <> int returnArea <> ")" | flatWidth (mpTypes program) (boundaryTy (mpTypes program) (opResult sig)) > 1]
         <> ")"
     -- An argument wider than the ABI flattens is written into memory, the
     -- way a result is, and the call takes where.
     argument ty
-      | spills (mpTypes program) ty =
+      | spills (mpTypes program) (boundaryTy (mpTypes program) ty) =
           " (block (result i32) (local.set $at (call $realloc (i32.const "
-            <> int (sizeOf (mpTypes program) ty)
+            <> int (sizeOf (mpTypes program) (boundaryTy (mpTypes program) ty))
             <> "))) "
-            <> storeInto tables program ty "(local.get $arg)" "(local.get $at)"
+            <> ( if pooledHere ty
+                   then storePooled tables program ty "(local.get $arg)" "(local.get $at)"
+                   else storeInto tables program ty "(local.get $arg)" "(local.get $at)"
+               )
             <> " (local.get $at))"
+      | pooledHere ty = flattenPooled tables program ty "(local.get $arg)"
       | otherwise = flatten tables program ty "(local.get $arg)"
+    pooledHere ty = not (null (poolsIn (mpTypes program) ty))
 
 importedOperations ::
   [Import] -> MachineProgram -> [(Int, Effect, Operation, OpSig)]

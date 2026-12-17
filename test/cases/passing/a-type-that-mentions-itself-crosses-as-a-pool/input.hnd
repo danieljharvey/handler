@@ -1,0 +1,46 @@
+-- A type that mentions itself, such as a tree, has no WIT type. So it
+-- crosses as an index into a list of its nodes, its pool, and a node holds
+-- an index wherever the type held one of these. A child goes in before
+-- its parent. A value holds one pool for each such type it reaches: a
+-- tree inside a rose tree, a list of ints, and two types that each mention
+-- the other.
+type Tree = < Leaf: Int, Node: { left: Tree, right: Tree } >
+
+type Rose = < Rose: { value: String, kids: Array<Rose>, tree: Tree } >
+
+type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
+
+type Expr = < Num: Int, Add: { left: Expr, right: Expr }, Block: Array<Stmt> >
+
+type Stmt = < Let: { name: String, value: Expr }, Say: Expr >
+
+effect sink { discard: { rose: Rose, list: List<Int>, expr: Expr } -> Unit }
+
+let tree = Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } };
+
+let rose =
+  Rose {
+    value: "top",
+    kids: [
+      Rose { value: "a", kids: [], tree: Leaf 4 },
+      Rose { value: "b", kids: [], tree: tree }
+    ],
+    tree: tree
+  };
+
+let expr =
+  Block [
+    Let { name: "x", value: Add { left: Num 1, right: Num 2 } },
+    Say (Block [])
+  ];
+
+perform discard {
+  rose: rose,
+  list: Cons { head: 1, tail: Cons { head: 2, tail: Nil } },
+  expr: expr
+};
+
+let rec sum t: Tree -> Int =
+  match t with { Leaf n -> n, Node n -> sum n.left + sum n.right };
+
+sum tree
