@@ -57,7 +57,7 @@ const cases = {
   state: { sizes: [62_500, 250_000, 1_000_000], answer: (n) => n },
   'state-held': { sizes: [62_500, 250_000, 1_000_000], answer: (n) => n },
   'perform-deep': { sizes: [1_000, 4_000, 16_000], answer: (n) => n },
-  'string-drop': { sizes: [1_000, 4_000, 16_000], answer: (n) => n },
+  'string-drop': { sizes: [62_500, 250_000, 1_000_000], answer: (n) => n },
   join: { sizes: [625_000, 2_500_000, 10_000_000], answer: (n) => 2 * n - 5 },
   // One program for each optimisation still to do, so it has something to
   // show. Each is written so that what it targets dominates.
