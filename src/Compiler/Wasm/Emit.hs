@@ -27,6 +27,7 @@ module Compiler.Wasm.Emit
 where
 
 import Compiler.Machine.Rep (Rep (..), recordLabels, repOf)
+import Compiler.Machine.Rep qualified as Rep
 import Compiler.Machine.Share (shareBlocks)
 import Compiler.Machine.Types
 import Compiler.Typecheck (toSurface)
@@ -1238,12 +1239,12 @@ stringTable program =
 -------------------------------------------------------------------------------
 
 -- | A handler's clauses, when none of them captures anything: each one's
--- operation, its code, and whether it runs in place.
-type ClauseSet = [(Operation, BlockId, Bool)]
+-- operation, its code, and how a perform runs it. See 'clauseMode'.
+type ClauseSet = [(Operation, BlockId, Int)]
 
 -- | Every such set of clauses the program installs, in a fixed order.
 clauseSets :: MachineProgram -> [ClauseSet]
-clauseSets program = nub [set | handler <- foldMap (ofBody . bBody) (M.elems (mpBlocks program)), Just set <- [clauseSet handler]]
+clauseSets program = nub [set | handler <- foldMap (ofBody . bBody) (M.elems (mpBlocks program)), Just set <- [clauseSet program handler]]
   where
     ofBody body = case body of
       BMark handler rest -> handler : ofBody rest
@@ -1259,11 +1260,36 @@ clauseSets program = nub [set | handler <- foldMap (ofBody . bBody) (M.elems (mp
       BJoin _ bound _ rest -> ofBody bound <> ofBody rest
       _ -> []
 
-clauseSet :: MHandler -> Maybe ClauseSet
-clauseSet handler
+clauseSet :: MachineProgram -> MHandler -> Maybe ClauseSet
+clauseSet program handler
   | all (\(_, _, captures) -> null captures) (mhClauses handler) =
-      Just [(operation, blockId, operation `elem` mhInPlace handler) | (operation, blockId, _) <- mhClauses handler]
+      Just [(operation, blockId, clauseMode program handler operation blockId) | (operation, blockId, _) <- mhClauses handler]
   | otherwise = Nothing
+
+-- | How a perform runs a clause, as @$Clause@'s @$inplace@ field says it:
+-- 1 in place, 2 with no continuation because its body never reads one,
+-- and 0 with one captured.
+clauseMode :: MachineProgram -> MHandler -> Operation -> BlockId -> Int
+clauseMode program handler operation blockId
+  | operation `elem` mhInPlace handler = 1
+  | Just block <- M.lookup blockId (mpBlocks program),
+    OCont `notElem` bodyOperands (bBody block) =
+      2
+  | otherwise = 0
+
+-- | The numbers of the cases the program builds with nothing in them. The
+-- module builds each one once, as a global, when it starts.
+nullaryCases :: MachineProgram -> Tables -> [Int]
+nullaryCases program tables =
+  S.toList $
+    S.fromList
+      [ labelNumber tables name
+      | block <- M.elems (mpBlocks program),
+        BVariant name (OLit LUnit) _ _ <- everyBody (bBody block),
+        M.notMember name (tFlat tables)
+      ]
+  where
+    everyBody body = body : foldMap everyBody (bodies body)
 
 -- | The clauses of a handler that captures nothing are the same every time
 -- it is installed, so the module builds them once when it starts, the way
@@ -1274,6 +1300,13 @@ clauseTable :: MachineProgram -> Tables -> Wat
 clauseTable program tables =
   unlinesB $
     ["  (global $noEnv (ref $Env) (array.new_fixed $Env 0))"]
+      <> [ "  (global $case"
+             <> int number
+             <> " (ref eq) (array.new_fixed $Variant 2 (ref.i31 (i32.const "
+             <> int number
+             <> ")) (ref.i31 (i32.const 0))))"
+         | number <- nullaryCases program tables
+         ]
       <> ["  (table $clauseSets " <> int (length sets) <> " (ref null $Clauses))" | not (null sets)]
       <> [ "  (elem (table $clauseSets) (i32.const "
              <> int index
@@ -1285,13 +1318,13 @@ clauseTable program tables =
          ]
   where
     sets = clauseSets program
-    clause (operation, blockId, inPlace) =
+    clause (operation, blockId, mode) =
       " (struct.new $Clause (i32.const "
         <> int (operationNumber tables operation)
         <> ") (ref.func "
         <> blockName blockId
         <> ") (global.get $noEnv) (i32.const "
-        <> (if inPlace then "1" else "0")
+        <> int mode
         <> "))"
 
 -------------------------------------------------------------------------------
@@ -1475,6 +1508,10 @@ data Held
     -- character's number, or -1 for none. Only a match reads it. See
     -- 'onlyMatched'.
     HCharCode
+  | -- | What @get@ answered, never built as an option: in @$r@, 1 when the
+    -- index was in the array and 0 when not, and in @$l@ the value. Only a
+    -- match reads it. See 'onlyMatched'.
+    HArrayElem
 
 bindSlot :: Type -> Bool -> Scope -> Scope
 bindSlot ty raw = bindHeld ty (if raw then HRaw else HValue)
@@ -1580,6 +1617,14 @@ emitBody scope indent body = case body of
     | onlyMatched slot rest ->
         line ("(local.set $r" <> int slot <> " (call $charCode " <> operand scope string <> " " <> intOperand scope at <> "))")
           <> emitBody (bindHeld ty HCharCode scope) indent rest
+  -- The same for @match get xs i with { Some v -> .., None -> .. }@.
+  -- @$arrayElem@ answers whether there was a value, and the value.
+  BPrim PGet [xs, at] ty rest
+    | onlyMatched slot rest ->
+        line ("(call $arrayElem " <> operand scope xs <> " " <> intOperand scope at <> ")")
+          <> line ("(local.set $l" <> int slot <> ")")
+          <> line ("(local.set $r" <> int slot <> ")")
+          <> emitBody (bindHeld ty HArrayElem scope) indent rest
   -- An Int64 answer is a plain i64, boxed only where a value is needed.
   BPrim op operands ty rest
     | Just wat <- int64Arithmetic scope op operands ->
@@ -1612,6 +1657,12 @@ emitBody scope indent body = case body of
   BField source name ty rest ->
     line (setLocal (fieldRead scope source name))
       <> emitBody (bindSlot ty False scope) indent rest
+  -- A case that carries nothing is the same every time, so the module
+  -- builds it once. See 'nullaryCases'.
+  BVariant name (OLit LUnit) ty rest
+    | M.notMember name (tFlat tables) ->
+        line (setLocal ("(global.get $case" <> int (labelNumber tables name) <> ")"))
+          <> emitBody (bindSlot ty False scope) indent rest
   BVariant name payload ty rest ->
     line
       ( setLocal
@@ -1629,6 +1680,22 @@ emitBody scope indent body = case body of
       carried = case M.lookup name (tFlat tables) of
         Just names -> [fieldRead scope payload field | field <- names]
         Nothing -> [operand scope payload]
+  BMatch (OLocal subject) arms
+    | Just HArrayElem <- heldAt scope subject ->
+        foldMap elemArm arms <> line "(unreachable)"
+    where
+      found = "(local.get $r" <> int subject <> ")"
+      elemArm (name, ty, chosen)
+        | name == Label "Some" =
+            line ("(if " <> found <> " (then")
+              <> line ("  " <> setLocal ("(local.get $l" <> int subject <> ")"))
+              <> emitBody (bindSlot ty False scope) (indent + 2) chosen
+              <> line "  (unreachable)))"
+        | otherwise =
+            line ("(if (i32.eqz " <> found <> ") (then")
+              <> line ("  " <> setLocal "(ref.i31 (i32.const 0))")
+              <> emitBody (bindSlot ty False scope) (indent + 2) chosen
+              <> line "  (unreachable)))"
   -- A flat case's payload is the variant itself, read past its tag. Any
   -- other case's is the one element after the tag.
   BMatch (OLocal subject) arms
@@ -2056,6 +2123,10 @@ holdsPlain wanted program = go
 -- | The values an environment holds, as one fixed array.
 valueArray :: Scope -> [Operand] -> Wat
 valueArray _ [] = "(global.get $noEnv)"
+-- Every value of this block's own environment, in its order, is that
+-- environment: nothing changes one once it is built.
+valueArray scope captures
+  | captures == map OEnv [0 .. length (bEnv (scBlock scope)) - 1] = "(local.get $env)"
 valueArray scope captures =
   "(array.new_fixed $Env "
     <> int (length captures)
@@ -2243,7 +2314,31 @@ numberPrim scope op given = case (op, given) of
       RString -> "(call $bytesEqual " <> operand scope left <> " " <> operand scope right <> ")"
       RFloat -> "(f64.eq " <> floatOperand scope left <> " " <> floatOperand scope right <> ")"
       RInt64 -> "(i64.eq " <> int64Operand scope left <> " " <> int64Operand scope right <> ")"
+      _
+        | Just ty <- operandType scope left,
+          Just fields <- recordLabels (mpTypes (scProgram scope)) ty,
+          not (null fields),
+          length fields <= 8 ->
+            fieldsEqual left right ty fields
       _ -> "(call $same " <> operand scope left <> " " <> operand scope right <> ")"
+    -- A closed record's type says where each field is and what it holds, so
+    -- two of them are compared field by field, each the way its type says,
+    -- and the first that differs ends it. '$same' would test what each field
+    -- is before it compared it.
+    fieldsEqual left right ty fields = case map fieldEqual fields of
+      [] -> "(i32.const 1)"
+      tests -> foldr1 (\test rest -> "(if (result i32) " <> test <> " (then " <> rest <> ") (else (i32.const 0)))") tests
+      where
+        fieldEqual label =
+          let a = fieldRead scope left label
+              b = fieldRead scope right label
+           in case Rep.fieldType (mpTypes (scProgram scope)) ty label of
+                Just RInt -> "(i32.eq (call $unboxInt " <> a <> ") (call $unboxInt " <> b <> "))"
+                Just RBool -> "(ref.eq " <> a <> " " <> b <> ")"
+                Just RUnit -> "(i32.const 1)"
+                Just RString -> "(call $bytesEqual " <> a <> " " <> b <> ")"
+                Just RFloat -> "(f64.eq (call $unboxFloat " <> a <> ") (call $unboxFloat " <> b <> "))"
+                _ -> "(call $same " <> a <> " " <> b <> ")"
 
 -- | A primitive that answers a string. Each one is a call, because each one
 -- touches a GC array.
@@ -2494,7 +2589,7 @@ mark scope handler =
     <> " (i32.const 0))"
   where
     (returnBlock, returnCaptures) = mhReturn handler
-    clauses = case clauseSet handler >>= (`M.lookup` tClauseSets tables) of
+    clauses = case clauseSet (scProgram scope) handler >>= (`M.lookup` tClauseSets tables) of
       Just index -> "(ref.as_non_null (table.get $clauseSets (i32.const " <> int index <> ")))"
       Nothing ->
         "(array.new_fixed $Clauses "
@@ -2508,7 +2603,9 @@ mark scope handler =
         <> codeRef blockId
         <> " "
         <> envOf captures
-        <> (if operation `elem` mhInPlace handler then " (i32.const 1)" else " (i32.const 0)")
+        <> " (i32.const "
+        <> int (clauseMode (scProgram scope) handler operation blockId)
+        <> ")"
         <> ")"
     tables = scTables scope
     envOf = valueArray scope

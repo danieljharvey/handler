@@ -124,8 +124,11 @@ types =
       -- anyway, and nothing has to count the frames on the way.
       "    (type $Cont (sub $Value (struct (field $head (ref null $Frame))",
       "                                    (field $mark (ref $Mark)))))",
-      -- A clause that runs in place answers to the perform's continuation
-      -- and is given no captured one. See "Compiler.Core.Resume".
+      -- $inplace says how a perform runs the clause. 0: it captures the
+      -- continuation. 1: it runs in place, answers to the perform's
+      -- continuation and is given no captured one. See "Compiler.Core.Resume".
+      -- 2: it never reads its continuation, so none is captured, and it
+      -- answers past its handler as a clause that captures does.
       "    (type $Clause (struct (field $op i32)",
       "                          (field $code (ref $Code))",
       "                          (field $env (ref $Env))",
@@ -693,6 +696,17 @@ helpers =
       "    (array.new_fixed $Variant 2 (ref.i31 (local.get $some))",
       "      (array.get $Items (struct.get $Array $items (local.get $a)) (local.get $i))))",
       "",
+      -- What @get@ answers, as two values: 1 and the value at the index, or
+      -- 0 and a filler. The emitter uses this when a match takes the option
+      -- apart at once, so no option is built.
+      "  (func $arrayElem (param $xs (ref eq)) (param $i i32) (result i32 (ref eq))",
+      "    (local $a (ref $Array))",
+      "    (local.set $a (ref.cast (ref $Array) (local.get $xs)))",
+      "    (if (i32.ge_u (local.get $i) (struct.get $Array $len (local.get $a)))",
+      "      (then (return (i32.const 0) (ref.i31 (i32.const 0)))))",
+      "    (i32.const 1)",
+      "    (array.get $Items (struct.get $Array $items (local.get $a)) (local.get $i)))",
+      "",
       -- @set@. A copy with one value changed, or the array itself when the
       -- index is not in it. Nothing changes an array, so that is safe.
       "  (func $arraySet (param $xs (ref eq)) (param $i i32) (param $v (ref eq))",
@@ -833,6 +847,17 @@ helpers =
       "    (local $ra (ref $Record)) (local $rb (ref $Record)) (local $i i32)",
       "    (local $va (ref $Variant)) (local $vb (ref $Variant))",
       "    (local $xa (ref $Array)) (local $xb (ref $Array))",
+      -- Most fields are small ints, bools, characters or tags, which are
+      -- i31s, so that test comes first. An int is an i31 whenever it fits,
+      -- so an i31 is equal only to the same i31.
+      "    (if (ref.test (ref i31) (local.get $a))",
+      "      (then (return (ref.eq (local.get $a) (local.get $b)))))",
+      -- A value is equal to itself, as a case that carries nothing is when
+      -- it is the one global for that case. Not a float: NaN is equal to
+      -- nothing.
+      "    (if (ref.eq (local.get $a) (local.get $b))",
+      "      (then (if (i32.eqz (ref.test (ref $Flt) (local.get $a)))",
+      "        (then (return (i32.const 1))))))",
       "    (if (ref.test (ref $Str) (local.get $a))",
       "      (then (return (call $bytesEqual (local.get $a) (local.get $b)))))",
       -- Two floats are equal as floats: 0.0 is -0.0, and a NaN is nothing.
@@ -1086,7 +1111,7 @@ helpers =
       "                (if (i32.eq (struct.get $Clause $op (local.get $c)) (local.get $op))",
       "                  (then",
       -- In place: no capture, and the clause answers to all of @$k@.
-      "                    (if (struct.get $Clause $inplace (local.get $c))",
+      "                    (if (i32.eq (struct.get $Clause $inplace (local.get $c)) (i32.const 1))",
       "                      (then",
       "                        (return_call_ref $Code",
       "                          (local.get $arg)",
@@ -1095,10 +1120,14 @@ helpers =
       "                          (struct.get $Clause $env (local.get $c))",
       "                          (local.get $k)",
       "                          (struct.get $Clause $code (local.get $c)))))",
+      -- A clause that never resumes needs no continuation. Nothing can
+      -- resume it, so no mark has to be marked shared either.
       "                    (return_call_ref $Code",
       "                      (local.get $arg)",
       "                      (struct.get $Mark $state (ref.as_non_null (local.get $m)))",
-      "                      (call $capture (local.get $k) (ref.as_non_null (local.get $m)))",
+      "                      (if (result (ref null eq)) (i32.eq (struct.get $Clause $inplace (local.get $c)) (i32.const 2))",
+      "                        (then (ref.null eq))",
+      "                        (else (call $capture (local.get $k) (ref.as_non_null (local.get $m)))))",
       "                      (struct.get $Clause $env (local.get $c))",
       "                      (struct.get $Frame $next (ref.as_non_null (local.get $m)))",
       "                      (struct.get $Clause $code (local.get $c)))))",

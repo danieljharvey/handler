@@ -363,6 +363,45 @@ test. Now it takes those that start at the test too (`isAbove`): no
 binding written in the file starts where a test starts. See
 `test/cases/passing/a-test-right-after-an-instance-finds-it`.
 
+## 14. Work the generated code did for nothing
+
+**Done.** A profile of every bench program, and of snake, the egg and the
+platformer run with no terminal, showed work that the code did and did not
+need:
+
+- `p == q` on two records of a known closed type called `$same`, which
+  tested what each field was before it compared it. Now each field is
+  compared the way its type says, and the first that differs ends it.
+  `$same` also tests for an `i31` first now, and says that a value is
+  equal to itself. In snake, `$same` was 20% of the time and is now gone
+  from the profile. Snake runs 5000 frames in 250 ms, from 350 ms.
+- A case that carries nothing, such as `Nil`, was a new array each time.
+  Now the module builds one global for each such case when it starts.
+- `match get xs i with { .. }` built a `Some` and took it apart at once.
+  `$arrayElem` answers two values instead, the way `char_at` already did.
+- A frame or closure that captured all of its block's environment, in
+  order, built a copy of it. Now it takes the environment itself.
+- A clause that never reads `k`, such as `found i k -> Some i`, captured
+  the continuation anyway. `$Clause`'s `$inplace` is 2 for such a clause,
+  and `$perform` passes no continuation.
+- Not changed: `n % 7` and `n / 7` call `$remainder` and `$divide`, which
+  test for 0. With a constant divisor as `i32.rem_s` and `i32.div_s`,
+  `small-functions` ran 1.33x slower under V8, which inlines the helpers.
+- `bench/programs/string-drop.hnd` said that each `drop` copies, but a
+  `drop` is a view. Its time went to `s ++ repeat ..`, which copied the
+  whole string on each step. It now builds the string at its end.
+
+`just bench-against HEAD`, at the largest size: `closures` 0.92x, `state`
+0.92x, `sort` 0.89x, `search` 0.96x, `state-held` 0.96x, `grid` 0.97x. The
+others did not change. `fib` is 1.1x, with the same code for its own
+functions: only the helpers changed, which moves how V8 compiles the
+module. See the note at the top of `bench/run.mjs`.
+
+In the platformer, about 40% of a frame is jco reading the scene out of
+linear memory, most of it the `img` and `tint` strings of each sprite. In
+Node, jco's `_debugLog` costs 10% to 14% in all three games, because it
+reads `process.env` on each call. Neither is code this compiler makes.
+
 ## Already fixed
 
 These problems came up earlier and are fixed in `3cecf12`:
