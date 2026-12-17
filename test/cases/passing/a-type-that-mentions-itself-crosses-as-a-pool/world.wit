@@ -1,0 +1,25 @@
+package handler:program;
+
+interface sink {
+  type rose = s32;
+  type list-s32 = s32;
+  type expr = s32;
+  record rec-rose-list-expr { rose: rose, %list: list-s32, expr: expr }
+  type tree = s32;
+  record rec-value-kids-tree { value: string, kids: list<rose>, tree: tree }
+  variant rose-node { rose(rec-value-kids-tree) }
+  record rec-left-right { left: tree, right: tree }
+  variant tree-node { leaf(s32), node(rec-left-right) }
+  record rec-head-tail { head: s32, tail: list-s32 }
+  variant list-node-s32 { nil, cons(rec-head-tail) }
+  type stmt = s32;
+  variant expr-node { num(s32), add(rec-left-right), block(list<stmt>) }
+  record rec-name-value { name: string, value: expr }
+  variant stmt-node { let(rec-name-value), say(expr) }
+  discard: func(v: tuple<rec-rose-list-expr, list<rose-node>, list<tree-node>, list<list-node-s32>, list<expr-node>, list<stmt-node>>);
+}
+
+world program {
+  import sink;
+  export run: func() -> s32;
+}

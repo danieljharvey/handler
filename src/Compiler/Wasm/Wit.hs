@@ -29,7 +29,7 @@ where
 import Compiler.Typecheck (toSurface)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
-import Compiler.Wasm.Abi (crosses, nameVariants, witCases)
+import Compiler.Wasm.Abi (boundaryTy, crosses, isTuple, nameVariants, nodeOf, pooled, witCases, withNodes)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
 import Data.List (intercalate)
 import Data.Set qualified as S
@@ -69,8 +69,8 @@ renderWitError position = \case
       <> " of "
       <> T.unpack effect
       <> " cannot be an import, because what it takes or gives cannot cross"
-      <> " the boundary: a function cannot, and nor can a type that mentions"
-      <> " itself or a variant no type declares"
+      <> " the boundary: a function cannot, and nor can a variant no type"
+      <> " declares, or a type that makes a new type each time it mentions itself"
   OperationNameClash ann (Effect effect) (Operation operation) name ->
     position ann
       <> ": "
@@ -96,8 +96,8 @@ renderWitError position = \case
   AnswerCannotCross ann ->
     position ann
       <> ": the program answers with something the boundary cannot carry."
-      <> " A function cannot leave a component, and nor can a type that"
-      <> " mentions itself or a variant no type declares"
+      <> " A function cannot leave a component, and nor can a variant no type"
+      <> " declares, or a type that makes a new type each time it mentions itself"
 
 -- | What the exported @run@ answers with, as a WIT type.
 --
@@ -106,11 +106,13 @@ renderWitError position = \case
 witAnswer :: Naming -> Span -> Type -> Either WitError (Maybe String)
 witAnswer types ann answerType = case nameByShape types <$> toSurface answerType of
   Just TUnit -> Right Nothing
-  Just ty | crosses (tableOf types) ty -> Right (Just (witType types ty))
+  Just ty | crosses (tableOf types) ty -> Right (Just (witType types (boundaryTy (tableOf types) ty)))
   _ -> Left (AnswerCannotCross ann)
 
+-- | The program's types, with a node type for each one that mentions
+-- itself. See 'withNodes'.
 tableOf :: Naming -> TypeTable
-tableOf = typeTable . namingTypes
+tableOf = withNodes . typeTable . namingTypes
 
 -- | A type, as WIT writes it. A record is named, so it is named by where it
 -- comes in 'recordsIn'.
@@ -124,7 +126,11 @@ witType types = \case
   TFloat -> "f64"
   TInt64 -> "s64"
   TUnit -> "unit"
+  -- What crosses for a value that holds a type that mentions itself.
+  TRecord fields | isTuple fields -> "tuple<" <> intercalate ", " (map (witType types . snd) fields) <> ">"
   TRecord fields -> escaped (recordName types fields)
+  -- An index into a pool, under the name of what it points at.
+  TNamed name args | pooled (tableOf types) name -> escaped (indexName types name args)
   -- The whole point of an alias: the world says what the program said.
   TNamed name [] -> escaped (typeName types name)
   -- option is WIT's own option.
@@ -143,6 +149,13 @@ witType types = \case
   TApply {} -> "unit"
   TFun {} -> "unit"
   TConstrained inner _ -> witType types inner
+
+-- | What WIT calls an index into the pool of a type that mentions itself:
+-- the type's own name, as a variant with arguments is named.
+indexName :: Naming -> TyName -> [Ty] -> String
+indexName types name args
+  | null args = typeName types name
+  | otherwise = variantName types name args
 
 -- | WIT names a record; we do not.
 --
@@ -252,6 +265,14 @@ declarationsIn :: Naming -> [Ty] -> [Declared]
 declarationsIn types = foldl add []
   where
     add seen ty = case ty of
+      -- An index is a number, and its alias says what it points at. The
+      -- node it points at is declared where its pool is, so nothing here
+      -- walks into it.
+      TNamed name args
+        | pooled (tableOf types) name ->
+            keep seen (DeclaredAlias (indexName types name args) TInt)
+      -- A tuple has no name, so only what it holds is declared.
+      TRecord fields | isTuple fields -> foldl add seen (map snd fields)
       -- option is WIT's own, so only what it holds is declared.
       TNamed name [held] | name == tdName optionType -> add seen held
       -- A declared variant is declared under its name, after what its
@@ -377,7 +398,7 @@ witWorld ::
 witWorld ann answerType declared' decls imports = do
   interfaces <- witInterfaces declared' decls imports
   answer <- witAnswer types ann answerType
-  let answerShape = nameByShape types <$> toSurface answerType
+  let answerShape = boundaryTy (tableOf types) . nameByShape types <$> toSurface answerType
       declared = declarationsIn types (maybe [] pure answerShape)
       answerDeclarations = map (renderDeclared types) declared
   case [ (decl, name)
@@ -444,7 +465,7 @@ renderInterface types decl = do
       <> map ("  " <>) functions
       <> ["}", ""]
   where
-    declared = declarationsIn types (signatureTypes decl)
+    declared = declarationsIn types (map (boundaryTy (tableOf types)) (signatureTypes decl))
     signatureTypes d = concat [[opParam sig, opResult sig] | sig <- edOps d]
 
 renderFunction :: Naming -> Effect -> OpSig -> Either WitError String
@@ -461,7 +482,7 @@ renderFunction types effect sig = do
   where
     boundary ty
       | TUnit <- ty = Right Nothing
-      | crosses (tableOf types) ty = Right (Just (witType types ty))
+      | crosses (tableOf types) ty = Right (Just (witType types (boundaryTy (tableOf types) ty)))
       | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | WIT names are kebab-case, so an underscore becomes a hyphen.
@@ -485,6 +506,8 @@ interfaceName decl = fileQualified (edFile decl) (kebab effect)
 -- an operation by its name, so the operation keeps its own.
 typeName :: Naming -> TyName -> String
 typeName types name@(TyName named)
+  -- A node type is named after the type it is the node of.
+  | Just of' <- nodeOf name = typeName types of' <> "-node"
   | plain `S.member` namingTaken types = plain <> "-type"
   | otherwise = plain
   where
