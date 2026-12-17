@@ -37,6 +37,7 @@ module Main (main) where
 import Compiler.Load (Linked (..), linkEntryKept)
 import Compiler.Run (Input (..), Kept (..), Outcome (..), emptyKept, entrySource, render, runKept)
 import Compiler.Typecheck (CacheStats (..), typeCacheKeys)
+import Compiler.Utf8 (useUtf8)
 import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, replicateM, unless)
 import Data.List (sort)
@@ -287,6 +288,7 @@ buildTable opts compiler = do
 
 main :: IO ()
 main = do
+  useUtf8
   args <- getArgs
   opts <- either die pure (options args (Options 8 25 5 Nothing))
   unless (optLayers opts >= 2 && optWidth opts >= 2) (die "a project needs two layers and two functions in each")
