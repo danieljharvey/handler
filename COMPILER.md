@@ -17,7 +17,9 @@ found while writing `lib/` and `examples/`. The compiler version is
 | 8 | A warning when a task's change reads the old state | A change can lose another task's work | Review |
 | 9 | Effect rows that say a task only reads | A reload must not run a write again | `fork_write`, not built yet |
 | 10 | Types and operations in one WIT interface with the same name | A type `Command` clashes with `command` | Rename the type |
-| 11 | Recursive types across the boundary | A view tree must be flattened | `flatten` in `lib/ui.hnd` |
+| 11 | Recursive types across the boundary | A view tree must be flattened | Done |
+| 12 | A type parameter that holds nothing, across the boundary | `frame` cannot take each program's `Widget<k>` | Done |
+| 13 | A test finds an instance declared just above it | A test fails to find an instance declared above it | Done |
 
 Items 1 to 3 are one piece of work: bidirectional type checking. They have
 the most effect, because every task in every program meets them.
@@ -286,10 +288,13 @@ send: func(v: tuple<tree, list<tree-node>>);
 - A value crosses as a tuple: the value, with each such type in it as an
   index, then one list of nodes for each type it reaches. Two types that
   mention each other, or a tree that holds another tree, get one pool each.
-- A child goes into its pool before its parent, so the root is the last
-  node and an index always points back.
-- A node is first written to a place of its own, then copied into the pool,
-  because its children can grow the pool and move it.
+- A node takes the next slot of its pool before its children do, so the
+  root is the first node.
+- A node is written straight into its slot. Its children can grow the pool
+  and move it, so each write reads where the pool is again, and the value
+  of a write that can grow a pool comes before its address.
+- A pool starts as big as the biggest it was before, so a view the same
+  size as the last one does not grow it.
 - A node that comes back is read from its index. An index past the end of
   its pool traps.
 
@@ -304,6 +309,14 @@ median of seven frames:
 At 349,525 nodes it was 55.7 ms against 7.8 ms. Most of the old cost was
 `flatten` itself: the copy of its array took 1.5 ms of the 11.7 ms.
 
+Under wasmtime the gain was smaller, because there a GC allocation costs
+much more than under V8. In the gui repo's `examples/stress/rows.hnd`, at
+100,006 nodes, a step took 143.6 ms with `flatten`. It took 154.1 ms when
+the program still copied the tree to give it String keys, and 118 ms when
+each widget held its key's name and nothing was copied (item 12). Writing
+each node straight into its pool, and not through a scratch node, changed
+the copy out of the program by less than 1 ms.
+
 **What does not cross.**
 
 - A type that makes a new type each time it mentions itself, such as
@@ -316,9 +329,39 @@ At 349,525 nodes it was 55.7 ms against 7.8 ms. Most of the old cost was
   a variant, crosses.
 
 **What was there before.** A recursive type, such as a widget tree, could
-not cross. `lib/ui.hnd` flattens each view into an array of nodes, where
-each node names its children by index. It still does, and it still changes
-each key to a string, which an effect at the entry point needs.
+not cross. `lib/ui.hnd` flattened each view into an array of nodes, where
+each node named its children by index, and changed each key to a string.
+
+## 12. A type parameter that holds nothing, across the boundary
+
+**Done.** An imported operation may have type variables of its own when
+each one is only an argument to a parameter that holds nothing: in
+`type Widget<k> = < Text: String, Box: Array<Widget<k>> >`, `k` holds
+nothing. Such an operation, `frame: Widget<k> -> Unit`, sends the same
+thing whatever `k` is, so one import serves every `k`, and `Unit` goes in
+for `k` in the WIT.
+
+`phantoms` in `Compiler.Types` finds these parameters: each type starts
+with all of them, and loses each one its body holds, until nothing
+changes. A parameter passed on only to such a parameter, of the type
+itself or another, holds nothing either.
+
+The gui repo uses it for keys. Each widget holds its key's name, and `k`
+only checks that the view and `update` agree on the keys. See
+`test/cases/passing/a-type-parameter-nothing-holds-does-not-stop-an-import`.
+
+## 13. A test finds an instance declared just above it
+
+**Done.** A test that used a generic function at a type failed with
+"there is no instance of Dec for K above here" when the test came right
+after the instance. The same code worked as a program.
+
+An instance's dictionary is made where the statement after the instance
+starts. When that statement is a test, the dictionary starts where the
+test starts, and `Compiler.Test` took only bindings that start before a
+test. Now it takes those that start at the test too (`isAbove`): no
+binding written in the file starts where a test starts. See
+`test/cases/passing/a-test-right-after-an-instance-finds-it`.
 
 ## Already fixed
 

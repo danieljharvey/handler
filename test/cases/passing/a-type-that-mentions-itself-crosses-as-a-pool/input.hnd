@@ -1,7 +1,7 @@
 -- A type that mentions itself, such as a tree, has no WIT type. So it
 -- crosses as an index into a list of its nodes, its pool, and a node holds
--- an index wherever the type held one of these. A child goes in before
--- its parent. A value holds one pool for each such type it reaches: a
+-- an index wherever the type held one of these. A node goes in before
+-- its children. A value holds one pool for each such type it reaches: a
 -- tree inside a rose tree, a list of ints, and two types that each mention
 -- the other.
 type Tree = < Leaf: Int, Node: { left: Tree, right: Tree } >

@@ -64,6 +64,10 @@ memory =
       "    (drop (call $copyToMemory (local.get $s) (local.get $at)))",
       "    (global.set $lastLen (local.get $len))",
       "    (local.get $at))",
+      -- A store with its value first, for a value whose writing can move
+      -- the memory the address is in.
+      "  (func $storeAfter (param $value i32) (param $at i32)",
+      "    (i32.store (local.get $at) (local.get $value)))",
       "  (func $realloc (param $size i32) (result i32)",
       "    (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const 1)",
       "      (local.get $size)))",

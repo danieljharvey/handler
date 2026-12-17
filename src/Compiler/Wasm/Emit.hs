@@ -314,11 +314,10 @@ flattenWords tables program ty value = case ty of
 -- | Write a value into linear memory at an address. This is the result side.
 storeInto :: Tables -> MachineProgram -> Ty -> Wat -> Wat -> Wat
 storeInto tables program ty value at = case ty of
-  -- An index into a pool. Writing the node can grow the pool, but nothing
-  -- here writes into a pool, and the heap only moves forward, so @at@ is
-  -- still where it was.
+  -- An index into a pool. Writing the node can grow a pool and move it,
+  -- and @at@ can be in that pool, so the index comes first and @at@ after.
   TNamed name args
-    | pooled table name -> "(i32.store " <> at <> " (call " <> lowerNode program name args <> " " <> value <> "))"
+    | pooled table name -> "(call $storeAfter (call " <> lowerNode program name args <> " " <> value <> ") " <> at <> ")"
   -- The discriminant at the start, and the case's payload where every
   -- case's payload starts.
   _
@@ -368,14 +367,15 @@ storeInto tables program ty value at = case ty of
       <> "(i32.store (i32.add "
       <> at
       <> " (i32.const 4)) (global.get $lastLen))"
+  -- The same for a list, whose items can be in a pool.
   TArray held ->
-    "(i32.store "
-      <> at
-      <> " (call "
+    "(call $storeAfter (call "
       <> lowerList program held
       <> " "
       <> value
-      <> "))"
+      <> ") "
+      <> at
+      <> ")"
       <> "(i32.store (i32.add "
       <> at
       <> " (i32.const 4)) (global.get $lastLen))"
@@ -581,7 +581,8 @@ listFunctions tables (Component imported) answer program =
       | otherwise =
           ["  (func $resetPools"]
             <> concat
-              [ [ "    (global.set " <> poolGlobal "Base" program name args <> " (i32.const 0))",
+              [ [ "    (global.set " <> poolGlobal "Most" program name args <> " (select (global.get " <> poolGlobal "Len" program name args <> ") (global.get " <> poolGlobal "Most" program name args <> ") (i32.gt_u (global.get " <> poolGlobal "Len" program name args <> ") (global.get " <> poolGlobal "Most" program name args <> "))))",
+                  "    (global.set " <> poolGlobal "Base" program name args <> " (i32.const 0))",
                   "    (global.set " <> poolGlobal "Len" program name args <> " (i32.const 0))",
                   "    (global.set " <> poolGlobal "Cap" program name args <> " (i32.const 0))"
                 ]
@@ -636,28 +637,28 @@ listFunctions tables (Component imported) answer program =
 -- and where the host's nodes are on their way in. 'Compiler.Wasm.Abi' says
 -- what crosses.
 --
--- Writing a node writes its children first, and each of them can grow the
--- pool, which moves it. So a node is written somewhere of its own first,
--- and copied into the pool once its children are in. Its children are in
--- before it, so an index points back.
+-- A node takes its slot first and is written there, so it comes before
+-- its children and a value's root is its first node. Writing a child can
+-- grow the pool, which moves it, so every write reads where the pool is
+-- again (see 'storeInto'). A pool starts as big as the biggest one before,
+-- so a view the same size as the last one never grows it.
 poolFunctions :: Tables -> MachineProgram -> (TyName, [Ty]) -> [Wat]
 poolFunctions tables program (name, args) =
   [ "  (global " <> global "Base" <> " (mut i32) (i32.const 0))",
     "  (global " <> global "Len" <> " (mut i32) (i32.const 0))",
     "  (global " <> global "Cap" <> " (mut i32) (i32.const 0))",
+    "  (global " <> global "Most" <> " (mut i32) (i32.const 16))",
     "  (func " <> lowerNode program name args <> " (param $node (ref eq)) (result i32)",
-    "    (local $at i32) (local $i i32) (local $new i32)",
-    "    (local.set $at (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const " <> int align <> ") (i32.const " <> int size <> ")))",
-    "    " <> storeInto tables program node "(local.get $node)" "(local.get $at)",
+    "    (local $i i32) (local $new i32)",
     "    (local.set $i (global.get " <> global "Len" <> "))",
-    -- Full: twice the room, or sixteen nodes to start with.
+    -- Full: twice the room, or the most nodes it held before to start with.
     "    (if (i32.eq (local.get $i) (global.get " <> global "Cap" <> ")) (then",
-    "      (global.set " <> global "Cap" <> " (select (i32.const 16) (i32.shl (local.get $i) (i32.const 1)) (i32.eqz (local.get $i))))",
+    "      (global.set " <> global "Cap" <> " (select (global.get " <> global "Most" <> ") (i32.shl (local.get $i) (i32.const 1)) (i32.eqz (local.get $i))))",
     "      (local.set $new (call $cabi_realloc (i32.const 0) (i32.const 0) (i32.const " <> int align <> ") (i32.mul (global.get " <> global "Cap" <> ") (i32.const " <> int size <> "))))",
     "      (memory.copy (local.get $new) (global.get " <> global "Base" <> ") (i32.mul (local.get $i) (i32.const " <> int size <> ")))",
     "      (global.set " <> global "Base" <> " (local.get $new))))",
-    "    (memory.copy " <> slot "(local.get $i)" <> " (local.get $at) (i32.const " <> int size <> "))",
     "    (global.set " <> global "Len" <> " (i32.add (local.get $i) (i32.const 1)))",
+    "    " <> storeInto tables program node "(local.get $node)" (slot "(local.get $i)"),
     "    (local.get $i))",
     -- An index the host gave that is past the end is a trap, not a read
     -- of whatever is there.

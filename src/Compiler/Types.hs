@@ -67,6 +67,8 @@ module Compiler.Types
     Import,
     importedOps,
     importedDecls,
+    phantoms,
+    realVars,
     Effect (..),
     Operation (..),
     Identifier (..),
@@ -105,6 +107,7 @@ import Data.Int (Int32, Int64)
 import Data.List (sortOn)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as S
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
@@ -465,11 +468,15 @@ type Import = (Effect, [Ty])
 --
 -- The world and the host module both read this, so neither one has to know
 -- that an effect takes parameters at all.
+--
+-- An operation's own type variables are left only where nothing holds
+-- them ('realVars'), so they say nothing about what crosses, and 'Unit'
+-- goes in for each.
 importedOps :: [EffectDecl] -> Import -> [OpSig]
 importedOps decls (label, args) =
   [ sig
-      { opParam = substituteTy (assign decl) (opParam sig),
-        opResult = substituteTy (assign decl) (opResult sig)
+      { opParam = unitVars (substituteTy (assign decl) (opParam sig)),
+        opResult = unitVars (substituteTy (assign decl) (opResult sig))
       }
   | decl <- decls,
     edName decl == label,
@@ -477,6 +484,53 @@ importedOps decls (label, args) =
   ]
   where
     assign decl = M.fromList (zip (edParams decl) args)
+    unitVars = \case
+      TVar _ -> TUnit
+      TRecord fields -> TRecord [(l, unitVars ty) | (l, ty) <- fields]
+      TVariant cases -> TVariant [(l, unitVars ty) | (l, ty) <- cases]
+      TNamed name more -> TNamed name (map unitVars more)
+      TArray held -> TArray (unitVars held)
+      TFun from to -> TFun (map unitVars from) (unitVars to)
+      TConstrained ty constraints -> TConstrained (unitVars ty) constraints
+      other -> other
+
+-- | The parameters of each type that nothing in it holds, by position: in
+-- @type Widget<k> = < Text: String, Box: Array<Widget<k>> >@, @k@. A
+-- parameter passed on only to such a parameter, here of @Widget@ itself,
+-- holds nothing either. So each type starts with all its parameters, and
+-- loses each one its body holds, until nothing changes.
+phantoms :: TypeTable -> M.Map TyName (S.Set Int)
+phantoms table = settle (M.map (\(params, _) -> S.fromList [0 .. length params - 1]) table)
+  where
+    settle current =
+      let next = M.mapWithKey (keep current) current
+       in if next == current then current else settle next
+    keep current name kept = case M.lookup name table of
+      Just (params, body) ->
+        let held = varsHeld current body
+         in S.filter (\i -> (params !! i) `S.notMember` held) kept
+      Nothing -> kept
+
+-- | The variables a type holds: all but those passed only to parameters
+-- that hold nothing ('phantoms').
+realVars :: TypeTable -> Ty -> S.Set TyVar
+realVars table = varsHeld (phantoms table)
+
+varsHeld :: M.Map TyName (S.Set Int) -> Ty -> S.Set TyVar
+varsHeld held = go
+  where
+    go = \case
+      TVar var -> S.singleton var
+      TApply var args -> S.insert var (foldMap go args)
+      TNamed name args ->
+        let empty = M.findWithDefault S.empty name held
+         in mconcat [go arg | (i, arg) <- zip [0 ..] args, i `S.notMember` empty]
+      TRecord fields -> foldMap (go . snd) fields
+      TVariant cases -> foldMap (go . snd) cases
+      TArray inner -> go inner
+      TFun from to -> foldMap go from <> go to
+      TConstrained ty constraints -> go ty <> S.fromList (map snd constraints)
+      _ -> S.empty
 
 -- | The declarations of the imported effects, with each one's arguments
 -- already put in.
