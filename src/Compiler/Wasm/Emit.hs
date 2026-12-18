@@ -1377,24 +1377,64 @@ fitsI31 n = n >= -(2 ^ (30 :: Int)) && n < 2 ^ (30 :: Int)
 -- bytes are a constant expression, so it is an immutable global's value. A
 -- read is a @global.get@: from a table it was a bounds check and a null
 -- check as well.
+--
+-- A literal longer than 'fixedLimit' bytes cannot be one constant
+-- expression: V8 refuses an @array.new_fixed@ of more than 10,000 values.
+-- Its bytes are a passive data segment, and the module's start function
+-- copies them into its global with @array.new_data@, so the global is
+-- mutable and a read checks it is not null.
 stringTable :: MachineProgram -> Wat
 stringTable program =
   unlinesB $
-    [ "  (global $s"
-        <> int index
-        <> " (ref $Str) (struct.new $Str (array.new_fixed $Bytes "
-        <> int (BS.length bytes)
-        <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes)
-        <> ") (i32.const 0) (i32.const "
-        <> int (BS.length bytes)
-        <> (if ascii then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
-        <> " (ref.null $Room)))"
-    | (index, text) <- zip [(0 :: Int) ..] literals,
-      let bytes = TE.encodeUtf8 text,
-      let ascii = BS.all (< 128) bytes
-    ]
+    concat
+      [ if BS.length bytes > fixedLimit
+          then
+            [ "  (global $s" <> int index <> " (mut (ref null $Str)) (ref.null $Str))",
+              "  (data $d" <> int index <> " \"" <> foldMap hexByte (BS.unpack bytes) <> "\")"
+            ]
+          else
+            [ "  (global $s"
+                <> int index
+                <> " (ref $Str) "
+                <> str ("(array.new_fixed $Bytes " <> int (BS.length bytes) <> foldMap (\byte -> " (i32.const " <> int (fromIntegral byte) <> ")") (BS.unpack bytes) <> ")") bytes
+                <> ")"
+            ]
+      | (index, bytes) <- literals
+      ]
+      <> case [(index, bytes) | (index, bytes) <- literals, BS.length bytes > fixedLimit] of
+        [] -> []
+        long ->
+          ["  (func $longLiterals"]
+            <> [ "    (global.set $s"
+                   <> int index
+                   <> " "
+                   <> str ("(array.new_data $Bytes $d" <> int index <> " (i32.const 0) (i32.const " <> int (BS.length bytes) <> "))") bytes
+                   <> ")"
+               | (index, bytes) <- long
+               ]
+            <> ["  )", "  (start $longLiterals)"]
   where
-    literals = stringLiterals program
+    literals = zip [(0 :: Int) ..] (map TE.encodeUtf8 (stringLiterals program))
+    -- A string of these bytes: a non-ASCII one keeps a cursor.
+    str array bytes =
+      "(struct.new $Str "
+        <> array
+        <> " (i32.const 0) (i32.const "
+        <> int (BS.length bytes)
+        <> (if BS.all (< 128) bytes then ") (ref.null $Cursor)" else ") (struct.new $Cursor (i32.const 0) (i32.const 0))")
+        <> " (ref.null $Room))"
+    hexByte byte =
+      let (high, low) = fromIntegral byte `divMod` (16 :: Int)
+       in B.char7 '\\' <> B.char7 (hexDigit high) <> B.char7 (hexDigit low)
+    hexDigit n = "0123456789abcdef" !! n
+
+-- | The most values one @array.new_fixed@ may have: V8 refuses more.
+fixedLimit :: Int
+fixedLimit = 10000
+
+-- | A literal too long for one @array.new_fixed@. See 'stringTable'.
+longLiteral :: Text -> Bool
+longLiteral text = BS.length (TE.encodeUtf8 text) > fixedLimit
 
 -------------------------------------------------------------------------------
 -- handlers that capture nothing
@@ -2594,8 +2634,9 @@ operand :: Scope -> Operand -> Wat
 operand scope = \case
   OLit (LString text) ->
     case M.lookup text (tStrings (scTables scope)) of
-      Just index ->
-        "(global.get $s" <> int index <> ")"
+      Just index
+        | longLiteral text -> "(ref.as_non_null (global.get $s" <> int index <> "))"
+        | otherwise -> "(global.get $s" <> int index <> ")"
       Nothing -> "(unreachable)"
   OLit (LFloat x) -> "(struct.new $Flt " <> floatConst x <> ")"
   OLit (LInt64 n) -> "(struct.new $I64 (i64.const " <> B.string7 (show n) <> "))"
