@@ -66,6 +66,10 @@ module Compiler.Typecheck.Types
     declaredType,
     fromSurface,
     fromMethod,
+    fromRows,
+    fromDeclared,
+    hiddenRows,
+    splitRows,
     applyTo,
     arrayName,
     splitApplied,
@@ -77,8 +81,9 @@ module Compiler.Typecheck.Types
 where
 
 import Compiler.Types
+import Control.Monad (replicateM)
 import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
-import Control.Monad.State.Strict (State, evalState, get, gets, modify', put)
+import Control.Monad.State.Strict (State, StateT, evalState, evalStateT, get, gets, lift, modify', put)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as S
@@ -155,6 +160,10 @@ data Type
   | -- | @a -{row}-> b@. The row is what one application may perform, not
     -- what evaluating the function value performs. A lambda value is pure.
     TypeFun [Type] Row Type
+  | -- | A row where a type goes: a hidden argument of a declared type, which
+    -- is where the effects of one of its arrows are kept. It comes after
+    -- the arguments a program writes. See 'Compiler.Types.Layout'.
+    TypeRow Row
   deriving (Eq, Ord, Show)
 
 -- | A scoped-label row. Duplicates are meaningful: @<read, read | r>@ is not
@@ -286,6 +295,7 @@ applyType subst = go
     go (TypeArray held) = TypeArray (go held)
     go TypeUnit = TypeUnit
     go (TypeFun from row to) = TypeFun (map go from) (applyRow subst row) (go to)
+    go (TypeRow row) = TypeRow (applyRow subst row)
     -- What a tail is bound to, past every variable that only renames it. A
     -- triangular substitution can rename a tail more than once, so a rename
     -- is followed until it reaches a solution or a variable that has none.
@@ -300,9 +310,20 @@ applyTo :: Type -> [Type] -> Type
 applyTo held [] = held
 -- Array is not a declared name, so given its argument it is an array again.
 applyTo (TypeNamed name []) [one] | name == arrayName = TypeArray one
-applyTo (TypeNamed name args) more = TypeNamed name (args <> more)
+applyTo (TypeNamed name args) more =
+  let (written, rows) = splitRows args in TypeNamed name (written <> more <> rows)
 applyTo (TypeApply held args) more = TypeApply held (args <> more)
 applyTo held more = TypeApply held more
+
+-- | A name's arguments: the ones a program writes, and the hidden rows
+-- after them.
+splitRows :: [Type] -> ([Type], [Type])
+splitRows args =
+  let rows = reverse (takeWhile isRow (reverse args))
+   in (take (length args - length rows) args, rows)
+  where
+    isRow TypeRow {} = True
+    isRow _ = False
 
 -- | @Array@ with its argument left off, which is what a class over a type
 -- that takes one, such as @Functor@, has for an array: a name, so it can
@@ -316,7 +337,10 @@ arrayName = TyName (T.pack "Array")
 splitApplied :: Int -> Type -> Maybe (Type, [Type])
 splitApplied n = \case
   TypeArray held | n == 1 -> Just (TypeNamed arrayName [], [held])
-  TypeNamed name args | length args >= n -> Just (TypeNamed name (take (length args - n) args), drop (length args - n) args)
+  TypeNamed name args
+    | (written, rows) <- splitRows args,
+      length written >= n ->
+        Just (TypeNamed name (take (length written - n) written <> rows), drop (length written - n) written)
   TypeApply held args | length args >= n -> Just (applyTo held (take (length args - n) args), drop (length args - n) args)
   _ -> Nothing
 
@@ -465,7 +489,9 @@ data InferState = InferState
     -- whole-number literal's, and any variable one has been made equal to.
     -- Unifying one with any other type fails at once, as if it were an
     -- @Int@.
-    isIntegral :: S.Set TypeVarId
+    isIntegral :: S.Set TypeVarId,
+    -- | Where each declared type's hidden rows go. Read only.
+    isLayouts :: M.Map TyName Layout
   }
 
 -- | A use of an operator that takes two ints or two floats, kept until its
@@ -682,7 +708,7 @@ runInfer = runInferFrom 0
 -- renamed to itself for ever.
 runInferFrom :: Int -> TypeTable -> Infer a -> Either TypeError a
 runInferFrom start table (Infer action) =
-  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty [] mempty)
+  evalState (runExceptT action) (InferState start mempty table [] [] mempty mempty mempty mempty [] mempty (rowLayouts table))
 
 -- | What a name stands for, as a surface type.
 declaredType :: TyName -> Infer (Maybe ([TyVar], Ty))
@@ -793,33 +819,66 @@ fromMethod assign written = do
   row <- freshRow
   fromSurfaceWith (pure row) assign written
 
+-- A name in a signature takes its hidden rows from @arrowRow@ too, as its
+-- arrows would if they were written out.
 fromSurfaceWith :: Infer Row -> M.Map TyVar Type -> Ty -> Infer Type
-fromSurfaceWith arrowRow assign = \case
-  -- What the constraints say is the typechecker's to check, not the type's.
-  TConstrained ty _ -> fromSurfaceWith arrowRow assign ty
-  TInt -> pure TypeInt
-  TBool -> pure TypeBool
-  TString -> pure TypeString
-  TChar -> pure TypeChar
-  TFloat -> pure TypeFloat
-  TInt64 -> pure TypeInt64
-  TRecord fields ->
-    -- A written record type names every field it has, so it is closed.
-    (\built -> TypeRecord (sortFields built) Nothing)
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurfaceWith arrowRow assign ty) fields
-  -- A written variant type names every case it has, so it is closed.
-  TVariant cases ->
-    (\built -> TypeVariant (sortFields built) Nothing)
-      <$> traverse (\(name, ty) -> (,) name <$> fromSurfaceWith arrowRow assign ty) cases
-  TNamed name args -> TypeNamed name <$> traverse (fromSurfaceWith arrowRow assign) args
-  TArray held -> TypeArray <$> fromSurfaceWith arrowRow assign held
-  TUnit -> pure TypeUnit
-  TVar name -> maybe freshType pure (M.lookup name assign)
-  TApply name args -> do
-    held <- maybe freshType pure (M.lookup name assign)
-    applyTo held <$> traverse (fromSurfaceWith arrowRow assign) args
-  TFun from to ->
-    TypeFun <$> traverse (fromSurfaceWith arrowRow assign) from <*> arrowRow <*> fromSurfaceWith arrowRow assign to
+fromSurfaceWith arrowRow =
+  fromSurfaceVia freshType arrowRow (\name -> hiddenRows name >>= flip replicateM arrowRow)
+
+-- | How many hidden rows a declared name takes.
+hiddenRows :: TyName -> Infer Int
+hiddenRows name = Infer (gets (maybe 0 lyTotal . M.lookup name . isLayouts))
+
+-- | Types written in a declaration whose arrows take their rows from a
+-- list, in order: the body of a type in @group@, or an effect's
+-- operations with no group. A name of the group takes the whole list
+-- @every@, and any other name the next rows it needs. See
+-- 'Compiler.Types.Layout'.
+fromRows :: S.Set TyName -> [Row] -> [Row] -> M.Map TyVar Type -> [Ty] -> Infer [Type]
+fromRows group every start assign tys =
+  evalStateT (traverse (fromSurfaceVia (lift freshType) next named assign) tys) start
+  where
+    next :: StateT [Row] Infer Row
+    next = do
+      rows <- get
+      case rows of
+        (row : rest) -> put rest >> pure row
+        [] -> lift freshRow
+    named name
+      | S.member name group = pure every
+      | otherwise = lift (hiddenRows name) >>= flip replicateM next
+
+fromSurfaceVia :: (Monad m) => m Type -> m Row -> (TyName -> m [Row]) -> M.Map TyVar Type -> Ty -> m Type
+fromSurfaceVia fresh arrowRow named assign = go
+  where
+    go = \case
+      -- What the constraints say is the typechecker's to check, not the type's.
+      TConstrained ty _ -> go ty
+      TInt -> pure TypeInt
+      TBool -> pure TypeBool
+      TString -> pure TypeString
+      TChar -> pure TypeChar
+      TFloat -> pure TypeFloat
+      TInt64 -> pure TypeInt64
+      TRecord fields ->
+        -- A written record type names every field it has, so it is closed.
+        (\built -> TypeRecord (sortFields built) Nothing)
+          <$> traverse (\(name, ty) -> (,) name <$> go ty) fields
+      -- A written variant type names every case it has, so it is closed.
+      TVariant cases ->
+        (\built -> TypeVariant (sortFields built) Nothing)
+          <$> traverse (\(name, ty) -> (,) name <$> go ty) cases
+      TNamed name args -> do
+        written <- traverse go args
+        rows <- named name
+        pure (TypeNamed name (written <> map TypeRow rows))
+      TArray held -> TypeArray <$> go held
+      TUnit -> pure TypeUnit
+      TVar name -> maybe fresh pure (M.lookup name assign)
+      TApply name args -> do
+        held <- maybe fresh pure (M.lookup name assign)
+        applyTo held <$> traverse go args
+      TFun from to -> TypeFun <$> traverse go from <*> arrowRow <*> go to
 
 -- | What a name stands for, as an inference type, with its arguments put in
 -- for its parameters.
@@ -831,9 +890,32 @@ unfold :: TyName -> [Type] -> Infer (Maybe Type)
 unfold name args = do
   found <- declaredType name
   case found of
+    Just (_, body) -> do
+      typed <- fromDeclared name args [body]
+      pure $ case typed of
+        (ty : _) -> Just ty
+        [] -> Nothing
     Nothing -> pure Nothing
-    Just (params, body) ->
-      Just <$> fromSurface (M.fromList (zip params args)) body
+
+-- | Types written inside the declaration of @name@, such as a case's
+-- payload or a record's field, with the arguments of one use of it put in.
+-- Their arrows take that use's hidden rows, so every use agrees on what a
+-- function in it performs. See 'Compiler.Types.Layout'.
+fromDeclared :: TyName -> [Type] -> [Ty] -> Infer [Type]
+fromDeclared name args tys = do
+  found <- declaredType name
+  layout <- Infer (gets (M.lookup name . isLayouts))
+  let params = maybe [] fst found
+      (written, given) = splitRows args
+      assign = M.fromList (zip (filter (not . isHiddenRow) params) written)
+  case layout of
+    Just (Layout group offset total) | total > 0 -> do
+      rows <-
+        if length given == total
+          then pure [row | TypeRow row <- given]
+          else replicateM total freshRow
+      fromRows group rows (drop offset rows) assign tys
+    _ -> traverse (fromSurface assign) tys
 
 -- | Apply everything solved so far.
 zonkType :: Type -> Infer Type

@@ -1,4 +1,4 @@
-[error]: cannot build an infinite effect row
+[error]: cannot build an infinite effect row: e would have to be {reader, e}, which holds e again
      ╭──▶ input@16:15-16:59
      │
   16 │   read x k -> handle k 1 with reader { read y k2 -> k2 2 }

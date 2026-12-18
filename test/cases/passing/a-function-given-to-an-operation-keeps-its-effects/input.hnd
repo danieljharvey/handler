@@ -1,0 +1,15 @@
+-- A function given to an operation keeps what it performs. The clause
+-- runs it, so host is not handled, and the world imports it.
+-- The call is behind if false, so the run performs nothing that the test
+-- host would have to serve. The world says what it imports.
+
+effect host { ping: Unit -> Unit }
+
+effect later { defer: (Unit -> Unit) -> Unit }
+
+handle (if false then perform defer (\u -> perform ping ())) with later {
+  return x -> x,
+  defer f k -> k (f ())
+};
+
+1

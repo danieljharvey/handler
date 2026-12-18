@@ -1,0 +1,12 @@
+-- A function in a record field keeps what it performs, so the world
+-- imports host.
+-- The call is behind if false, so the run performs nothing that the test
+-- host would have to serve. The world says what it imports.
+
+effect host { count: Unit -> Int }
+
+type Box = { run: Unit -> Int }
+
+let go b: Box -> Int = b.run ();
+
+if false then go (Box { run: \u -> perform count () }) else 1
