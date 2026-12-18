@@ -926,7 +926,7 @@ ownModule place file resolved depTypes depEffects depClasses depInstances =
     numbered = zip (map UnitId [0 ..]) (unitList units)
     isOwn n = not (T.elem '#' n)
     -- Option is every program's, so no file exports it, and so is Eq.
-    isOwnType n = isOwn n && TyName n `notElem` [tdName optionType, tdName orderingType]
+    isOwnType n = isOwn n && TyName n `notElem` map tdName builtinTypes
     isOwnClass n = isOwn n && TyName n `notElem` map cdName builtinClasses
     -- Every name asked about is one this file declares, so a unit has it.
     unitOf ref = case [unitId | (unitId, unit) <- numbered, ref `elem` unitDefines (unitBody unit)] of

@@ -49,6 +49,8 @@ module Compiler.Types
     testEffect,
     optionType,
     orderingType,
+    stepType,
+    builtinTypes,
     eqClass,
     ordClass,
     ordInstances,
@@ -890,6 +892,41 @@ eqClass =
 
 -- | @Ordering@: what @compare@ answers. Every program has it, the way it
 -- has 'optionType'.
+-- | @type Step<o, i, a> = < Done: a, Waiting: { out: o, resume: i -> Step<o, i, a> } >@.
+--
+-- A program that answers one is driven by its host: the component exports
+-- @start@ and @resume@, not @run@. @Waiting@ gives the host @out@ and
+-- keeps @resume@ for the host's answer. @Done@ is the end. See
+-- 'Compiler.Wasm.Emit.stepEntry'.
+stepType :: TypeDecl
+stepType =
+  TypeDecl
+    { tdSpan = Span 0 0,
+      tdName = TyName "Step",
+      tdParams = [o, i, a],
+      tdType =
+        TVariant
+          [ (Label "Done", TVar a),
+            ( Label "Waiting",
+              TRecord
+                [ (Label "out", TVar o),
+                  (Label "resume", TFun [TVar i] (TNamed (TyName "Step") [TVar o, TVar i, TVar a]))
+                ]
+            )
+          ],
+      tdDefaults = [],
+      tdDocs = noDocs,
+      tdFile = Nothing
+    }
+  where
+    o = TyVar "o"
+    i = TyVar "i"
+    a = TyVar "a"
+
+-- | The types every program has.
+builtinTypes :: [TypeDecl]
+builtinTypes = [optionType, orderingType, stepType]
+
 orderingType :: TypeDecl
 orderingType =
   TypeDecl
@@ -988,7 +1025,7 @@ optionType =
 -- | The built-in cases that take no argument. The parser has to know them
 -- before it reads a body, the way it knows a declared one.
 builtinNullary :: [Label]
-builtinNullary = [held | decl <- [optionType, orderingType], TVariant cases <- [tdType decl], (held, TUnit) <- cases]
+builtinNullary = [held | decl <- builtinTypes, TVariant cases <- [tdType decl], (held, TUnit) <- cases]
 
 -- | @import "./list.hnd" (list, Cons, Nil, length as size);@
 --

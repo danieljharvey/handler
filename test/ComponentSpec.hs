@@ -20,14 +20,13 @@ module ComponentSpec (componentTests) where
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Run (Input, Outcome (..), entrySource, frontEnd, render, run, single)
+import Compiler.Typecheck (stepParts)
 import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
   ( Label (..),
     OpSig (..),
-    Operation (..),
     Ty (..),
     TypeTable,
-    baseName,
     exprAnn,
     pBody,
     pDecls,
@@ -37,7 +36,7 @@ import Compiler.Types
     typeTable,
   )
 import Compiler.Wasm.Abi (boundaryTy, flatName, flatTypes, paramTypes, withNodes)
-import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
+import Compiler.Wasm.Emit (Host (..), Hosting (..), answerOf, emitModule)
 import Compiler.Wasm.Wit
   ( functionName,
     packageName,
@@ -134,7 +133,6 @@ worldOf input = case frontEnd input of
         (pTypes program)
         (pDecls program)
         imports
-        Nothing
 
 -- | Whether there is a component to build at all.
 --
@@ -151,8 +149,7 @@ buildable input = case frontEnd input of
           ty
           (pTypes program)
           (pDecls program)
-          imports
-          Nothing of
+          imports of
           Left _ -> False
           Right _ -> True
 
@@ -173,12 +170,12 @@ component = componentWith Nothing
 -- nothing. It is the functions of a core module, and 'link' puts the memory
 -- and the allocator around them.
 componentWith :: Maybe [String] -> Input -> IO (Either String String)
-componentWith = componentYielding Nothing "run()"
+componentWith = componentCalling "run()"
 
--- | The same, built with an operation that returns to the host, and run
--- with this invocation: @start()@ or @resume(..)@.
-componentYielding :: Maybe T.Text -> String -> Maybe [String] -> Input -> IO (Either String String)
-componentYielding yielding invocation host input = case frontEnd input of
+-- | The same, run with this invocation: @run()@, or @start()@ or
+-- @resume(..)@ for a program that answers a Step.
+componentCalling :: String -> Maybe [String] -> Input -> IO (Either String String)
+componentCalling invocation host input = case frontEnd input of
   Left outcome -> pure (Left (render (entrySource input) outcome))
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
@@ -188,12 +185,11 @@ componentYielding yielding invocation host input = case frontEnd input of
              (pTypes program)
              (pDecls program)
              imports
-             yielding
          ) of
       (Left err, _) -> pure (Left (show err))
       (_, Left err) -> pure (Left (show err))
       (Right core, Right world) -> case ( lowerMachine core,
-                                          answerOf (typeTable (pTypes program)) resultType
+                                          maybe (answerOf (typeTable (pTypes program)) resultType) (const (Just TUnit)) hosting
                                         ) of
         (Left err, _) -> pure (Left (show err))
         (_, Nothing) -> pure (Left "the answer cannot cross the boundary")
@@ -203,14 +199,14 @@ componentYielding yielding invocation host input = case frontEnd input of
             writeFile (dir </> "wit" </> "program.wit") world
             B.writeFile
               (dir </> "core.wat")
-              (emitModule (Component imports yielding) answer machine)
-            -- The operation that returns to the host is no import.
-            let kept ops = [sig | sig <- ops, (let Operation op = opName sig in Just (baseName op) /= yielding)]
-                needed = [(name, kept ops) | (name, ops) <- witImports (pDecls program) imports, not (null (kept ops))]
+              (emitModule (Component imports hosting) answer machine)
+            let needed = witImports (pDecls program) imports
             case witInterfaces (pTypes program) (pDecls program) imports of
               Left err -> pure (Left (show err))
               Right interfaces ->
                 build invocation host dir (typeTable (pTypes program)) needed interfaces
+    where
+      hosting = (\(out, back) -> Hosting out back) <$> stepParts resultType
 
 build ::
   String ->
@@ -376,51 +372,53 @@ data Shape
 -- the host owns the loop
 -------------------------------------------------------------------------------
 
--- | Built with an operation that returns to the host, the component exports
--- @start@ and @resume@, and does not import that operation. wasmtime makes
+-- | A program that answers a Step is driven by its host: the component
+-- exports @start@ and @resume@, each answering @option<o>@. wasmtime makes
 -- one call a run, so these check @start@ and a @resume@ with nothing kept;
 -- the gui hosts call @resume@ again and again.
 hostLoop :: TestTree
 hostLoop =
   testGroup
     "The host owns the loop"
-    [ testCase "the world exports start and resume, and does not import the operation" $
-        worldYielding (T.pack "tick") counting
+    [ testCase "the world exports start and resume" $
+        worldLines counting
           @?= Right
-            [ "  export start: func() -> s32;",
-              "  export resume: func(answer: s32) -> s32;"
+            [ "  export start: func() -> option<s32>;",
+              "  export resume: func(answer: s32) -> option<s32>;"
             ],
-      testCase "start runs to the first perform and answers its argument" $ do
-        answer <- componentYielding (Just (T.pack "tick")) "start()" Nothing (single (T.pack counting))
-        answer @?= Right "42",
-      testCase "an argument that goes through memory" $ do
-        answer <- componentYielding (Just (T.pack "ask")) "start()" Nothing (single (T.pack asking))
-        answer @?= Right "\"what is 6 times 7?\"",
+      testCase "start runs to the first Waiting and answers its out" $ do
+        answer <- componentCalling "start()" Nothing (single (T.pack counting))
+        answer @?= Right "some(42)",
+      testCase "an out that goes through memory" $ do
+        answer <- componentCalling "start()" Nothing (single (T.pack asking))
+        answer @?= Right "some(\"what is 6 times 7?\")",
+      testCase "a program that is Done at once answers none" $ do
+        answer <- componentCalling "start()" Nothing (single (T.pack ending))
+        answer @?= Right "none",
       testCase "resume with nothing kept traps" $ do
-        answer <- componentYielding (Just (T.pack "tick")) "resume(1)" Nothing (single (T.pack counting))
+        answer <- componentCalling "resume(1)" Nothing (single (T.pack counting))
         assertBool "a trap" (either (const True) (const False) answer)
     ]
   where
     counting =
       unlines
-        [ "effect clock { tick: Int -> Int }",
-          "let rec go n: Int -> Int = go (perform tick (n + 1));",
-          "go 41"
+        [ "let rec go n: Int -> Step<Int, Int, Unit> = Waiting { out: n, resume: \\m -> go (n + m) };",
+          "go 42"
         ]
     asking =
       unlines
-        [ "effect quiz { ask: String -> Int }",
-          "let rec go q: String -> Int = (let n = perform ask q; go (if n == 42 then \"right\" else \"again: \" ++ q));",
-          "go \"what is 6 times 7?\""
+        [ "let ask q: String -> Step<String, Int, Bool> = Waiting { out: q, resume: \\n -> Done (n == 42) };",
+          "ask \"what is 6 times 7?\""
         ]
+    ending = "let end u: Unit -> Step<Int, Int, Int> = Done 1;\nend ()\n"
 
--- | The world's lines that are not types, with this operation yielding.
-worldYielding :: T.Text -> String -> Either String [String]
-worldYielding name source = case frontEnd (single (T.pack source)) of
+-- | The world's lines that are not types.
+worldLines :: String -> Either String [String]
+worldLines source = case frontEnd (single (T.pack source)) of
   Left _ -> Left "the program does not typecheck"
   Right (program, resultType, imports) ->
     either (Left . show) (Right . filter (\line -> any (`isPrefixOf` line) ["  export", "  import"]) . lines) $
-      witWorld (typedSpan (exprAnn (pBody program))) resultType (pTypes program) (pDecls program) imports (Just name)
+      witWorld (typedSpan (exprAnn (pBody program))) resultType (pTypes program) (pDecls program) imports
 
 -------------------------------------------------------------------------------
 -- variants the host answers with
