@@ -22,6 +22,8 @@ found while writing `lib/` and `examples/`. The compiler version is
 | 13 | A test finds an instance declared just above it | A test fails to find an instance declared above it | Done |
 | 15 | The host owns the loop | A web host cannot block in `frame`, and a reload must interrupt the program | Done: a program that answers a `Step` |
 | 16 | A function in a named type keeps its effects | A task given to `fork` that performs `run` type checks with no `process` import | Done |
+| 17 | A file two imports away sees every export | An export after a top-level application is "not in scope" two imports away | Make the binding a function: `let ys u = pair 1` |
+| 18 | One function argument, run inside and outside its handler | "cannot build an infinite effect row" for a program that is correct | An operation that the outer handler serves runs the argument |
 
 Items 1 to 3 are one piece of work: bidirectional type checking. They have
 the most effect, because every task in every program meets them.
@@ -503,6 +505,88 @@ that with "cannot build an infinite effect row", and the message names
 the effect: a function that `tasks` is given would perform `tasks`. See
 `test/cases/failing/an-operation-given-a-function-that-performs-it` and
 the cases named `...-keeps-its-effects`.
+
+## 17. A file two imports away sees every export
+
+A file may lose names that it imports from a file one step further away.
+This happens when that file has a top-level binding that is an
+application, not a value. The binding is not generalised, and each name
+after it in that file is "not in scope" in the file at the top. The file
+in the middle checks with no error.
+
+```
+-- c.hnd
+let pair x = [x, x];
+export let ys = pair 1;
+export let after u = 2;
+
+-- b.hnd
+import "./c.hnd" (after);
+export let both u = after ();
+
+-- main.hnd
+import "./b.hnd" (both);
+both ()
+```
+
+`compiler --run main.hnd` gives:
+
+```
+[error]: the variable after#f538af6c765f8349 is not in scope
+     ╭──▶ b.hnd@2:21-2:26
+```
+
+`--check b.hnd` gives no error. The same three files with
+`export let ys = [1, 1];` run and print `2`. With
+`export let ys u = pair 1;` they also run. `HANDLER_CACHE=off` gives the
+same error, so the cache does not cause it.
+
+`sean` met this in `court_model`. Its rooms had `leave_old_judge = [action
+...]`, `shiny_man = patient ...`, and `treatment_room = Place { things:
+append ... }`. The workaround made each one a function of `u`.
+
+Found with `3cf36ae`. The local build of `main` (near `0b13b19`) gives the same error.
+
+## 18. One function argument, run inside and outside its handler
+
+A function that takes an argument which performs an effect cannot run
+that argument both under a new handler for the effect and outside it. The
+program is correct, and the checker refuses it.
+
+```
+effect ask { get: Unit -> Int }
+
+let quiet rule = handle rule () with ask { return x -> x, get u k -> k 0 };
+
+let both rule = quiet rule + rule ();
+
+handle both (\u -> perform get () + 1) with ask { return x -> x, get u k -> k 10 }
+```
+
+```
+[error]: cannot build an infinite effect row: e would have to be {ask, e}, which holds e again
+     ╭──▶ main.hnd@5:17-5:37
+```
+
+`rule` is bound by a lambda, so it has one type. `quiet rule` makes the
+row of `rule` equal to `{ask | e}`, where `e` is the row of `both`. The
+call `rule ()` makes it equal to `e`. With `both rule = quiet rule` alone,
+the program runs and prints `1`.
+
+`sean` met this in its engine. `act` ran a thing's rules, and `able` ran
+the same rules under extra handlers, to see if a verb would do something.
+The workaround is a new `world` operation, `could`. `act` performs it, and
+the clause in `play` calls `able`. The two uses are then under different
+handlers, and the rows do not meet.
+
+Two ways to fix it:
+
+- A parameter that is used at two rows gets a type that is general in its
+  row. This needs a signature with a `forall`, or a rule for higher rank.
+- A `mask` form, as in Koka, lets the call `rule ()` skip one `ask`
+  handler. The two uses then agree on one row.
+
+Found with `3cf36ae`. The local build of `main` (near `0b13b19`) gives the same error.
 
 ## Already fixed
 
