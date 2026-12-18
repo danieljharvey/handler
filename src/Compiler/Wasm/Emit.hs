@@ -17,6 +17,7 @@
 -- phase 6 turns into a WIT world.
 module Compiler.Wasm.Emit
   ( Host (..),
+    yieldSignature,
     Wat,
     Answer,
     answerOf,
@@ -105,7 +106,15 @@ operationNumbers decls =
 -- because the effect row says so.
 data Host
   = Wasi
-  | Component [Import]
+  | -- | The imports, and the operation that returns to the host, if any.
+    --
+    -- With one, the module exports @start@ and @resume@ in place of @run@.
+    -- When nothing in the program handles that operation, the perform
+    -- keeps its continuation and returns out of the export, with the
+    -- operation's argument as the answer. @resume@ takes what the operation
+    -- answers and goes on from there. So the host owns the loop: between
+    -- two calls no program code runs. See 'yieldEntry'.
+    Component [Import] (Maybe Text)
   deriving (Eq)
 
 -- | What the exported @run@ hands back, as a surface type.
@@ -154,7 +163,8 @@ emitModule host answer original =
       <> [listFunctions tables host answer program]
       <> map (emitBlock tables program) (M.toList (mpBlocks program))
       <> [hostDispatch tables host program]
-      <> [entry tables host answer program]
+      <> [outside host program]
+      <> [entryFor tables host answer program]
       <> [")"]
   where
     -- The same code made in several places is one block, so one function.
@@ -169,6 +179,166 @@ emitModule host answer original =
       "  (elem declare func "
         <> unwordsB (map blockName (M.keys (mpBlocks program)))
         <> ")"
+
+-- | Where an operation that nothing in the program handles goes.
+--
+-- Most go to '$host', which calls the import and hands its answer to the
+-- continuation. The operation that returns to the host does not: its
+-- continuation and argument are kept, and the machine answers the marker
+-- '$yielded'. Every jump between blocks is a @return_call@, and a call on
+-- the Wasm stack is made only to a callee that performs nothing (see
+-- 'BPureCall'), so that answer goes straight back out of the export that
+-- started the machine.
+outside :: Host -> MachineProgram -> Wat
+outside host program =
+  unlinesB $
+    [ "  (func $outside (param $op i32) (param $arg (ref eq)) (param $k (ref null $Frame))",
+      "        (result (ref eq))"
+    ]
+      <> parking
+      <> ["    (return_call $ret (call $host (local.get $op) (local.get $arg)) (local.get $k)))"]
+  where
+    parking = case host of
+      Component imported (Just name)
+        | Just (number, _) <- yieldSignature imported name program ->
+            [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> "))",
+              "      (then",
+              "        (global.set $parked (local.get $k))",
+              "        (global.set $parkedArg (local.get $arg))",
+              "        (global.set $isParked (i32.const 1))",
+              "        (return (global.get $yielded))))"
+            ]
+      _ -> []
+
+-- | The exports: @run@, or @start@ and @resume@ when an operation returns
+-- to the host.
+entryFor :: Tables -> Host -> Answer -> MachineProgram -> Wat
+entryFor tables host answer program = case host of
+  Component imported (Just name)
+    | Just (_, sig) <- yieldSignature imported name program -> yieldEntry tables program sig
+  _ -> entry tables host answer program
+
+-- | @start@ runs the program until it performs the operation that returns
+-- to the host, and answers that operation's argument. @resume@ takes what
+-- the operation answers, hands it to the continuation kept, and runs to the
+-- next one. A program that ends instead traps: a program the host drives
+-- does not end.
+--
+-- What an answer put in linear memory stays there until the next
+-- @resume@, which the host calls only after it has read it. That call takes
+-- the heap back to where it was before that answer, once its own argument
+-- has been read, so a program can go round for ever.
+yieldEntry :: Tables -> MachineProgram -> OpSig -> Wat
+yieldEntry tables program sig =
+  unlinesB $
+    [ "  (global $parked (mut (ref null $Frame)) (ref.null $Frame))",
+      "  (global $parkedArg (mut (ref null eq)) (ref.null eq))",
+      "  (global $isParked (mut i32) (i32.const 0))",
+      "  (global $outMark (mut i32) (i32.const 0))",
+      "  (global $yielded (ref eq) (array.new_fixed $Env 0))",
+      "",
+      "  (func (export \"start\")" <> resultOf program out,
+      "    (local $answer (ref eq)) (local $arg (ref eq)) (local $at i32)",
+      "    (local.set $answer",
+      "      (call " <> blockName (mpEntry program),
+      "        " <> boxed 0,
+      "        (ref.null eq) (ref.null eq)",
+      "        (array.new_fixed $Env 0) (ref.null $Frame)))"
+    ]
+      <> leaving
+      <> ["    )", ""]
+      <> [ "  (func (export \"resume\")" <> params <> resultOf program out,
+           "    (local $answer (ref eq)) (local $arg (ref eq)) (local $at i32) (local $value (ref eq))",
+           "    (if (i32.eqz (global.get $isParked)) (then (unreachable)))",
+           "    (local.set $value " <> lifted <> ")",
+           "    (global.set $heap (global.get $outMark))",
+           "    (global.set $isParked (i32.const 0))",
+           "    (local.set $answer (call $ret (local.get $value) (global.get $parked)))"
+         ]
+      <> leaving
+      <> ["    )"]
+  where
+    types' = mpTypes program
+    out = opParam sig
+    back = opResult sig
+    -- The program ended, which a program the host drives must not do.
+    leaving =
+      [ "    (if (i32.eqz (ref.eq (local.get $answer) (global.get $yielded))) (then (unreachable)))",
+        "    (local.set $arg (ref.as_non_null (global.get $parkedArg)))",
+        "    (global.set $parkedArg (ref.null eq))",
+        "    (global.set $outMark (global.get $heap))"
+      ]
+        <> lowerAnswer tables program out "(local.get $arg)"
+    params = foldMap (\flat -> " (param " <> B.string7 (flatName flat) <> ")") (paramTypes types' (boundaryTy types' back))
+    -- What the operation answers, as the import's answer would be read: a
+    -- value that spills arrives as a pointer to it, one word as itself, and
+    -- a list or a string as its pointer and length, which is how memory
+    -- holds it too.
+    lifted
+      | not (null (poolsIn types' back)) = error "yieldEntry: an answer that holds a type that mentions itself"
+      | spills types' (boundaryTy types' back) = loadFrom tables program back "(local.get 0)"
+      | otherwise = case flatWidth types' (boundaryTy types' back) of
+          0 -> boxed 0
+          1
+            | Just _ <- witCases types' back ->
+                "(block (result (ref eq)) (i32.store (i32.const "
+                  <> int returnArea
+                  <> ") (local.get 0)) "
+                  <> loadFrom tables program back ("(i32.const " <> int returnArea <> ")")
+                  <> ")"
+          1 -> boxAs program back "(local.get 0)"
+          2
+            | isListLike (boundaryTy types' back) ->
+                "(block (result (ref eq)) (i32.store (i32.const "
+                  <> int returnArea
+                  <> ") (local.get 0)) (i32.store (i32.const "
+                  <> int (returnArea + 4)
+                  <> ") (local.get 1)) "
+                  <> loadFrom tables program back ("(i32.const " <> int returnArea <> ")")
+                  <> ")"
+          _ -> error "yieldEntry: an answer of several words that is not a list or a string"
+    isListLike = \case
+      TArray _ -> True
+      TString -> True
+      _ -> False
+
+-- | The result a value of this type leaves an export with.
+resultOf :: MachineProgram -> Ty -> Wat
+resultOf program ty = case flatTypes (mpTypes program) crossing of
+  [] -> ""
+  [one] | isNothing (witCases (mpTypes program) crossing) -> " (result " <> B.string7 (flatName one) <> ")"
+  _ -> " (result i32)"
+  where
+    crossing = boundaryTy (mpTypes program) ty
+
+-- | Leave an export with a value, the way a component answers. A value of
+-- more than one word goes through memory, and the export answers where.
+lowerAnswer :: Tables -> MachineProgram -> Ty -> Wat -> [Wat]
+lowerAnswer tables program ty value = case ty of
+  TUnit -> []
+  _
+    | not (null (poolsIn (mpTypes program) ty)) ->
+        [ "    (call $resetPools)",
+          "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) crossing) <> ")))",
+          "    " <> storePooled tables program ty value "(local.get $at)",
+          "    (local.get $at)"
+        ]
+  _
+    | Just _ <- witCases (mpTypes program) ty ->
+        if flatWidth (mpTypes program) ty > 1
+          then throughMemory
+          else ["   " <> flatten tables program ty value]
+  TString -> throughMemory
+  TRecord _ -> throughMemory
+  TArray _ -> throughMemory
+  _ -> ["    " <> unboxAs program ty value]
+  where
+    crossing = boundaryTy (mpTypes program) ty
+    throughMemory =
+      [ "    (local.set $at (call $realloc (i32.const " <> int (sizeOf (mpTypes program) crossing) <> ")))",
+        "    " <> storeInto tables program ty value "(local.get $at)",
+        "    (local.get $at)"
+      ]
 
 -- | The entry point.
 --
@@ -564,7 +734,7 @@ spelled program = \case
 -- import, with everything else the call wrote.
 listFunctions :: Tables -> Host -> Answer -> MachineProgram -> Wat
 listFunctions _ Wasi _ _ = ""
-listFunctions tables (Component imported) answer program =
+listFunctions tables (Component imported _) answer program =
   unlinesB
     ( concatMap pair (nubOn (spelled program) (concatMap held (crossing <> nodes)))
         <> concatMap (poolFunctions tables program) pools
@@ -832,7 +1002,7 @@ fieldOf tables name value =
 hostSection :: Host -> MachineProgram -> Wat
 -- An import has to come before a memory, so the order here is not free.
 hostSection Wasi _ = B.stringUtf8 (wasi <> memory)
-hostSection (Component imported) program =
+hostSection (Component imported yielding) program =
   unlinesB
     [ "  (import \""
         <> B.stringUtf8 packageName
@@ -844,7 +1014,7 @@ hostSection (Component imported) program =
         <> int number
         <> signature sig
         <> "))"
-    | (number, effect, operation, sig) <- importedOperations imported program
+    | (number, effect, operation, sig) <- importsOf imported yielding program
     ]
     <> B.stringUtf8 memory
   where
@@ -901,22 +1071,23 @@ hostDispatch tables host program =
     call Wasi _ = []
     -- In a component every operation that can arrive here is an import, so
     -- nothing else is reachable.
-    call (Component imported) (number, effect, operation) =
-      case signatureOf imported program effect operation of
-        Nothing -> []
-        -- What the call put in linear memory is dead once the answer is a
-        -- value again: the host read the argument during the call, and an
-        -- answer it wrote there has been copied out. So the heap goes back
-        -- to where it was, and a program can cross as often as it likes.
-        Just sig ->
-          [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
-            "      (local.set $mark (global.get $heap))"
-          ]
-            <> ["      (call $resetPools)" | not (null (poolsIn (mpTypes program) (opParam sig)))]
-            <> [ "      (local.set $answer " <> importCall number sig <> ")",
-                 "      (global.set $heap (local.get $mark))",
-                 "      (return (ref.as_non_null (local.get $answer)))))"
-               ]
+    call (Component imported yielding) (number, effect, operation@(Operation op))
+      | Just (baseName op) == yielding = []
+      | otherwise = case signatureOf imported program effect operation of
+          Nothing -> []
+          -- What the call put in linear memory is dead once the answer is a
+          -- value again: the host read the argument during the call, and an
+          -- answer it wrote there has been copied out. So the heap goes back
+          -- to where it was, and a program can cross as often as it likes.
+          Just sig ->
+            [ "    (if (i32.eq (local.get $op) (i32.const " <> int number <> ")) (then",
+              "      (local.set $mark (global.get $heap))"
+            ]
+              <> ["      (call $resetPools)" | not (null (poolsIn (mpTypes program) (opParam sig)))]
+              <> [ "      (local.set $answer " <> importCall number sig <> ")",
+                   "      (global.set $heap (local.get $mark))",
+                   "      (return (ref.as_non_null (local.get $answer)))))"
+                 ]
     locals Wasi = []
     locals Component {} = ["    (local $mark i32) (local $answer (ref null eq)) (local $at i32)"]
     end Wasi = "    (call $unhandled (local.get $op))\n    (unreachable))"
@@ -994,6 +1165,22 @@ importedOperations imported program =
     effect `elem` map fst imported,
     Just sig <- [signatureOf imported program effect operation]
   ]
+
+-- | The operations the module imports: every one that reaches the host but
+-- the one that returns to it.
+importsOf :: [Import] -> Maybe Text -> MachineProgram -> [(Int, Effect, Operation, OpSig)]
+importsOf imported yielding program =
+  [one | one@(_, _, Operation op, _) <- importedOperations imported program, Just (baseName op) /= yielding]
+
+-- | The operation that returns to the host: its number and its signature.
+-- 'Nothing' when the program cannot perform it unhandled.
+yieldSignature :: [Import] -> Text -> MachineProgram -> Maybe (Int, OpSig)
+yieldSignature imported name program =
+  listToMaybe
+    [ (number, sig)
+    | (number, _, Operation op, sig) <- importedOperations imported program,
+      baseName op == name
+    ]
 
 -- | The signature the host has to honour, with the effect's arguments
 -- already put in. 'importedOps' is what does that.

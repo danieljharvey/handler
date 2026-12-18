@@ -20,6 +20,8 @@ found while writing `lib/` and `examples/`. The compiler version is
 | 11 | Recursive types across the boundary | A view tree must be flattened | Done |
 | 12 | A type parameter that holds nothing, across the boundary | `frame` cannot take each program's `Widget<k>` | Done |
 | 13 | A test finds an instance declared just above it | A test fails to find an instance declared above it | Done |
+| 15 | The host owns the loop | A web host cannot block in `frame`, and a reload must interrupt the program | Done: `--yield frame` |
+| 16 | A function in a named type keeps its effects | A task given to `fork` that performs `run` type checks with no `process` import | Write the function type out, not through an alias |
 
 Items 1 to 3 are one piece of work: bidirectional type checking. They have
 the most effect, because every task in every program meets them.
@@ -401,6 +403,71 @@ In the platformer, about 40% of a frame is jco reading the scene out of
 linear memory, most of it the `img` and `tint` strings of each sprite. In
 Node, jco's `_debugLog` costs 10% to 14% in all three games, because it
 reads `process.env` on each call. Neither is code this compiler makes.
+
+## 15. The host owns the loop
+
+**Done.** `--component <dir> --yield <operation>` builds a component that
+the host drives. It exports `start` and `resume` in place of `run`:
+
+- `start: func() -> T` runs the program until it performs the operation
+  outside every handler, and answers the operation's argument.
+- `resume: func(answer: R) -> T` gives the operation its answer and runs to
+  the next such perform.
+- `T` is the operation's argument type and `R` its answer type. The world
+  does not import the operation, and an interface that held only it is not
+  imported at all.
+
+Every jump between blocks is a `return_call`, and the continuation is a
+chain of heap frames. A call on the Wasm stack is made only to a callee
+that performs nothing (`BPureCall`). So when `$perform` finds no handler,
+the only Wasm frames left are the export's and its own. `$outside`
+(`Compiler.Wasm.Emit`) keeps the continuation and the argument in globals
+and answers the marker `$yielded`, which returns out of the export. Each
+`resume` takes the linear heap back to where it was before the last
+answer, so a program can go round for ever.
+
+What it is for:
+
+- A host that cannot block, such as a browser, calls the program once for
+  each batch of events.
+- Between two calls no program code runs, so a host can drop the instance
+  for a new build without an epoch interrupt.
+- The host can call the program on any thread.
+
+It is not faster. In `gui`'s headless iOS host, 2000 clicks on
+`examples/minimal` take 133 to 138 ms either way, about 67 µs each. A
+thread round trip is 2.8 µs of that.
+
+Limits: the program must not end, or `start` and `resume` trap. An answer
+`R` of several words must be a list or a string, which memory holds the
+way the parameters do; another shape is refused, and so is an `R` that
+holds a type that mentions itself. The tests can only make one call per
+`wasmtime run`, so they check `start` and a `resume` with nothing kept;
+`gui`'s headless example calls `resume` again and again.
+
+## 16. A function in a named type keeps its effects
+
+**Not done.** The checker loses the effects of a function that a named type
+holds: a type alias, a record field, a variant case, or an operation's
+argument, such as the task given to `fork`. Each one type checks, and the
+program performs an effect that nothing serves:
+
+```
+effect foo { ping: Unit -> Unit }
+type Thunk = Unit -> Unit
+let call f: Thunk -> Unit = f ();
+call (\u -> perform ping ())     -- no foo in the world
+```
+
+`unfold` (`Compiler.Typecheck.Types`) gives each arrow of a named type a
+fresh row each time it opens the type. The lambda's effect goes into one
+copy, and the call reads another.
+
+The fix: a declared type or effect whose body has arrows gets one hidden row
+parameter, which all its arrows share, as `fromMethod` already does for a
+class's methods. Then `tasks<s>` carries the row of the task's effects, and
+`gui`'s `run_tasks` would leave `process` unhandled for a task that runs a
+command.
 
 ## Already fixed
 

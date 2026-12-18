@@ -24,8 +24,10 @@ import Compiler.Typecheck.Types (Typed (..))
 import Compiler.Types
   ( Label (..),
     OpSig (..),
+    Operation (..),
     Ty (..),
     TypeTable,
+    baseName,
     exprAnn,
     pBody,
     pDecls,
@@ -36,7 +38,6 @@ import Compiler.Types
   )
 import Compiler.Wasm.Abi (boundaryTy, flatName, flatTypes, paramTypes, withNodes)
 import Compiler.Wasm.Emit (Host (..), answerOf, emitModule)
-import Compiler.Wasm.Wit qualified as Wit
 import Compiler.Wasm.Wit
   ( functionName,
     packageName,
@@ -45,9 +46,10 @@ import Compiler.Wasm.Wit
     witInterfaces,
     witWorld,
   )
+import Compiler.Wasm.Wit qualified as Wit
 import Data.ByteString.Builder qualified as B
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
-import Data.List (intercalate, sort, sortOn)
+import Data.List (intercalate, isPrefixOf, sort, sortOn)
 import Data.Maybe (catMaybes)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -73,7 +75,7 @@ componentTests = do
     Nothing -> do
       entries <- sort <$> listDirectory passingDir
       cases <- traverse one entries
-      pure (testGroup "Components" (catMaybes cases <> [fromTheHost, witNames]))
+      pure (testGroup "Components" (catMaybes cases <> [fromTheHost, hostLoop, witNames]))
 
 -- | An effect from another file is named after the file, and the name must
 -- be a WIT identifier: words of lower case letters and digits, each
@@ -132,6 +134,7 @@ worldOf input = case frontEnd input of
         (pTypes program)
         (pDecls program)
         imports
+        Nothing
 
 -- | Whether there is a component to build at all.
 --
@@ -148,7 +151,8 @@ buildable input = case frontEnd input of
           ty
           (pTypes program)
           (pDecls program)
-          imports of
+          imports
+          Nothing of
           Left _ -> False
           Right _ -> True
 
@@ -169,7 +173,12 @@ component = componentWith Nothing
 -- nothing. It is the functions of a core module, and 'link' puts the memory
 -- and the allocator around them.
 componentWith :: Maybe [String] -> Input -> IO (Either String String)
-componentWith host input = case frontEnd input of
+componentWith = componentYielding Nothing "run()"
+
+-- | The same, built with an operation that returns to the host, and run
+-- with this invocation: @start()@ or @resume(..)@.
+componentYielding :: Maybe T.Text -> String -> Maybe [String] -> Input -> IO (Either String String)
+componentYielding yielding invocation host input = case frontEnd input of
   Left outcome -> pure (Left (render (entrySource input) outcome))
   Right (program, resultType, imports) ->
     case ( lowerProgram program,
@@ -179,6 +188,7 @@ componentWith host input = case frontEnd input of
              (pTypes program)
              (pDecls program)
              imports
+             yielding
          ) of
       (Left err, _) -> pure (Left (show err))
       (_, Left err) -> pure (Left (show err))
@@ -193,21 +203,24 @@ componentWith host input = case frontEnd input of
             writeFile (dir </> "wit" </> "program.wit") world
             B.writeFile
               (dir </> "core.wat")
-              (emitModule (Component imports) answer machine)
-            let needed = witImports (pDecls program) imports
+              (emitModule (Component imports yielding) answer machine)
+            -- The operation that returns to the host is no import.
+            let kept ops = [sig | sig <- ops, (let Operation op = opName sig in Just (baseName op) /= yielding)]
+                needed = [(name, kept ops) | (name, ops) <- witImports (pDecls program) imports, not (null (kept ops))]
             case witInterfaces (pTypes program) (pDecls program) imports of
               Left err -> pure (Left (show err))
               Right interfaces ->
-                build host dir (typeTable (pTypes program)) needed interfaces
+                build invocation host dir (typeTable (pTypes program)) needed interfaces
 
 build ::
+  String ->
   Maybe [String] ->
   FilePath ->
   TypeTable ->
   [(String, [OpSig])] ->
   String ->
   IO (Either String String)
-build host dir table needed interfaces =
+build invocation host dir table needed interfaces =
   runSteps
     [ ("assemble", ["parse", dir </> "core.wat", "-o", dir </> "core.wasm"]),
       ( "embed",
@@ -228,7 +241,7 @@ build host dir table needed interfaces =
     ]
     `andThen` checkWorld dir
     `andThen` link host dir table needed interfaces
-    `andThen` invoke dir
+    `andThen` invoke invocation dir
 
 -- | The component must conform to the world the compiler wrote.
 --
@@ -360,6 +373,56 @@ data Shape
   deriving (Eq, Show)
 
 -------------------------------------------------------------------------------
+-- the host owns the loop
+-------------------------------------------------------------------------------
+
+-- | Built with an operation that returns to the host, the component exports
+-- @start@ and @resume@, and does not import that operation. wasmtime makes
+-- one call a run, so these check @start@ and a @resume@ with nothing kept;
+-- the gui hosts call @resume@ again and again.
+hostLoop :: TestTree
+hostLoop =
+  testGroup
+    "The host owns the loop"
+    [ testCase "the world exports start and resume, and does not import the operation" $
+        worldYielding (T.pack "tick") counting
+          @?= Right
+            [ "  export start: func() -> s32;",
+              "  export resume: func(answer: s32) -> s32;"
+            ],
+      testCase "start runs to the first perform and answers its argument" $ do
+        answer <- componentYielding (Just (T.pack "tick")) "start()" Nothing (single (T.pack counting))
+        answer @?= Right "42",
+      testCase "an argument that goes through memory" $ do
+        answer <- componentYielding (Just (T.pack "ask")) "start()" Nothing (single (T.pack asking))
+        answer @?= Right "\"what is 6 times 7?\"",
+      testCase "resume with nothing kept traps" $ do
+        answer <- componentYielding (Just (T.pack "tick")) "resume(1)" Nothing (single (T.pack counting))
+        assertBool "a trap" (either (const True) (const False) answer)
+    ]
+  where
+    counting =
+      unlines
+        [ "effect clock { tick: Int -> Int }",
+          "let rec go n: Int -> Int = go (perform tick (n + 1));",
+          "go 41"
+        ]
+    asking =
+      unlines
+        [ "effect quiz { ask: String -> Int }",
+          "let rec go q: String -> Int = (let n = perform ask q; go (if n == 42 then \"right\" else \"again: \" ++ q));",
+          "go \"what is 6 times 7?\""
+        ]
+
+-- | The world's lines that are not types, with this operation yielding.
+worldYielding :: T.Text -> String -> Either String [String]
+worldYielding name source = case frontEnd (single (T.pack source)) of
+  Left _ -> Left "the program does not typecheck"
+  Right (program, resultType, imports) ->
+    either (Left . show) (Right . filter (\line -> any (`isPrefixOf` line) ["  export", "  import"]) . lines) $
+      witWorld (typedSpan (exprAnn (pBody program))) resultType (pTypes program) (pDecls program) imports (Just name)
+
+-------------------------------------------------------------------------------
 -- variants the host answers with
 -------------------------------------------------------------------------------
 
@@ -378,32 +441,32 @@ fromTheHost =
           componentWith
             (Just [pollClick, lightGreen, peekSome])
             (single (T.pack eventProgram))
-        answer @?= Right "234"
-    , testCase "an enum comes back as one word" $ do
+        answer @?= Right "234",
+      testCase "an enum comes back as one word" $ do
         answer <- componentWith (Just [pollQuiet, lightGreen, peekNone]) (single (T.pack eventProgram))
-        answer @?= Right "199"
-    , testCase "an argument wider than sixteen words goes in memory" $ do
+        answer @?= Right "199",
+      testCase "an argument wider than sixteen words goes in memory" $ do
         answer <- componentWith (Just [sumWide]) (single (T.pack wideProgram))
-        answer @?= Right "153"
-    , testCase "a variant goes to the host flattened" $ do
+        answer @?= Right "153",
+      testCase "a variant goes to the host flattened" $ do
         answer <- componentWith (Just [measure]) (single (T.pack measureProgram))
-        answer @?= Right "384"
-    , testCase "a float and an int in one variant go to the host as an i64" $ do
+        answer @?= Right "384",
+      testCase "a float and an int in one variant go to the host as an i64" $ do
         answer <- componentWith (Just [scale]) (single (T.pack scaleProgram))
-        answer @?= Right "325"
-    , testCase "an Int64 goes to the host as an i64 and comes back as one" $ do
+        answer @?= Right "325",
+      testCase "an Int64 goes to the host as an i64 and comes back as one" $ do
         answer <- componentWith (Just [widen]) (single (T.pack widenProgram))
-        answer @?= Right "true"
-    , testCase "a tree goes to the host as a pool, each node before its children" $ do
+        answer @?= Right "true",
+      testCase "a tree goes to the host as a pool, each node before its children" $ do
         answer <- componentWith (Just [walk, total]) (single (T.pack totalProgram))
-        answer @?= Right "50345"
-    , testCase "a tree that grows its pool while a node is written goes to the host" $ do
+        answer @?= Right "50345",
+      testCase "a tree that grows its pool while a node is written goes to the host" $ do
         answer <- componentWith (Just [leaves, sumOf]) (single (T.pack bigProgram))
-        answer @?= Right "12706112"
-    , testCase "a tree comes back from the host as a pool" $ do
+        answer @?= Right "12706112",
+      testCase "a tree comes back from the host as a pool" $ do
         answer <- componentWith (Just [grow]) (single (T.pack growProgram))
-        answer @?= Right "34"
-    , testCase "a tree is the answer as a pool" $ do
+        answer @?= Right "34",
+      testCase "a tree is the answer as a pool" $ do
         answer <- componentWith Nothing (single (T.pack (treeType <> "Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } }")))
         answer @?= Right "(0, [node({left: 1, right: 2}), leaf(1), node({left: 3, right: 4}), leaf(2), leaf(3)])"
     ]
@@ -497,7 +560,10 @@ fromTheHost =
     -- event is key(0), click(1), quiet(2). The discriminant is one byte and
     -- the payload starts at 4, where a click's x is, with y after it.
     pollClick =
-      export "input" "poll" "(result i32)"
+      export
+        "input"
+        "poll"
+        "(result i32)"
         "(i32.store8 (i32.const 256) (i32.const 1)) (i32.store (i32.const 260) (i32.const 3)) (i32.store (i32.const 264) (i32.const 4)) (i32.const 256)"
     pollQuiet =
       export "input" "poll" "(result i32)" "(i32.store8 (i32.const 256) (i32.const 2)) (i32.const 256)"
@@ -505,7 +571,10 @@ fromTheHost =
     lightGreen = export "input" "signal" "(result i32)" "(i32.const 2)"
     -- option<s32> is none(0), some(1), with the payload at 4.
     peekSome =
-      export "input" "peek" "(result i32)"
+      export
+        "input"
+        "peek"
+        "(result i32)"
         "(i32.store8 (i32.const 272) (i32.const 1)) (i32.store (i32.const 276) (i32.const 7)) (i32.const 272)"
     peekNone = export "input" "peek" "(result i32)" "(i32.store8 (i32.const 272) (i32.const 0)) (i32.const 272)"
     -- Seventeen fields, one more than the ABI flattens, so the record is
@@ -519,7 +588,10 @@ fromTheHost =
     -- The fields in WIT's order, which is the record's: f1, f10, f11 .. f17,
     -- f2 .. f9. Their sum does not care, which is the point: 1 to 17 is 153.
     sumWide =
-      export "wide" "total" "(param i32) (result i32)"
+      export
+        "wide"
+        "total"
+        "(param i32) (result i32)"
         (foldr (\offset rest -> "(i32.add (i32.load (i32.add (local.get 0) (i32.const " <> show offset <> "))) " <> rest <> ")") "(i32.const 0)" [0, 4 .. 64 :: Int])
     measureProgram =
       unlines
@@ -531,7 +603,10 @@ fromTheHost =
     -- then height, dot(1) its number and a zero. So box 3 4 is 34, dot 5 is
     -- 150 and gone is 200.
     measure =
-      export "ruler" "measure" "(param i32 i32 i32) (result i32)"
+      export
+        "ruler"
+        "measure"
+        "(param i32 i32 i32) (result i32)"
         "(i32.add (i32.mul (local.get 0) (i32.const 100)) (i32.add (i32.mul (local.get 1) (i32.const 10)) (local.get 2)))"
     scaleProgram =
       unlines
@@ -543,7 +618,10 @@ fromTheHost =
     -- f64's bits, count(1) its s32 zero-extended. The host answers an f64:
     -- across 2.5 is 25, count 3 is 300.
     scale =
-      export "ruler" "scale" "(param i32 i64) (result f64)"
+      export
+        "ruler"
+        "scale"
+        "(param i32 i64) (result f64)"
         "(if (result f64) (i32.eqz (local.get 0)) (then (f64.mul (f64.reinterpret_i64 (local.get 1)) (f64.const 10))) (else (f64.mul (f64.convert_i64_u (local.get 1)) (f64.const 100))))"
     widenProgram =
       unlines
@@ -555,7 +633,10 @@ fromTheHost =
     -- zero-extended, large(1) its s64. The host gives large back as it is
     -- and small times 100.
     widen =
-      export "ruler" "widen" "(param i32 i64) (result i64)"
+      export
+        "ruler"
+        "widen"
+        "(param i32 i64) (result i64)"
         "(if (result i64) (i32.eqz (local.get 0)) (then (i64.mul (local.get 1) (i64.const 100))) (else (local.get 1)))"
     export interface operation signature body =
       "  (func (export \"" <> packageName <> "/" <> interface <> "#" <> operation <> "\") " <> signature <> " " <> body <> ")"
@@ -565,12 +646,12 @@ fromTheHost =
 -- The component answers with the real value now, so there is nothing to
 -- reconstruct: @wasmtime@ prints @3@, @true@, @()@ or a quoted string, which
 -- is what the reference machine renders too.
-invoke :: FilePath -> IO (Either String String)
-invoke dir = do
+invoke :: String -> FilePath -> IO (Either String String)
+invoke invocation dir = do
   linked <- doesFileExist (dir </> "linked.wasm")
   let target = if linked then dir </> "linked.wasm" else dir </> "component.wasm"
   (code, out, err) <-
-    readProcessWithExitCode "wasmtime" ["run", "--invoke", "run()", target] ""
+    readProcessWithExitCode "wasmtime" ["run", "--invoke", invocation, target] ""
   pure $ case code of
     ExitSuccess -> Right (lastLine out)
     _ -> Left ("wasmtime: " <> unwords (take 12 (words (out <> " " <> err))))

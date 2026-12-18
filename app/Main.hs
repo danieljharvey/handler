@@ -31,7 +31,7 @@ import Compiler.Load (Linked (..), LoadError (..), link, linkEntryWritten, parse
 import Compiler.Machine.Lower (lowerMachine)
 import Compiler.Machine.Types (MachineProgram)
 import Compiler.Print (printProgram)
-import Compiler.Run (Input (..), Outcome (..), RunError (..), entrySource, preparedBenches, preparedSuite, preparedSuiteCached, emptyKept, render, run, runKept)
+import Compiler.Run (Input (..), Outcome (..), RunError (..), emptyKept, entrySource, preparedBenches, preparedSuite, preparedSuiteCached, render, run, runKept)
 import Compiler.Test (Check (..), End (..), Prepared, TestRun (..), Verdict (..), newCases, prepareTests, renderRunsIn, renderTestError, runTestsCachedWith)
 import Compiler.TestReport (Tally (..), prettyFile, prettyFileBrief, prettyTotal, tally)
 import Compiler.Trace (Field (..), Tracer, forced, openTracer, traced, tracedWith)
@@ -73,7 +73,7 @@ import Compiler.Unit
   )
 import Compiler.Utf8 (useUtf8)
 import Compiler.Warn (Warning (..), warnings)
-import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers)
+import Compiler.Wasm.Emit (Host (..), answerOf, emitModule, wasiAnswers, yieldSignature)
 import Compiler.Wasm.Wit (renderWitError, witWorld)
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
@@ -84,7 +84,7 @@ import Data.ByteString.Lazy.Char8 qualified as L8
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import Data.Map qualified as M
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -212,25 +212,11 @@ main = do
       case link (inputFiles input) (inputEntry input) of
         Left err -> die (relabel path (renderLoadError (entrySource input) err))
         Right program -> putStr (showUnits program)
-    ["--component", dir, path] -> do
-      tracer <- openTracer
-      traced tracer "build" [("entry", FieldText path), ("output", FieldText "component")] $ do
-        (input, program, linking) <- linkedFor tracer strict path
-        cache <- openCache
-        (coreKey, worldKey) <-
-          traced tracer "cache key" [] $
-            (,) <$> (keyFor "component core" program >>= forced) <*> (keyFor "component world" program >>= forced)
-        -- The two come from one build. Whichever misses first makes both.
-        pieces <- once (compile tracer input program linking (componentPieces tracer path))
-        core <- cachedTraced tracer "core" cache coreKey (fst <$> pieces)
-        world <- cachedTraced tracer "world" cache worldKey (snd <$> pieces)
-        traced tracer "write" [("bytes", FieldInt (fromIntegral (L.length core + L.length world)))] $ do
-          createDirectoryIfMissing True (dir </> "wit")
-          L.writeFile (dir </> "wit" </> "program.wit") world
-          L.writeFile (dir </> "core.wat") core
+    ["--component", dir, path] -> componentTo strict dir Nothing path
+    ["--component", dir, "--yield", operation, path] -> componentTo strict dir (Just (T.pack operation)) path
     _ ->
       die
-        "usage: compiler [--strict] [--run | --watch | --test | --bench | --check | --format | --units | --component <dir>] <file.hnd>, or compiler --lsp"
+        "usage: compiler [--strict] [--run | --watch | --test | --bench | --check | --format | --units | --component <dir> [--yield <operation>]] <file.hnd>, or compiler --lsp"
 
 -- | Test every file under a folder, each on its own, and say whether all of
 -- it passed.
@@ -634,9 +620,32 @@ once action = do
         pure made
 
 -- | The core module and the world, ready to write beside each other.
+-- | Write the pieces a component needs: the core module and its world.
+-- With an operation to yield, the host drives the program through @start@
+-- and @resume@ (see 'Compiler.Wasm.Emit.yieldEntry').
+componentTo :: Bool -> FilePath -> Maybe T.Text -> FilePath -> IO ()
+componentTo strict dir yielding path = do
+  -- A build that yields is another build, so it has its own key.
+  let yieldKey = maybe "" ((" yielding " <>) . T.unpack) yielding
+  tracer <- openTracer
+  traced tracer "build" [("entry", FieldText path), ("output", FieldText "component")] $ do
+    (input, program, linking) <- linkedFor tracer strict path
+    cache <- openCache
+    (coreKey, worldKey) <-
+      traced tracer "cache key" [] $
+        (,) <$> (keyFor ("component core" <> yieldKey) program >>= forced) <*> (keyFor ("component world" <> yieldKey) program >>= forced)
+    -- The two come from one build. Whichever misses first makes both.
+    pieces <- once (compile tracer input program linking (componentPieces tracer path yielding))
+    core <- cachedTraced tracer "core" cache coreKey (fst <$> pieces)
+    world <- cachedTraced tracer "world" cache worldKey (snd <$> pieces)
+    traced tracer "write" [("bytes", FieldInt (fromIntegral (L.length core + L.length world)))] $ do
+      createDirectoryIfMissing True (dir </> "wit")
+      L.writeFile (dir </> "wit" </> "program.wit") world
+      L.writeFile (dir </> "core.wat") core
+
 componentPieces ::
-  Tracer -> FilePath -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
-componentPieces tracer path source (imports, answerType, program) machine = do
+  Tracer -> FilePath -> Maybe Text -> Text -> ([Import], Type, Program Span) -> MachineProgram -> IO (L.ByteString, L.ByteString)
+componentPieces tracer path yielding source (imports, answerType, program) machine = do
   world <-
     traced tracer "wit" [] . (>>= either (die . renderWitError (renderPositionIn path source)) (\w -> forced (length w) >> pure w)) . forced $
       witWorld
@@ -645,8 +654,14 @@ componentPieces tracer path source (imports, answerType, program) machine = do
         (pTypes program)
         (pDecls program)
         imports
+        yielding
   answer <-
     maybe (die "the program answers with something wasm cannot carry") pure $
       answerOf (typeTable (pTypes program)) answerType
-  core <- traced tracer "emit" [] (forcedBytes (B.toLazyByteString (emitModule (Component imports) answer machine)))
+  case yielding of
+    Just name
+      | isNothing (yieldSignature imports name machine) ->
+          die ("the program does not perform " <> T.unpack name <> " outside every handler, so it cannot return to the host there")
+    _ -> pure ()
+  core <- traced tracer "emit" [] (forcedBytes (B.toLazyByteString (emitModule (Component imports yielding) answer machine)))
   pure (core, B.toLazyByteString (B.stringUtf8 world))

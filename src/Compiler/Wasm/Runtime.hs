@@ -124,7 +124,7 @@ types =
       -- anyway, and nothing has to count the frames on the way.
       "    (type $Cont (sub $Value (struct (field $head (ref null $Frame))",
       "                                    (field $mark (ref $Mark)))))",
-      -- $inplace says how a perform runs the clause. 0: it captures the
+      -- \$inplace says how a perform runs the clause. 0: it captures the
       -- continuation. 1: it runs in place, answers to the perform's
       -- continuation and is given no captured one. See "Compiler.Core.Resume".
       -- 2: it never reads its continuation, so none is captured, and it
@@ -1135,7 +1135,9 @@ helpers =
       "                (br $find)))))",
       "        (local.set $m (struct.get $Frame $handler (ref.as_non_null (local.get $m))))",
       "        (br $walk)))",
-      -- Nothing in the program handles it, so it is an import. An import
-      -- returns once, which makes a host effect one-shot.
-      "    (return_call $ret (call $host (local.get $op) (local.get $arg)) (local.get $k)))"
+      -- Nothing in the program handles it, so it goes outside the program:
+      -- an import, or a return to the host. See '$outside' in
+      -- "Compiler.Wasm.Emit". An import returns once, which makes a host
+      -- effect one-shot.
+      "    (return_call $outside (local.get $op) (local.get $arg) (local.get $k)))"
     ]

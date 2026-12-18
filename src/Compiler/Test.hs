@@ -908,7 +908,7 @@ harnessModuleWith effect program slots = do
   core <- either (Left . show) Right (lowerProgram typed)
   machine <- either (Left . show) Right (lowerMachine core)
   answer <- maybe (Left "the harness answers with something wasm cannot carry") Right (answerOf (typeTable (pTypes harness)) answerType)
-  pure (L.toStrict (B.toLazyByteString (emitModule (Component imports) answer machine)))
+  pure (L.toStrict (B.toLazyByteString (emitModule (Component imports Nothing) answer machine)))
 
 -- | Whether a binding is above a test. An instance's dictionary is made
 -- where the statement after the instance starts, which is the test's own
