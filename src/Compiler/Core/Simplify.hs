@@ -278,6 +278,15 @@ walk known seen counts start atTail (Core ann body) = case body of
       Just literals <- traverse literal args,
       Just answer <- applyPrim op (map ComparedLit literals) ->
         pure (Core ann (CAtom (ALit answer)))
+  -- Two values the simplifier knows all of are equal or not already. A
+  -- setting such as @let mode: Mode = Mobile@ read by @if mode == Mobile@
+  -- picks its branch here, so the other branch, and what only it calls, is
+  -- dropped, as it is for a match on the setting.
+  CPrim op args
+    | op == PEq || op == PNotEq,
+      Just compared <- traverse (comparedIn known) args,
+      Just answer <- applyPrim op compared ->
+        pure (Core ann (CAtom (ALit answer)))
   _ -> Core ann <$> traverse (walk known seen counts start False) body
   where
     -- What a let does once its bound half is simplified.
@@ -515,6 +524,17 @@ worthReusing (Core _ body) = case body of
   CPrim op _ -> not (isValuePrim op) || op == PSize || op == PGet || op == PToInt
   CField _ _ -> True
   _ -> False
+
+-- | An atom as 'applyPrim' compares it, when all of it is known: a literal,
+-- or a variant or record built of what is known. An array or a function is
+-- never known this way, so a comparison of one is left for the machine.
+comparedIn :: Known -> Atom -> Maybe Compared
+comparedIn known = \case
+  ALit lit -> Just (ComparedLit lit)
+  AVar name -> case coreBody <$> M.lookup name known of
+    Just (CVariant label payload) -> ComparedVariant label <$> comparedIn known payload
+    Just (CRecord fields) -> ComparedRecord <$> traverse (traverse (comparedIn known)) (sortFields fields)
+    _ -> Nothing
 
 -- | What is worth knowing a name is bound to.
 worthKnowing :: Core a -> Bool

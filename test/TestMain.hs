@@ -12,7 +12,7 @@ import BenchSpec (benchTests)
 import CacheSpec (cacheTests)
 import Compiler.Utf8 (useUtf8)
 import ComponentSpec (componentTests)
-import CoreSpec (freeVarTests, joinPointTests)
+import CoreSpec (deadBranchTests, freeVarTests, joinPointTests)
 import DiagnoseSpec (diagnoseTests)
 import ExamplesSpec (exampleTests)
 import GoldenSpec (goldenTests)
@@ -63,6 +63,7 @@ tests cases wellFormed components printing units examples onWasm =
       localOption (mkTimeout 60000000) benchTests,
       freeVarTests,
       joinPointTests,
+      deadBranchTests,
       cacheTests,
       diagnoseTests,
       parserTests,

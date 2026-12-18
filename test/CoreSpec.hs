@@ -6,7 +6,7 @@
 -- is checked by every case, in "GoldenSpec". What is left is the
 -- free-variable set, which no program can print, and how much code the
 -- simplifier leaves, which no program's answer shows.
-module CoreSpec (freeVarTests, joinPointTests) where
+module CoreSpec (freeVarTests, joinPointTests, deadBranchTests) where
 
 import Compiler.Core.Free (freeVars, freeVarsOfGroup, freeVarsOfLambda)
 import Compiler.Core.Lower (lowerProgram)
@@ -70,6 +70,50 @@ joinPointTests =
   where
     failing =
       "let check n = if n == 0 then Err \"zero\" else if n == 1 then Err \"one\" else if n == 2 then Err \"two\" else Ok n;\n"
+
+-------------------------------------------------------------------------------
+-- dead branches
+-------------------------------------------------------------------------------
+
+-- | A setting compared with a case picks its branch at compile time, so the
+-- other branch, and the function only it calls, is gone.
+deadBranchTests :: TestTree
+deadBranchTests =
+  testGroup
+    "Dead branches"
+    [ testCase "== on a known case drops the other branch" $
+        both "if mode == Mobile then mobile n else desktop n" @?= Right (1, 0),
+      testCase "!= on a known case drops the other branch" $
+        both "if mode != Mobile then desktop n else mobile n" @?= Right (1, 0),
+      testCase "A match on a known case drops the other arm" $
+        both "match mode with { Mobile -> mobile n, Desktop -> desktop n, Sized s -> desktop n, Phone p -> desktop n }" @?= Right (1, 0),
+      testCase "A case with a known payload compares by the payload" $
+        both "if Sized { width: 3 } == Sized { width: 3 } then mobile n else desktop n" @?= Right (1, 0),
+      testCase "A nested pattern on a known case drops the other arms" $
+        both "match phone with { Phone IOS -> mobile n, Phone Android -> desktop n, Mobile -> desktop n, Desktop -> desktop n, Sized s -> desktop n }" @?= Right (1, 0),
+      testCase "== on a known nested case drops the other branch" $
+        both "if phone == Phone IOS then mobile n else desktop n" @?= Right (1, 0),
+      testCase "== on a different nested case drops the first branch" $
+        both "if phone == Phone Android then desktop n else mobile n" @?= Right (1, 0),
+      testCase "A setting not known at compile time keeps both branches" $
+        copiesIn "\\m -> if m == Mobile then mobile \"x\" else desktop \"x\"" @?= Right (1, 1)
+    ]
+  where
+    both chosen = copiesIn ("\\n -> " <> chosen)
+    copiesIn rest = do
+      let source = settings <> rest
+      (,) <$> copiesOf "MOBILE" source <*> copiesOf "DESKTOP" source
+    -- Each function is too big to copy into its one call, so it is only gone
+    -- when nothing calls it.
+    settings =
+      T.unlines
+        [ "type Os = < IOS, Android >",
+          "type Mode = < Mobile, Desktop, Sized: { width: Int }, Phone: Os >",
+          "let mobile = \\u -> \"MOBILE\" ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u;",
+          "let desktop = \\u -> \"DESKTOP\" ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u;",
+          "let mode: Mode = Mobile;",
+          "let phone: Mode = Phone IOS;"
+        ]
 
 -- | How many times the simplified program holds the string literal.
 copiesOf :: Text -> Text -> Either String Int

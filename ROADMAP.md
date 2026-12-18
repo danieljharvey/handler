@@ -4213,6 +4213,49 @@ to find, so no program with both an import and a declared answer type could
 be linked. Nothing had both until variants crossed. `wac` is in the dev
 shell, and `ComponentSpec` plugs the host in with it.
 
+## Build-time options
+
+Not started. A program built for a phone should not carry the code that
+only a desktop runs. The program says what the setting is and what it is
+by default, and the build gives it a value:
+
+```
+type Mode = < Mobile, Desktop >
+let mode: Mode = Mobile;
+if mode == Mobile then expensiveMobile () else expensiveDesktop ()
+```
+
+**The dead branch already goes.** The simplifier picks the arm of a `match`
+on a known case, nested patterns too. It now also answers `==` and `!=`
+when both sides are known all the way down: a literal, or a case or record
+made of known parts. So the branch not taken goes, and so does a function
+only that branch calls. See "Dead branches" in `test/CoreSpec.hs`. What is
+missing is a way to give the setting a value from outside the source.
+
+**One way.** `compiler --set mode=Desktop` puts `Desktop` in place of what
+the source binds `mode` to, before the typecheck. The typecheck then sees
+an ordinary binding, and the simplifier drops the other branch. An
+environment variable could feed the same thing.
+
+### Open questions
+
+- **What marks a setting.** Any top-level `let`, or only one the source
+  marks, such as `option mode: Mode = Mobile`? A mark says which names a
+  build may change, and an editor can show it.
+- **Which types.** A closed variant of cases with no payload is the easy
+  one. `Bool`, `Int` and `String` are next. A value with a payload needs
+  the parser on the command line.
+- **A flag, or the environment.** A flag shows in the command that ran. An
+  environment variable reaches a build a tool starts, but a build that
+  reads one can differ with nothing in the command to say why.
+- **The cache.** A value from the build must be part of the unit's hash, or
+  a build kept from before answers with the old value. See "Work done once,
+  by hash".
+- **Tests.** Does `--test` run with the default only, or with each value a
+  test names?
+- **A value that names nothing.** `--set mode=Tablet` should fail as a type
+  error does, at the binding's place.
+
 ## Phase 0 — settle three semantics questions
 
 Each one changes the typing rules. Decide before you write them, not after.
