@@ -12,10 +12,10 @@
 -- one run to the next.
 module ExamplesSpec (exampleTests) where
 
+import Compiler.Cache (noCache)
 import Compiler.Core.Lower (lowerProgram)
 import Compiler.Load (Files, parseFile, readFiles, renderLoadError, tidy)
 import Compiler.Machine.Lower (lowerMachine)
-import Compiler.Cache (noCache)
 import Compiler.Run (Input (..), entrySource, frontEnd, preparedSuite, render)
 import Compiler.Test (Check (..), End (..), TestRun (..), Verdict (..), newCases, preparedTitle, renderRuns, runTestsCachedWith)
 import Compiler.Typecheck.Types (Typed (..))
@@ -114,6 +114,6 @@ builds path files = do
           answerOf (typeTable (pTypes program)) answerType
       world <-
         either (assertFailure . show) pure $
-          witWorld (typedSpan (exprAnn (pBody program))) answerType (pTypes program) (pDecls program) imports
+          witWorld (typedSpan (exprAnn (pBody program))) answerType (pTypes program) (pDecls program) imports Nothing
       assertBool "a world" (not (null world))
-      assertBool "a module" (L.length (B.toLazyByteString (emitModule (Component imports) answer machine)) > 0)
+      assertBool "a module" (L.length (B.toLazyByteString (emitModule (Component imports Nothing) answer machine)) > 0)

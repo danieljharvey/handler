@@ -32,6 +32,7 @@ import Compiler.Types
 import Compiler.Wasm.Abi (boundaryTy, crosses, isTuple, nameVariants, nodeOf, pooled, witCases, withNodes)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
 import Data.List (intercalate)
+import Data.Maybe (listToMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -393,13 +394,32 @@ witImports decls imports =
 --
 -- @imports@ is the entry point's effect row, so an effect the program handles
 -- itself never appears.
+--
+-- With an operation that returns to the host, the world exports @start@
+-- and @resume@ in place of @run@, and that operation is no import: an
+-- interface that held only it is not imported at all. See
+-- 'Compiler.Wasm.Emit.yieldEntry'.
 witWorld ::
-  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
-witWorld ann answerType declared' decls imports = do
-  interfaces <- witInterfaces declared' decls imports
-  answer <- witAnswer types ann answerType
+  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Import] -> Maybe Text -> Either WitError String
+witWorld ann answerType declared' decls imports yielding = do
+  interfaces <- witInterfacesOf types imported
+  answer <- case yieldSig of
+    Nothing -> witAnswer types ann answerType
+    Just _ -> Right Nothing
+  exported <- case yieldSig of
+    Nothing -> Right ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";"]
+    Just (effect, sig) -> do
+      out <- boundary effect sig (opParam sig)
+      back <- boundary effect sig (opResult sig)
+      pure
+        [ "  export start: func()" <> maybe "" (" -> " <>) out <> ";",
+          "  export resume: func(" <> maybe "" ("answer: " <>) back <> ")" <> maybe "" (" -> " <>) out <> ";"
+        ]
   let answerShape = boundaryTy (tableOf types) . nameByShape types <$> toSurface answerType
-      declared = declarationsIn types (maybe [] pure answerShape)
+      shapes = case yieldSig of
+        Nothing -> maybe [] pure answerShape
+        Just (_, sig) -> map (boundaryTy (tableOf types)) [opParam sig, opResult sig]
+      declared = declarationsIn types shapes
       answerDeclarations = map (renderDeclared types) declared
   case [ (decl, name)
        | decl <- imported,
@@ -414,23 +434,39 @@ witWorld ann answerType declared' decls imports = do
         ( ["world " <> worldName <> " {"]
             <> map ("  " <>) answerDeclarations
             <> ["  import " <> escaped (interfaceName decl) <> ";" | decl <- imported]
-            <> ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";", "}"]
+            <> exported
+            <> ["}"]
         )
   where
-    imported = importedDecls decls imports
-    types = namingFor declared' imported
+    everything = importedDecls decls imports
+    isYielded sig = let Operation op = opName sig in Just (baseName op) == yielding
+    yieldSig = listToMaybe [(edName decl, sig) | decl <- everything, sig <- edOps decl, isYielded sig]
+    imported =
+      [ kept
+      | decl <- everything,
+        let kept = decl {edOps = filter (not . isYielded) (edOps decl)},
+        not (null (edOps kept))
+      ]
+    types = namingFor declared' everything
+    boundary effect sig ty
+      | TUnit <- ty = Right Nothing
+      | crosses (tableOf types) ty = Right (Just (witType types (boundaryTy (tableOf types) ty)))
+      | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
 
 -- | The package and its interfaces, with no world.
 --
 -- A host that implements the interfaces needs exactly this, so there is one
 -- of it and the two cannot drift apart.
 witInterfaces :: [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
-witInterfaces declared decls imports = do
-  interfaces <- traverse (renderInterface types) imported
-  pure (unlines (["package " <> packageName <> ";", ""] <> concat interfaces))
+witInterfaces declared decls imports = witInterfacesOf (namingFor declared imported) imported
   where
     imported = importedDecls decls imports
-    types = namingFor declared imported
+
+-- | The package and these interfaces.
+witInterfacesOf :: Naming -> [EffectDecl] -> Either WitError String
+witInterfacesOf types imported = do
+  interfaces <- traverse (renderInterface types) imported
+  pure (unlines (["package " <> packageName <> ";", ""] <> concat interfaces))
 
 -- | The types of a program, and the names its interfaces and their
 -- functions take in WIT, which no type may take as well.
