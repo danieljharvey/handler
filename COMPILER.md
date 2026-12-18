@@ -20,7 +20,7 @@ found while writing `lib/` and `examples/`. The compiler version is
 | 11 | Recursive types across the boundary | A view tree must be flattened | Done |
 | 12 | A type parameter that holds nothing, across the boundary | `frame` cannot take each program's `Widget<k>` | Done |
 | 13 | A test finds an instance declared just above it | A test fails to find an instance declared above it | Done |
-| 15 | The host owns the loop | A web host cannot block in `frame`, and a reload must interrupt the program | Done: `--yield frame` |
+| 15 | The host owns the loop | A web host cannot block in `frame`, and a reload must interrupt the program | Done: a program that answers a `Step` |
 | 16 | A function in a named type keeps its effects | A task given to `fork` that performs `run` type checks with no `process` import | Done |
 
 Items 1 to 3 are one piece of work: bidirectional type checking. They have
@@ -406,25 +406,37 @@ reads `process.env` on each call. Neither is code this compiler makes.
 
 ## 15. The host owns the loop
 
-**Done.** `--component <dir> --yield <operation>` builds a component that
-the host drives. It exports `start` and `resume` in place of `run`:
+**Done.** A program that answers a `Step` is driven by its host. `Step`
+is built in, as `Option` is:
 
-- `start: func() -> T` runs the program until it performs the operation
-  outside every handler, and answers the operation's argument.
-- `resume: func(answer: R) -> T` gives the operation its answer and runs to
-  the next such perform.
-- `T` is the operation's argument type and `R` its answer type. The world
-  does not import the operation, and an interface that held only it is not
-  imported at all.
+```
+type Step<o, i, a> = < Done: a, Waiting: { out: o, resume: i -> Step<o, i, a> } >
+```
 
-Every jump between blocks is a `return_call`, and the continuation is a
-chain of heap frames. A call on the Wasm stack is made only to a callee
-that performs nothing (`BPureCall`). So when `$perform` finds no handler,
-the only Wasm frames left are the export's and its own. `$outside`
-(`Compiler.Wasm.Emit`) keeps the continuation and the argument in globals
-and answers the marker `$yielded`, which returns out of the export. Each
-`resume` takes the linear heap back to where it was before the last
-answer, so a program can go round for ever.
+The component exports `start` and `resume` in place of `run`:
+
+- `start: func() -> option<o>` runs the program to its answer. `Waiting`
+  keeps `resume` and gives the host `some(out)`. `Done` gives `none`.
+- `resume: func(answer: i) -> option<o>` applies the `resume` kept to the
+  host's answer, and answers the same way.
+
+A program makes a `Step` with a handler. `gui`'s `hosted` turns the
+`window` effect's `frame` into one:
+
+```
+handle app () with window {
+  return a -> Done a,
+  frame tree next -> Waiting { out: tree, resume: next }
+}
+```
+
+So nothing about a program changes but its last line, and the type checker
+says which loop it has. `Compiler.Wasm.Emit.stepEntry` reads the answer's
+tag and fields, keeps `resume` in a global, and lowers an `Option` the
+way `run` lowers an answer. Each `resume` takes the linear heap back to
+where it was before the last answer, so a program can go round for ever.
+An `o` or `i` that holds a type that mentions itself crosses as a pool,
+with the option around the root.
 
 What it is for:
 
@@ -438,12 +450,16 @@ It is not faster. In `gui`'s headless iOS host, 2000 clicks on
 `examples/minimal` take 133 to 138 ms either way, about 67 µs each. A
 thread round trip is 2.8 µs of that.
 
-Limits: the program must not end, or `start` and `resume` trap. An answer
-`R` of several words must be a list or a string, which memory holds the
-way the parameters do; another shape is refused, and so is an `R` that
-holds a type that mentions itself. The tests can only make one call per
-`wasmtime run`, so they check `start` and a `resume` with nothing kept;
-`gui`'s headless example calls `resume` again and again.
+Limits: an `i` of several words must be a list or a string, which memory
+holds the way the parameters do; another shape is refused, and so is an
+`i` that holds a type that mentions itself. One `resume` is kept at a
+time. The tests can only make one call per `wasmtime run`, so they check
+`start` and a `resume` with nothing kept; `gui`'s headless example calls
+`resume` again and again.
+
+An earlier version took `--yield <operation>`: the compiler parked the
+continuation of an unhandled perform. The `Step` answer replaced it,
+because the program says it and the type checker checks it.
 
 ## 16. A function in a named type keeps its effects
 

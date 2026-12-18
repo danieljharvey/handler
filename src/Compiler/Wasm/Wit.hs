@@ -26,13 +26,12 @@ module Compiler.Wasm.Wit
   )
 where
 
-import Compiler.Typecheck (toSurface)
+import Compiler.Typecheck (stepParts, toSurface)
 import Compiler.Typecheck.Types (Type)
 import Compiler.Types
 import Compiler.Wasm.Abi (boundaryTy, crosses, isTuple, nameVariants, nodeOf, pooled, witCases, withNodes)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, toLower)
 import Data.List (intercalate)
-import Data.Maybe (listToMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -59,10 +58,15 @@ data WitError
   | -- | An effect with the WIT name of a type the world declares for the
     -- answer. A world keeps its types and imports in one namespace too.
     EffectNameClash Span Effect String
+  | -- | The program answers a Step whose out or answer cannot cross.
+    StepCannotCross Span
   deriving (Eq, Ord, Show)
 
 renderWitError :: (Span -> String) -> WitError -> String
 renderWitError position = \case
+  StepCannotCross ann ->
+    position ann
+      <> ": the program answers a Step, so the host drives it, and what a Step gives the host or takes from it must cross the boundary: a function cannot"
   PayloadTooBig ann (Effect effect) (Operation operation) ->
     position ann
       <> ": "
@@ -395,30 +399,28 @@ witImports decls imports =
 -- @imports@ is the entry point's effect row, so an effect the program handles
 -- itself never appears.
 --
--- With an operation that returns to the host, the world exports @start@
--- and @resume@ in place of @run@, and that operation is no import: an
--- interface that held only it is not imported at all. See
--- 'Compiler.Wasm.Emit.yieldEntry'.
+-- When the program answers @Step<o, i, a>@, the world exports @start@
+-- and @resume@ in place of @run@: each gives @option<o>@, and @resume@
+-- takes an @i@. See 'Compiler.Wasm.Emit.stepEntry'.
 witWorld ::
-  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Import] -> Maybe Text -> Either WitError String
-witWorld ann answerType declared' decls imports yielding = do
+  Span -> Type -> [TypeDecl] -> [EffectDecl] -> [Import] -> Either WitError String
+witWorld ann answerType declared' decls imports = do
   interfaces <- witInterfacesOf types imported
-  answer <- case yieldSig of
-    Nothing -> witAnswer types ann answerType
-    Just _ -> Right Nothing
-  exported <- case yieldSig of
-    Nothing -> Right ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";"]
-    Just (effect, sig) -> do
-      out <- boundary effect sig (opParam sig)
-      back <- boundary effect sig (opResult sig)
+  exported <- case hosted of
+    Nothing -> do
+      answer <- witAnswer types ann answerType
+      Right ["  export run: func()" <> maybe "" (" -> " <>) answer <> ";"]
+    Just (out, back) -> do
+      out' <- boundary (TNamed (TyName (T.pack "Option")) [out])
+      back' <- boundary back
       pure
-        [ "  export start: func()" <> maybe "" (" -> " <>) out <> ";",
-          "  export resume: func(" <> maybe "" ("answer: " <>) back <> ")" <> maybe "" (" -> " <>) out <> ";"
+        [ "  export start: func()" <> maybe "" (" -> " <>) out' <> ";",
+          "  export resume: func(" <> maybe "" ("answer: " <>) back' <> ")" <> maybe "" (" -> " <>) out' <> ";"
         ]
   let answerShape = boundaryTy (tableOf types) . nameByShape types <$> toSurface answerType
-      shapes = case yieldSig of
+      shapes = case hosted of
         Nothing -> maybe [] pure answerShape
-        Just (_, sig) -> map (boundaryTy (tableOf types)) [opParam sig, opResult sig]
+        Just (out, back) -> map (boundaryTy (tableOf types) . nameByShape types) [TNamed (TyName (T.pack "Option")) [out], back]
       declared = declarationsIn types shapes
       answerDeclarations = map (renderDeclared types) declared
   case [ (decl, name)
@@ -438,20 +440,15 @@ witWorld ann answerType declared' decls imports yielding = do
             <> ["}"]
         )
   where
-    everything = importedDecls decls imports
-    isYielded sig = let Operation op = opName sig in Just (baseName op) == yielding
-    yieldSig = listToMaybe [(edName decl, sig) | decl <- everything, sig <- edOps decl, isYielded sig]
-    imported =
-      [ kept
-      | decl <- everything,
-        let kept = decl {edOps = filter (not . isYielded) (edOps decl)},
-        not (null (edOps kept))
-      ]
-    types = namingFor declared' everything
-    boundary effect sig ty
+    imported = importedDecls decls imports
+    types = namingFor declared' imported
+    hosted = stepParts answerType
+    boundary ty
       | TUnit <- ty = Right Nothing
-      | crosses (tableOf types) ty = Right (Just (witType types (boundaryTy (tableOf types) ty)))
-      | otherwise = Left (PayloadTooBig (opSpan sig) effect (opName sig))
+      | crosses (tableOf types) shaped = Right (Just (witType types (boundaryTy (tableOf types) shaped)))
+      | otherwise = Left (StepCannotCross ann)
+      where
+        shaped = nameByShape types ty
 
 -- | The package and its interfaces, with no world.
 --

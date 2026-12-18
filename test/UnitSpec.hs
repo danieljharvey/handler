@@ -9,7 +9,7 @@
 module UnitSpec (unitTests) where
 
 import Compiler.Typecheck (CacheStats (..), emptyTypeCache, typecheckCached)
-import Compiler.Types (Effect (..), Expr (..), Identifier (..), Program (..), Span (..), TyName (..), TypeDecl (..), TypeDocs (..), MemberComments (..))
+import Compiler.Types (Effect (..), Expr (..), Identifier (..), MemberComments (..), Program (..), Span (..), TyName (..), TypeDecl (..), TypeDocs (..))
 import Compiler.Unit
 import Data.ByteString qualified as BS
 import Data.List (sort, (\\))
@@ -173,8 +173,12 @@ examples =
           (or [M.member (RefType (TyName "Look")) uses | Unit (UnitTypes [decl]) uses <- unitList (splitUnits (parsed (program "Plain"))), tdName decl == TyName "Thing"]),
       testCase "a type's docs are kept, and are not part of any hash" $ do
         let program doc =
-              "-- " <> doc <> "\n"
-                <> "type Thing =\n  -- its id, " <> doc <> "\n  { id: Int\n  , look: String = \"\"\n  }\n"
+              "-- "
+                <> doc
+                <> "\n"
+                <> "type Thing =\n  -- its id, "
+                <> doc
+                <> "\n  { id: Int\n  , look: String = \"\"\n  }\n"
                 <> "let t = Thing { id: 1 };\n"
                 <> "t.id"
             docsOf source = [tdDocs d | d <- pTypes (parsed source), tdName d == TyName "Thing"]
@@ -190,10 +194,11 @@ examples =
                   <> "type Forest = < Empty, More: { first: Tree, rest: Forest } >\n"
                   <> "type Alone = { x: Int }\n"
                   <> "1"
-        -- The first two are Ordering and Option, which every program has.
+        -- The first three are Ordering, Option and Step, which every
+        -- program has.
         assertEqual
-          "Ordering, Option, then the two groups"
-          [1, 1, 2, 1]
+          "Ordering, Option, Step, then the two groups"
+          [1, 1, 1, 2, 1]
           [length decls | Unit (UnitTypes decls) _ <- units],
       testCase "a statement that runs something ends the units" $ do
         let units =
@@ -205,41 +210,42 @@ examples =
                   <> "b 1"
         assertEqual
           "what every program has, the effects, and a"
-          [ [RefType (TyName "Ordering")]
-            , [RefType (TyName "Option")]
-            , [RefEffect (Effect "writer")]
-            , [RefEffect (Effect "test")]
-            , [RefType (TyName "Eq")]
-            , [RefType (TyName "Functor"), RefValue (Identifier "map")]
-            , [RefType (TyName "Foldable"), RefValue (Identifier "fold_left"), RefValue (Identifier "fold_right")]
-            , [RefType (TyName "Ord"), RefValue (Identifier "compare")]
-            , [RefType (TyName "Applicative"), RefValue (Identifier "pure"), RefValue (Identifier "apply")]
-            , [RefType (TyName "Traversable"), RefValue (Identifier "traverse")]
-            , [RefValue (Identifier "compare@Int")]
-            , [RefValue (Identifier "dict@Ord@Int")]
-            , [RefValue (Identifier "compare@Bool")]
-            , [RefValue (Identifier "dict@Ord@Bool")]
-            , [RefValue (Identifier "compare@Char")]
-            , [RefValue (Identifier "dict@Ord@Char")]
-            , [RefValue (Identifier "compare@Float")]
-            , [RefValue (Identifier "dict@Ord@Float")]
-            , [RefValue (Identifier "compare@Int64")]
-            , [RefValue (Identifier "dict@Ord@Int64")]
-            , [RefValue (Identifier "map@Option")]
-            , [RefValue (Identifier "dict@Functor@Option")]
-            , [RefValue (Identifier "fold_left@Option"), RefValue (Identifier "fold_right@Option")]
-            , [RefValue (Identifier "dict@Foldable@Option")]
-            , [RefValue (Identifier "pure@Option"), RefValue (Identifier "apply@Option")]
-            , [RefValue (Identifier "dict@Applicative@Option")]
-            , [RefValue (Identifier "traverse@Option")]
-            , [RefValue (Identifier "dict@Traversable@Option")]
-            , [RefValue (Identifier "map@Array")]
-            , [RefValue (Identifier "dict@Functor@Array")]
-            , [RefValue (Identifier "fold_left@Array"), RefValue (Identifier "fold_right@Array")]
-            , [RefValue (Identifier "dict@Foldable@Array")]
-            , [RefValue (Identifier "traverse@Array")]
-            , [RefValue (Identifier "dict@Traversable@Array")]
-            , [RefValue (Identifier "a")]
+          [ [RefType (TyName "Step")],
+            [RefType (TyName "Ordering")],
+            [RefType (TyName "Option")],
+            [RefEffect (Effect "writer")],
+            [RefEffect (Effect "test")],
+            [RefType (TyName "Eq")],
+            [RefType (TyName "Functor"), RefValue (Identifier "map")],
+            [RefType (TyName "Foldable"), RefValue (Identifier "fold_left"), RefValue (Identifier "fold_right")],
+            [RefType (TyName "Ord"), RefValue (Identifier "compare")],
+            [RefType (TyName "Applicative"), RefValue (Identifier "pure"), RefValue (Identifier "apply")],
+            [RefType (TyName "Traversable"), RefValue (Identifier "traverse")],
+            [RefValue (Identifier "compare@Int")],
+            [RefValue (Identifier "dict@Ord@Int")],
+            [RefValue (Identifier "compare@Bool")],
+            [RefValue (Identifier "dict@Ord@Bool")],
+            [RefValue (Identifier "compare@Char")],
+            [RefValue (Identifier "dict@Ord@Char")],
+            [RefValue (Identifier "compare@Float")],
+            [RefValue (Identifier "dict@Ord@Float")],
+            [RefValue (Identifier "compare@Int64")],
+            [RefValue (Identifier "dict@Ord@Int64")],
+            [RefValue (Identifier "map@Option")],
+            [RefValue (Identifier "dict@Functor@Option")],
+            [RefValue (Identifier "fold_left@Option"), RefValue (Identifier "fold_right@Option")],
+            [RefValue (Identifier "dict@Foldable@Option")],
+            [RefValue (Identifier "pure@Option"), RefValue (Identifier "apply@Option")],
+            [RefValue (Identifier "dict@Applicative@Option")],
+            [RefValue (Identifier "traverse@Option")],
+            [RefValue (Identifier "dict@Traversable@Option")],
+            [RefValue (Identifier "map@Array")],
+            [RefValue (Identifier "dict@Functor@Array")],
+            [RefValue (Identifier "fold_left@Array"), RefValue (Identifier "fold_right@Array")],
+            [RefValue (Identifier "dict@Foldable@Array")],
+            [RefValue (Identifier "traverse@Array")],
+            [RefValue (Identifier "dict@Traversable@Array")],
+            [RefValue (Identifier "a")]
           ]
           (map (unitDefines . unitBody) (unitList units)),
       testCase "a name a clause binds is not a use" $ do

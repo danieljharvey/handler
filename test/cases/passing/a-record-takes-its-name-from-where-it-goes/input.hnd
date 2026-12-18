@@ -5,7 +5,7 @@ type Point = { x: Int, y: Int }
 
 type Wait<s> = { key: String, resume: Int -> s }
 
-type Step<s> = < Done: s, Waits: Wait<s> >
+type Next<s> = < Over: s, Waits: Wait<s> >
 
 effect host { place: Point -> Int }
 
@@ -13,11 +13,11 @@ let total p: Point -> Int = p.x + p.y;
 
 let origin: Point = { x: 0, y: 0 };
 
-let step: Step<Point> = Waits { key: "k", resume: \n -> { x: n, y: n } };
+let step: Next<Point> = Waits { key: "k", resume: \n -> { x: n, y: n } };
 
 let pick flag: Bool -> Point = if flag then { x: 1, y: 1 } else { x: 2, y: 2 };
 
-let resumed = match step with { Done p -> p, Waits w -> w.resume 5 };
+let resumed = match step with { Over p -> p, Waits w -> w.resume 5 };
 
 let placed =
   handle perform place { x: 3, y: 4 } with host {

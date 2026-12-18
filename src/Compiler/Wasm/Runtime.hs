@@ -1135,8 +1135,8 @@ helpers =
       "                (br $find)))))",
       "        (local.set $m (struct.get $Frame $handler (ref.as_non_null (local.get $m))))",
       "        (br $walk)))",
-      -- Nothing in the program handles it, so it goes outside the program:
-      -- an import, or a return to the host. See '$outside' in
+      -- Nothing in the program handles it, so it goes outside the program,
+      -- to an import. See '$outside' in
       -- "Compiler.Wasm.Emit". An import returns once, which makes a host
       -- effect one-shot.
       "    (return_call $outside (local.get $op) (local.get $arg) (local.get $k)))"

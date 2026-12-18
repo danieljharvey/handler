@@ -55,6 +55,7 @@ import Compiler.Types
     TypeTable,
     baseName,
     builtinFunctions,
+    builtinTypes,
     constructors,
     eqClass,
     expand,
@@ -63,10 +64,8 @@ import Compiler.Types
     isValue,
     mergeSpan,
     noDocs,
-    optionType,
     ordClass,
     ordInstances,
-    orderingType,
     ownConstraints,
     preludeOffset,
     primOperandTypes,
@@ -337,12 +336,13 @@ resolveMessage = \case
   ImportsNeedFiles _ -> "this file imports another, so it has to be read with the files it imports"
   ReservedName _ n -> T.unpack n <> " is part of the effect test, which every program has"
   BuiltInName _ n
-    | n `elem` ["Option", "Array", "Int", "Bool", "String", "Unit"] -> T.unpack n <> " is built in, so a program may not declare it"
+    | n `elem` ["Option", "Step", "Array", "Int", "Bool", "String", "Unit"] -> T.unpack n <> " is built in, so a program may not declare it"
     | n == "Eq" -> "Eq is built in: every type == can compare has it, and nothing declares it or an instance of it"
     | n `elem` ["Ord", "Functor", "Foldable", "Applicative", "Traversable"] -> T.unpack n <> " is built in, so a program may not declare it, only write instances of it"
     | n == "Ordering" -> "Ordering is built in, so a program may not declare it"
     | n `elem` ["Less", "Equal", "Greater"] -> T.unpack n <> " is a case of Ordering, which is built in"
     | n `elem` ["Some", "None"] -> T.unpack n <> " is a case of Option, which is built in"
+    | n `elem` ["Done", "Waiting"] -> T.unpack n <> " is a case of Step, which is built in"
     -- What is left is a method with a built-in function's name.
     | otherwise -> T.unpack n <> " is a built-in function, so a method may not take its name"
   TypeArity _ (TyName t) wanted given ->
@@ -518,7 +518,7 @@ parseSyntax imported input = do
   let late = [t | t <- pTypes program, spanStart (tdSpan t) > spanStart (exprAnn (pBody program))]
   if null late then pure program else once (imported <> ahead <> knownOf (pTypes program))
   where
-    builtin = knownOf [optionType, orderingType]
+    builtin = knownOf builtinTypes
     once known =
       case evalState (runParserT (spaceConsumer *> programParser <* eof) "input" input) (builtin <> known) of
         Left err -> Left (syntaxError err)
@@ -2607,7 +2607,7 @@ resolve program = do
   -- signature would read as the built-in one.
   traverse_
     (\t -> Left (BuiltInName (tdSpan t) (unTyName (tdName t))))
-    [t | t <- ownTypes, tdName t `elem` (tdName optionType : tdName orderingType : map TyName ["Array", "Int", "Bool", "String", "Unit"])]
+    [t | t <- ownTypes, tdName t `elem` (map tdName builtinTypes <> map TyName ["Array", "Int", "Bool", "String", "Unit"])]
   traverse_
     (\(t, Label c) -> Left (BuiltInName (tdSpan t) c))
     [(t, c) | t <- ownTypes, TVariant cases <- [tdType t], (c, _) <- cases, c `elem` builtinCases]
@@ -2666,9 +2666,9 @@ resolve program = do
     -- those binds hides a built-in function there.
     boundAbove at = S.fromList [n | (start, n) <- topBindings body, start < spanStart at]
     -- What the file declares, and option after it.
-    ownTypes = filter (`notElem` [optionType, orderingType]) (pTypes program)
-    types = ownTypes <> [optionType, orderingType]
-    builtinCases = [c | decl <- [optionType, orderingType], TVariant cases <- [tdType decl], (c, _) <- cases]
+    ownTypes = filter (`notElem` builtinTypes) (pTypes program)
+    types = ownTypes <> builtinTypes
+    builtinCases = [c | decl <- builtinTypes, TVariant cases <- [tdType decl], (c, _) <- cases]
     -- The instances every program has, unless linking put them here already.
     missingBuiltins = [one | one@(decl, _) <- builtinInstances, inDictionary decl `notElem` map inDictionary (pInstances program)]
     instancesAll = pInstances program <> map fst missingBuiltins

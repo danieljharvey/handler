@@ -31,6 +31,7 @@ module Compiler.Typecheck
     renderSchemeWith,
     CacheStats (..),
     toSurface,
+    stepParts,
     renderTypeError,
     typeErrorMessage,
     typeErrorSpan,
@@ -425,6 +426,14 @@ instantiateOp own given info = do
 --
 -- 'Nothing' for a variable or an arrow, because neither has a surface type
 -- that means anything at a boundary.
+-- | What a program that answers @Step<o, i, a>@ gives its host and takes
+-- from it: @o@ and @i@. The end value @a@ does not cross, so it may be
+-- anything. See 'Compiler.Types.stepType'.
+stepParts :: Type -> Maybe (Ty, Ty)
+stepParts = \case
+  TypeNamed (TyName "Step") (out : back : _) -> (,) <$> toSurface out <*> toSurface back
+  _ -> Nothing
+
 toSurface :: Type -> Maybe Ty
 toSurface = \case
   TypeInt -> Just TInt

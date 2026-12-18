@@ -1,14 +1,14 @@
 -- A type that mentions itself keeps what its function performs: More holds
--- a function that gives a Step, and each Step it gives has the same hidden
+-- a function that gives a Chain, and each Chain it gives has the same hidden
 -- row.
 -- The call is behind if false, so the run performs nothing that the test
 -- host would have to serve. The world says what it imports.
 
 effect host { count: Unit -> Int }
 
-type Step = < Done: Int, More: Unit -> Step >
+type Chain = < Stop: Int, More: Unit -> Chain >
 
-let rec drive s: Step -> Int =
-  match s with { Done n -> n, More k -> drive (k ()) };
+let rec drive s: Chain -> Int =
+  match s with { Stop n -> n, More k -> drive (k ()) };
 
-if false then drive (More (\u -> Done (perform count ()))) else 1
+if false then drive (More (\u -> Stop (perform count ()))) else 1

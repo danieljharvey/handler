@@ -114,6 +114,6 @@ builds path files = do
           answerOf (typeTable (pTypes program)) answerType
       world <-
         either (assertFailure . show) pure $
-          witWorld (typedSpan (exprAnn (pBody program))) answerType (pTypes program) (pDecls program) imports Nothing
+          witWorld (typedSpan (exprAnn (pBody program))) answerType (pTypes program) (pDecls program) imports
       assertBool "a world" (not (null world))
       assertBool "a module" (L.length (B.toLazyByteString (emitModule (Component imports Nothing) answer machine)) > 0)
