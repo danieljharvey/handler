@@ -1,0 +1,15 @@
+-- A function held by a type alias keeps what it performs. The arrow in
+-- Thunk is a hidden parameter of the alias, so call and the lambda agree
+-- on its effects, and the world imports host.
+-- The call is behind if false, so the run performs nothing that the test
+-- host would have to serve. The world says what it imports.
+
+effect host { ping: Unit -> Unit }
+
+type Thunk = Unit -> Unit
+
+let call f: Thunk -> Unit = f ();
+
+if false then call (\u -> perform ping ());
+
+1

@@ -61,6 +61,13 @@ module Compiler.Types
     TyName (..),
     TypeTable,
     typeTable,
+    Layout (..),
+    rowLayouts,
+    rowSlots,
+    hiddenRow,
+    isHiddenRow,
+    withHiddenRows,
+    effectRows,
     constructors,
     expand,
     substituteTy,
@@ -103,13 +110,14 @@ where
 
 import Data.Bits (shiftR, (.&.))
 import Data.Char (isDigit, isPrint, ord)
+import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.Int (Int32, Int64)
 import Data.List (sortOn)
 import Data.Map qualified as M
 import Data.Maybe (fromMaybe)
-import Data.Set qualified as S
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import GHC.Float (castDoubleToWord64)
@@ -445,7 +453,99 @@ constructors decl = case tdType decl of
     unName (TyName n) = n
 
 typeTable :: [TypeDecl] -> TypeTable
-typeTable types = M.fromList [(tdName t, (tdParams t, tdType t)) | t <- types]
+typeTable types = M.fromList [(tdName t, (tdParams t, tdType t)) | t <- withHiddenRows types]
+
+-- | Where the effect rows of a declared type's arrows come from.
+--
+-- An arrow written in a declaration says nothing about its effects, and
+-- each use of the type must agree on them, or a function put into the type
+-- loses what it performs. So each arrow position is a parameter of the
+-- type that nobody writes: a hidden row. A name inside the body takes that
+-- name's hidden rows from the outer type's, so they are parameters too.
+--
+-- Types that mention each other are one group, which has one list of
+-- hidden rows, and a name of the group inside the body passes the whole
+-- list on. That keeps the list finite. Each member's own arrows start at
+-- its offset in the list.
+data Layout = Layout
+  { lyGroup :: S.Set TyName,
+    lyOffset :: Int,
+    lyTotal :: Int
+  }
+  deriving (Eq, Show)
+
+-- | The layout of every declared type. A type whose group holds no arrow
+-- has a total of 0.
+rowLayouts :: TypeTable -> M.Map TyName Layout
+rowLayouts table = foldl group mempty components
+  where
+    components =
+      map flattenSCC $
+        stronglyConnComp
+          [ (name, name, S.toList (S.filter (`M.member` table) (namesIn body)))
+          | (name, (_, body)) <- M.toList table
+          ]
+    group done members =
+      let set = S.fromList members
+          own = [(m, rowSlots done set (snd (table M.! m))) | m <- members]
+          offsets = scanl (+) 0 (map snd own)
+          total = sum (map snd own)
+       in foldl
+            (\acc ((m, _), offset) -> M.insert m (Layout set offset total) acc)
+            done
+            (zip own offsets)
+
+-- | How many hidden rows a type takes the place of in a body: one for each
+-- arrow, and a name's own for each name outside the group.
+rowSlots :: M.Map TyName Layout -> S.Set TyName -> Ty -> Int
+rowSlots layouts group = go
+  where
+    go = \case
+      TFun from to -> 1 + sum (map go from) + go to
+      TNamed name args ->
+        (if S.member name group then 0 else maybe 0 lyTotal (M.lookup name layouts))
+          + sum (map go args)
+      TApply _ args -> sum (map go args)
+      TRecord fields -> sum (map (go . snd) fields)
+      TVariant cases -> sum (map (go . snd) cases)
+      TArray held -> go held
+      TConstrained inner _ -> go inner
+      _ -> 0
+
+-- | The declared names a type mentions.
+namesIn :: Ty -> S.Set TyName
+namesIn = \case
+  TNamed name args -> S.insert name (foldMap namesIn args)
+  TFun from to -> foldMap namesIn from <> namesIn to
+  TApply _ args -> foldMap namesIn args
+  TRecord fields -> foldMap (namesIn . snd) fields
+  TVariant cases -> foldMap (namesIn . snd) cases
+  TArray held -> namesIn held
+  TConstrained inner _ -> namesIn inner
+  _ -> mempty
+
+-- | The @n@th hidden row. No name a program writes starts with @%@.
+hiddenRow :: Int -> TyVar
+hiddenRow n = TyVar (T.pack ('%' : show n))
+
+isHiddenRow :: TyVar -> Bool
+isHiddenRow (TyVar name) = "%" `T.isPrefixOf` name
+
+-- | Each declaration with its hidden rows after the parameters it writes.
+withHiddenRows :: [TypeDecl] -> [TypeDecl]
+withHiddenRows types =
+  [ t {tdParams = tdParams t <> map hiddenRow [0 .. total - 1]}
+  | t <- types,
+    let total = maybe 0 lyTotal (M.lookup (tdName t) layouts)
+  ]
+  where
+    layouts = rowLayouts (M.fromList [(tdName t, (tdParams t, tdType t)) | t <- types])
+
+-- | How many hidden rows an effect takes: the arrows and names in its
+-- operations' signatures, in the order they are written.
+effectRows :: M.Map TyName Layout -> EffectDecl -> Int
+effectRows layouts decl =
+  sum [rowSlots layouts mempty (opParam sig) + rowSlots layouts mempty (opResult sig) | sig <- edOps decl]
 
 -- | What a name stands for, with each argument put in for its parameter.
 --

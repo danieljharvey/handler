@@ -1,0 +1,6 @@
+[error]: cannot build an infinite effect row: a function that spawn is given would perform spawn itself. The effects here are {spawn, e1}. Either a function given to spawn performs spawn, or a continuation is resumed outside the handler that serves spawn
+     ╭──▶ input@6:30-6:45
+     │
+   6 │ let rec go u: Unit -> Unit = perform fork go;
+     •                              ┬──────────────
+─────╯

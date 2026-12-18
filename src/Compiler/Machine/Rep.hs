@@ -39,6 +39,8 @@ repOf :: TypeTable -> Type -> Rep
 repOf table = \case
   TypeVar _ -> RAny
   TypeRigid {} -> RAny
+  -- A hidden row is never a value.
+  TypeRow _ -> RAny
   -- What the head stands for is not known here, so it is held the way a
   -- variable is.
   TypeApply {} -> RAny

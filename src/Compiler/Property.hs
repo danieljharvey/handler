@@ -30,7 +30,7 @@ module Compiler.Property
 where
 
 import Compiler (Value (..))
-import Compiler.Typecheck.Types (Type (..))
+import Compiler.Typecheck.Types (Type (..), splitRows)
 import Compiler.Types
 import Control.Monad (replicateM, unless)
 import Data.Bits (shiftR, xor)
@@ -85,7 +85,10 @@ shapeOf table ty = do
       TypeRecord _ (Just _) -> Left "an open record, which does not say which fields it has"
       TypeVariant cases Nothing -> SVariant <$> traverse (traverse go) cases
       TypeVariant _ (Just _) -> Left "an open variant, which does not say which cases it has"
-      TypeNamed name args -> SNamed name <$> traverse go args
+      -- The hidden rows say what a function in it performs, and a made-up
+      -- value holds no function.
+      TypeNamed name args -> SNamed name <$> traverse go (fst (splitRows args))
+      TypeRow _ -> Left "an effect row, which is not a value"
       TypeArray inner -> SArray <$> go inner
       TypeFun {} -> Left "a function, and nothing can compare a made-up function"
       TypeVar _ -> Left "not known, and nothing is made up for any type. A signature says which type it means"

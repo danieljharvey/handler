@@ -1,0 +1,13 @@
+-- Each arrow of a type has its own hidden row. work performs host, and the
+-- handler serves it. The change it gives performs nothing, so applying the
+-- change outside the handler imports nothing.
+effect host { ask: Unit -> Int }
+
+type Job = { work: Unit -> (Int -> Int) }
+
+let run_job j: Job -> (Int -> Int) =
+  handle j.work () with host { return f -> f, ask u k -> k 10 };
+
+let job = Job { work: \u -> (let n = perform ask (); \x -> x + n) };
+
+(run_job job) 32

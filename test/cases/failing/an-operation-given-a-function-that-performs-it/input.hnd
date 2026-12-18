@@ -1,0 +1,8 @@
+-- An operation given a function that performs the same operation has no
+-- type: the function's effects are a hidden row of the operation's label,
+-- so the row would hold itself.
+effect spawn { fork: (Unit -> Unit) -> Unit }
+
+let rec go u: Unit -> Unit = perform fork go;
+
+handle go () with spawn { return x -> x, fork f k -> k () }

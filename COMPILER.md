@@ -21,7 +21,7 @@ found while writing `lib/` and `examples/`. The compiler version is
 | 12 | A type parameter that holds nothing, across the boundary | `frame` cannot take each program's `Widget<k>` | Done |
 | 13 | A test finds an instance declared just above it | A test fails to find an instance declared above it | Done |
 | 15 | The host owns the loop | A web host cannot block in `frame`, and a reload must interrupt the program | Done: `--yield frame` |
-| 16 | A function in a named type keeps its effects | A task given to `fork` that performs `run` type checks with no `process` import | Write the function type out, not through an alias |
+| 16 | A function in a named type keeps its effects | A task given to `fork` that performs `run` type checks with no `process` import | Done |
 
 Items 1 to 3 are one piece of work: bidirectional type checking. They have
 the most effect, because every task in every program meets them.
@@ -447,27 +447,46 @@ holds a type that mentions itself. The tests can only make one call per
 
 ## 16. A function in a named type keeps its effects
 
-**Not done.** The checker loses the effects of a function that a named type
+**Done.** The checker lost the effects of a function that a named type
 holds: a type alias, a record field, a variant case, or an operation's
-argument, such as the task given to `fork`. Each one type checks, and the
-program performs an effect that nothing serves:
+argument, such as the task given to `fork`. Each one type checked, and the
+program performed an effect that nothing served. `unfold` gave each arrow
+of a named type a fresh row each time it opened the type.
 
-```
-effect foo { ping: Unit -> Unit }
-type Thunk = Unit -> Unit
-let call f: Thunk -> Unit = f ();
-call (\u -> perform ping ())     -- no foo in the world
-```
+Now each arrow position in a declaration is a parameter of the type that
+nobody writes: a hidden row (`Compiler.Types.Layout`).
 
-`unfold` (`Compiler.Typecheck.Types`) gives each arrow of a named type a
-fresh row each time it opens the type. The lambda's effect goes into one
-copy, and the call reads another.
+- An arrow takes the next hidden row. A name inside the body takes that
+  name's hidden rows, so they become hidden rows of the outer type too.
+- Types that mention each other, such as `gui`'s `Step` and `Waiting`, are
+  one group with one list of hidden rows. A name of the group passes the
+  whole list on, which keeps it finite.
+- An effect's operations get hidden rows in the same way. They go into the
+  label's arguments beside the effect's own parameters, so a perform and
+  its clause agree on them.
+- A `TypeRow` holds a hidden row where a type goes. It comes after the
+  arguments a program writes. Messages and the boundary leave it off.
 
-The fix: a declared type or effect whose body has arrows gets one hidden row
-parameter, which all its arrows share, as `fromMethod` already does for a
-class's methods. Then `tasks<s>` carries the row of the task's effects, and
-`gui`'s `run_tasks` would leave `process` unhandled for a task that runs a
-command.
+Each arrow has its own row, not one row for the whole type. In `gui`,
+`fork` takes `Unit -> (s -> s)`: the task waits, and the change it gives
+is applied outside the `wait` handler. One row would give the change the
+task's effects, and every program would import `wait`.
+
+Rows in a label's arguments needed three fixes that nothing met before:
+
+- The occurs check for a row looks inside a label's arguments.
+- A scheme quantifies the row variables inside a label's arguments
+  (`rowVarsInOrder`), or every use of a function shares them.
+- The side condition in `unifyRow` fires only when the rewrite grew the
+  tail that both rows share. Unifying a label's arguments can solve the
+  tail without any recursion.
+
+The fix found a real bug in `gui`: `serve_process` gave back a `Step`
+whose `resume` ran outside its `process` handler. The checker now refuses
+that with "cannot build an infinite effect row", and the message names
+the effect: a function that `tasks` is given would perform `tasks`. See
+`test/cases/failing/an-operation-given-a-function-that-performs-it` and
+the cases named `...-keeps-its-effects`.
 
 ## Already fixed
 

@@ -40,7 +40,7 @@ where
 import Compiler.Machine.Rep (Rep (..), repOf)
 import Compiler.Report (Colour (Plain), reportAt)
 import Compiler.Typecheck.Types
-import Compiler.Typecheck.Unify (rewriteRow, rowTail, unify, unifyRow)
+import Compiler.Typecheck.Unify (occursRow, rewriteRow, rowTail, unify, unifyRow)
 import Compiler.Types
 import Compiler.Unit
   ( Ref (..),
@@ -67,7 +67,7 @@ import Control.Monad (foldM, foldM_, replicateM, unless, when, zipWithM)
 import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString.Builder qualified as B
 import Data.Foldable (foldrM, for_, traverse_)
-import Data.List (intercalate, nub, nubBy, sortOn)
+import Data.List (intercalate, nub, nubBy, sortOn, uncons)
 import Data.Map qualified as M
 import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.Set qualified as S
@@ -162,7 +162,7 @@ recordEnv :: [TypeDecl] -> RecordEnv
 recordEnv types =
   M.fromList
     [ (name, RecordInfo (tdName decl) (tdParams decl) fields)
-    | decl <- types,
+    | decl <- withHiddenRows types,
       TRecord fields <- [tdType decl],
       (name, _) <- constructors decl
     ]
@@ -171,20 +171,25 @@ caseEnv :: [TypeDecl] -> CaseEnv
 caseEnv types =
   M.fromList
     [ (name, CaseInfo owner params payload cases)
-    | TypeDecl {tdName = owner, tdParams = params, tdType = TVariant cases} <- types,
+    | TypeDecl {tdName = owner, tdParams = params, tdType = TVariant cases} <- withHiddenRows types,
       (name, payload) <- cases
     ]
 
-operationEnv :: [EffectDecl] -> OpEnv
-operationEnv decls =
+-- | An effect's parameters, then its hidden rows: one for each arrow in its
+-- operations, and a name's own for each name. See 'Compiler.Types.Layout'.
+operationEnv :: M.Map TyName Layout -> [EffectDecl] -> OpEnv
+operationEnv layouts decls =
   M.fromList
-    [ (opName sig, OpInfo (edName decl) (edParams decl) (opParam sig) (opResult sig))
+    [ (opName sig, OpInfo (edName decl) (effectParams layouts decl) (opParam sig) (opResult sig))
     | decl <- decls,
       sig <- edOps decl
     ]
 
-effectEnv :: [EffectDecl] -> M.Map Effect [TyVar]
-effectEnv decls = M.fromList [(edName decl, edParams decl) | decl <- decls]
+effectEnv :: M.Map TyName Layout -> [EffectDecl] -> M.Map Effect [TyVar]
+effectEnv layouts decls = M.fromList [(edName decl, effectParams layouts decl) | decl <- decls]
+
+effectParams :: M.Map TyName Layout -> EffectDecl -> [TyVar]
+effectParams layouts decl = edParams decl <> map hiddenRow [0 .. effectRows layouts decl - 1]
 
 -- | The effects whose signatures mention a type variable that is not one of
 -- the effect's own parameters.
@@ -341,6 +346,7 @@ typeFree = \case
   -- A row carries the arguments of every label it has, so a type variable
   -- can be free inside one.
   TypeFun from row to -> foldMap typeFree from <> typeFreeOfRow row <> typeFree to
+  TypeRow row -> typeFreeOfRow row
 
 typeFreeOfRow :: Row -> S.Set TypeVarId
 typeFreeOfRow = \case
@@ -366,6 +372,7 @@ rowFreeOfType = \case
   TypeUnit -> mempty
   TypeFun from row to ->
     foldMap rowFreeOfType from <> rowFreeOfRow row <> rowFreeOfType to
+  TypeRow row -> rowFreeOfRow row
 
 -- | The row variables a row has, counting the ones inside its arguments.
 rowFreeOfRow :: Row -> S.Set RowVarId
@@ -406,9 +413,13 @@ instantiateOp own given info = do
       names = S.toList (free `S.difference` M.keysSet given)
   pairs <- traverse (\name -> (,) name <$> own name) names
   let assign = given <> M.fromList pairs
-  (,,) (map snd pairs)
-    <$> fromSurface assign (oiParam info)
-    <*> fromSurface assign (oiResult info)
+      rows = [row | v <- oiParams info, isHiddenRow v, Just (TypeRow row) <- [M.lookup v given]]
+  typed <- fromRows mempty rows rows assign [oiParam info, oiResult info]
+  -- fromRows gives one type for each it is given.
+  let (param, result) = case typed of
+        [p, r] -> (p, r)
+        _ -> (TypeUnit, TypeUnit)
+  pure (map snd pairs, param, result)
 
 -- | The other direction, for the types a boundary can name.
 --
@@ -430,7 +441,7 @@ toSurface = \case
   -- cannot be the answer of a program and it cannot cross a boundary.
   TypeVariant cases Nothing ->
     TVariant <$> traverse (\(name, ty) -> (,) name <$> toSurface ty) cases
-  TypeNamed name args -> TNamed name <$> traverse toSurface args
+  TypeNamed name args -> TNamed name <$> traverse toSurface (fst (splitRows args))
   TypeArray held -> TArray <$> toSurface held
   _ -> Nothing
 
@@ -571,7 +582,7 @@ typecheckCachedWith imported cache program =
     polymorphic = polymorphicEffects table (pDecls program)
     boundaryCheck polymorphic' (label, args)
       | S.member label polymorphic' = throwType (PolymorphicBoundaryEffect bodyAnn label)
-      | otherwise = case traverse toSurface args of
+      | otherwise = case traverse toSurface (fst (splitRows args)) of
           Just surfaces -> pure (label, surfaces)
           Nothing -> throwType (PolymorphicBoundaryEffect bodyAnn label)
     bodyAnn = exprAnn (pBody program)
@@ -747,6 +758,7 @@ quietType ty = plain
       TypeNamed name args -> TypeNamed name (map quiet args)
       TypeApply held args -> TypeApply (quiet held) (map quiet args)
       TypeArray held -> TypeArray (quiet held)
+      TypeRow row -> TypeRow (quietRow row)
       other -> other
     quietRow = \case
       RowExtend label args rest -> RowExtend label (map quiet args) (quietRow rest)
@@ -912,7 +924,7 @@ argsOf = \case
 declsOf :: Program a -> Decls
 declsOf program =
   Decls
-    { declOps = operationEnv (pDecls program),
+    { declOps = operationEnv layouts (pDecls program),
       declCases = caseEnv (pTypes program),
       declRecords = recordEnv (pTypes program),
       declMethods =
@@ -952,8 +964,10 @@ declsOf program =
             m <- cdMethods c,
             msName m == method
           ],
-      declEffects = effectEnv (pDecls program)
+      declEffects = effectEnv layouts (pDecls program)
     }
+  where
+    layouts = rowLayouts (typeTable (pTypes program))
 
 -- | Typecheck a program's block, and say which effects it performs.
 --
@@ -1151,6 +1165,7 @@ canonicalScheme (Scheme _ _ ty constraints) =
       TypeApply held args -> TypeApply (renameType held) (map renameType args)
       TypeArray held -> TypeArray (renameType held)
       TypeFun from row to -> TypeFun (map renameType from) (renameRow row) (renameType to)
+      TypeRow row -> TypeRow (renameRow row)
       other -> other
     renameRow = \case
       RowVar old -> RowVar (M.findWithDefault old old rowVars)
@@ -1168,6 +1183,7 @@ schemeRefs = S.toList . go . schemeType
       TypeRecord fields _ -> foldMap (go . snd) fields
       TypeVariant cases _ -> foldMap (go . snd) cases
       TypeFun from row to -> foldMap go from <> goRow row <> go to
+      TypeRow row -> goRow row
       _ -> mempty
     goRow = \case
       RowExtend label args rest -> S.insert (RefEffect label) (foldMap go args <> goRow rest)
@@ -1737,8 +1753,8 @@ variantOfArms ops ann arms = case arms of
       pure (TypeVariant (sortFields built) Nothing, built)
     -- A declared case names its type, so the subject is that type.
     Just info -> do
-      (assign, args) <- freshArgs (caseParams info)
-      whole <- traverse (\(c, ty) -> (,) c <$> fromSurface assign ty) (caseSiblings info)
+      (_, args) <- freshArgs (caseParams info)
+      whole <- zip (map fst (caseSiblings info)) <$> fromDeclared (caseOwner info) args (map snd (caseSiblings info))
       pure (TypeNamed (caseOwner info) args, whole)
 
 -- | One fresh type variable for each parameter of a declaration, as a map
@@ -1746,8 +1762,12 @@ variantOfArms ops ann arms = case arms of
 -- wants the order.
 freshArgs :: [TyVar] -> Infer (M.Map TyVar Type, [Type])
 freshArgs params = do
-  pairs <- traverse (\param -> (,) param <$> freshType) params
+  pairs <- traverse (\param -> (,) param <$> fresh param) params
   pure (M.fromList pairs, map snd pairs)
+  where
+    fresh param
+      | isHiddenRow param = TypeRow <$> freshRow
+      | otherwise = freshType
 
 -- | One arm of a match. It binds the case's payload and answers the type
 -- every arm answers. The payload's type comes back beside it, because the
@@ -1776,8 +1796,7 @@ inferArm ops env cases row answer arm = case lookup (armCase arm) cases of
 namedRecord :: Decls -> TypeEnv -> Span -> RecordInfo -> [Type] -> [(Label, Expr Span)] -> Infer (Expr Typed, Row)
 namedRecord ops env ann info args fields = do
   row <- freshRow
-  let assign = M.fromList (zip (recordParams info) args)
-  declared <- traverse (\(f, ty) -> (,) f <$> fromSurface assign ty) (recordFields info)
+  declared <- zip (map fst (recordFields info)) <$> fromDeclared (recordOwner info) args (map snd (recordFields info))
   typed <- traverse (\field -> checkField ops env row (lookup (fst field) declared) field) fields
   let ty = TypeNamed (recordOwner info) args
   -- Say which field, rather than two records that do not match.
@@ -1795,7 +1814,7 @@ namedRecord ops env ann info args fields = do
 -- payload is checked against what the case carries.
 declaredCase :: Decls -> TypeEnv -> Span -> Label -> CaseInfo -> [Type] -> Expr Span -> Infer (Expr Typed, Row)
 declaredCase ops env ann name info args payload = do
-  expected <- fromSurface (M.fromList (zip (caseParams info) args)) (casePayload info)
+  expected <- maybe TypeUnit fst . uncons <$> fromDeclared (caseOwner info) args [casePayload info]
   (payload', row) <- checkAgainst ops env expected payload
   unify (exprAnn payload) expected (typeOf payload')
   pure (node ann (TypeNamed (caseOwner info) args) [] (Variant name payload'), row)
@@ -2728,6 +2747,7 @@ inferClause ops env assign residual answer heldType clause =
       TypeApply held args -> rigidsOf held <> foldMap rigidsOf args
       TypeArray held -> rigidsOf held
       TypeFun from row to -> foldMap rigidsOf from <> rigidsOfRow row <> rigidsOf to
+      TypeRow row -> rigidsOfRow row
     rigidsOfRow row = case row of
       RowExtend _ args rest -> foldMap rigidsOf args <> rigidsOfRow rest
       _ -> mempty
@@ -2814,7 +2834,25 @@ typeErrorMessage = \case
     let (a, b) = renderBothRows left right
      in "cannot match the effects " <> a <> " with " <> b
   OccursCheck {} -> "cannot build an infinite type"
-  RowOccursCheck {} -> "cannot build an infinite effect row"
+  RowOccursCheck _ var row ->
+    let (shown, self) = renderBothRows row (RowVar var)
+        holders = nub [baseName label | (Effect label, args) <- rowLabels row, occursRow var (RowExtend (Effect label) args RowEmpty)]
+     in case holders of
+          [] -> "cannot build an infinite effect row: " <> self <> " would have to be {" <> shown <> "}, which holds " <> self <> " again"
+          (holder : _) ->
+            let name = T.unpack holder
+             in "cannot build an infinite effect row: a function that "
+                  <> name
+                  <> " is given would perform "
+                  <> name
+                  <> " itself. The effects here are {"
+                  <> shown
+                  <> "}. Either a function given to "
+                  <> name
+                  <> " performs "
+                  <> name
+                  <> ", or a continuation is resumed outside the handler that serves "
+                  <> name
   RecursiveRow {} -> "cannot build an infinite effect row"
   MissingLabel _ (Effect label) _ -> "the effect " <> T.unpack (baseName label) <> " is not available here"
   UnboundVariable _ (Identifier identifier) ->
@@ -3024,9 +3062,11 @@ renderType names@(Names typeNames _) = \case
       <> ">"
   -- A message names a type the way its file did, without what linking
   -- added.
-  TypeNamed (TyName name) [] -> T.unpack (baseName name)
-  TypeNamed (TyName name) args ->
-    T.unpack (baseName name) <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
+  -- The hidden rows are not written, so a message leaves them off.
+  TypeNamed (TyName name) args -> case fst (splitRows args) of
+    [] -> T.unpack (baseName name)
+    written -> T.unpack (baseName name) <> "<" <> intercalate ", " (map (renderType names) written) <> ">"
+  TypeRow row -> "{" <> renderRow names row <> "}"
   TypeApply held args ->
     renderType names held <> "<" <> intercalate ", " (map (renderType names) args) <> ">"
   TypeArray held -> "Array<" <> renderType names held <> ">"
@@ -3057,11 +3097,11 @@ renderRow names@(Names _ rowNames) row = case row of
   RowVar var -> M.findWithDefault "?" var rowNames
   RowExtend (Effect label) args rest ->
     let applied
-          | null args = T.unpack (baseName label)
+          | null (fst (splitRows args)) = T.unpack (baseName label)
           | otherwise =
               T.unpack (baseName label)
                 <> "<"
-                <> intercalate ", " (map (renderType names) args)
+                <> intercalate ", " (map (renderType names) (fst (splitRows args)))
                 <> ">"
      in case renderRow names rest of
           "" -> applied
@@ -3087,6 +3127,7 @@ typeVarsInOrder = \case
   TypeUnit -> []
   TypeFun from row to ->
     concatMap typeVarsInOrder from <> typeVarsOfRowInOrder row <> typeVarsInOrder to
+  TypeRow row -> typeVarsOfRowInOrder row
 
 typeVarsOfRowInOrder :: Row -> [TypeVarId]
 typeVarsOfRowInOrder = \case
@@ -3113,9 +3154,12 @@ rowVarsOfTypeInOrder = \case
   TypeUnit -> []
   TypeFun from row to ->
     concatMap rowVarsOfTypeInOrder from <> rowVarsInOrder row <> rowVarsOfTypeInOrder to
+  TypeRow row -> rowVarsInOrder row
 
 rowVarsInOrder :: Row -> [RowVarId]
 rowVarsInOrder = \case
   RowEmpty -> []
   RowVar var -> [var]
-  RowExtend _ _ rest -> rowVarsInOrder rest
+  -- A label's arguments can hold rows: a function's, or a name's hidden
+  -- ones. A scheme quantifies those too, or every use would share them.
+  RowExtend _ args rest -> concatMap rowVarsOfTypeInOrder args <> rowVarsInOrder rest

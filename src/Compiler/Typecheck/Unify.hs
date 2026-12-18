@@ -90,6 +90,8 @@ unify ann left right = do
           toA' <- zonkType toA
           toB' <- zonkType toB
           unify ann toA' toB'
+    -- A hidden row of a name: the effects of one of its arrows.
+    go (TypeRow a) (TypeRow b) = unifyRow ann a b
     go a b = throwType (TypeMismatch ann a b)
 
 -- | A variable applied to arguments meets another type.
@@ -195,13 +197,17 @@ unifyRow ann left right = do
     go (RowVar a) row = bindRow ann a row
     go row (RowVar a) = bindRow ann a row
     go (RowExtend label args rest) row = do
+      let shared = rowTail rest == rowTail row
       residual <- rewriteRow ann label args row
-      -- The side condition. If the left tail is already solved, carrying on
-      -- would bind it a second time and the walk would not stop.
+      -- The side condition. If the rewrite grew the tail both rows share,
+      -- carrying on would bind it a second time and the walk would not
+      -- stop. A tail solved by unifying the label's arguments is not that:
+      -- they can hold the tail, as a hidden row of a name does.
       subst <- currentSubst
       case rowTail rest of
         Just tailVar
-          | M.member tailVar (substRows subst) ->
+          | shared,
+            M.member tailVar (substRows subst) ->
               throwType (RecursiveRow ann (RowExtend label args rest) row)
         _ -> pure ()
       rest' <- zonkRow rest
@@ -332,6 +338,7 @@ occursType var = go
     -- A row carries the arguments of every label it has, so a variable can
     -- hide in one. @a := unit -{error<a>}-> unit@ is caught here.
     go (TypeFun from row to) = any go from || goRow row || go to
+    go (TypeRow row) = goRow row
     goRow RowEmpty = False
     goRow (RowVar _) = False
     goRow (RowExtend _ args rest) = any go args || goRow rest
@@ -341,4 +348,16 @@ occursRow var = go
   where
     go RowEmpty = False
     go (RowVar other) = other == var
-    go (RowExtend _ _ rest) = go rest
+    -- A label's arguments can hold a row too: the effects of a function,
+    -- or a hidden row of a name. @e := <tasks<{e}>>@ is as infinite as
+    -- @e := <tasks | e>@.
+    go (RowExtend _ args rest) = any inType args || go rest
+    inType = \case
+      TypeFun from row to -> any inType from || go row || inType to
+      TypeRow row -> go row
+      TypeNamed _ args -> any inType args
+      TypeApply held args -> inType held || any inType args
+      TypeArray held -> inType held
+      TypeRecord fields _ -> any (inType . snd) fields
+      TypeVariant cases _ -> any (inType . snd) cases
+      _ -> False
