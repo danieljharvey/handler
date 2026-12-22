@@ -11,16 +11,17 @@ let rec count n =
   if n == 0 then
     perform get ()
   else
-    (let s = perform get (); let _u = perform put (s + 1); count (n - 1));
+    (let s = perform get (); let _u = perform put (s + 1); count (n - 1))
 
-handle
-  (
-    handle count 10 with state(s = perform read ()) {
-      return x -> { value: x, state: s },
-      get u k -> k s s,
-      put v k -> k () v
-    }
-  )
-with reader {
-  read u k -> k 5
-}
+let main =
+  handle
+    (
+      handle count 10 with state(s = perform read ()) {
+        return x -> { value: x, state: s },
+        get u k -> k s s,
+        put v k -> k () v
+      }
+    )
+  with reader {
+    read u k -> k 5
+  }

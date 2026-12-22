@@ -8,4 +8,4 @@ class Pretty a where Show a { pretty: a -> String }
 
 instance Pretty Box { pretty b = "box" }
 
-1
+let main = 1

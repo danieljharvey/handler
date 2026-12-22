@@ -1,5 +1,6 @@
 -- The error is in expect.hnd, so the message points there and not here.
-import "./expect.hnd" (same_int);
+import "./expect.hnd" (same_int)
 
-test "sums" = same_int "two" (1 + 1) 2;
-1
+test "sums" = same_int "two" (1 + 1) 2
+let main =
+  1

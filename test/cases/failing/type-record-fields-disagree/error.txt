@@ -1,6 +1,6 @@
 [error]: cannot match {x: Int} with {x: Int, y: Int}
-     ╭──▶ input@2:28-2:42
+     ╭──▶ input@2:39-2:53
      │
-   2 │ if true then { x: 1 } else { x: 1, y: 2 }
-     •                            ┬─────────────
+   2 │ let main = if true then { x: 1 } else { x: 1, y: 2 }
+     •                                       ┬─────────────
 ─────╯

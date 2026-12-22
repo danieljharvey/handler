@@ -4,10 +4,10 @@
 -- at y * width + x and a lookup is one step. A function here that has the
 -- name of a built-in uses the built-in in its own body, because a binding
 -- is not in scope in what it binds.
-import "./list.hnd" (List, Cons, Nil, concat, size as list_size, all_of, first);
+import "./list.hnd" (List, Cons, Nil, concat, size as list_size, all_of, first)
 import "./array.hnd" (
   from_list, indexed_map as indexed_map_array, zip_with as zip_with_array
-);
+)
 
 export type Grid<a> = { width: Int, height: Int, cells: Array<a> }
 
@@ -15,7 +15,7 @@ export type Grid<a> = { width: Int, height: Int, cells: Array<a> }
 export type Indexed<a> = { x: Int, y: Int, value: a }
 
 export let repeat width height value: Int -> Int -> a -> Grid<a> =
-  Grid { width: width, height: height, cells: repeat (width * height) value };
+  Grid { width: width, height: height, cells: repeat (width * height) value }
 
 -- None when the rows are not all one length, the way Matrix.fromArray says.
 export let from_rows rows: List<List<a>> -> Option<Grid<a>> =
@@ -31,16 +31,16 @@ export let from_rows rows: List<List<a>> -> Option<Grid<a>> =
       )
     else
       None
-  );
+  )
 
 -- The built-in get, under a name the grid's own get below does not hide.
-export let at xs i: Array<a> -> Int -> Option<a> = get xs i;
+export let at xs i: Array<a> -> Int -> Option<a> = get xs i
 
 let on_grid g x y: Grid<a> -> Int -> Int -> Bool =
-  x >= 0 && y >= 0 && x < g.width && y < g.height;
+  x >= 0 && y >= 0 && x < g.width && y < g.height
 
 export let get g x y: Grid<a> -> Int -> Int -> Option<a> =
-  if on_grid g x y then get g.cells (y * g.width + x) else None;
+  if on_grid g x y then get g.cells (y * g.width + x) else None
 
 export let indexed_map f g: (Int -> Int -> a -> b) -> Grid<a> -> Grid<b> =
   Grid {
@@ -49,14 +49,14 @@ export let indexed_map f g: (Int -> Int -> a -> b) -> Grid<a> -> Grid<b> =
     cells: indexed_map_array
       (\i value -> f (i % g.width) (i / g.width) value)
       g.cells
-  };
+  }
 
 -- A cell off the grid changes nothing, the way Matrix.set says.
 export let set g x y value: Grid<a> -> Int -> Int -> a -> Grid<a> =
   if on_grid g x y then
     { ...g, cells: set g.cells (y * g.width + x) value }
   else
-    g;
+    g
 
 -- The cells from i down to 0, with where each is, put in front of done.
 let rec indexed_from g i done =
@@ -69,18 +69,18 @@ let rec indexed_from g i done =
         }
       ),
     None -> done
-  };
+  }
 
 -- Every cell with where it is, row by row.
 export let to_indexed g: Grid<a> -> List<Indexed<a>> =
-  indexed_from g (size g.cells - 1) Nil;
+  indexed_from g (size g.cells - 1) Nil
 
 -- The cells of row y from x down to 0, put in front of done.
 let rec row_from g y x done =
   match get g x y with {
     Some value -> row_from g y (x - 1) (Cons { head: value, tail: done }),
     None -> done
-  };
+  }
 
 let rec rows_from g y done =
   if y < 0 then
@@ -91,17 +91,17 @@ let rec rows_from g y done =
         head: row_from g y (g.width - 1) Nil,
         tail: done
       }
-    );
+    )
 
 -- The rows, the first row first.
-export let to_rows g: Grid<a> -> List<List<a>> = rows_from g (g.height - 1) Nil;
+export let to_rows g: Grid<a> -> List<List<a>> = rows_from g (g.height - 1) Nil
 
 export let zip_cells f a b: (a -> b -> c) -> Grid<a> -> Grid<b> -> Grid<c> =
   Grid {
     width: a.width,
     height: a.height,
     cells: zip_with_array f a.cells b.cells
-  };
+  }
 
 test "a grid" =
   (
@@ -112,7 +112,7 @@ test "a grid" =
     perform equal { title: "off the edge", got: get g 3 0, want: None };
     perform equal { title: "below zero", got: get g (-1) 0, want: None };
     perform equal { title: "past the end of a row", got: get g 3 0, want: None }
-  );
+  )
 
 test "set and indexed" =
   (
@@ -145,9 +145,9 @@ test "set and indexed" =
         }
       }
     }
-  );
+  )
 
-let map_option_width o = match o with { Some g -> g.width, None -> -1 };
+let map_option_width o = match o with { Some g -> g.width, None -> -1 }
 test "from_rows" =
   (
     let row = Cons { head: 1, tail: Cons { head: 2, tail: Nil } };
@@ -176,4 +176,4 @@ test "from_rows" =
       ),
       want: -1
     }
-  );
+  )

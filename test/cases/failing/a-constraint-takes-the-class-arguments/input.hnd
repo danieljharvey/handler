@@ -1,4 +1,5 @@
 -- Functor is for a type that takes a type argument, and a here takes none.
-let same x: a -> a where Functor a = x;
+let same x: a -> a where Functor a = x
 
-1
+let main =
+  1

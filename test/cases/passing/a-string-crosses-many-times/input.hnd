@@ -11,6 +11,6 @@ let rec repeat n =
     (
       perform discard "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv";
       repeat (n - 1)
-    );
+    )
 
-repeat 2000
+let main = repeat 2000

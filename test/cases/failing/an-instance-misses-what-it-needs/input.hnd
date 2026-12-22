@@ -9,4 +9,4 @@ instance Show List<a> {
     match xs with { Nil -> "[]", Cons c -> show c.head ++ ":" ++ show c.tail }
 }
 
-1
+let main = 1

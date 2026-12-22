@@ -3,6 +3,6 @@
 -- not, so Con builds a variant of its own and the two do not agree.
 type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+let rec total xs = match xs with { Nil -> 0, Cons c -> c.head + total c.tail }
 
-total (Con { head: 1, tail: Nil })
+let main = total (Con { head: 1, tail: Nil })

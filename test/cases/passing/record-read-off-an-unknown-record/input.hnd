@@ -3,9 +3,9 @@
 --
 -- A record pattern in an arm is a run of field reads, so it opens one too,
 -- and the extra field the caller passes is what the tail stands for.
-let get r = r.x;
+let get r = r.x
 
 let area b =
-  (let p = b; let width = p.width; let height = p.height; width * height);
+  (let p = b; let width = p.width; let height = p.height; width * height)
 
-get { x: 3, y: 4 } + area { width: 3, height: 4, label: "big" }
+let main = get { x: 3, y: 4 } + area { width: 3, height: 4, label: "big" }

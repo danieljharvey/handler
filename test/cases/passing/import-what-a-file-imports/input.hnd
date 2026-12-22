@@ -1,5 +1,6 @@
 -- Everything here comes through prelude.hnd, which defines none of it. The
 -- effect brings its operation with it, there as here.
-import "./prelude.hnd" (double, thrice, counter);
+import "./prelude.hnd" (double, thrice, counter)
 
-handle double (thrice (perform next ())) with counter { next u k -> k 7 }
+let main =
+  handle double (thrice (perform next ())) with counter { next u k -> k 7 }

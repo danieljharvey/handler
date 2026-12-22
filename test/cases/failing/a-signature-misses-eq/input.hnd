@@ -1,4 +1,4 @@
 -- A signature says everything its binding needs, Eq too.
-let same x y: a -> a -> Bool = x == y;
+let same x y: a -> a -> Bool = x == y
 
-same 1 1
+let main = same 1 1

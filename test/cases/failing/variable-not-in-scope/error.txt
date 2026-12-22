@@ -1,6 +1,6 @@
 [error]: the variable x is not in scope
-     ╭──▶ input@1:1-1:2
+     ╭──▶ input@1:12-1:13
      │
-   1 │ x
-     • ┬
+   1 │ let main = x
+     •            ┬
 ─────╯

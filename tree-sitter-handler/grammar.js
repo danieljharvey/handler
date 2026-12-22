@@ -7,7 +7,8 @@
  *
  *   - a type declaration and an effect declaration may come in any order,
  *     where the compiler wants every type first;
- *   - a program may be only declarations, with no body yet.
+ *   - a block may hold a test or a declaration, which the compiler refuses
+ *     anywhere but in a file.
  *
  * `just grammar` regenerates src/parser.c from this. `just nvim` compiles
  * that and installs it.
@@ -40,19 +41,28 @@ module.exports = grammar({
   conflicts: $ => [[$.where_clause]],
 
   rules: {
-    // The declarations are items of the block or the library, so a type or
-    // an effect may come before the first statement or between any two.
+    // A file holds declarations and nothing else. Each one ends where the
+    // next starts, so nothing separates them: a ';' only splits the
+    // statements of a block. A program is a file that binds main.
     source_file: $ => seq(
       repeat($.import_declaration),
-      optional(choice($.block, $.library)),
+      repeat($._declaration),
     ),
 
-    // A file another imports binds values and runs nothing, so it has no
-    // expression at the end. The compiler says what is wrong with a
-    // statement here, so the grammar takes any.
-    library: $ => repeat1($._item),
+    _declaration: $ => choice(
+      $.binding,
+      $.recursive_binding,
+      $.test_declaration,
+      $.property_declaration,
+      $.bench_declaration,
+      $.export,
+      $.type_declaration,
+      $.effect_declaration,
+      $.class_declaration,
+      $.instance_declaration,
+    ),
 
-    // @import "./list.hnd" (list, Cons, size as count);@, and with
+    // @import "./list.hnd" (list, Cons, size as count)@, and with
     // @export@ in front it passes them on.
     import_declaration: $ => seq(
       optional('export'),
@@ -61,7 +71,6 @@ module.exports = grammar({
       '(',
       sepEnd(',', $.import_item),
       ')',
-      ';',
     ),
 
     // A name and what it is called here are the same kind of name. A lower
@@ -232,11 +241,10 @@ module.exports = grammar({
     block: $ => seq(repeat($._item), $._expression),
 
     // A type, an effect, a class or an instance may come between
-    // statements, the way a test may. The compiler takes one only in the block a file is, and says so
-    // anywhere else, so the grammar takes it in any block.
+    // statements, the way a test may. The compiler takes one only in a
+    // file, and says so anywhere else, so the grammar takes it in any block.
     _item: $ => choice(
       seq($._statement, ';'),
-      $.export,
       $.type_declaration,
       $.effect_declaration,
       $.class_declaration,
@@ -245,8 +253,8 @@ module.exports = grammar({
 
     _statement: $ => choice($.binding, $.recursive_binding, $.test_declaration, $.property_declaration, $.bench_declaration, $._expression),
 
-    // @test "title" = body@. The compiler takes one only in the block a file
-    // is, and says so anywhere else, so the grammar takes it in any block.
+    // @test "title" = body@. The compiler takes one only in a file, and says
+    // so anywhere else, so the grammar takes it in any block.
     test_declaration: $ => seq(
       'test',
       field('title', $.string),
@@ -283,7 +291,8 @@ module.exports = grammar({
     export: $ => seq(
       'export',
       choice(
-        seq(choice($.binding, $.recursive_binding), ';'),
+        $.binding,
+        $.recursive_binding,
         $.type_declaration,
         $.effect_declaration,
         $.class_declaration,

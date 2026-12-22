@@ -79,9 +79,9 @@ import Compiler.Types
 import Compiler.Unit (freeVars, renameExpr, shiftMadeUp)
 import Control.Monad (unless, when)
 import Control.Monad.State (State, evalState, get, modify, put)
-import Data.Char (digitToInt)
+import Data.Char (digitToInt, isAlphaNum, isSpace)
 import Data.Either (lefts, rights)
-import Data.Foldable (traverse_)
+import Data.Foldable (toList, traverse_)
 import Data.List (intercalate, nub, sortOn)
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
@@ -514,9 +514,10 @@ parseProgram input = do
 -- every line that starts with @type@ is read for its declaration first.
 parseSyntax :: Known -> Text -> Either ParseError (Program Span)
 parseSyntax imported input = do
-  program <- once (imported <> ahead)
-  let late = [t | t <- pTypes program, spanStart (tdSpan t) > spanStart (exprAnn (pBody program))]
-  if null late then pure program else once (imported <> ahead <> knownOf (pTypes program))
+  first <- once (imported <> ahead)
+  let late = [t | t <- pTypes first, spanStart (tdSpan t) > spanStart (exprAnn (pBody first))]
+  program <- if null late then pure first else once (imported <> ahead <> knownOf (pTypes first))
+  maybe (Right program) Left (looseExpression input program)
   where
     builtin = knownOf builtinTypes
     once known =
@@ -540,6 +541,51 @@ parseSyntax imported input = do
     -- its line starts to the end of the file. A type written with @export@
     -- is read from its @type@.
     lineAndAfter line declared = T.drop (T.length line - T.length declared) (snd (T.breakOn line input))
+
+-- | An expression a binding of the file took in, that starts at the left
+-- edge of a line.
+--
+-- A declaration ends where the next one starts, and an expression may go
+-- over several lines, so @let x = f@ and then @g 1@ on the next line reads
+-- as @let x = f g 1@. A file holds declarations only, and a line that
+-- starts at the left edge starts one, so an expression there is one that
+-- was meant to stand alone. The layout 'Compiler.Print' gives never puts
+-- one there.
+looseExpression :: Text -> Program Span -> Maybe ParseError
+looseExpression input program =
+  case sortOn spanStart [s | (from, e) <- declared, s <- toList e, spanStart s > from, spanEnd s > spanStart s, atEdge (spanStart s)] of
+    [] -> Nothing
+    (first : _) ->
+      let widest = maximum [spanEnd s | (_, e) <- declared, s <- toList e, spanStart s == spanStart first]
+       in Just (Syntax (Span (spanStart first) widest) "a file holds only declarations, and a line that starts at the left edge starts one, so this expression goes in a binding: what a program runs is let main = .." [])
+  where
+    -- A span with nothing in it is where the parser put something that
+    -- was not written, such as the () of an if with no else, and it may
+    -- start the next line.
+    --
+    -- What each binding and test binds, and where it starts. A name with
+    -- an @\@@ is one the parser made for an instance, which is not
+    -- written where its span says.
+    declared = chain (pBody program) <> [(spanStart (testSpan t), testBody t) | t <- pTests program]
+    chain (Expr at body) = case body of
+      Let (Identifier held) _ bound rest
+        | T.elem '@' held -> chain rest
+        | otherwise -> (spanStart at, bound) : chain rest
+      LetRec group rest ->
+        [(spanStart at, rbBody b) | b <- group, not (T.elem '@' (identifierText (rbName b)))] <> chain rest
+      _ -> []
+    identifierText (Identifier n) = n
+    -- Where each line that has something at its left edge starts.
+    edges =
+      S.fromList
+        [ at
+        | (at, line) <- zip (scanl (\n l -> n + T.length l + 1) 0 ls) ls,
+          at > 0,
+          Just (c, _) <- [T.uncons line],
+          not (isSpace c)
+        ]
+    ls = T.splitOn "\n" input
+    atEdge at = S.member at edges
 
 -- | The imports at the top of a file, and nothing after them.
 parseImports :: Text -> Either ParseError [ImportDecl]
@@ -619,8 +665,7 @@ preludeSource =
       "      );",
       "    build 0 (size xs)",
       "  )",
-      "}",
-      "()"
+      "}"
     ]
 
 -- | 'preludeSource' read: its classes, and its instances, each with the
@@ -668,10 +713,34 @@ withoutBuiltins e = case exprBody e of
   where
     builtinNames = [held | (i, _) <- builtinInstances, held <- inDictionary i : map snd (inMethods i)]
 
--- | Parse a block with no declarations. A @perform@ cannot resolve without
--- a declaration, so this rejects one.
+-- | Parse declarations and then one block, the way brackets hold one: its
+-- statements split by @;@. A file holds declarations only, so this is not
+-- a file. A @perform@ cannot resolve without a declaration, so this rejects
+-- one that has none.
 parseExpr :: Text -> Either ParseError (Expr Span)
-parseExpr = fmap (withoutBuiltins . pBody) . parseProgram
+parseExpr input = do
+  program <- case evalState (runParserT (spaceConsumer *> declaredBlock <* eof) "input" input) (knownOf builtinTypes) of
+    Left err -> Left (syntaxError err)
+    Right program -> Right program
+  withoutBuiltins . pBody <$> either (Left . Resolve) Right (resolve program)
+  where
+    declaredBlock = do
+      declared <- many (Left <$> typeDeclParser <|> Right . Left <$> effectDeclParser <|> Right . Right <$> classDeclParser)
+      let types = lefts declared
+      modify (<> knownOf types)
+      body <- blockParser
+      pure
+        Program
+          { pImports = [],
+            pTypes = types,
+            pDecls = lefts (rights declared),
+            pClasses = rights (rights declared),
+            pInstances = [],
+            pBody = body,
+            pExports = [],
+            pTests = [],
+            pEntry = True
+          }
 
 -------------------------------------------------------------------------------
 -- lexer
@@ -960,11 +1029,16 @@ fieldSeparator = () <$ symbol ":"
 -- declarations
 -------------------------------------------------------------------------------
 
--- | The declarations in any order, then one block.
+-- | The declarations a file holds, and nothing else.
 --
 -- A type and an effect are told apart by the keyword each starts with, so
 -- neither has to come first. The two lists keep the order the source gave
 -- them, and 'Compiler.Print' puts them back where they were.
+--
+-- A file that binds @main@ is a program, and @main@ is what it runs. Its
+-- block ends with @main@, written nowhere, so nothing after the parser has
+-- to know where the value came from. A file that binds no @main@ is a
+-- library, and its block ends with a @()@ written nowhere.
 programParser :: Parser (Program Span)
 programParser = do
   imports <- many importParser
@@ -973,7 +1047,9 @@ programParser = do
       types = lefts declared
   imported <- get
   put (imported <> knownOf types)
-  (body, items) <- topBlockParser
+  (block, items) <- topBlockParser
+  let entry = bindsMain block
+      body = if entry then endWithMain block else block
   pure
     Program
       { pImports = imports,
@@ -984,7 +1060,7 @@ programParser = do
         pBody = body,
         pExports = [at | (_, Just at) <- marked] <> [at | TopExport at <- items],
         pTests = [t | TopTest t <- items],
-        pEntry = not (endsEmpty body)
+        pEntry = entry
       }
   where
     -- A declaration before the block, with @export@ in front or not. The
@@ -994,16 +1070,33 @@ programParser = do
       exported <- option False (True <$ try (keyword "export" <* lookAhead (keyword "type" <|> keyword "effect" <|> keyword "class")))
       at <- getOffset
       x <- p
+      endOfDeclaration
       pure (x, if exported then Just at else Nothing)
-    -- The @()@ 'topBlockParser' puts where a library has no expression is
-    -- the only one with nothing written under it.
-    endsEmpty (Expr at body) = case body of
-      Let _ _ _ rest -> endsEmpty rest
-      LetRec _ rest -> endsEmpty rest
-      Lit LUnit -> spanStart at == spanEnd at
+    main = Identifier "main"
+    bindsMain (Expr _ body) = case body of
+      Let held _ _ rest -> held == main || bindsMain rest
+      LetRec group rest -> any ((== main) . rbName) group || bindsMain rest
       _ -> False
+    -- The @()@ 'topBlockParser' put at the end becomes @main@, with the same
+    -- empty span, so the printer still writes nothing there.
+    endWithMain (Expr at body) = Expr at $ case body of
+      Let held said bound rest -> Let held said bound (endWithMain rest)
+      LetRec group rest -> LetRec group (endWithMain rest)
+      Lit LUnit -> Var main
+      other -> other
 
--- | @import "./list.hnd" (list, Cons, Nil, length as size);@
+-- | A declaration ends where the next one starts, so nothing follows it.
+-- A @;@ splits the statements of a block, and a file is not a block.
+endOfDeclaration :: Parser ()
+endOfDeclaration = do
+  at <- getOffset
+  -- Hidden, so an error after a declaration does not say a ; would do.
+  found <- optional (hidden (symbol ";"))
+  case found of
+    Just _ -> failAt at "a declaration needs no ;: a ; only splits the statements of a block"
+    Nothing -> pure ()
+
+-- | @import "./list.hnd" (list, Cons, Nil, length as size)@
 --
 -- @as@ is a word only here, so a program can still bind a name @as@. A name
 -- and what it is called here are the same kind of name: a constructor
@@ -1021,8 +1114,8 @@ importParser = do
   path <- stringLiteral
   pathEnd <- getOffset
   items <- parensList itemParser
-  _ <- symbol ";"
   end <- getOffset
+  endOfDeclaration
   pure (ImportDecl (Span start end) path (Span pathStart pathEnd) items exported)
   where
     parensList item = between (symbol "(") (symbol ")") (item `sepEndBy` symbol ",")
@@ -2122,9 +2215,10 @@ lambdaParser = spanned $ do
 blockParser :: Parser (Expr Span)
 blockParser = fst <$> blockParserWith False
 
--- | The block a file is. A library file has no expression at the end, so
--- this one may stop after a @;@, or before anything at all, where the file
--- does. What it stops with is a @()@ with nothing written under it.
+-- | The block a file is: declarations only, each ending where the next
+-- starts, with no @;@ between them and no expression at the end. What it
+-- stops with is a @()@ with nothing written under it, which
+-- 'programParser' makes @main@ in a program.
 --
 -- It is also the one block a test may be in, and the tests come back beside
 -- it rather than in it.
@@ -2151,15 +2245,24 @@ libraryEnd = do
 blockParserWith :: Bool -> Parser (Expr Span, [TopItem])
 blockParserWith top = do
   start <- getOffset
-  choice ((if top then [test, declared, instance' start, exported] else [testNotHere, declaredNotHere, exportNotHere]) <> [binding start, plain start])
+  choice ((if top then [test, declared, instance' start, exported, binding start, loose] else [testNotHere, declaredNotHere, exportNotHere, binding start, plain start]))
   where
     rest
-      | top = ((,[]) <$> libraryEnd) <|> blockParserWith top
+      | top = ((,[]) <$> libraryEnd) <|> (stray *> blockParserWith top)
       | otherwise = blockParserWith top
+
+    -- What comes after a declaration starts the next one. A character that
+    -- starts no declaration and no expression is reported alone, before a
+    -- keyword is tried, or the error would show as many characters as the
+    -- longest keyword has.
+    stray = do
+      c <- lookAhead anySingle
+      unless (isAlphaNum c || c `elem` ("_([{\"'\\-" :: String)) $
+        M.failure (Just (M.Tokens (c NE.:| []))) (S.singleton (M.Label ('a' NE.:| " declaration")))
 
     test = do
       decl <- testParser
-      _ <- symbol ";"
+      endOfDeclaration
       (body, items) <- rest
       pure (body, TopTest decl : items)
 
@@ -2167,6 +2270,7 @@ blockParserWith top = do
     -- them. A type's cases are known from here on.
     declared = do
       item <- TopType <$> typeDeclParser <|> TopEffect <$> effectDeclParser <|> TopClass <$> classDeclParser
+      endOfDeclaration
       case item of
         TopType t -> modify (<> knownOf [t])
         _ -> pure ()
@@ -2177,6 +2281,7 @@ blockParserWith top = do
     -- separates it from what comes next, the way nothing does a type.
     instance' start = do
       (decl, build) <- instanceParser
+      endOfDeclaration
       (body, items) <- rest
       pure (wrap start build body, TopInstance decl : items)
 
@@ -2206,12 +2311,21 @@ blockParserWith top = do
       failAt at "a test goes in the block a file is, where it sees only the bindings above it"
 
     -- A @let@ commits as soon as its keyword is read, so a missing @;@ is
-    -- reported where it is missing.
+    -- reported where it is missing. In the block a file is, a @let@ is a
+    -- declaration, and takes none.
     binding start = do
       build <- letBindingParser
-      _ <- symbol ";"
+      if top then endOfDeclaration else () <$ symbol ";"
       (body, tests) <- rest
       pure (wrap start build body, tests)
+
+    -- A file holds declarations only. An expression that does something
+    -- goes in a binding: what a program runs is its @main@. The expression
+    -- is read first, so one that does not parse says what is wrong with it.
+    loose = do
+      at <- getOffset
+      _ <- lookAhead exprParser
+      failAt at "a file holds only declarations, so this expression goes in a binding: what a program runs is let main = .."
 
     -- An expression before a @;@ binds a name nothing reads. That is what
     -- makes @perform print 1; 2@ a block of two statements.

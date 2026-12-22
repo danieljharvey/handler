@@ -3,6 +3,6 @@
 -- copy is a loop: a copy that recursed once per frame ran out of stack.
 effect reader { read: Unit -> Int }
 
-let rec down n = if n == 0 then perform read () else 1 + down (n - 1);
+let rec down n = if n == 0 then perform read () else 1 + down (n - 1)
 
-handle down 50000 with reader { read x k -> 1 + k 0 }
+let main = handle down 50000 with reader { read x k -> 1 + k 0 }

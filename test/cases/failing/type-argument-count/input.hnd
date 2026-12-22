@@ -3,4 +3,5 @@
 type Pair<a, b> = { left: a, right: b }
 type Wrong = { held: Pair<Int> }
 
-{ held: { left: 1, right: 2 } }
+let main =
+  { held: { left: 1, right: 2 } }

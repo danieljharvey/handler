@@ -3,14 +3,14 @@
 export type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 let rec size xs =
-  match xs with { Nil -> 0, Cons { head, tail } -> 1 + size tail };
+  match xs with { Nil -> 0, Cons { head, tail } -> 1 + size tail }
 
 -- Whether anything in the list is kept by the test.
 export let rec any_of xs keep =
   match xs with {
     Nil -> false,
     Cons { head, tail } -> keep head || any_of tail keep
-  };
+  }
 
 -- Every element but the last. A snake that moves loses its tail.
 export let rec drop_last xs =
@@ -21,7 +21,7 @@ export let rec drop_last xs =
         Nil -> Nil,
         Cons -> Cons { head: head, tail: drop_last tail }
       }
-  };
+  }
 test "size" =
   (
     perform equal { title: "none", got: size Nil, want: 0 };
@@ -30,13 +30,13 @@ test "size" =
       got: size (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }),
       want: 2
     }
-  );
+  )
 test "any_of" =
   (
     let xs = Cons { head: 1, tail: Cons { head: 5, tail: Nil } };
     perform check { title: "found", ok: any_of xs (\x -> x == 5) };
     perform check { title: "not found", ok: not (any_of xs (\x -> x == 3)) }
-  );
+  )
 test "drop_last" =
   perform equal {
     title: "two of three",
@@ -47,4 +47,4 @@ test "drop_last" =
       }
     ),
     want: Cons { head: 1, tail: Cons { head: 2, tail: Nil } }
-  };
+  }

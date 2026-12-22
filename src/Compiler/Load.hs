@@ -97,12 +97,15 @@ data ImportError
     NotExported Span Text FilePath
   | -- | Two things in one file's scope have one name.
     NamedTwice Span Text
-  | -- | A library runs something, where it should only bind.
+  | -- | A library runs something, where it should only bind: a binding
+    -- that performs when it is bound.
     LibraryRuns Span
+  | -- | A library binds main, which only the file a build starts from runs.
+    LibraryHasMain Span
   | -- | A library binding calls a function that performs: where the first
     -- binding that calls is, and an effect the library performs.
     LibraryPerforms Span Text
-  | -- | The file a build starts from has no expression to run.
+  | -- | The file a build starts from binds no main to run.
     NoEntry Span
   | -- | A case the file uses and does not import, which a file it imports
     -- from defines: the case, its type, and the file.
@@ -492,13 +495,13 @@ visitAs role files path stack done = do
     _ -> do
       program <- either (Left . parseFailed) Right (parseSyntax (knownIn scope (doneModules done')) source)
       -- A library binds and runs nothing, and the file a build starts from
-      -- ends in what it runs.
+      -- binds main, which is what it runs.
       let units = splitUnits program
       case role of
         Printed -> pure ()
         Entry -> unless (pEntry program) (Left (importFailed (NoEntry (exprAnn (pBody program)))))
         Library -> do
-          when (pEntry program) (Left (importFailed (LibraryRuns (exprAnn (unitEntry units)))))
+          when (pEntry program) (Left (importFailed (LibraryHasMain (mainSpan (pBody program)))))
           case exprBody (unitEntry units) of
             Lit LUnit | emptySpan (exprAnn (unitEntry units)) -> pure ()
             _ -> Left (importFailed (LibraryRuns (exprAnn (unitEntry units))))
@@ -1352,6 +1355,16 @@ renderLoadError entrySource = \case
   LibraryParse path source err -> relabel path (renderParseError source err)
   LibraryType path source err -> relabel path (renderTypeError source err)
 
+-- | Where a file's block binds main: from its @let@ to the end of what it
+-- binds. A binding's own span covers the rest of the block too.
+mainSpan :: Expr Span -> Span
+mainSpan (Expr at body) = case body of
+  Let (Identifier "main") _ bound _ -> Span (spanStart at) (spanEnd (exprAnn bound))
+  LetRec group _ | any ((== Identifier "main") . rbName) group -> Span (spanStart at) (maximum (map (spanEnd . exprAnn . rbBody) group))
+  Let _ _ _ rest -> mainSpan rest
+  LetRec _ rest -> mainSpan rest
+  _ -> at
+
 importSpan :: ImportError -> Span
 importSpan = \case
   NoSuchFile s _ -> s
@@ -1360,6 +1373,7 @@ importSpan = \case
   NotExported s _ _ -> s
   NamedTwice s _ -> s
   LibraryRuns s -> s
+  LibraryHasMain s -> s
   LibraryPerforms s _ -> s
   NoEntry s -> s
   CaseNotImported s _ _ _ -> s
@@ -1374,9 +1388,10 @@ importMessage = \case
   NotDefined _ (Just kind) n path ->
     path <> " has no " <> kindNoun kind <> " called " <> T.unpack n
   NamedTwice _ n -> "two things here are called " <> T.unpack n
-  LibraryRuns _ -> "a file that is imported binds values and runs nothing, so it ends with its last binding"
+  LibraryRuns _ -> "a file that is imported runs nothing, so no binding of it performs when it is bound"
+  LibraryHasMain _ -> "a file that is imported binds no main: only the file a build starts from runs"
   LibraryPerforms _ e -> "a file that is imported performs nothing, and a binding here calls something that performs " <> T.unpack e
-  NoEntry _ -> "the program has no expression at the end to run"
+  NoEntry _ -> "the program binds no main to run: what a program runs is let main = .."
   -- A record type's constructor is the type's own name.
   CaseNotImported _ c t path
     | c == t -> T.unpack c <> " is not imported. It builds the record type " <> T.unpack t <> ", from " <> path <> ", so import the type from there"

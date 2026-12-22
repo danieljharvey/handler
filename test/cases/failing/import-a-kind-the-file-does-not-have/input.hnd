@@ -1,5 +1,6 @@
 -- point.hnd has a type called Point and a function called point, but no
 -- effect.
-import "./point.hnd" (effect point);
+import "./point.hnd" (effect point)
 
-1
+let main =
+  1

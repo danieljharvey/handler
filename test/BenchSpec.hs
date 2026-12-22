@@ -55,25 +55,25 @@ benchTests =
 counting, wrong, overflowing :: Text
 counting =
   T.unlines
-    [ "let rec count acc n = if n == 0 then acc else count (acc + 1) (n - 1);",
+    [ "let rec count acc n = if n == 0 then acc else count (acc + 1) (n - 1)",
       "",
-      "bench \"count\" n = perform equal { title: \"counts\", got: count 0 n, want: n };",
+      "bench \"count\" n = perform equal { title: \"counts\", got: count 0 n, want: n }",
       "",
-      "0"
+      "let main = 0"
     ]
 wrong =
   T.unlines
-    [ "let rec count acc n = if n == 0 then acc else count (acc + 1) (n - 1);",
+    [ "let rec count acc n = if n == 0 then acc else count (acc + 1) (n - 1)",
       "",
-      "bench \"off by one\" n = perform equal { title: \"counts\", got: count 0 n, want: n + 1 };",
+      "bench \"off by one\" n = perform equal { title: \"counts\", got: count 0 n, want: n + 1 }",
       "",
-      "0"
+      "let main = 0"
     ]
 overflowing =
   T.unlines
-    [ "bench \"square\" n = perform equal { title: \"halved\", got: n * n / n, want: n };",
+    [ "bench \"square\" n = perform equal { title: \"halved\", got: n * n / n, want: n }",
       "",
-      "0"
+      "let main = 0"
     ]
 
 -- | Time a file's benches with a cache of its own, and what it reports.

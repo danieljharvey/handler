@@ -1,9 +1,6 @@
--- A test has only what is bound without running anything. seed is read
--- from the host, so a test would have to run the program to have it.
+-- A test has only what is bound without running anything. main reads from
+-- the host, so a test would have to run the program to have it.
 effect console { read: Unit -> Int }
 
-let seed = perform read ();
-
-test "seed" = perform check { title: "one", ok: seed == 1 };
-
-seed
+let main = perform read ()
+test "main" = perform check { title: "one", ok: main == 1 }

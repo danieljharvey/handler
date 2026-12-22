@@ -3,6 +3,6 @@
 -- so the row would hold itself.
 effect spawn { fork: (Unit -> Unit) -> Unit }
 
-let rec go u: Unit -> Unit = perform fork go;
+let rec go u: Unit -> Unit = perform fork go
 
-handle go () with spawn { return x -> x, fork f k -> k () }
+let main = handle go () with spawn { return x -> x, fork f k -> k () }

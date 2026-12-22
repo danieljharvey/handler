@@ -1,6 +1,6 @@
 [error]: no effect named nope is declared
-     ╭──▶ input@3:1-3:45
+     ╭──▶ input@4:3-4:47
      │
-   3 │ handle 1 with nope { print_int i k -> k () }
-     • ┬───────────────────────────────────────────
+   4 │   handle 1 with nope { print_int i k -> k () }
+     •   ┬───────────────────────────────────────────
 ─────╯

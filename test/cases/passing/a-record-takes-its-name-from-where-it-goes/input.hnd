@@ -9,24 +9,25 @@ type Next<s> = < Over: s, Waits: Wait<s> >
 
 effect host { place: Point -> Int }
 
-let total p: Point -> Int = p.x + p.y;
+let total p: Point -> Int = p.x + p.y
 
-let origin: Point = { x: 0, y: 0 };
+let origin: Point = { x: 0, y: 0 }
 
-let step: Next<Point> = Waits { key: "k", resume: \n -> { x: n, y: n } };
+let step: Next<Point> = Waits { key: "k", resume: \n -> { x: n, y: n } }
 
-let pick flag: Bool -> Point = if flag then { x: 1, y: 1 } else { x: 2, y: 2 };
+let pick flag: Bool -> Point = if flag then { x: 1, y: 1 } else { x: 2, y: 2 }
 
-let resumed = match step with { Over p -> p, Waits w -> w.resume 5 };
+let resumed = match step with { Over p -> p, Waits w -> w.resume 5 }
 
 let placed =
   handle perform place { x: 3, y: 4 } with host {
     return n -> n,
     place p k -> k (total p)
-  };
+  }
 
-total { x: 1, y: 2 }
-  + total origin
-  + total (pick false)
-  + total resumed
-  + placed
+let main =
+  total { x: 1, y: 2 }
+    + total origin
+    + total (pick false)
+    + total resumed
+    + placed

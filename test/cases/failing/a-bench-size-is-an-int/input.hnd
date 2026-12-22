@@ -1,5 +1,5 @@
 -- A bench's one parameter is its size, and the harness gives it an Int.
 bench "a word" s: String -> Unit =
-  perform check { title: "short", ok: length s < 5 };
+  perform check { title: "short", ok: length s < 5 }
 
-1
+let main = 1

@@ -4,8 +4,9 @@ effect reader { read: Unit -> Int }
 
 effect writer { print: Int -> Unit }
 
-handle
-  (let _a = perform read (); let b = perform read (); perform print b)
-with reader {
-  read x k -> k 1
-}
+let main =
+  handle
+    (let _a = perform read (); let b = perform read (); perform print b)
+  with reader {
+    read x k -> k 1
+  }

@@ -13,15 +13,16 @@ let rec last xs =
     Cons { head, tail: Nil } -> head,
     Cons { tail } -> last tail,
     Nil -> 0
-  };
-
-let open b = match b with { Box { inner: Wrap n } -> n };
-
-last (
-  Cons {
-    head: 1,
-    tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } }
   }
-)
-  * 10
-  + open (Box { inner: Wrap 4 })
+
+let open b = match b with { Box { inner: Wrap n } -> n }
+
+let main =
+  last (
+    Cons {
+      head: 1,
+      tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } }
+    }
+  )
+    * 10
+    + open (Box { inner: Wrap 4 })

@@ -575,7 +575,7 @@ typecheckCachedWith ::
 typecheckCachedWith imported cache program =
   first4 (fmap (\(body, (answer, imports)) -> (program {pBody = widenInt64 table body, pTests = []}, answer, imports))) $
     checkUnits imported cache program $ \ops env expr -> do
-      (body, row) <- infer ops env expr
+      (body, row) <- inferFile ops env expr
       closeRow row
       -- What nothing said is a number of another type is an int.
       settleNumbers (const True)
@@ -713,7 +713,7 @@ typecheckEveryUnitWith imported (TypeCache cache) program =
        in (reverse errors <> lastErrors, reverse typed <> lastTyped, TypeCache used)
 
     checkRest env expr = do
-      (tree, row) <- infer ops env expr
+      (tree, row) <- inferFile ops env expr
       closeRow row
       elaborated <- elaborate ops tree
       subst <- currentSubst
@@ -1270,6 +1270,38 @@ node ann ty binders = Expr (Typed ann ty binders)
 --
 -- The tree comes back with that type on every node. The types are the ones
 -- known when each node was done, so they still need the final substitution.
+-- | What is left of a file's block once its value units are checked: the
+-- bindings of the file, and then main. It is checked the way 'infer'
+-- checks a block, and a binding other than main may not perform where it
+-- is bound. A function runs nothing until it is called, so it may perform
+-- when it runs. A binding of a group is a function.
+--
+-- A library has no main, so none of its bindings may perform.
+inferFile :: Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, Row)
+inferFile ops env (Expr ann body) = case body of
+  Let identifier said bound letBody -> do
+    (bound', boundRow, scheme) <- inferBinding ops env (identifier, exprAnn bound) said bound
+    -- main is what the program runs. A keyword is a name only the compiler
+    -- binds: a test's run, or a property or a bench, in the program the
+    -- test harness builds.
+    when (identifier `notElem` map Identifier ["main", "test", "property", "bench"]) $ do
+      performed <- rowLabels <$> zonkRow boundRow
+      case performed of
+        (label, _) : _ -> throwType (TopLevelPerforms (exprAnn bound) identifier label)
+        [] -> pure ()
+    (letBody', row) <- inferFile ops (M.insert identifier scheme env) letBody
+    unifyRow ann boundRow row
+    pure
+      ( node ann (typeOf letBody') [typeOf bound'] (Let identifier said bound' letBody'),
+        row
+      )
+  LetRec group letBody -> do
+    (typed, binders, schemes) <- inferGroup ops env group
+    let outer = foldr (\(b, scheme) -> M.insert (rbName b) scheme) env (zip group schemes)
+    (letBody', row) <- inferFile ops outer letBody
+    pure (node ann (typeOf letBody') binders (LetRec typed letBody'), row)
+  _ -> infer ops env (Expr ann body)
+
 infer :: Decls -> TypeEnv -> Expr Span -> Infer (Expr Typed, Row)
 infer ops env (Expr ann body) = case body of
   -- A whole number in 32 bits is an int or an Int64, whichever its use
@@ -2794,6 +2826,7 @@ typeErrorSpan = \case
   UnknownType s _ -> s
   UnknownOperation s _ -> s
   PolymorphicBoundaryEffect s _ -> s
+  TopLevelPerforms s _ _ -> s
   SignatureTooGeneral s _ _ -> s
   SignatureVariableTied s _ -> s
   RigidEscapes s _ -> s
@@ -2891,14 +2924,14 @@ typeErrorMessage = \case
      in "a " <> name <> " is built with its fields written: " <> name <> " { .. }"
   EqualNotComparable _ (TypeVar _) ->
     "equal has to know what it compares, and nothing here says."
-      <> " A binding around it would take Eq of it, and this is not in one"
+      <> " A binding around it would take Eq of it, and main takes nothing: it is what the program runs"
   EqualNotComparable _ other ->
     "equal cannot compare "
       <> renderOne other
       <> ". It compares the way == does, and == cannot either"
   NotComparable _ (TypeVar _) ->
     "== has to know what it compares, and nothing here says."
-      <> " A binding around it would take Eq of it, and this is not in one"
+      <> " A binding around it would take Eq of it, and main takes nothing: it is what the program runs"
   NotComparable _ (TypeRigid (TyVar name) _) ->
     "== cannot compare " <> T.unpack name <> ", because the operation says it is any type"
   NotComparable _ other ->
@@ -2912,6 +2945,14 @@ typeErrorMessage = \case
     "no effect declares the operation " <> T.unpack operation
   PolymorphicBoundaryEffect _ (Effect label) ->
     "the effect " <> T.unpack label <> " is polymorphic, so it cannot be an import"
+  TopLevelPerforms _ (Identifier held) (Effect label) ->
+    let name = T.unpack (baseName held)
+     in name
+          <> " performs "
+          <> T.unpack (baseName label)
+          <> " where it is bound, and only main may: main is what the program runs. Give "
+          <> name
+          <> " a parameter, so it runs when it is called, or move it into main"
   SignatureTooGeneral _ (TyVar wrote) got ->
     "the signature says "
       <> T.unpack wrote

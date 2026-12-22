@@ -2,4 +2,4 @@
 -- carries nothing is a case with no payload.
 type Shape = < Box: { width: Int, height: Int }, Dot: Int, Gone >
 
-Box { width: 3, height: 4 }
+let main = Box { width: 3, height: 4 }

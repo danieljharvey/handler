@@ -3,11 +3,11 @@
 -- of the function's own, brought by an earlier copy, and putting the types
 -- in again and again made a type that never ended: this program never
 -- finished building. Each is put in once now.
-import "./array.hnd" (to_list, map as map_array);
-import "./list.hnd" (Cons, Nil);
+import "./array.hnd" (to_list, map as map_array)
+import "./list.hnd" (Cons, Nil)
 
-let values m = to_list (map_array (\e -> e.value) m);
+let values m = to_list (map_array (\e -> e.value) m)
 
-let vs = values [{ value: 2 }];
+let vs = values [{ value: 2 }]
 
-match vs with { Nil -> 0, Cons c -> c.head }
+let main = match vs with { Nil -> 0, Cons c -> c.head }

@@ -5,4 +5,5 @@ class Describe a { describe: a -> String }
 
 instance Describe Inches { describe n = "inches" }
 
-1
+let main =
+  1

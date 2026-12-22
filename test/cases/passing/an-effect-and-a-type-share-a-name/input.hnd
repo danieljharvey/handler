@@ -5,6 +5,4 @@ type Sink = < Full, Empty >
 
 effect sink { discard: Int -> Unit }
 
-perform discard 1;
-
-Full
+let main = (perform discard 1; Full)

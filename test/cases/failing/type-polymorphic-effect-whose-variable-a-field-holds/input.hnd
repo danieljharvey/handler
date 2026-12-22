@@ -4,4 +4,4 @@ type Held<k> = < One: k, Many: Array<Held<k>> >
 
 effect sink { show: Held<k> -> Int }
 
-perform show (One 3)
+let main = perform show (One 3)

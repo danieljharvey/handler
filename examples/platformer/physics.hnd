@@ -9,37 +9,37 @@
 -- Every egg falls down so far. The heavy egg smashes crates, the bouncy egg
 -- never stops bouncing, and the float egg falls slowly. The sticky egg, and
 -- gravity that is not down, come later.
-import "../egg/lib/number.hnd" (floor_div, modulo, min, max);
-import "../egg/lib/grid.hnd" (repeat, indexed_map);
-import "../egg/lib/list.hnd" (List, Cons, Nil, range, append, concat);
-import "./board.hnd" (Board, solid_at, cell_at, set_cell);
+import "../egg/lib/number.hnd" (floor_div, modulo, min, max)
+import "../egg/lib/grid.hnd" (repeat, indexed_map)
+import "../egg/lib/list.hnd" (List, Cons, Nil, range, append, concat)
+import "./board.hnd" (Board, solid_at, cell_at, set_cell)
 import "./tiles.hnd" (
   EggKind, Cell, sky, Ground, Crate, Normal, Bouncy, Float, Sticky
-);
+)
 
 -- 256ths of a pixel in a pixel.
-export let unit = 256;
+export let unit = 256
 
 -- A cell is 32 pixels, an egg 28.
-export let cell_size = 32 * unit;
+export let cell_size = 32 * unit
 
-export let egg_size = 28 * unit;
+export let egg_size = 28 * unit
 
 -- 2200 pixels a second, every second.
-export let gravity = 156;
+export let gravity = 156
 
 -- 640 pixels a second, up.
-let jump_speed = 2731;
+let jump_speed = 2731
 
 -- 950 pixels a second, down.
-export let max_fall = 4053;
+export let max_fall = 4053
 
 -- 190 pixels a second.
-let walk_speed = 811;
+let walk_speed = 811
 
 -- What holds a sticky egg to its surface: 360 pixels a second toward it.
 -- It crawls at the speed the others walk.
-let stick_speed = 1536;
+let stick_speed = 1536
 
 -- How an egg falls: its gravity, how fast it jumps, and how fast it may fall.
 export type Fall = { gravity: Int, jump: Int, max_fall: Int }
@@ -51,23 +51,23 @@ let fall_of k: EggKind -> Fall =
   match k with {
     Float -> Fall { gravity: 63, jump: 1899, max_fall: 939 },
     _ -> Fall { gravity: gravity, jump: jump_speed, max_fall: max_fall }
-  };
+  }
 
 -- A bouncy egg keeps 85 hundredths of its speed when it lands, and leaves
 -- the ground at no less than 375 pixels a second, so it never comes to rest.
-let bounce_keeps = 85;
+let bounce_keeps = 85
 
-let bounce_floor = 1600;
+let bounce_floor = 1600
 
 -- How far in from each side an egg's feet are, so an egg mostly over a hole
 -- drops into it rather than walking over it. See FOOT_INSET in game.rs.
-let foot_inset = 6 * unit;
+let foot_inset = 6 * unit
 
 -- One of the four ways along the board's axes: x and y are each -1, 0 or 1,
 -- and one of them is 0. An egg falls along its own.
 export type Direction = { x: Int, y: Int }
 
-export let down = Direction { x: 0, y: 1 };
+export let down = Direction { x: 0, y: 1 }
 
 -- The way a quarter turn clockwise means, for a start tile or a teleporter:
 -- none is down, and each turn after turns down to left, up, then right.
@@ -77,7 +77,7 @@ export let gravity_of turn: Int -> Direction =
     2 -> Direction { x: 0, y: -1 },
     3 -> Direction { x: 1, y: 0 },
     other -> down
-  };
+  }
 
 -- A finger on the screen, as the host saw it since it last said: its id,
 -- where it landed and where it is now, in pixels of the view. fresh says it
@@ -148,7 +148,7 @@ export let nothing =
     drag: false,
     loaded: false,
     touches: []
-  };
+  }
 
 -- night is the layer the egg is in. A lock is set while the egg stands on
 -- what it locks, so a teleporter, a switch or a splitter fires once an
@@ -192,16 +192,16 @@ export let egg_at gx gy kind: Int -> Int -> EggKind -> Egg =
     carried: Nil,
     id: -1,
     grav: down
-  };
+  }
 
 -- Whether any cell of a column, rows from low to high, is solid.
 export let rec solid_column b gx low high: Board -> Int -> Int -> Int -> Bool =
-  low <= high && (solid_at b gx low || solid_column b gx (low + 1) high);
+  low <= high && (solid_at b gx low || solid_column b gx (low + 1) high)
 
 let rec solid_row b gy low high: Board -> Int -> Int -> Int -> Bool =
-  low <= high && (solid_at b low gy || solid_row b gy (low + 1) high);
+  low <= high && (solid_at b low gy || solid_row b gy (low + 1) high)
 
-export let cell_of n = floor_div n cell_size;
+export let cell_of n = floor_div n cell_size
 
 -- Move a box size across by dx, and stop against the first solid cell.
 -- inset narrows the leading edge at both ends.
@@ -228,7 +228,7 @@ export let move_box_x b size x y dx inset: Board -> Int -> Int -> Int -> Int -> 
       )
     else
       { at: moved, hit: false }
-  );
+  )
 
 -- Move a box size down by dy, and stop against the first solid cell. The
 -- bottom edge itself is tested, so resting on a cell's top is a steady
@@ -256,20 +256,20 @@ export let move_box_y b size x y dy inset: Board -> Int -> Int -> Int -> Int -> 
       )
     else
       { at: moved, ground: false, ceiling: false }
-  );
+  )
 
 let move_x b x y dx inset: Board -> Int -> Int -> Int -> Int -> { at: Int, hit: Bool } =
-  move_box_x b egg_size x y dx inset;
+  move_box_x b egg_size x y dx inset
 
 let move_y b x y dy inset: Board -> Int -> Int -> Int -> Int -> { at: Int, ground: Bool, ceiling: Bool } =
-  move_box_y b egg_size x y dy inset;
+  move_box_y b egg_size x y dy inset
 
 -- How far an egg may be moved up or down to fit into a gap one cell high:
 -- 8 pixels. A gap that high takes a 28 pixel egg only across a 4 pixel window
 -- of height, and a jump crosses that in less than a step, so a jump up and
 -- across into one would glance off its lip however well it was timed. See
 -- CORNER_SLIP in game.rs.
-let corner_slip = 8;
+let corner_slip = 8
 
 -- Whether an egg's box at a place is in a solid cell.
 let in_solid b x y: Board -> Int -> Int -> Bool =
@@ -277,11 +277,11 @@ let in_solid b x y: Board -> Int -> Int -> Bool =
     b
     (cell_of (x + egg_size - 1))
     (cell_of y)
-    (cell_of (y + egg_size - 1));
+    (cell_of (y + egg_size - 1))
 
 -- Whether a cell is a gap one cell high: solid above it and below it.
 let is_slot b gx gy: Board -> Int -> Int -> Bool =
-  solid_at b gx (gy - 1) && solid_at b gx (gy + 1);
+  solid_at b gx (gy - 1) && solid_at b gx (gy + 1)
 
 -- A blocked move across, tried again from a little higher or lower, the
 -- nearest first and up before down. It takes the first place the egg's whole
@@ -313,7 +313,7 @@ let slip_x b x y dx: Board -> Int -> Int -> Int -> Option<{ x: Int, y: Int }> =
             try (n + 1)
         );
     if top_slot || bottom_slot then try 1 else None
-  );
+  )
 
 -- slip_x with the axes swapped, for an egg whose gravity is sideways, so
 -- its walk is up and down.
@@ -347,7 +347,7 @@ let slip_y b x y dy: Board -> Int -> Int -> Int -> Option<{ x: Int, y: Int }> =
           }
         );
     if left_slot || right_slot then try 1 else None
-  );
+  )
 
 -- Whether a solid cell is flush against the egg on one side, the way dx and
 -- dy point. inset narrows the side at both ends, and it has to be the inset
@@ -369,7 +369,7 @@ let solid_dir b x y dx dy inset: Board -> Int -> Int -> Int -> Int -> Int -> Boo
       solid_row b (cell_of (y - 1)) left right
     else
       false
-  );
+  )
 
 -- An egg's feet are set in on its gravity's axis only, so walls still stop
 -- its whole body.
@@ -380,12 +380,12 @@ export let insets e: Egg -> { x: Int, y: Int } =
   else if e.grav.x != 0 then
     { x: foot_inset, y: 0 }
   else
-    { x: 0, y: foot_inset };
+    { x: 0, y: foot_inset }
 
-let foot e: Egg -> Int = if e.kind == Sticky then 0 else foot_inset;
+let foot e: Egg -> Int = if e.kind == Sticky then 0 else foot_inset
 
 -- An egg's speed along its gravity.
-let along e: Egg -> Int = e.vx * e.grav.x + e.vy * e.grav.y;
+let along e: Egg -> Int = e.vx * e.grav.x + e.vy * e.grav.y
 
 -- What the player holds does to an egg's speed: walk across its gravity,
 -- jump if it is on the ground, and fall along it. Right is a quarter turn
@@ -409,7 +409,7 @@ export let aim held e: Input -> Egg -> Egg =
       on_ground: e.on_ground && not jumped,
       facing: if walk > 0 then 1 else if walk < 0 then -1 else e.facing
     }
-  );
+  )
 
 -- What the arrows do to a sticky egg, which crawls along whatever it is on
 -- and never falls. s is 1 to crawl forward, -1 back, and 0 to stay. Forward
@@ -499,7 +499,7 @@ export let sticky_turn b s e: Board -> Int -> Egg -> { egg: Egg, turned: Bool, f
         else
           unchanged
       )
-  );
+  )
 
 -- A sticky egg's speed: the pull toward its surface, and the crawl along it.
 export let sticky_aim crawl e: Int -> Egg -> Egg =
@@ -511,7 +511,7 @@ export let sticky_aim crawl e: Int -> Egg -> Egg =
       vy: g.y * stick_speed - g.x * crawl * walk_speed,
       facing: if crawl < 0 then -1 else if crawl > 0 then 1 else e.facing
     }
-  );
+  )
 
 -- Where another egg is, for an egg to stop against. Eggs are solid to each
 -- other.
@@ -520,12 +520,12 @@ export type Spot = { x: Int, y: Int }
 -- The copy of a, on an axis that repeats every span, nearest to b. An egg on
 -- a seam is solid on both sides of it.
 export let nearest a b span: Int -> Int -> Int -> Int =
-  b + modulo (a - b + span / 2) span - span / 2;
+  b + modulo (a - b + span / 2) span - span / 2
 
 export let overlap ax ay bx by: Int -> Int -> Int -> Int -> Bool =
   ax < bx + egg_size && ax + egg_size > bx && ay < by + egg_size && ay
     + egg_size
-    > by;
+    > by
 
 -- Stop an egg moving across against the eggs in its way.
 let block_x b boxes x y dx: Board -> List<Spot> -> Int -> Int -> Int -> Int =
@@ -546,7 +546,7 @@ let block_x b boxes x y dx: Board -> List<Spot> -> Int -> Int -> Int -> Int =
       )
     )
     x
-    boxes;
+    boxes
 
 -- Stop an egg moving down or up against the eggs in its way.
 let block_y b boxes x y dy: Board -> List<Spot> -> Int -> Int -> Int -> Int =
@@ -562,7 +562,7 @@ let block_y b boxes x y dy: Board -> List<Spot> -> Int -> Int -> Int -> Int =
       )
     )
     y
-    boxes;
+    boxes
 
 -- Whether another egg is flush against an egg on one side: a pixel that way,
 -- they would overlap.
@@ -580,11 +580,11 @@ let box_dir b boxes x y dx dy: Board -> List<Spot> -> Int -> Int -> Int -> Int -
       )
       false
       boxes
-  );
+  )
 
 -- Whether something is flush on one side, a cell or an egg.
 let stopped_dir b boxes x y dx dy inset: Board -> List<Spot> -> Int -> Int -> Int -> Int -> Int -> Bool =
-  solid_dir b x y dx dy inset || box_dir b boxes x y dx dy;
+  solid_dir b x y dx dy inset || box_dir b boxes x y dx dy
 
 -- What an egg does when nobody moves it: it falls along its gravity, if
 -- nothing holds it up, and lands on a cell or on another egg. Nothing else.
@@ -612,7 +612,7 @@ export let fall b boxes e: Board -> List<Spot> -> Egg -> Egg =
       vy: kept * g.y,
       on_ground: grounded
     }
-  );
+  )
 
 -- The egg moves by its speed, across first and then down. A walk stopped by
 -- a corner may slip into a gap one cell high: across when the walk is across,
@@ -683,14 +683,14 @@ export let travel b boxes e: Board -> List<Spot> -> Egg -> Egg =
       on_ground: grounded,
       anim: if e.vx * g.y - e.vy * g.x != 0 then e.anim + 1 else e.anim
     }
-  );
+  )
 
 -- One step of an egg that breaks nothing.
-let step b held e: Board -> Input -> Egg -> Egg = travel b Nil (aim held e);
+let step b held e: Board -> Input -> Egg -> Egg = travel b Nil (aim held e)
 
 -- A crate as sky, and anything else as it was.
 let crush_at b gx gy: Board -> Int -> Int -> Board =
-  match (cell_at b gx gy).tile with { Crate -> set_cell b gx gy sky, _ -> b };
+  match (cell_at b gx gy).tile with { Crate -> set_cell b gx gy sky, _ -> b }
 
 -- The board with the crates a heavy egg is moving into smashed: the column
 -- its leading edge enters this step, and the row under it as it falls or
@@ -717,19 +717,19 @@ export let crush b e: Board -> Egg -> Board =
         columns
     else
       side
-  );
+  )
 
 -- A board 30 by 16 with ground along one row, but for one gap. A gap of -1
 -- is none.
 export let floor_row row gap: Int -> Int -> Board =
   indexed_map
     (\x y c -> if y == row && x != gap then Cell { tile: Ground, turn: 0 } else c)
-    (repeat 30 16 sky);
+    (repeat 30 16 sky)
 
 let rec run n held b e: Int -> Input -> Board -> Egg -> Egg =
-  if n <= 0 then e else run (n - 1) held b (step b held e);
+  if n <= 0 then e else run (n - 1) held b (step b held e)
 
-let right = { ...nothing, right: true };
+let right = { ...nothing, right: true }
 
 test "an egg falls and lands" =
   (
@@ -742,7 +742,7 @@ test "an egg falls and lands" =
     };
     perform check { title: "and knows it", ok: e.on_ground };
     perform equal { title: "and is still", got: e.vy, want: 0 }
-  );
+  )
 
 test "a jump goes up and comes down" =
   (
@@ -752,7 +752,7 @@ test "a jump goes up and comes down" =
     let down = run 120 nothing b up;
     perform check { title: "up", ok: up.y < standing.y - 2 * cell_size };
     perform equal { title: "and down again", got: down.y, want: standing.y }
-  );
+  )
 
 -- From walks_off_the_right_and_returns_on_the_left in game.rs.
 let rec until_wrapped n b e: Int -> Board -> Egg -> Option<{ before: Egg, after: Egg }> =
@@ -765,7 +765,7 @@ let rec until_wrapped n b e: Int -> Board -> Egg -> Option<{ before: Egg, after:
         Some { before: e, after: next }
       else
         until_wrapped (n - 1) b next
-    );
+    )
 
 test "an egg walks off the right and comes back on the left" =
   (
@@ -789,7 +789,7 @@ test "an egg walks off the right and comes back on the left" =
           want: first.y
         }
     }
-  );
+  )
 
 -- From walking_into_a_hole_never_steps_over_it in game.rs: from every
 -- column a walk right starts at, the egg drops into a hole one cell wide.
@@ -797,14 +797,14 @@ let rec falls n b e: Int -> Board -> Egg -> Bool =
   n > 0 && (
     let next = step b right e;
     next.y > 12 * cell_size - egg_size + unit || falls (n - 1) b next
-  );
+  )
 
 let rec every_start_falls start: Int -> Bool =
   start >= 12 || falls 300 (floor_row 12 12) (egg_at start 11 Normal) && every_start_falls
-    (start + 1);
+    (start + 1)
 
 test "walking into a hole never steps over it" =
-  perform check { title: "from every column, 4 to 11", ok: every_start_falls 4 };
+  perform check { title: "from every column, 4 to 11", ok: every_start_falls 4 }
 
 -- How high an egg of this kind jumps from the floor, in 256ths of a pixel.
 -- From jump_height in game.rs.
@@ -818,7 +818,7 @@ let jump_height k: EggKind -> Int =
       else
         (let next = step b nothing e; top (n - 1) next (min lowest next.y));
     rest.y - top 240 (step b { ...nothing, jump: true } rest) rest.y
-  );
+  )
 
 -- From a_float_egg_jumps_higher_but_not_past_four_tiles in game.rs.
 test "a float egg jumps higher, but not past four cells" =
@@ -834,7 +834,7 @@ test "a float egg jumps higher, but not past four cells" =
       ok: float > 3 * cell_size
     };
     perform check { title: "and under four", ok: float < 4 * cell_size }
-  );
+  )
 
 -- Steps until the egg is on the ground, or -1 if it never is. Every step it
 -- also checks the egg falls no faster than its kind may.
@@ -850,7 +850,7 @@ let rec steps_to_land n b e: Int -> Board -> Egg -> Int =
         n
       else
         steps_to_land (n + 1) b next
-    );
+    )
 
 -- From a_float_egg_falls_slowly in game.rs.
 test "a float egg falls slowly" =
@@ -866,7 +866,7 @@ test "a float egg falls slowly" =
       title: "an eleven cell drop takes it twice as long",
       ok: float > normal * 2
     }
-  );
+  )
 
 -- How far past a ledge's end an egg lands, walking off it.
 let rec landed_past n b e: Int -> Board -> Egg -> Int =
@@ -879,7 +879,7 @@ let rec landed_past n b e: Int -> Board -> Egg -> Int =
         next.x - 6 * cell_size
       else
         landed_past (n - 1) b next
-    );
+    )
 
 -- From a_float_egg_glides_further_off_a_ledge in game.rs: a ledge six cells
 -- long on row 6, over the floor on row 13.
@@ -896,7 +896,7 @@ test "a float egg glides further off a ledge" =
       title: "the float egg goes 1.8 times as far",
       ok: float * 10 > normal * 18
     }
-  );
+  )
 
 -- How far up an egg rises over 240 steps, after 120 to land.
 let rise k row: EggKind -> Int -> Int =
@@ -909,7 +909,7 @@ let rise k row: EggKind -> Int -> Int =
       else
         (let next = step b nothing e; top (n - 1) next (min lowest next.y));
     13 * cell_size - egg_size - top 240 settled settled.y
-  );
+  )
 
 -- From a_bouncy_egg_never_comes_to_rest in game.rs.
 test "a bouncy egg never comes to rest" =
@@ -922,7 +922,7 @@ test "a bouncy egg never comes to rest" =
       title: "an ordinary egg stands still",
       ok: rise Normal 11 < unit
     }
-  );
+  )
 
 -- The highest a bouncy egg gets after it first lands, dropped from a row.
 let bounce_peak row: Int -> Int =
@@ -940,7 +940,7 @@ let bounce_peak row: Int -> Int =
     13 * cell_size
       - egg_size
       - go 240 (egg_at 5 row Bouncy) false (13 * cell_size)
-  );
+  )
 
 -- From a_bigger_drop_gives_a_bigger_bounce in game.rs.
 test "a bigger drop gives a bigger bounce" =
@@ -955,18 +955,18 @@ test "a bigger drop gives a bigger bounce" =
       title: "four cells bounce 1.5 times one cell",
       ok: tall * 10 > short * 15
     }
-  );
+  )
 
 -- A board of sky with ground in these cells.
 let board_of cells: List<{ x: Int, y: Int }> -> Board =
   fold_left
     (\b c -> set_cell b c.x c.y (Cell { tile: Ground, turn: 0 }))
     (repeat 30 16 sky)
-    cells;
+    cells
 
 -- The cells of a column, rows from low to high.
 let column_of x low high: Int -> Int -> Int -> List<{ x: Int, y: Int }> =
-  map (\y -> { x: x, y: y }) (range low high);
+  map (\y -> { x: x, y: y }) (range low high)
 
 -- From shaft_with_a_gap in game.rs: a shaft one cell wide with a wall down
 -- one side, the floor at row 13, and across the shaft ground at rows 13, 11
@@ -1002,7 +1002,7 @@ let shaft_with_a_gap dir: Int -> Board =
         }
       )
     )
-  );
+  )
 
 -- Jump up the shaft, press across wait steps into the jump, and say whether
 -- the egg ends up stood in the gap.
@@ -1028,22 +1028,22 @@ let lands_in_gap dir wait: Int -> Int -> Bool =
         land (150 - wait) (step b toward pressed);
     let e = run 10 toward b landed;
     e.on_ground && cell_of e.y == 10 && cell_of e.x != 11
-  );
+  )
 
 let rec leeway dir wait: Int -> Int -> Int =
   if wait >= 36 then
     0
   else
-    (if lands_in_gap dir wait then 1 else 0) + leeway dir (wait + 1);
+    (if lands_in_gap dir wait then 1 else 0) + leeway dir (wait + 1)
 
 -- From a_jump_gets_into_a_one_cell_gap_across_from_the_shaft in game.rs. 27
 -- of the 36 steps of the flight take the egg in there; before the corner
 -- slip, none did.
 test "a jump gets into a gap one cell high, to the right" =
-  perform check { title: "twenty or more of 36 steps", ok: leeway 1 0 >= 20 };
+  perform check { title: "twenty or more of 36 steps", ok: leeway 1 0 >= 20 }
 
 test "a jump gets into a gap one cell high, to the left" =
-  perform check { title: "twenty or more of 36 steps", ok: leeway (-1) 0 >= 20 };
+  perform check { title: "twenty or more of 36 steps", ok: leeway (-1) 0 >= 20 }
 
 -- Hold right and jump for four seconds from the shaft, and say which column
 -- the egg is in.
@@ -1056,7 +1056,7 @@ let held_column cells: List<{ x: Int, y: Int }> -> Int =
           cells
       );
     cell_of (run 240 { ...right, jump: true } b (egg_at 11 12 Normal)).x
-  );
+  )
 -- From a_corner_slip_never_gets_through_a_wall_or_a_pinch in game.rs: the
 -- slip only ever puts the egg where its whole body fits.
 test "a corner slip never gets through a wall or a pinch" =
@@ -1079,14 +1079,14 @@ test "a corner slip never gets through a wall or a pinch" =
       ),
       want: 11
     }
-  );
+  )
 -- A turn is a quarter of the way round, however many times round it goes.
 property "four turns more is the same gravity" t: Int -> Unit =
   perform equal {
     title: "the same way",
     got: gravity_of (t + 4),
     want: gravity_of t
-  };
+  }
 -- On a board with ground in some cells, a move across of up to a cell from
 -- a place clear of every solid cell ends clear, between where it started
 -- and where it was going.
@@ -1110,4 +1110,4 @@ property "a move across never ends in a wall" cells x y dx: List<{ x: Int, y: In
             false
         }
       )
-  );
+  )

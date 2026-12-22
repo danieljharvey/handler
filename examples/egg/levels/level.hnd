@@ -4,12 +4,12 @@ import "./levels.hnd" (
   Level, level1, level2, level3, level4, level5, level6, level7, level8, level9,
   level10, level11, level12, level13, level14, level15, level16, level17,
   level18, level19, level20, level21, level22
-);
-import "../lib/list.hnd" (Cons, Nil, all_of, size, nth);
-import "../lib/grid.hnd" (Grid, get, from_rows);
-import "../lib/array.hnd" (from_list, to_list);
+)
+import "../lib/list.hnd" (Cons, Nil, all_of, size, nth)
+import "../lib/grid.hnd" (Grid, get, from_rows)
+import "../lib/array.hnd" (from_list, to_list)
 
-let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 -- Where a one-character string is in the alphabet, which is the tile's id.
 let rec place_in text c at =
@@ -18,25 +18,25 @@ let rec place_in text c at =
   else if take (drop text at) 1 == c then
     at
   else
-    place_in text c (at + 1);
+    place_in text c (at + 1)
 
-let tile_id c = place_in alphabet c 0;
+let tile_id c = place_in alphabet c 0
 
 let rec cells text =
   if length text == 0 then
     Nil
   else
-    Cons { head: tile_id (take text 1), tail: cells (drop text 1) };
+    Cons { head: tile_id (take text 1), tail: cells (drop text 1) }
 
 export let rec rows text width =
   if length text == 0 then
     Nil
   else
-    Cons { head: cells (take text width), tail: rows (drop text width) width };
+    Cons { head: cells (take text width), tail: rows (drop text width) width }
 
 -- The board as a grid of tile ids, rows in the order the level has them.
 let decode l =
-  Grid { width: l.width, height: l.height, cells: from_list (cells l.tiles) };
+  Grid { width: l.width, height: l.height, cells: from_list (cells l.tiles) }
 
 let levels =
   to_list [
@@ -62,7 +62,7 @@ let levels =
     level20,
     level21,
     level22
-  ];
+  ]
 
 -- Level n, from 1. The original fetches levels/n.json, so a level is its
 -- file's number, which is its place here: convert.mjs writes them in that
@@ -70,7 +70,7 @@ let levels =
 -- levels 9, 11, 15 and 20 say 0, and 21 and 22 say 4 and 2. Finding a level
 -- by its id ended the game after level 8.
 export let numbered n: Int -> Option<Level> =
-  if n < 1 then None else nth levels (n - 1);
+  if n < 1 then None else nth levels (n - 1)
 test "level one" =
   (
     let board = decode level1;
@@ -78,7 +78,7 @@ test "level one" =
     perform equal { title: "height", got: board.height, want: 14 };
     perform equal { title: "a tile", got: get board 3 1, want: Some 12 };
     perform equal { title: "the corner", got: get board 0 0, want: Some 2 }
-  );
+  )
 test "every level" =
   (
     perform equal { title: "twenty of them", got: size levels, want: 22 };
@@ -95,7 +95,7 @@ test "every level" =
       title: "no tile is unknown",
       ok: all_of levels (\l -> place_in l.tiles "?" 0 == -1)
     }
-  );
+  )
 test "a level is found by its file's number, not its id" =
   (
     perform check {
@@ -120,4 +120,4 @@ test "a level is found by its file's number, not its id" =
       title: "and none before 1",
       ok: match numbered 0 with { Some -> false, None -> true }
     }
-  );
+  )

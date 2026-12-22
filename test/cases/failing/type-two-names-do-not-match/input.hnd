@@ -6,4 +6,4 @@ type Feet = Int
 
 effect host { read_int: Unit -> Feet, discard: Inches -> Unit }
 
-perform discard (perform read_int ())
+let main = perform discard (perform read_int ())

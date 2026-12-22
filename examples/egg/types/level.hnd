@@ -1,9 +1,9 @@
 -- Egg.Types.Level. A JSON level is the board as tile ids, the way the level
 -- files hold it; reading the JSON itself is left out of the port.
-import "../lib/list.hnd" (List);
-import "../lib/grid.hnd" (Grid);
-import "./board.hnd" (BoardSize);
-import "./tile.hnd" (Tile, JsonTile);
+import "../lib/list.hnd" (List)
+import "../lib/grid.hnd" (Grid)
+import "./board.hnd" (BoardSize)
+import "./tile.hnd" (Tile, JsonTile)
 
 export type JsonLevel =
   { board: List<List<JsonTile>>, board_size: BoardSize, level_id: Int }

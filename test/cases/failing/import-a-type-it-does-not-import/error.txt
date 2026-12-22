@@ -1,7 +1,8 @@
 [error]: the type Shape is not imported. It is from shapes.hnd, so import it from there
-     ╭──▶ input@5:1-6:17
+     ╭──▶ input@5:1-7:19
      │
-   5 │ ╭┤ let twice s: Shape -> Int = area s * 2;
-   6 │ ├┤ twice (Circle 1)
+   5 │ ╭┤ let twice s: Shape -> Int = area s * 2
+   6 │ │  let main =
+   7 │ ├┤   twice (Circle 1)
      • │
 ─────╯

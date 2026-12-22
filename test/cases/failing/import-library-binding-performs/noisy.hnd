@@ -1,5 +1,5 @@
 effect log { say: String -> Unit }
 
-let shout s = perform say s;
+let shout s = perform say s
 
-export let done = shout "hello";
+export let done = shout "hello"

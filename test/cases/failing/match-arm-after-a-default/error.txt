@@ -1,6 +1,6 @@
 [error]: this arm takes every value, so nothing after it can run
-     ╭──▶ input@2:16-2:17
+     ╭──▶ input@3:18-3:19
      │
-   2 │ match 2 with { other -> "many", 0 -> "none" }
-     •                ┬
+   3 │   match 2 with { other -> "many", 0 -> "none" }
+     •                  ┬
 ─────╯

@@ -41,16 +41,16 @@ let unify want got: Ty -> Ty -> Ty =
         TyBool -> got,
         TyInt -> perform throw (Mismatch { want: want, got: got })
       }
-  };
+  }
 
-let store_var var ty = perform bind_var (Binding { var: var, ty: ty });
+let store_var var ty = perform bind_var (Binding { var: var, ty: ty })
 
 let rec find_var needle st: String -> List<Binding> -> Option<Ty> =
   match st with {
     Cons { head: { var, ty }, tail } ->
       if needle == var then Some ty else find_var needle tail,
     Nil -> None
-  };
+  }
 
 let rec infer e: Expr -> Ty =
   match e with {
@@ -85,9 +85,9 @@ and check e want: Expr -> Ty -> Ty =
     IntLit -> unify want (infer e),
     BoolLit -> unify want (infer e),
     Add -> unify want (infer e)
-  };
+  }
 
-let show_type t = match t with { TyInt -> "Int", TyBool -> "Bool" };
+let show_type t = match t with { TyInt -> "Int", TyBool -> "Bool" }
 
 -- The throw clause drops k, so this is the last thing that runs on a type
 -- error. It has to hand back the same function the vars clauses hand back,
@@ -109,7 +109,7 @@ let report body =
             );
           \s -> m
       }
-  };
+  }
 
 -- The implicit return clause is return x -> x, so the answer type is the
 -- body type. Both are list<binding> -> unit here.
@@ -120,7 +120,7 @@ let in_scope body =
       lookup_var name k -> \s -> (k (find_var name s)) s
     }
   )
-    Nil;
+    Nil
 
 -- The wrapper the return clauses used to write. Every caller pays for it.
 let run e =
@@ -131,25 +131,24 @@ let run e =
         \s -> t
       )
     )
-  );
+  )
 
-run (Add { l: Var "a", r: IntLit 100 });
-
-run (
-  Let {
-    var: "a",
-    body_expr: IntLit 1,
-    rest_expr: Add { l: Var "a", r: IntLit 100 }
-  }
-);
-
-run (Add { l: BoolLit true, r: IntLit 1 });
-
-run (
-  Add {
-    l: If { p: BoolLit true, then_expr: IntLit 1, else_expr: IntLit 2 },
-    r: IntLit 3
-  }
-);
-
-run (If { p: IntLit 1, then_expr: IntLit 1, else_expr: IntLit 2 })
+let main =
+  (
+    run (Add { l: Var "a", r: IntLit 100 });
+    run (
+      Let {
+        var: "a",
+        body_expr: IntLit 1,
+        rest_expr: Add { l: Var "a", r: IntLit 100 }
+      }
+    );
+    run (Add { l: BoolLit true, r: IntLit 1 });
+    run (
+      Add {
+        l: If { p: BoolLit true, then_expr: IntLit 1, else_expr: IntLit 2 },
+        r: IntLit 3
+      }
+    );
+    run (If { p: IntLit 1, then_expr: IntLit 1, else_expr: IntLit 2 })
+  )

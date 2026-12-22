@@ -3,7 +3,7 @@
 -- joined. Each value is copied once for each level of halving, so building
 -- n values copies about n log n of them. One push at a time would copy n
 -- squared.
-import "./list.hnd" (List, Cons, Nil, size as list_size);
+import "./list.hnd" (List, Cons, Nil, size as list_size)
 
 -- The first n values of xs as an array, and what is left of xs.
 let rec take_array xs n =
@@ -20,19 +20,19 @@ let rec take_array xs n =
       let left = take_array xs half;
       let right = take_array left.rest (n - half);
       { values: append left.values right.values, rest: right.rest }
-    );
+    )
 
 export let from_list xs: List<a> -> Array<a> =
-  (take_array xs (list_size xs)).values;
+  (take_array xs (list_size xs)).values
 
 -- The values from i down to 0, put in front of done.
 let rec to_list_from xs i done: Array<a> -> Int -> List<a> -> List<a> =
   match get xs i with {
     Some v -> to_list_from xs (i - 1) (Cons { head: v, tail: done }),
     None -> done
-  };
+  }
 
-export let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil;
+export let to_list xs: Array<a> -> List<a> = to_list_from xs (size xs - 1) Nil
 
 -- The values one gives for each index from low up to high. one gives an
 -- array of one value, or none to leave the index out.
@@ -45,14 +45,14 @@ let rec build_range one low high: (Int -> Array<a>) -> Int -> Int -> Array<a> =
     (
       let middle = low + (high - low) / 2;
       append (build_range one low middle) (build_range one middle high)
-    );
+    )
 
 -- f of each value with where it is.
 export let indexed_map f xs: (Int -> a -> b) -> Array<a> -> Array<b> =
   build_range (\i -> match get xs i with { Some v -> [f i v], None -> [] }) 0 (
     size
       xs
-  );
+  )
 
 -- f of the values at each place both arrays have.
 export let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
@@ -64,7 +64,7 @@ export let zip_with f xs ys: (a -> b -> c) -> Array<a> -> Array<b> -> Array<c> =
       }
     )
     0
-    (if size xs < size ys then size xs else size ys);
+    (if size xs < size ys then size xs else size ys)
 test "to and from a list" =
   (
     let xs =
@@ -76,7 +76,7 @@ test "to and from a list" =
     perform equal { title: "to_list", got: to_list [1, 2, 3], want: xs };
     perform equal { title: "empty", got: size (from_list Nil), want: 0 };
     perform equal { title: "back again", got: to_list (from_list xs), want: xs }
-  );
+  )
 test "map" =
   (
     perform equal {
@@ -94,7 +94,7 @@ test "map" =
       got: zip_with (\a b -> a ++ b) ["a", "b", "c"] ["x", "y"],
       want: ["ax", "by"]
     }
-  );
+  )
 test "fold and traverse" =
   (
     let half n = if n % 2 == 0 then Some (n / 2) else None;
@@ -124,4 +124,4 @@ test "fold and traverse" =
       got: traverse half [],
       want: Some []
     }
-  );
+  )

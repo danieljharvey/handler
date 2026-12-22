@@ -2,35 +2,35 @@
 -- a level's JSON with Data.Argonaut, which is not ported: the levels are
 -- written out as source in ../levels, and what is left here is turning a
 -- board of tile ids into a level.
-import "../lib/list.hnd" (List, Cons, Nil);
-import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, indexed_map, from_rows, get);
-import "../lib/map.hnd" (Table, lookup);
-import "../types/board.hnd" (BoardSize);
-import "../types/level.hnd" (Level, JsonLevel);
-import "../types/tile.hnd" (Tile, JsonTile, empty_tile);
-import "../data/tile_set.hnd" (tiles);
+import "../lib/list.hnd" (List, Cons, Nil)
+import "../lib/option.hnd" (with_default)
+import "../lib/grid.hnd" (Grid, indexed_map, from_rows, get)
+import "../lib/map.hnd" (Table, lookup)
+import "../types/board.hnd" (BoardSize)
+import "../types/level.hnd" (Level, JsonLevel)
+import "../types/tile.hnd" (Tile, JsonTile, empty_tile)
+import "../data/tile_set.hnd" (tiles)
 import "../levels/levels.hnd" (
   Level as LevelText, level1, level2, level3, level4, level5, level6, level7,
   level8, level9, level10, level11, level12, level13, level14, level15, level16,
   level17, level18, level19
-);
-import "../levels/level.hnd" (rows);
+)
+import "../levels/level.hnd" (rows)
 
 let get_tile_by_id tile_map i: Table<Int, Tile> -> Int -> Tile =
-  with_default empty_tile (lookup tile_map i);
+  with_default empty_tile (lookup tile_map i)
 
 let tile_from_json tile_map json: Table<Int, Tile> -> JsonTile -> Tile =
-  get_tile_by_id tile_map json.id;
+  get_tile_by_id tile_map json.id
 
 -- Ragged rows are no board, the way Matrix.fromArray says.
 let create_board tile_map json: Table<Int, Tile> -> List<List<JsonTile>> -> Option<Grid<Tile>> =
   map
     (\g -> indexed_map (\x y t -> tile_from_json tile_map t) g)
-    (from_rows json);
+    (from_rows json)
 
 let check_width_and_height board bs: Grid<Tile> -> BoardSize -> Option<BoardSize> =
-  if bs.width == board.width && bs.height == board.height then Some bs else None;
+  if bs.width == board.width && bs.height == board.height then Some bs else None
 
 export let convert tile_map json: Table<Int, Tile> -> JsonLevel -> Option<Level> =
   match create_board tile_map json.board with {
@@ -47,21 +47,21 @@ export let convert tile_map json: Table<Int, Tile> -> JsonLevel -> Option<Level>
             }
           )
       }
-  };
+  }
 
-let is_space c: String -> Bool = c == " " || c == "\n" || c == "\t" || c == "\n";
+let is_space c: String -> Bool = c == " " || c == "\n" || c == "\t" || c == "\n"
 
 let rec trim_start s: String -> String =
-  if length s > 0 && is_space (take s 1) then trim_start (drop s 1) else s;
+  if length s > 0 && is_space (take s 1) then trim_start (drop s 1) else s
 
 let rec trim_end s: String -> String =
   if length s > 0 && is_space (drop s (length s - 1)) then
     trim_end (take s (length s - 1))
   else
-    s;
+    s
 
 -- Data.String.trim, for the spaces a level file might have round it.
-let clean_string s: String -> String = trim_end (trim_start s);
+let clean_string s: String -> String = trim_end (trim_start s)
 
 -- A level as ../levels has it, as the JSON level it was written from.
 export let to_json_level l: LevelText -> JsonLevel =
@@ -71,10 +71,10 @@ export let to_json_level l: LevelText -> JsonLevel =
       (rows l.tiles l.width),
     board_size: BoardSize { width: l.width, height: l.height },
     level_id: l.id
-  };
+  }
 
 let reads l: LevelText -> Bool =
-  match convert tiles (to_json_level l) with { Some -> true, None -> false };
+  match convert tiles (to_json_level l) with { Some -> true, None -> false }
 
 let small_board: List<List<JsonTile>> =
   Cons {
@@ -89,7 +89,7 @@ let small_board: List<List<JsonTile>> =
       },
       tail: Nil
     }
-  };
+  }
 test "LoadLevel / convert" =
   (
     let converted =
@@ -136,7 +136,7 @@ test "LoadLevel / convert" =
       got: clean_string "\n  {} \t",
       want: "{}"
     }
-  );
+  )
 -- readLevel in the original reads each level's JSON and converts it. The
 -- JSON is gone, so this converts the levels ../levels wrote out from it.
 test "LoadLevel / readLevel" =
@@ -160,4 +160,4 @@ test "LoadLevel / readLevel" =
     perform check { title: "Reads levels 1-19: level 17", ok: reads level17 };
     perform check { title: "Reads levels 1-19: level 18", ok: reads level18 };
     perform check { title: "Reads levels 1-19: level 19", ok: reads level19 }
-  );
+  )

@@ -7,6 +7,6 @@ effect host { count: Unit -> Int }
 
 type Box = { run: Unit -> Int }
 
-let go b: Box -> Int = b.run ();
+let go b: Box -> Int = b.run ()
 
-if false then go (Box { run: \u -> perform count () }) else 1
+let main = if false then go (Box { run: \u -> perform count () }) else 1

@@ -13,20 +13,21 @@ instance Ord Coord {
     }
 }
 
-let before x y: a -> a -> Bool where Ord a = compare x y == Less;
+let before x y: a -> a -> Bool where Ord a = compare x y == Less
 
-let largest x y: a -> a -> a where Ord a = if x == y || before y x then x else y;
+let largest x y: a -> a -> a where Ord a = if x == y || before y x then x else y
 
-let shown o = match o with { Less -> "<", Equal -> "=", Greater -> ">" };
+let shown o = match o with { Less -> "<", Equal -> "=", Greater -> ">" }
 
-shown (compare 1 2)
-  ++ shown (compare true false)
-  ++ shown (compare (Coord { x: 3, y: 1 }) (Coord { x: 1, y: 1 }))
-  ++ shown (
-    compare (largest (Coord { x: 0, y: 2 }) (Coord { x: 9, y: 1 })) (
-      Coord {
-        x: 0,
-        y: 2
-      }
+let main =
+  shown (compare 1 2)
+    ++ shown (compare true false)
+    ++ shown (compare (Coord { x: 3, y: 1 }) (Coord { x: 1, y: 1 }))
+    ++ shown (
+      compare (largest (Coord { x: 0, y: 2 }) (Coord { x: 9, y: 1 })) (
+        Coord {
+          x: 0,
+          y: 2
+        }
+      )
     )
-  )

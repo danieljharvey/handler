@@ -21,6 +21,6 @@ instance Decode Option<a> where Decode a {
     }
 }
 
-let e: Decoded<Option<String>> = decode (Txt "x");
+let e: Decoded<Option<String>> = decode (Txt "x")
 
-e == Ok (Some "x")
+let main = e == Ok (Some "x")

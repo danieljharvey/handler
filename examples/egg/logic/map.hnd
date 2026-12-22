@@ -1,25 +1,25 @@
 -- Egg.Logic.Map: turning the board and what is on it. The JavaScript left in
 -- a comment at the end of the original is not ported.
-import "../lib/list.hnd" (one, two, three);
-import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, indexed_map, get);
-import "../lib/map.hnd" (lookup);
-import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (BoardSize);
-import "../types/clockwise.hnd" (Clockwise, AntiClockwise);
-import "../types/coord.hnd" (Coord, center, create_coord, create_full_coord);
-import "../types/player.hnd" (Player);
-import "../types/render_angle.hnd" (RenderAngle, increase, decrease);
-import "../types/tile.hnd" (Tile, default_tile, empty_tile);
-import "../data/tile_set.hnd" (tiles);
-import "./board.hnd" (board_size_from_board, board_from_array);
-import "./movement.hnd" (is_stationary);
+import "../lib/list.hnd" (one, two, three)
+import "../lib/option.hnd" (with_default)
+import "../lib/grid.hnd" (Grid, indexed_map, get)
+import "../lib/map.hnd" (lookup)
+import "../lib/number.hnd" (modulo)
+import "../types/board.hnd" (BoardSize)
+import "../types/clockwise.hnd" (Clockwise, AntiClockwise)
+import "../types/coord.hnd" (Coord, center, create_coord, create_full_coord)
+import "../types/player.hnd" (Player)
+import "../types/render_angle.hnd" (RenderAngle, increase, decrease)
+import "../types/tile.hnd" (Tile, default_tile, empty_tile)
+import "../data/tile_set.hnd" (tiles)
+import "./board.hnd" (board_size_from_board, board_from_array)
+import "./movement.hnd" (is_stationary)
 
 let translate_rotation size c turn: BoardSize -> Coord -> Clockwise -> Coord =
   match turn with {
     Clockwise -> { ...c, x: size.width - 1 - c.y, y: c.x },
     AntiClockwise -> { ...c, x: c.y, y: size.height - 1 - c.x }
-  };
+  }
 
 let get_new_player_direction c turn: Coord -> Clockwise -> Coord =
   if is_stationary c then
@@ -28,14 +28,14 @@ let get_new_player_direction c turn: Coord -> Clockwise -> Coord =
       AntiClockwise -> create_coord (-1) 0
     }
   else
-    c;
+    c
 
 -- The cell that turning moves to c: translate_rotation the other way.
 let rotation_source size c turn: BoardSize -> Coord -> Clockwise -> Coord =
   match turn with {
     Clockwise -> { ...c, x: c.y, y: size.width - 1 - c.x },
     AntiClockwise -> { ...c, x: size.height - 1 - c.y, y: c.x }
-  };
+  }
 
 -- Each cell takes the value that turning puts there, and keeps its own when
 -- nothing is turned onto it. The original searches every turned cell for
@@ -52,26 +52,26 @@ export let rotate_board turn board: Clockwise -> Grid<a> -> Grid<a> =
         )
       )
       board
-  );
+  )
 
 export let change_render_angle angle turn: RenderAngle -> Clockwise -> RenderAngle =
   match turn with {
     Clockwise -> increase angle 90,
     AntiClockwise -> decrease angle 90
-  };
+  }
 
 export let rotate_player size turn p: BoardSize -> Clockwise -> Player -> Player =
   {
     ...p,
     coords: center (translate_rotation size p.coords turn),
     direction: get_new_player_direction p.direction turn
-  };
+  }
 
 export let rotate_offset turn c: Clockwise -> Coord -> Coord =
   match turn with {
     Clockwise -> create_full_coord 0 0 (-1 * c.offset_y) c.offset_x,
     AntiClockwise -> create_full_coord 0 0 c.offset_y (-1 * c.offset_x)
-  };
+  }
 
 -- Looks at the tile it was given, not the one the first change made, as
 -- the original does: a tile of either id becomes the other.
@@ -80,15 +80,15 @@ let switch_tile old_id new_id t: Int -> Int -> Tile -> Tile =
     let change from to held =
       if t.id == from then with_default held (lookup tiles to) else held;
     change old_id new_id (change new_id old_id t)
-  );
+  )
 
 export let switch_tiles old_id new_id board: Int -> Int -> Grid<Tile> -> Grid<Tile> =
-  indexed_map (\x y t -> switch_tile old_id new_id t) board;
+  indexed_map (\x y t -> switch_tile old_id new_id t) board
 
-let board_size = BoardSize { width: 10, height: 10 };
+let board_size = BoardSize { width: 10, height: 10 }
 
 let try_rotate from turn to: Coord -> Clockwise -> Coord -> Bool =
-  translate_rotation board_size from turn == to;
+  translate_rotation board_size from turn == to
 
 test "Map / translateRotation" =
   (
@@ -125,7 +125,7 @@ test "Map / translateRotation" =
       title: title ++ ": (9, 0) anticlockwise",
       ok: try_rotate (create_coord 9 0) AntiClockwise (create_coord 0 0)
     }
-  );
+  )
 
 test "Map / getNewPlayerDirection" =
   (
@@ -144,7 +144,7 @@ test "Map / getNewPlayerDirection" =
       got: get_new_player_direction (create_coord 0 0) AntiClockwise,
       want: create_coord (-1) 0
     }
-  );
+  )
 
 test "Map / rotateBoard" =
   (
@@ -164,10 +164,10 @@ test "Map / rotateBoard" =
       got: rotate_board AntiClockwise corner_right,
       want: corner_left
     }
-  );
+  )
 
 let try_change_angle from turn to: RenderAngle -> Clockwise -> RenderAngle -> Bool =
-  change_render_angle from turn == to;
+  change_render_angle from turn == to
 test "Map / changeRenderAngle" =
   (
     perform check {
@@ -202,7 +202,7 @@ test "Map / changeRenderAngle" =
       title: "Rotates correctly: 270 anticlockwise",
       ok: try_change_angle 270 AntiClockwise 180
     }
-  );
+  )
 test "Map / rotateOffset" =
   (
     perform equal {
@@ -215,7 +215,7 @@ test "Map / rotateOffset" =
       got: rotate_offset Clockwise (create_full_coord 0 0 10 5),
       want: create_full_coord 0 0 (-5) 10
     }
-  );
+  )
 test "Map / switchTiles" =
   (
     let board = board_from_array (one (one empty_tile));
@@ -254,7 +254,7 @@ test "Map / switchTiles" =
       ),
       want: board_from_array (one (two second_tile first_tile))
     }
-  );
+  )
 -- Turning a cell and then reading where it came from finds the cell.
 property "a turned cell comes from where it was" x y turn: Int -> Int -> Clockwise -> Unit =
   (
@@ -268,7 +268,7 @@ property "a turned cell comes from where it was" x y turn: Int -> Int -> Clockwi
         turn,
       want: c
     }
-  );
+  )
 -- Four quarter turns the same way go round to where they began.
 property "four turns go round" x y turn: Int -> Int -> Clockwise -> Unit =
   (
@@ -276,4 +276,4 @@ property "four turns go round" x y turn: Int -> Int -> Clockwise -> Unit =
       create_coord (modulo x board_size.width) (modulo y board_size.height);
     let once d = translate_rotation board_size d turn;
     perform equal { title: "back", got: once (once (once (once c))), want: c }
-  );
+  )

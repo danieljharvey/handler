@@ -37,16 +37,16 @@ let unify want got: Ty -> Ty -> Ty =
         TyBool -> got,
         TyInt -> perform throw (Mismatch { want: want, got: got })
       }
-  };
+  }
 
-let store_var var ty = perform bind_var (Binding { var: var, ty: ty });
+let store_var var ty = perform bind_var (Binding { var: var, ty: ty })
 
 let rec find_var needle st: String -> List<Binding> -> Option<Ty> =
   match st with {
     Cons { head: { var, ty }, tail } ->
       if needle == var then Some ty else find_var needle tail,
     Nil -> None
-  };
+  }
 
 -- infer has a rule for every case. check has one only where knowing the
 -- answer first saves work: neither branch of an if is inferred, because the
@@ -86,9 +86,9 @@ and check e want: Expr -> Ty -> Ty =
     IntLit -> unify want (infer e),
     BoolLit -> unify want (infer e),
     Add -> unify want (infer e)
-  };
+  }
 
-let show_type t = match t with { TyInt -> "Int", TyBool -> "Bool" };
+let show_type t = match t with { TyInt -> "Int", TyBool -> "Bool" }
 
 -- One handler to a function. report turns a throw into the message it
 -- prints. It drops the continuation, so nothing after the throw runs.
@@ -106,7 +106,7 @@ let report body =
               ++ show_type got
           )
       }
-  };
+  }
 
 -- in_scope carries the bindings. Every clause answers a function of the
 -- list, so the handler gives back a function, and Nil starts it empty.
@@ -118,30 +118,29 @@ let in_scope body =
       lookup_var name k -> \s -> (k (find_var name s)) s
     }
   )
-    Nil;
+    Nil
 
 -- Each handler takes the work as a thunk, because a perform has to happen
 -- inside the handle. report sits inside in_scope, as the nesting did.
 let run e =
-  in_scope (\u -> report (\u -> perform print_string (show_type (infer e))));
+  in_scope (\u -> report (\u -> perform print_string (show_type (infer e))))
 
-run (Add { l: Var "a", r: IntLit 100 });
-
-run (
-  Let {
-    var: "a",
-    body_expr: IntLit 1,
-    rest_expr: Add { l: Var "a", r: IntLit 100 }
-  }
-);
-
-run (Add { l: BoolLit true, r: IntLit 1 });
-
-run (
-  Add {
-    l: If { p: BoolLit true, then_expr: IntLit 1, else_expr: IntLit 2 },
-    r: IntLit 3
-  }
-);
-
-run (If { p: IntLit 1, then_expr: IntLit 1, else_expr: IntLit 2 })
+let main =
+  (
+    run (Add { l: Var "a", r: IntLit 100 });
+    run (
+      Let {
+        var: "a",
+        body_expr: IntLit 1,
+        rest_expr: Add { l: Var "a", r: IntLit 100 }
+      }
+    );
+    run (Add { l: BoolLit true, r: IntLit 1 });
+    run (
+      Add {
+        l: If { p: BoolLit true, then_expr: IntLit 1, else_expr: IntLit 2 },
+        r: IntLit 3
+      }
+    );
+    run (If { p: IntLit 1, then_expr: IntLit 1, else_expr: IntLit 2 })
+  )

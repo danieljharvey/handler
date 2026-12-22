@@ -1,0 +1,8 @@
+-- A file holds declarations. What a program runs goes in main.
+effect writer { print: Int -> Unit }
+
+let double x = x * 2
+
+perform print (double 2)
+
+let main = 0

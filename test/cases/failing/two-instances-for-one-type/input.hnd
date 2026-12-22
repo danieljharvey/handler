@@ -5,4 +5,5 @@ instance Describe Bool { describe b = "one" }
 
 instance Describe Bool { describe b = "two" }
 
-describe true
+let main =
+  describe true

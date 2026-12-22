@@ -2,8 +2,8 @@
 -- it has none in scope.
 class Describe a { describe: a -> String }
 
-let early = describe true;
+let early = describe true
 
 instance Describe Bool { describe b = if b then "yes" else "no" }
 
-early
+let main = early

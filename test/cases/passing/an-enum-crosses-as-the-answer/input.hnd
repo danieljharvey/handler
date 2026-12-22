@@ -2,4 +2,4 @@
 -- word.
 type Light = < Red, Amber, Green >
 
-Amber
+let main = Amber

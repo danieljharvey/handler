@@ -16,7 +16,7 @@ type Stmt = < Let: { name: String, value: Expr }, Say: Expr >
 
 effect sink { discard: { rose: Rose, list: List<Int>, expr: Expr } -> Unit }
 
-let tree = Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } };
+let tree = Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } }
 
 let rose =
   Rose {
@@ -26,21 +26,22 @@ let rose =
       Rose { value: "b", kids: [], tree: tree }
     ],
     tree: tree
-  };
+  }
 
 let expr =
   Block [
     Let { name: "x", value: Add { left: Num 1, right: Num 2 } },
     Say (Block [])
-  ];
+  ]
 
-perform discard {
-  rose: rose,
-  list: Cons { head: 1, tail: Cons { head: 2, tail: Nil } },
-  expr: expr
-};
-
-let rec sum t: Tree -> Int =
-  match t with { Leaf n -> n, Node n -> sum n.left + sum n.right };
-
-sum tree
+let main =
+  (
+    perform discard {
+      rose: rose,
+      list: Cons { head: 1, tail: Cons { head: 2, tail: Nil } },
+      expr: expr
+    };
+    let rec sum t: Tree -> Int =
+      match t with { Leaf n -> n, Node n -> sum n.left + sum n.right };
+    sum tree
+  )

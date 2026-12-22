@@ -3,4 +3,5 @@ class Pair a { first: a -> Int, second: a -> Int }
 
 instance Pair Int { first n = n }
 
-1
+let main =
+  1

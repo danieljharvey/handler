@@ -1,7 +1,7 @@
 -- A failed check does not stop the ones after it. equal shows what came and
 -- what was wanted. A test that never ends is stopped and says so, and one
 -- that checks nothing says that.
-let double x = x * 2;
+let double x = x * 2
 
 test "some fail" =
   (
@@ -12,10 +12,10 @@ test "some fail" =
       want: { a: 3, b: "x" }
     };
     perform equal { title: "a string", got: "s", want: "s" }
-  );
+  )
 
-test "never ends" = (let rec spin n = spin n; spin 0);
+test "never ends" = (let rec spin n = spin n; spin 0)
 
-test "checks nothing" = ();
+test "checks nothing" = ()
 
-double 21
+let main = double 21

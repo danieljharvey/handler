@@ -1,12 +1,14 @@
 -- take and drop cut an array as they cut a string, and clamp the count
 -- the same way. Where nothing says the first operand is an array, as in
 -- firsts, it is a string.
-let xs = [1, 2, 3, 4, 5];
+let xs = [1, 2, 3, 4, 5]
 
-let firsts ys = take ys 2;
+let firsts ys = take ys 2
 
-let words: Array<String> = drop ["a", "b", "c"] 1;
+let words: Array<String> = drop ["a", "b", "c"] 1
 
-take xs 2 == [1, 2] && drop xs 3 == [4, 5] && take xs 9 == xs && drop xs 9 == [] && take xs (0 - 1)
-  == [] && drop xs (0 - 1) == xs && take "hello" 2 == "he" && drop "hello" 3
-  == "lo" && firsts "abc" == "ab" && words == ["b", "c"]
+let main =
+  take xs 2 == [1, 2] && drop xs 3 == [4, 5] && take xs 9 == xs && drop xs 9
+    == [] && take xs (0 - 1) == [] && drop xs (0 - 1) == xs && take "hello" 2
+    == "he" && drop "hello" 3 == "lo" && firsts "abc" == "ab" && words
+    == ["b", "c"]

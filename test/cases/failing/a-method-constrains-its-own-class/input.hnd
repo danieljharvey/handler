@@ -2,4 +2,5 @@
 -- class above it, and says so after the class's where.
 class Sorted a { sorted: a -> a where Ord a }
 
-1
+let main =
+  1

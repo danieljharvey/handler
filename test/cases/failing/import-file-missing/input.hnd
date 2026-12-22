@@ -1,4 +1,5 @@
 -- The path is relative to this file, and nothing is there.
-import "./missing.hnd" (thing);
+import "./missing.hnd" (thing)
 
-thing
+let main =
+  thing

@@ -1,0 +1,6 @@
+[error]: a file holds only declarations, and a line that starts at the left edge starts one, so this expression goes in a binding: what a program runs is let main = ..
+     ╭──▶ input@6:1-6:25
+     │
+   6 │ perform print (double 2)
+     • ┬───────────────────────
+─────╯

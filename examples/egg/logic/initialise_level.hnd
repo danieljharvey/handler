@@ -1,14 +1,14 @@
 -- Egg.Logic.InitialiseLevel: a game ready to play on a board.
-import "../lib/list.hnd" (size);
-import "../lib/grid.hnd" (Grid, set, repeat);
-import "../types/player_type.hnd" (Blade);
-import "../types/outcome.hnd" (KeepPlaying);
-import "../types/game_state.hnd" (GameState, create_game_state);
-import "../types/tile.hnd" (Tile, empty_tile);
-import "./create_players.hnd" (get_players_from_board);
+import "../lib/list.hnd" (size)
+import "../lib/grid.hnd" (Grid, set, repeat)
+import "../types/player_type.hnd" (Blade)
+import "../types/outcome.hnd" (KeepPlaying)
+import "../types/game_state.hnd" (GameState, create_game_state)
+import "../types/tile.hnd" (Tile, empty_tile)
+import "./create_players.hnd" (get_players_from_board)
 
 export let initialise_game_state board: Grid<Tile> -> GameState =
-  { ...create_game_state board, players: get_players_from_board board };
+  { ...create_game_state board, players: get_players_from_board board }
 -- Not in the original's specs.
 test "a new game" =
   (
@@ -21,4 +21,4 @@ test "a new game" =
     perform equal { title: "its players", got: size gs.players, want: 1 };
     perform equal { title: "its board", got: gs.board, want: board };
     perform equal { title: "keep playing", got: gs.outcome, want: KeepPlaying }
-  );
+  )

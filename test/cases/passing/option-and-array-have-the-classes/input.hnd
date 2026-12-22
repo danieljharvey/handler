@@ -1,9 +1,9 @@
 -- Functor, Foldable, Applicative and Traversable are built in, the way Eq
 -- and Ord are, with instances for Option and for Array. Every program has
 -- them, so nothing here declares a class or an instance.
-let half n = if n % 2 == 0 then Some (n / 2) else None;
+let half n = if n % 2 == 0 then Some (n / 2) else None
 
-let sum xs: t<Int> -> Int where Foldable t = fold_left (\a b -> a + b) 0 xs;
+let sum xs: t<Int> -> Int where Foldable t = fold_left (\a b -> a + b) 0 xs
 
 test "Option" =
   (
@@ -48,7 +48,7 @@ test "Option" =
       got: traverse half (Some 3),
       want: None
     }
-  );
+  )
 
 test "Array" =
   (
@@ -87,6 +87,6 @@ test "Array" =
       got: traverse half [],
       want: Some []
     }
-  );
+  )
 
-sum [1, 2, 3] + sum (Some 4)
+let main = sum [1, 2, 3] + sum (Some 4)

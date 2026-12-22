@@ -3,5 +3,6 @@
 -- time.
 
 let rec go n acc =
-  if n == 0 then acc else (let r = { a: n, b: acc }; go (n - 1) (if n % 100 == 0 then r.b + 1 else acc + 1));
-go {{N}} 0
+  if n == 0 then acc else (let r = { a: n, b: acc }; go (n - 1) (if n % 100 == 0 then r.b + 1 else acc + 1))
+let main =
+  go {{N}} 0

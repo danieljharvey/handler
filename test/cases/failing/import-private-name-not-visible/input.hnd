@@ -1,4 +1,4 @@
 -- Only what a file imports is in scope, even though double uses helper.
-import "./numbers.hnd" (double);
+import "./numbers.hnd" (double)
 
-helper (double 1)
+let main = helper (double 1)

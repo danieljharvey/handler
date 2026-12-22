@@ -1,7 +1,7 @@
 -- The rules of snake. Every one is a function of the game, and none of them
 -- performs anything: the loop in main.hnd does that.
-import "./list.hnd" (List, Cons, Nil, any_of, drop_last);
-import "./text.hnd" (Show);
+import "./list.hnd" (List, Cons, Nil, any_of, drop_last)
+import "./text.hnd" (Show)
 
 type Point = { x: Int, y: Int }
 
@@ -17,12 +17,12 @@ export type Game =
   , grew: Bool
   }
 
-export let width = 20;
+export let width = 20
 
-export let height = 12;
+export let height = 12
 
 -- One step past an edge comes back in at the other side.
-let wrap n edge = if n < 0 then edge - 1 else if n >= edge then 0 else n;
+let wrap n edge = if n < 0 then edge - 1 else if n >= edge then 0 else n
 
 let next_to p h =
   match h with {
@@ -30,7 +30,7 @@ let next_to p h =
     South -> Point { x: p.x, y: wrap (p.y + 1) height },
     East -> Point { x: wrap (p.x + 1) width, y: p.y },
     West -> Point { x: wrap (p.x - 1) width, y: p.y }
-  };
+  }
 
 -- The keys the host sends: 1 to 4 are up, down, left and right.
 let heading_of key current =
@@ -43,7 +43,7 @@ let heading_of key current =
   else if key == 4 then
     East
   else
-    current;
+    current
 
 let opposite a b =
   match a with {
@@ -51,7 +51,7 @@ let opposite a b =
     South -> b == North,
     East -> b == West,
     West -> b == East
-  };
+  }
 
 -- A key turns the snake, but never straight back into itself. A spread has
 -- to know which record it copies, so the rules that copy one say.
@@ -59,7 +59,7 @@ export let turn g key: Game -> Int -> Game =
   (
     let wanted = heading_of key g.heading;
     { ...g, heading: if opposite wanted g.heading then g.heading else wanted }
-  );
+  )
 
 -- The snake moves one step. It grows when the step reaches the food, and the
 -- game is over when it reaches the snake.
@@ -77,10 +77,10 @@ export let advance g: Game -> Game =
         over: any_of body (\p -> p == next),
         grew: ate
       }
-  };
+  }
 
 -- The cell a number names, counting along each row.
-let cell_at n = Point { x: n % width, y: n / width };
+let cell_at n = Point { x: n % width, y: n / width }
 
 -- Food goes on the free cell at n, or the next free one after it.
 let rec free_from snake n tries =
@@ -93,9 +93,9 @@ let rec free_from snake n tries =
         free_from snake (wrap (n + 1) (width * height)) (tries - 1)
       else
         c
-    );
+    )
 
-export let place snake n = free_from snake n (width * height);
+export let place snake n = free_from snake n (width * height)
 
 export let start =
   Game {
@@ -111,7 +111,7 @@ export let start =
     score: 0,
     over: false,
     grew: false
-  };
+  }
 
 -- == has to know what it compares where it is written, so this says.
 let glyph g p: Game -> Point -> String =
@@ -126,21 +126,21 @@ let glyph g p: Game -> Point -> String =
         "*"
       else
         "."
-  };
+  }
 
 let rec row g y x =
-  if x == width then "" else glyph g (Point { x: x, y: y }) ++ row g y (x + 1);
+  if x == width then "" else glyph g (Point { x: x, y: y }) ++ row g y (x + 1)
 
 let rec rows g y =
-  if y == height then "" else row g y 0 ++ "\n" ++ rows g (y + 1);
+  if y == height then "" else row g y 0 ++ "\n" ++ rows g (y + 1)
 
-export let render g = rows g 0 ++ "score " ++ show g.score;
+export let render g = rows g 0 ++ "score " ++ show g.score
 test "a step east" =
   perform equal {
     title: "x goes up",
     got: next_to (Point { x: 3, y: 4 }) East,
     want: Point { x: 4, y: 4 }
-  };
+  }
 test "the edge wraps" =
   (
     perform equal {
@@ -153,7 +153,7 @@ test "the edge wraps" =
       got: next_to (Point { x: 2, y: 11 }) South,
       want: Point { x: 2, y: 0 }
     }
-  );
+  )
 test "no turning back" =
   (
     perform equal {
@@ -166,7 +166,7 @@ test "no turning back" =
       got: (turn start 1).heading,
       want: North
     }
-  );
+  )
 test "a step forward" =
   (
     let moved = advance start;
@@ -180,14 +180,14 @@ test "a step forward" =
     };
     perform check { title: "nothing eaten", ok: not moved.grew };
     perform check { title: "not over", ok: not moved.over }
-  );
+  )
 test "eating grows" =
   (
     let ready = { ...start, food: Point { x: 6, y: 5 } };
     let fed = advance ready;
     perform check { title: "it grew", ok: fed.grew };
     perform equal { title: "a point", got: fed.score, want: 1 }
-  );
+  )
 test "running into itself ends the game" =
   (
     -- Heading east from (5, 5), the next cell is (6, 5), which the body still
@@ -214,7 +214,7 @@ test "running into itself ends the game" =
         grew: false
       };
     perform check { title: "over", ok: (advance coiled).over }
-  );
+  )
 test "food goes on a free cell" =
   (
     perform equal {
@@ -227,7 +227,7 @@ test "food goes on a free cell" =
       got: place start.snake 103,
       want: Point { x: 6, y: 5 }
     }
-  );
+  )
 test "the frame" =
   (
     let frame = render start;
@@ -236,4 +236,4 @@ test "the frame" =
       got: length frame,
       want: (width + 1) * height + 7
     }
-  );
+  )

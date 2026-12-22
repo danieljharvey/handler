@@ -13,17 +13,18 @@ type Thing =
   , heavy: Int -> Bool = \weight -> weight > 10
   }
 
-let lamp = Thing { id: 1, name: "lamp" };
+let lamp = Thing { id: 1, name: "lamp" }
 
-let plain = match lamp.look with { Plain -> 1, Fancy -> 2 };
+let plain = match lamp.look with { Plain -> 1, Fancy -> 2 }
 
-let nowhere = match lamp.to with { Some -> 0, None -> 1 };
+let nowhere = match lamp.to with { Some -> 0, None -> 1 }
 
-{
-  plain: plain,
-  nowhere: nowhere,
-  takeable: lamp.takeable,
-  rules: size lamp.rules,
-  heavy: lamp.heavy 20,
-  name: lamp.name
-}
+let main =
+  {
+    plain: plain,
+    nowhere: nowhere,
+    takeable: lamp.takeable,
+    rules: size lamp.rules,
+    heavy: lamp.heavy 20,
+    name: lamp.name
+  }

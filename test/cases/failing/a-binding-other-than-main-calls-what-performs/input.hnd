@@ -1,0 +1,8 @@
+-- A binding that calls a function that performs, performs too.
+effect missiles { launch: String -> Unit }
+
+let launch_missiles u = perform launch "go"
+
+let launched = launch_missiles ()
+
+let main = 1

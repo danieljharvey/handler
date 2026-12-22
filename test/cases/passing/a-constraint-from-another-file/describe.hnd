@@ -2,4 +2,4 @@ export class Describe a { describe: a -> String }
 
 instance Describe Bool { describe b = if b then "yes" else "no" }
 
-export let twice x = describe x ++ describe x;
+export let twice x = describe x ++ describe x

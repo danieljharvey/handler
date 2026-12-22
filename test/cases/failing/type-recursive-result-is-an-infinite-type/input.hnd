@@ -1,4 +1,4 @@
 -- f gives back f, so its result type contains itself.
-let rec f x = f;
+let rec f x = f
 
-1
+let main = 1

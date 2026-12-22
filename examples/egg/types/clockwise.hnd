@@ -1,5 +1,5 @@
 -- Egg.Types.Clockwise: which way the board turns.
-import "../lib/text.hnd" (Show);
+import "../lib/text.hnd" (Show)
 
 export type Clockwise = < Clockwise, AntiClockwise >
 
@@ -13,4 +13,4 @@ test "show" =
     title: "anticlockwise",
     got: show AntiClockwise,
     want: "AntiClockwise"
-  };
+  }

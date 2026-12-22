@@ -1,6 +1,6 @@
 [error]: there is no instance of Show for Bool above here, so show cannot be used at it
-     ╭──▶ input@12:1-12:5
+     ╭──▶ input@12:12-12:16
      │
-  12 │ show (Cons { head: true, tail: Nil })
-     • ┬───
+  12 │ let main = show (Cons { head: true, tail: Nil })
+     •            ┬───
 ─────╯

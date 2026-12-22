@@ -2,24 +2,24 @@
 -- PureScript's newtype over Int is the int itself. toRadians and
 -- RenderAngleRad are left out: they turn the angle into a Number for the
 -- canvas, and only the browser draws with one.
-import "../lib/number.hnd" (modulo);
+import "../lib/number.hnd" (modulo)
 
 export type RenderAngle = Int
 
-let invert_angle angle: RenderAngle -> RenderAngle = -1 * angle;
+let invert_angle angle: RenderAngle -> RenderAngle = -1 * angle
 
 -- RenderAngle's Semigroup.
 export let increase a b: RenderAngle -> RenderAngle -> RenderAngle =
-  (let total = a + b; if total > 359 then total - 360 else total);
+  (let total = a + b; if total > 359 then total - 360 else total)
 
 export let decrease a b: RenderAngle -> RenderAngle -> RenderAngle =
-  (let total = a - b; if total < 0 then total + 360 else total);
+  (let total = a - b; if total < 0 then total + 360 else total)
 test "angles" =
   (
     perform equal { title: "increase", got: increase 270 90, want: 0 };
     perform equal { title: "decrease", got: decrease 0 90, want: 270 };
     perform equal { title: "invert", got: invert_angle 90, want: -90 }
-  );
+  )
 -- On the circle, taking away what was added gives back the angle.
 property "decrease undoes increase" a b: Int -> Int -> Unit =
   (
@@ -30,4 +30,4 @@ property "decrease undoes increase" a b: Int -> Int -> Unit =
       got: decrease (increase angle turn) turn,
       want: angle
     }
-  );
+  )

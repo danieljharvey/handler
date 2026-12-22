@@ -6,28 +6,28 @@
 --
 -- The entries are an array, so a map written out is a record of values,
 -- and a record of values is generalised like a function is.
-import "./list.hnd" (List, Cons, Nil);
-import "./array.hnd" (to_list);
+import "./list.hnd" (List, Cons, Nil)
+import "./array.hnd" (to_list)
 
 export type Entry<k, v> = { key: k, value: v }
 
 export type Table<k, v> = { same: k -> k -> Bool, entries: Array<Entry<k, v>> }
 
-let empty same = Table { same: same, entries: [] };
+let empty same = Table { same: same, entries: [] }
 
 -- Where the first entry for k is, from i on, or -1.
 let rec place_from m k i =
   match get m.entries i with {
     Some e -> if m.same e.key k then i else place_from m k (i + 1),
     None -> -1
-  };
+  }
 
-let place m k = place_from m k 0;
+let place m k = place_from m k 0
 
 export let lookup m k =
-  match get m.entries (place m k) with { Some e -> Some e.value, None -> None };
+  match get m.entries (place m k) with { Some e -> Some e.value, None -> None }
 
-let member m k = place m k >= 0;
+let member m k = place m k >= 0
 
 -- A key already there keeps its place and takes the new value.
 let insert m k v: Table<k, v> -> k -> v -> Table<k, v> =
@@ -38,14 +38,14 @@ let insert m k v: Table<k, v> -> k -> v -> Table<k, v> =
       { ...m, entries: set m.entries at made }
     else
       { ...m, entries: push m.entries made }
-  );
+  )
 
-let singleton same k v = insert (empty same) k v;
+let singleton same k v = insert (empty same) k v
 
 let from_list same pairs =
-  fold_left (\m e -> insert m e.key e.value) (empty same) pairs;
+  fold_left (\m e -> insert m e.key e.value) (empty same) pairs
 
-export let values m = to_list (map (\e -> e.value) m.entries);
+export let values m = to_list (map (\e -> e.value) m.entries)
 
 -- Every key of both. Where both have one, f joins the two values.
 let union_with f a b =
@@ -57,9 +57,9 @@ let union_with f a b =
       }
     )
     a
-    (to_list b.entries);
+    (to_list b.entries)
 
-let same_int a b: Int -> Int -> Bool = a == b;
+let same_int a b: Int -> Int -> Bool = a == b
 test "lookup and insert" =
   (
     let m = insert (insert (empty same_int) 1 "one") 2 "two";
@@ -76,7 +76,7 @@ test "lookup and insert" =
       got: values (insert m 1 "uno"),
       want: Cons { head: "uno", tail: Cons { head: "two", tail: Nil } }
     }
-  );
+  )
 test "from_list and union_with" =
   (
     let a =
@@ -97,11 +97,11 @@ test "from_list and union_with" =
       got: lookup (union_with (\x y -> x + y) a b) 1,
       want: Some 10
     }
-  );
+  )
 -- Whatever a map held, a key put in it is found with the value put.
 property "a key put in is found" pairs k v: List<Entry<Int, Int>> -> Int -> Int -> Unit =
   perform equal {
     title: "the value put",
     got: lookup (insert (from_list same_int pairs) k v) k,
     want: Some v
-  };
+  }

@@ -1,6 +1,6 @@
 [error]: cannot match Int with Unit
      ╭──▶ input@1:55-1:57
      │
-   1 │ let rec countdown n = if n == 0 then 0 else countdown ();
+   1 │ let rec countdown n = if n == 0 then 0 else countdown ()
      •                                                       ┬─
 ─────╯

@@ -8,9 +8,9 @@ instance Functor Result<e> {
 }
 
 let twice r: f<Int> -> f<Int> where Functor f =
-  map (\x -> x * 2) (map (\x -> x + 1) r);
+  map (\x -> x * 2) (map (\x -> x + 1) r)
 
 let shown r: Result<String, Int> -> String =
-  match r with { Err e -> e, Ok 8 -> "eight", Ok -> "other" };
+  match r with { Err e -> e, Ok 8 -> "eight", Ok -> "other" }
 
-shown (twice (Ok 3)) ++ " " ++ shown (twice (Err "no"))
+let main = shown (twice (Ok 3)) ++ " " ++ shown (twice (Err "no"))

@@ -4,4 +4,5 @@ type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
 instance Functor List<a> { map g xs = xs }
 
-1
+let main =
+  1

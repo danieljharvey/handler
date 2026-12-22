@@ -1,8 +1,8 @@
 [error]: unexpected '-'
-     ╭──▶ input@3:60-3:61
+     ╭──▶ input@4:62-4:63
      │
-   3 │ handle 1 with console { print_int i k -> k () read_int u k -> k 1 }
-     •                                                            ┬
+   4 │   handle 1 with console { print_int i k -> k () read_int u k -> k 1 }
+     •                                                              ┬
      •
      │ Note: expecting "!=", "&&", "++", "<=", "==", ">=", "drop", "false", "length", "not", "perform", "take", "true", "||", '"', '%', ''', '(', '*', '+', ',', '.', '/', ';', '<', '>', '[', '_', '{', '}', integer, lowercase letter, or uppercase letter
 ─────╯

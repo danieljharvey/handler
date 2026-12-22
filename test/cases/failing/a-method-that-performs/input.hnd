@@ -8,4 +8,4 @@ instance Describe Bool {
   describe b = (perform note "described"; if b then "yes" else "no")
 }
 
-describe true
+let main = describe true

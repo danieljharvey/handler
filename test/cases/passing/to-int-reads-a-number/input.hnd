@@ -18,7 +18,7 @@ let digit d =
     7 -> "7",
     8 -> "8",
     other -> "9"
-  };
+  }
 
 -- A negative number is taken apart without negating it, because the
 -- smallest int has no positive partner in 32 bits.
@@ -26,30 +26,31 @@ let rec digits n =
   if n > 0 - 10 && n < 10 then
     digit (if n < 0 then 0 - n else n)
   else
-    digits (n / 10) ++ digit (if n < 0 then 0 - n % 10 else n % 10);
+    digits (n / 10) ++ digit (if n < 0 then 0 - n % 10 else n % 10)
 
-let show n = if n < 0 then "-" ++ digits n else digits n;
+let show n = if n < 0 then "-" ++ digits n else digits n
 
-let read s = match to_int s with { Some n -> show n, None -> "none" };
+let read s = match to_int s with { Some n -> show n, None -> "none" }
 
-let line s = s ++ " " ++ read s ++ "; ";
+let line s = s ++ " " ++ read s ++ "; "
 
-line "42"
-  ++ line "-17"
-  ++ line "007"
-  ++ line "-0"
-  ++ line "2147483647"
-  ++ line "-2147483648"
-  ++ line "000000000000002147483647"
-  ++ line ""
-  ++ line "-"
-  ++ line "+5"
-  ++ line " 5"
-  ++ line "5 "
-  ++ line "12a"
-  ++ line "--1"
-  ++ line "2147483648"
-  ++ line "-2147483649"
-  ++ line "99999999999999999999"
-  ++ "arabic three "
-  ++ read "٣"
+let main =
+  line "42"
+    ++ line "-17"
+    ++ line "007"
+    ++ line "-0"
+    ++ line "2147483647"
+    ++ line "-2147483648"
+    ++ line "000000000000002147483647"
+    ++ line ""
+    ++ line "-"
+    ++ line "+5"
+    ++ line " 5"
+    ++ line "5 "
+    ++ line "12a"
+    ++ line "--1"
+    ++ line "2147483648"
+    ++ line "-2147483649"
+    ++ line "99999999999999999999"
+    ++ "arabic three "
+    ++ read "٣"

@@ -1,3 +1,3 @@
 export effect writer { print: Int -> Unit }
 
-export let shout n = perform print (n * 10);
+export let shout n = perform print (n * 10)

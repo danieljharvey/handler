@@ -11,6 +11,6 @@ let f v: Verb -> Int =
     Use (Some t) -> 2,
     Use None -> 0,
     _ -> 1
-  };
+  }
 
-f (Use (Some Broom)) + f (Use (Some Mop)) + f (Use None) + f Look
+let main = f (Use (Some Broom)) + f (Use (Some Mop)) + f (Use None) + f Look

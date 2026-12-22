@@ -9,7 +9,7 @@ effect error<e> { throw: e -> a }
 
 effect writer { print_string: String -> Unit }
 
-let checked n = if n < 0 then perform throw "below zero" else n;
+let checked n = if n < 0 then perform throw "below zero" else n
 
 let report n =
   handle
@@ -17,8 +17,6 @@ let report n =
   with error {
     return v -> v,
     throw why k -> perform print_string ("failed: " ++ why)
-  };
+  }
 
-report 5;
-
-report (0 - 1)
+let main = (report 5; report (0 - 1))

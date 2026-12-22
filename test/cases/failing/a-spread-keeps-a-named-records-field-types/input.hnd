@@ -2,6 +2,6 @@
 -- the type of the one it replaces. A spread of a shape may change it.
 type Coord = { x: Int, y: Int }
 
-let c = Coord { x: 1, y: 2 };
+let c = Coord { x: 1, y: 2 }
 
-{ ...c, x: "one" }
+let main = { ...c, x: "one" }

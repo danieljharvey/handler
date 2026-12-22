@@ -4,4 +4,4 @@
 -- program would add "x" to 5 at run time.
 effect fail { fail: Unit -> a }
 
-handle perform fail () ++ "x" with fail { fail u k -> k 5 }
+let main = handle perform fail () ++ "x" with fail { fail u k -> k 5 }

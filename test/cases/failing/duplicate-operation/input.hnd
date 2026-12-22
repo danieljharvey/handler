@@ -1,4 +1,5 @@
 effect a { dup: Unit -> Int }
 effect b { dup: Unit -> Int }
 
-1
+let main =
+  1

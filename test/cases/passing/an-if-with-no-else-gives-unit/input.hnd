@@ -3,20 +3,18 @@
 -- and pick needs brackets to give its else to the outer one.
 effect writer { print: Int -> Unit }
 
-let say n = if n > 2 then perform print n;
+let say n = if n > 2 then perform print n
 
-let both a b = if a then if b then perform print 1 else perform print 2;
+let both a b = if a then if b then perform print 1 else perform print 2
 
-let pick a b = if a then (if b then perform print 3) else perform print 4;
+let pick a b = if a then (if b then perform print 3) else perform print 4
 
-say 3;
-
-say 1;
-
-both true false;
-
-both false false;
-
-pick true false;
-
-pick false true
+let main =
+  (
+    say 3;
+    say 1;
+    both true false;
+    both false false;
+    pick true false;
+    pick false true
+  )

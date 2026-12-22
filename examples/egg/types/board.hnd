@@ -5,17 +5,17 @@
 -- RenderItem is GenericRenderItem<Tile>, which is the grid's own
 -- Indexed<Tile> under the original's name. RenderArray is a list of those,
 -- and JSONBoard a List<List<JsonTile>>.
-import "../lib/grid.hnd" (Grid, Indexed, repeat);
-import "./tile.hnd" (Tile, empty_tile);
+import "../lib/grid.hnd" (Grid, Indexed, repeat)
+import "./tile.hnd" (Tile, empty_tile)
 
 export type BoardSize = { width: Int, height: Int }
 
 export type GenericRenderItem<a> = Indexed<a>
 
-export let empty_board size: Int -> Grid<Tile> = repeat size size empty_tile;
+export let empty_board size: Int -> Grid<Tile> = repeat size size empty_tile
 test "an empty board" =
   (
     let b = empty_board 3;
     perform equal { title: "width", got: b.width, want: 3 };
     perform equal { title: "height", got: b.height, want: 3 }
-  );
+  )

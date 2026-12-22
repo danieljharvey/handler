@@ -1,6 +1,6 @@
 [error]: cannot match Int with Unit
-     ╭──▶ input@3:15-3:17
+     ╭──▶ input@3:26-3:28
      │
-   3 │ perform print ()
-     •               ┬─
+   3 │ let main = perform print ()
+     •                          ┬─
 ─────╯

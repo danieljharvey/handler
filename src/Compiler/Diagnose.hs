@@ -3,7 +3,7 @@
 -- | Every error in one file, for an editor that shows them all at once.
 --
 -- The compiler stops at its first error, which is right for a build. An
--- editor needs the rest too, so one missing @;@ does not hide every type
+-- editor needs the rest too, so one syntax error does not hide every type
 -- error after it.
 --
 -- __A syntax error skips its statement.__ The file is linked; when that
@@ -129,8 +129,8 @@ parsedAround files path = go skipLimit (M.findWithDefault T.empty entry files)
     without current = \case
       EntryFailed (Syntax at _ _) -> fst <$> skip current (spanStart at)
       EntryFailed (Resolve err) -> fst <$> skip current (spanStart (resolveSpan err))
-      -- Only the import: the next statement may be the expression the
-      -- file ends in, which 'skip' would take with it.
+      -- Only the import: 'skip' takes everything up to the next line that
+      -- starts a statement, which may be more than the import.
       ImportFailed _ _ err -> do
         imports <- either (const Nothing) Just (parseImports current)
         Span from to <- listToMaybe [idSpan d | d <- imports, let Span a b = idSpan d, a <= spanStart (importSpan err), spanStart (importSpan err) < b]
@@ -571,7 +571,7 @@ analyseKept (cache, visits) files path = go skipLimit text [] []
 -- names it bound. Nothing when there is no statement there.
 --
 -- An error at the very start of a statement is most often the one before
--- it, missing its @;@, so that is the one skipped.
+-- it, left unfinished, so that is the one skipped.
 skip :: Text -> Int -> Maybe (Text, [Text])
 skip text at = case [s | s <- starts, s <= at] of
   [] -> Nothing

@@ -4,11 +4,12 @@ effect log { tell: Int -> Unit }
 
 type Thing = { id: Int, use: Int -> Unit = \n -> perform tell (n * 10) }
 
-let box = Thing { id: 4 };
+let box = Thing { id: 4 }
 
-let quiet = Thing { id: 5, use: \n -> () };
+let quiet = Thing { id: 5, use: \n -> () }
 
-handle (box.use box.id; quiet.use quiet.id; box.use 1) with log {
-  return x -> 0,
-  tell v k -> v + k ()
-}
+let main =
+  handle (box.use box.id; quiet.use quiet.id; box.use 1) with log {
+    return x -> 0,
+    tell v k -> v + k ()
+  }

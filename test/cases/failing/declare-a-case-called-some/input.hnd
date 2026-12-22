@@ -1,4 +1,5 @@
 -- Some is a case of option, which every program has.
 type Found = < Some: Int, Nothing >
 
-1
+let main =
+  1

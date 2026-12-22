@@ -1,4 +1,4 @@
 -- A type and the function that makes one, under one name.
 type Point = { x: Int, y: Int }
 
-let point x y = { x: x, y: y };
+let point x y = { x: x, y: y }

@@ -1,0 +1,4 @@
+-- Only the file a build starts from runs, so only it binds main.
+import "./tool.hnd" (twice)
+
+let main = twice 2

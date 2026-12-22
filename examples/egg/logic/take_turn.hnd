@@ -1,33 +1,33 @@
 -- Egg.Logic.TakeTurn: one frame of the game. resizeBoard keeps only the
 -- action to go back to: the screen size it also set is the browser's, and
 -- the game state here has none.
-import "../lib/list.hnd" (List, filter, size, first);
-import "../lib/grid.hnd" (Grid, set, to_indexed);
-import "../lib/map.hnd" (lookup);
-import "../types/action.hnd" (Action, Paused, Playing, Turning, Resize);
-import "../types/board.hnd" (empty_board);
-import "../types/clockwise.hnd" (Clockwise, AntiClockwise);
-import "../types/game_state.hnd" (GameState);
+import "../lib/list.hnd" (List, filter, size, first)
+import "../lib/grid.hnd" (Grid, set, to_indexed)
+import "../lib/map.hnd" (lookup)
+import "../types/action.hnd" (Action, Paused, Playing, Turning, Resize)
+import "../types/board.hnd" (empty_board)
+import "../types/clockwise.hnd" (Clockwise, AntiClockwise)
+import "../types/game_state.hnd" (GameState)
 import "../types/input_event.hnd" (
   InputEvent, ResizeWindow, KeyPress, LeftArrow, RightArrow, Pause
-);
-import "../types/outcome.hnd" (KeepPlaying, BackAtTheEggCup);
-import "../types/player.hnd" (Player);
-import "../types/player_type.hnd" (RainbowEgg, player_value);
-import "../types/tile.hnd" (Tile);
+)
+import "../types/outcome.hnd" (KeepPlaying, BackAtTheEggCup)
+import "../types/player.hnd" (Player)
+import "../types/player_type.hnd" (RainbowEgg, player_value)
+import "../types/tile.hnd" (Tile)
 import "../types/tile_action.hnd" (
   NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs
-);
-import "../data/tile_set.hnd" (tiles);
-import "./action.hnd" (check_all_actions);
-import "./board.hnd" (board_size_from_board);
-import "./collisions.hnd" (check_all_collisions);
-import "./create_players.hnd" (change_player_kind);
-import "./initialise_level.hnd" (initialise_game_state);
-import "./map.hnd" (rotate_board, rotate_player, change_render_angle);
-import "./movement.hnd" (move_players);
+)
+import "../data/tile_set.hnd" (tiles)
+import "./action.hnd" (check_all_actions)
+import "./board.hnd" (board_size_from_board)
+import "./collisions.hnd" (check_all_collisions)
+import "./create_players.hnd" (change_player_kind)
+import "./initialise_level.hnd" (initialise_game_state)
+import "./map.hnd" (rotate_board, rotate_player, change_render_angle)
+import "./movement.hnd" (move_players)
 
-let spin_speed = 3;
+let spin_speed = 3
 
 let is_turning a: Action -> Bool =
   match a with {
@@ -35,7 +35,7 @@ let is_turning a: Action -> Bool =
     Paused -> false,
     Playing -> false,
     Resize -> false
-  };
+  }
 
 -- take input and current game state and work out what we should be doing next
 let calc_next_action current input: Action -> Option<InputEvent> -> Action =
@@ -67,18 +67,18 @@ let calc_next_action current input: Action -> Option<InputEvent> -> Action =
             Resize { width: width, height: height, action: current },
           KeyPress -> current
         }
-    };
+    }
 
 let resize_board width height old_action gs: Int -> Int -> Action -> GameState -> GameState =
-  { ...gs, current: old_action };
+  { ...gs, current: old_action }
 
 let increment_turn_count gs: GameState -> GameState =
-  { ...gs, turns: gs.turns + 1 };
+  { ...gs, turns: gs.turns + 1 }
 
 let check_collisions old: GameState -> GameState =
-  { ...old, players: check_all_collisions old.players };
+  { ...old, players: check_all_collisions old.players }
 
-let set_action a old: Action -> GameState -> GameState = { ...old, current: a };
+let set_action a old: Action -> GameState -> GameState = { ...old, current: a }
 
 let do_turn turn angle gs: Clockwise -> Int -> GameState -> GameState =
   (
@@ -87,10 +87,10 @@ let do_turn turn angle gs: Clockwise -> Int -> GameState -> GameState =
       Clockwise -> { ...gs, render_angle: angle, current: next },
       AntiClockwise -> { ...gs, render_angle: -1 * angle, current: next }
     }
-  );
+  )
 
 let do_player_move i old: Int -> GameState -> GameState =
-  { ...old, players: move_players old.board i old.players };
+  { ...old, players: move_players old.board i old.players }
 
 let do_rotate gs turn: GameState -> Clockwise -> GameState =
   (
@@ -104,14 +104,14 @@ let do_rotate gs turn: GameState -> Clockwise -> GameState =
       render_angle: 0,
       current: Playing
     }
-  );
+  )
 
-let reset_outcome gs: GameState -> GameState = { ...gs, outcome: KeepPlaying };
+let reset_outcome gs: GameState -> GameState = { ...gs, outcome: KeepPlaying }
 
-let is_playable_egg p: Player -> Bool = player_value p.player_type.kind > 0;
+let is_playable_egg p: Player -> Bool = player_value p.player_type.kind > 0
 
 let count_players players: List<Player> -> Int =
-  size (filter is_playable_egg players);
+  size (filter is_playable_egg players)
 
 let to_collectable_score t: Tile -> Int =
   match t.action with {
@@ -121,32 +121,32 @@ let to_collectable_score t: Tile -> Int =
     Switch -> 0,
     Teleport -> 0,
     SplitEggs -> 0
-  };
+  }
 
 let count_collectables board: Grid<Tile> -> Int =
   fold_right (\item total -> total + to_collectable_score item.value) 0 (
     to_indexed
       board
-  );
+  )
 
 let is_level_done gs: GameState -> Bool =
-  count_players gs.players < 2 && count_collectables gs.board < 1;
+  count_players gs.players < 2 && count_collectables gs.board < 1
 
 let change_to_rainbow_egg p: Player -> Player =
-  if is_playable_egg p then change_player_kind p RainbowEgg else p;
+  if is_playable_egg p then change_player_kind p RainbowEgg else p
 
 let check_nearly_finished gs: GameState -> GameState =
   if is_level_done gs then
     { ...gs, players: map change_to_rainbow_egg gs.players }
   else
-    gs;
+    gs
 
 -- None is the level finished.
 let check_if_weve_completed_the_level gs: GameState -> Option<GameState> =
   match gs.outcome with {
     KeepPlaying -> Some gs,
     BackAtTheEggCup -> if is_level_done gs then None else Some gs
-  };
+  }
 
 -- The original composes these right to left with <<<, so resetOutcome is
 -- first.
@@ -159,7 +159,7 @@ let do_game_move i gs: Int -> GameState -> Option<GameState> =
           (check_collisions (increment_turn_count (reset_outcome gs)))
       )
     )
-  );
+  )
 
 let do_action old a i: GameState -> Action -> Int -> Option<GameState> =
   match a with {
@@ -172,28 +172,28 @@ let do_action old a i: GameState -> Action -> Int -> Option<GameState> =
         Some (do_turn clockwise angle old),
     Resize { width, height, action } ->
       Some (resize_board width height action old)
-  };
+  }
 
 export let go i input gs: Int -> Option<InputEvent> -> GameState -> Option<GameState> =
   (
     let next_action = calc_next_action gs.current input;
     do_action (set_action next_action gs) next_action i
-  );
+  )
 
 -- The spec's fixtures.
 let add_tile i x board: Int -> Int -> Grid<Tile> -> Grid<Tile> =
-  match lookup tiles i with { Some t -> set board x x t, None -> board };
+  match lookup tiles i with { Some t -> set board x x t, None -> board }
 
 let add_one_egg_cup i board: Int -> Grid<Tile> -> Grid<Tile> =
-  add_tile 12 i board;
+  add_tile 12 i board
 
-let add_cacti i board: Int -> Grid<Tile> -> Grid<Tile> = add_tile 3 i board;
+let add_cacti i board: Int -> Grid<Tile> -> Grid<Tile> = add_tile 3 i board
 
 let test_game_state: GameState =
   {
     ...initialise_game_state (add_one_egg_cup 1 (empty_board 10)),
     outcome: BackAtTheEggCup
-  };
+  }
 
 let game_state_not_finished: GameState =
   initialise_game_state (
@@ -205,7 +205,7 @@ let game_state_not_finished: GameState =
         )
       )
     )
-  );
+  )
 test "Take turn / doAction" =
   (
     let gs = test_game_state;
@@ -243,7 +243,7 @@ test "Take turn / doAction" =
       },
       want: Some RainbowEgg
     }
-  );
+  )
 -- Not in the original's specs.
 test "Take turn / calcNextAction" =
   (
@@ -279,7 +279,7 @@ test "Take turn / calcNextAction" =
       got: calc_next_action Paused (Some (ResizeWindow { width: 3, height: 4 })),
       want: Resize { width: 3, height: 4, action: Paused }
     }
-  );
+  )
 test "Take turn / go" =
   (
     let gs = test_game_state;
@@ -303,4 +303,4 @@ test "Take turn / go" =
       ),
       want: Some 1
     }
-  );
+  )

@@ -4,37 +4,38 @@
 -- show_float writes the fewest digits that read back as the same float, and
 -- parse_float reads digits rounded to the nearest, so the two go round.
 let rec sum xs i acc: Array<Float> -> Int -> Float -> Float =
-  match get xs i with { Some x -> sum xs (i + 1) (acc + x), None -> acc };
+  match get xs i with { Some x -> sum xs (i + 1) (acc + x), None -> acc }
 
 let goes_round x =
-  match parse_float (show_float x) with { Some y -> y == x, None -> false };
+  match parse_float (show_float x) with { Some y -> y == x, None -> false }
 
 let rec all_go_round xs i =
   match get xs i with {
     Some x -> goes_round x && all_go_round xs (i + 1),
     None -> true
-  };
+  }
 
-let values = [0.1, 0.2, 1e23, 5e-324, 1.7976931348623157e308, -2.5, 1.0 / 3.0];
+let values = [0.1, 0.2, 1e23, 5e-324, 1.7976931348623157e308, -2.5, 1.0 / 3.0]
 
-let shown xs = show_float (sum xs 0 0.0);
+let shown xs = show_float (sum xs 0 0.0)
 
-let near a b = a - b < 1e-9 && b - a < 1e-9;
+let near a b = a - b < 1e-9 && b - a < 1e-9
 
-{
-  tenth: shown [0.1, 0.2] == "0.30000000000000004",
-  whole: shown [1.5, 2.5] == "4.0",
-  big: show_float 1e23 == "1e+23",
-  small: show_float 1e-6 == "0.000001" && show_float 1e-7 == "1e-7",
-  infinite: show_float (1.0 / 0.0) == "Infinity",
-  nan: show_float (0.0 / 0.0) == "NaN" && 0.0 / 0.0 != 0.0 / 0.0,
-  zero: show_float (-0.0) == "-0.0" && 0.0 == -0.0,
-  round: all_go_round values 0,
-  parsed: parse_float "12.5e-1" == Some 1.25 && parse_float "1." == None,
-  halfway: parse_float "9007199254740993" == Some 9007199254740992.0,
-  truncated: truncate (-7.9) == -7 && truncate 1e20 == 2147483647,
-  from_int: to_float 3 / 2.0 == 1.5,
-  order: compare 2.0 1.0 == Greater && 1.5 < 2.5 && 2.5 >= 2.5,
-  close: near (sum [0.1, 0.2, 0.3] 0 0.0) 0.6,
-  records: { a: 1.5 } == { a: 1.5 }
-}
+let main =
+  {
+    tenth: shown [0.1, 0.2] == "0.30000000000000004",
+    whole: shown [1.5, 2.5] == "4.0",
+    big: show_float 1e23 == "1e+23",
+    small: show_float 1e-6 == "0.000001" && show_float 1e-7 == "1e-7",
+    infinite: show_float (1.0 / 0.0) == "Infinity",
+    nan: show_float (0.0 / 0.0) == "NaN" && 0.0 / 0.0 != 0.0 / 0.0,
+    zero: show_float (-0.0) == "-0.0" && 0.0 == -0.0,
+    round: all_go_round values 0,
+    parsed: parse_float "12.5e-1" == Some 1.25 && parse_float "1." == None,
+    halfway: parse_float "9007199254740993" == Some 9007199254740992.0,
+    truncated: truncate (-7.9) == -7 && truncate 1e20 == 2147483647,
+    from_int: to_float 3 / 2.0 == 1.5,
+    order: compare 2.0 1.0 == Greater && 1.5 < 2.5 && 2.5 >= 2.5,
+    close: near (sum [0.1, 0.2, 0.3] 0 0.0) 0.6,
+    records: { a: 1.5 } == { a: 1.5 }
+  }

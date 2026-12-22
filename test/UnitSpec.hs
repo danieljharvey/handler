@@ -76,7 +76,7 @@ withUnrelated source program =
   let bytes = TE.encodeUtf8 source
       at = spanStart (exprAnn (pBody program))
       (front, back) = BS.splitAt at bytes
-   in parsed (TE.decodeUtf8 (front <> "let unrelated_to_this_test u = u;\n" <> back))
+   in parsed (TE.decodeUtf8 (front <> "let unrelated_to_this_test u = u\n" <> back))
 
 moved :: Text -> Program Span -> Assertion
 moved source program =
@@ -135,17 +135,18 @@ examples =
         let program body =
               "let double x = "
                 <> body
-                <> ";\nlet quad x = double (double x);\nlet other x = x;\nquad 1"
+                <> "\nlet quad x = double (double x)\nlet other x = x\nlet main = quad 1"
             (old, entryBefore) = valuesOf (parsed (program "x * 2"))
             (new, entryAfter) = valuesOf (parsed (program "x + x"))
-        assertEqual "units" 3 (length old)
+        assertEqual "units" 4 (length old)
         assertBool "double" (old !! 0 /= new !! 0)
         assertBool "quad names double" (old !! 1 /= new !! 1)
         assertEqual "other names nothing that changed" (old !! 2) (new !! 2)
-        assertBool "the entry point names quad" (entryBefore /= entryAfter),
+        assertBool "main names quad" (old !! 3 /= new !! 3)
+        assertBool "the entry point names main" (entryBefore /= entryAfter),
       testCase "a name reaches the binding in scope where it is used" $ do
         let program second =
-              "let f x = 1;\nlet g x = f x;\nlet f x = " <> second <> ";\ng 0"
+              "let f x = 1\nlet g x = f x\nlet f x = " <> second <> "\nlet main = g 0"
             (old, _) = valuesOf (parsed (program "2"))
             (new, _) = valuesOf (parsed (program "3"))
         assertEqual "g names the first f" (old !! 1) (new !! 1),
@@ -156,7 +157,6 @@ examples =
                 <> look
                 <> " }\n"
                 <> "type Other = { x: Int }\n"
-                <> "1"
             typeHashes source =
               let units = splitUnits (parsed source)
                in [ (map tdName decls, hash)
@@ -179,8 +179,8 @@ examples =
                 <> "type Thing =\n  -- its id, "
                 <> doc
                 <> "\n  { id: Int\n  , look: String = \"\"\n  }\n"
-                <> "let t = Thing { id: 1 };\n"
-                <> "t.id"
+                <> "let t = Thing { id: 1 }\n"
+                <> "let main = t.id"
             docsOf source = [tdDocs d | d <- pTypes (parsed source), tdName d == TyName "Thing"]
         assertEqual
           "the docs"
@@ -193,21 +193,20 @@ examples =
                 "type Tree = < Leaf, Node: Forest >\n"
                   <> "type Forest = < Empty, More: { first: Tree, rest: Forest } >\n"
                   <> "type Alone = { x: Int }\n"
-                  <> "1"
         -- The first three are Ordering, Option and Step, which every
         -- program has.
         assertEqual
           "Ordering, Option, Step, then the two groups"
           [1, 1, 1, 2, 1]
           [length decls | Unit (UnitTypes decls) _ <- units],
-      testCase "a statement that runs something ends the units" $ do
+      testCase "a binding that runs something ends the units" $ do
         let units =
               splitUnits . parsed $
                 "effect writer { print: Int -> Unit }\n"
-                  <> "let a = 1 + 2;\n"
-                  <> "perform print a;\n"
-                  <> "let b x = x;\n"
-                  <> "b 1"
+                  <> "let a = 1 + 2\n"
+                  <> "let printed = perform print a\n"
+                  <> "let b x = x\n"
+                  <> "let main = b 1"
         assertEqual
           "what every program has, the effects, and a"
           [ [RefType (TyName "Step")],
@@ -252,9 +251,9 @@ examples =
         let units =
               unitList . splitUnits . parsed $
                 "effect ask { ask: Unit -> Int }\n"
-                  <> "let k = 1;\n"
-                  <> "let h u = handle perform ask () with ask { ask x k -> k 2 };\n"
-                  <> "h ()"
+                  <> "let k = 1\n"
+                  <> "let h u = handle perform ask () with ask { ask x k -> k 2 }\n"
+                  <> "let main = h ()"
         -- Every value unit uses every instance above it, which every
         -- program has, so only what h names besides those is asked about.
         assertEqual
@@ -270,19 +269,19 @@ examples =
         let program body =
               "let double x = "
                 <> body
-                <> ";\nlet quad x = double (double x);\nquad 1"
+                <> "\nlet quad x = double (double x)\nlet main = quad 1"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "x * 2"))
             (_, _, stats) = typecheckCached cache (parsed (program "x + x"))
         -- And the eighteen units of the instances every program has.
-        assertEqual "double again, quad from the cache" (CacheStats 25 1) stats,
+        assertEqual "double again, quad and main from the cache" (CacheStats 26 1) stats,
       testCase "an edit that changes a scheme checks what names it" $ do
         let program body =
               "let first a b = "
                 <> body
-                <> ";\nlet pick x = first x 1;\npick 2"
+                <> "\nlet pick x = first x 1\nlet main = pick 2"
             (_, cache, _) = typecheckCached emptyTypeCache (parsed (program "a"))
             (_, _, stats) = typecheckCached cache (parsed (program "b"))
-        assertEqual "both again, and the instances every program has from the cache" (CacheStats 24 2) stats
+        assertEqual "all three again, since main names pick, and the instances every program has from the cache" (CacheStats 24 3) stats
     ]
 
 -- | What every program has: the built-in classes, Ordering, and their

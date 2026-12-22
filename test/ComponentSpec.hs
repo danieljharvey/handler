@@ -402,15 +402,15 @@ hostLoop =
   where
     counting =
       unlines
-        [ "let rec go n: Int -> Step<Int, Int, Unit> = Waiting { out: n, resume: \\m -> go (n + m) };",
-          "go 42"
+        [ "let rec go n: Int -> Step<Int, Int, Unit> = Waiting { out: n, resume: \\m -> go (n + m) }",
+          "let main = go 42"
         ]
     asking =
       unlines
-        [ "let ask q: String -> Step<String, Int, Bool> = Waiting { out: q, resume: \\n -> Done (n == 42) };",
-          "ask \"what is 6 times 7?\""
+        [ "let ask q: String -> Step<String, Int, Bool> = Waiting { out: q, resume: \\n -> Done (n == 42) }",
+          "let main = ask \"what is 6 times 7?\""
         ]
-    ending = "let end u: Unit -> Step<Int, Int, Int> = Done 1;\nend ()\n"
+    ending = "let end u: Unit -> Step<Int, Int, Int> = Done 1\nlet main = end ()\n"
 
 -- | The world's lines that are not types.
 worldLines :: String -> Either String [String]
@@ -465,7 +465,7 @@ fromTheHost =
         answer <- componentWith (Just [grow]) (single (T.pack growProgram))
         answer @?= Right "34",
       testCase "a tree is the answer as a pool" $ do
-        answer <- componentWith Nothing (single (T.pack (treeType <> "Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } }")))
+        answer <- componentWith Nothing (single (T.pack (treeType <> "let main = Node { left: Leaf 1, right: Node { left: Leaf 2, right: Leaf 3 } }")))
         answer @?= Right "(0, [node({left: 1, right: 2}), leaf(1), node({left: 3, right: 4}), leaf(2), leaf(3)])"
     ]
   where
@@ -473,7 +473,7 @@ fromTheHost =
     totalProgram =
       treeType
         <> "effect pool { total: Tree -> Int }\n"
-        <> "perform total (Node { left: Node { left: Leaf 3, right: Leaf 4 }, right: Leaf 5 })"
+        <> "let main = perform total (Node { left: Node { left: Leaf 3, right: Leaf 4 }, right: Leaf 5 })"
     -- tree-node is leaf(0) or node(1): the discriminant is one byte, and
     -- the payload starts at 4, a leaf's number or a node's left then right.
     -- So a node is twelve bytes. The host walks from the root, a leaf is its
@@ -504,8 +504,8 @@ fromTheHost =
     bigProgram =
       treeType
         <> "effect pool { sum: Tree -> Int }\n"
-        <> "let rec make d k: Int -> Int -> Tree = if d == 0 then Leaf k else Node { left: make (d - 1) (k * 2), right: make (d - 1) (k * 2 + 1) };\n"
-        <> "perform sum (make 6 1)"
+        <> "let rec make d k: Int -> Int -> Tree = if d == 0 then Leaf k else Node { left: make (d - 1) (k * 2), right: make (d - 1) (k * 2 + 1) }\n"
+        <> "let main = perform sum (make 6 1)"
     leaves =
       unlines
         [ "  (func $leaves (param $i i32) (param $base i32) (result i32)",
@@ -527,8 +527,8 @@ fromTheHost =
     growProgram =
       treeType
         <> "effect pool { grow: Unit -> Tree }\n"
-        <> "let rec f t: Tree -> Int = match t with { Leaf n -> n, Node n -> f n.left * 10 + f n.right };\n"
-        <> "f (perform grow ())"
+        <> "let rec f t: Tree -> Int = match t with { Leaf n -> n, Node n -> f n.left * 10 + f n.right }\n"
+        <> "let main = f (perform grow ())"
     -- Three nodes at 512: leaf 3, leaf 4, and a node of those two. The
     -- tuple at 300 is the root, 2, then where the nodes are and how many.
     grow =
@@ -547,13 +547,16 @@ fromTheHost =
         [ "type Event = < Key: String, Click: { x: Int, y: Int }, Quiet >",
           "type Light = < Red, Amber, Green >",
           "effect input { poll: Unit -> Event, signal: Unit -> Light, peek: Unit -> Option<Int> }",
-          "let colour = match perform signal () with { Red -> 0, Amber -> 100, Green -> 200 };",
-          "let peeked = match perform peek () with { Some n -> n, None -> 0 - 1 };",
-          "match perform poll () with {",
-          "  Click { x, y } -> x * 10 + y + colour + peeked - 7,",
-          "  Key k -> length k,",
-          "  Quiet -> colour + peeked",
-          "}"
+          "let main =",
+          "  (",
+          "    let colour = match perform signal () with { Red -> 0, Amber -> 100, Green -> 200 };",
+          "    let peeked = match perform peek () with { Some n -> n, None -> 0 - 1 };",
+          "    match perform poll () with {",
+          "      Click { x, y } -> x * 10 + y + colour + peeked - 7,",
+          "      Key k -> length k,",
+          "      Quiet -> colour + peeked",
+          "    }",
+          "  )"
         ]
     -- event is key(0), click(1), quiet(2). The discriminant is one byte and
     -- the payload starts at 4, where a click's x is, with y after it.
@@ -581,7 +584,7 @@ fromTheHost =
     wideProgram =
       unlines
         [ "effect wide { total: { " <> intercalate ", " [f <> ": Int" | f <- fields] <> " } -> Int }",
-          "perform total { " <> intercalate ", " [f <> ": " <> show n | (f, n) <- zip fields [1 :: Int ..]] <> " }"
+          "let main = perform total { " <> intercalate ", " [f <> ": " <> show n | (f, n) <- zip fields [1 :: Int ..]] <> " }"
         ]
     -- The fields in WIT's order, which is the record's: f1, f10, f11 .. f17,
     -- f2 .. f9. Their sum does not care, which is the point: 1 to 17 is 153.
@@ -595,7 +598,7 @@ fromTheHost =
       unlines
         [ "type Shape = < Box: { width: Int, height: Int }, Dot: Int, Gone >",
           "effect ruler { measure: Shape -> Int }",
-          "perform measure (Box { width: 3, height: 4 }) + perform measure (Dot 5) + perform measure Gone"
+          "let main = perform measure (Box { width: 3, height: 4 }) + perform measure (Dot 5) + perform measure Gone"
         ]
     -- shape flattens to its discriminant and two words. box(0) gives width
     -- then height, dot(1) its number and a zero. So box 3 4 is 34, dot 5 is
@@ -610,7 +613,7 @@ fromTheHost =
       unlines
         [ "type Size = < Across: Float, Count: Int >",
           "effect ruler { scale: Size -> Float }",
-          "truncate (perform scale (Across 2.5) + perform scale (Count 3))"
+          "let main = truncate (perform scale (Across 2.5) + perform scale (Count 3))"
         ]
     -- size flattens to its discriminant and one i64: across(0) holds its
     -- f64's bits, count(1) its s32 zero-extended. The host answers an f64:
@@ -625,7 +628,7 @@ fromTheHost =
       unlines
         [ "type Size = < Small: Int, Large: Int64 >",
           "effect ruler { widen: Size -> Int64 }",
-          "perform widen (Large 9000000000) + perform widen (Small 3) == 9000000300"
+          "let main = perform widen (Large 9000000000) + perform widen (Small 3) == 9000000300"
         ]
     -- size flattens to its discriminant and one i64: small(0) holds its s32
     -- zero-extended, large(1) its s64. The host gives large back as it is

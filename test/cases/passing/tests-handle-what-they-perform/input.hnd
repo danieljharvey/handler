@@ -6,7 +6,7 @@ let rec count n =
   if n == 0 then
     perform get ()
   else
-    (let s = perform get (); perform put (s + 1); count (n - 1));
+    (let s = perform get (); perform put (s + 1); count (n - 1))
 
 test "count adds one per step" =
   (
@@ -17,10 +17,11 @@ test "count adds one per step" =
         put v k -> k () v
       };
     perform equal { title: "ten steps", got: total, want: 10 }
-  );
+  )
 
-handle count 3 with state(s = 100) {
-  return x -> x,
-  get u k -> k s s,
-  put v k -> k () v
-}
+let main =
+  handle count 3 with state(s = 100) {
+    return x -> x,
+    get u k -> k s s,
+    put v k -> k () v
+  }

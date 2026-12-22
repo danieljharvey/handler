@@ -4,16 +4,17 @@
 -- outer one, holding a value of its own.
 effect log { note: Int -> Unit }
 
-handle
-  (
-    handle
-      (let _u = perform note 3; let _v = perform note 4; 0)
-    with log(total = 0) {
-      return x -> total,
-      note n k -> let _w = perform note n; k () (total + n)
-    }
-  )
-with log(seen = 0) {
-  return x -> x * 100 + seen,
-  note n k -> k () (seen + 1)
-}
+let main =
+  handle
+    (
+      handle
+        (let _u = perform note 3; let _v = perform note 4; 0)
+      with log(total = 0) {
+        return x -> total,
+        note n k -> let _w = perform note n; k () (total + n)
+      }
+    )
+  with log(seen = 0) {
+    return x -> x * 100 + seen,
+    note n k -> k () (seen + 1)
+  }

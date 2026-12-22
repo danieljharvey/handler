@@ -1,8 +1,9 @@
 -- An inner handler forwards to the outer one by performing again.
 effect reader { read: Unit -> Int }
 
-handle
-  (handle perform read () with reader { read x k -> k (perform read ()) })
-with reader {
-  read y k2 -> k2 2
-}
+let main =
+  handle
+    (handle perform read () with reader { read x k -> k (perform read ()) })
+  with reader {
+    read y k2 -> k2 2
+  }

@@ -1,0 +1,6 @@
+[error]: the program binds no main to run: what a program runs is let main = ..
+     ╭──▶ input@2:1-2:21
+     │
+   2 │ let double x = x * 2
+     • ┬───────────────────
+─────╯

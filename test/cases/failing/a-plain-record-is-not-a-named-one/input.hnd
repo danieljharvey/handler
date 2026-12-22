@@ -6,6 +6,6 @@ type Point = { x: Int, y: Int }
 
 effect host { discard: Point -> Unit }
 
-let shape = { x: 1, y: 2 };
+let shape = { x: 1, y: 2 }
 
-perform discard shape
+let main = perform discard shape

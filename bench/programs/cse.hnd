@@ -1,4 +1,5 @@
 -- The same pure expression twice on every step.
 
-let rec go n acc = if n == 0 then acc else go (n - 1) (acc + (n % 7) * (n % 7) - (n % 7) * (n % 7) + 1);
-go {{N}} 0
+let rec go n acc = if n == 0 then acc else go (n - 1) (acc + (n % 7) * (n % 7) - (n % 7) * (n % 7) + 1)
+let main =
+  go {{N}} 0

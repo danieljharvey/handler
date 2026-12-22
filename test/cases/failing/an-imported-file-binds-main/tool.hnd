@@ -1,0 +1,3 @@
+export let twice x = x * 2
+
+let main = twice 1

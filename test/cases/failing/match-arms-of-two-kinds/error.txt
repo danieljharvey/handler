@@ -1,6 +1,6 @@
 [error]: a match takes arms of one kind: every arm names a case, or every arm is a value
-     ╭──▶ input@5:28-5:29
+     ╭──▶ input@6:30-6:31
      │
-   5 │ match A 1 with { A n -> n, 0 -> 1 }
-     •                            ┬
+   6 │   match A 1 with { A n -> n, 0 -> 1 }
+     •                              ┬
 ─────╯

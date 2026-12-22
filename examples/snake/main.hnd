@@ -1,7 +1,7 @@
 -- Snake. The rules are in rules.hnd, and this is the loop that plays them:
 -- it draws, waits, reads a key and moves, until the snake runs into itself
 -- or the player quits. What it answers is the score.
-import "./rules.hnd" (Game, width, height, start, turn, advance, place, render);
+import "./rules.hnd" (Game, width, height, start, turn, advance, place, render)
 
 effect screen { draw: String -> Unit }
 
@@ -19,7 +19,7 @@ let feed g: Game -> Game =
       { ...g, food: place g.snake n, grew: false }
     )
   else
-    g;
+    g
 
 -- Key 5 is quit.
 let rec play g =
@@ -37,7 +37,7 @@ let rec play g =
         else
           play (feed moved)
       )
-  );
+  )
 
 -- The whole loop, with every effect handled: ten ticks with no key pressed,
 -- then quit. The snake starts seven cells from the food.
@@ -62,6 +62,6 @@ test "a short game" =
         key u k -> k (if n == 10 then 5 else 0) (n + 1)
       };
     perform equal { title: "ate once", got: score, want: 1 }
-  );
+  )
 
-play start
+let main = play start

@@ -3,5 +3,6 @@
 -- would be read as the separator of the block this let is in.
 --
 -- Brackets say where the block ends: \x -> (let y = 1; y).
-let g = \x -> let y = 1; y;
-g 2
+let g = \x -> let y = 1; y
+let main =
+  g 2

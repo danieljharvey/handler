@@ -1,6 +1,6 @@
 [error]: cannot build an infinite type
      ╭──▶ input@1:11-1:12
      │
-   1 │ let f x = x x;
+   1 │ let f x = x x
      •           ┬
 ─────╯

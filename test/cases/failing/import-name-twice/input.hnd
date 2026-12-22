@@ -1,7 +1,8 @@
 -- A name means one thing in a file, so a file cannot declare a case it
 -- also imports.
-import "./answer.hnd" (Answer, Yes, No);
+import "./answer.hnd" (Answer, Yes, No)
 
 type Reply = < Yes, Later >
 
-Yes
+let main =
+  Yes

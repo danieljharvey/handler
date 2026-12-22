@@ -1,6 +1,6 @@
 [error]: cannot match Int with String
-     ╭──▶ input@2:10-2:15
+     ╭──▶ input@2:21-2:26
      │
-   2 │ size [1, "two"]
-     •          ┬────
+   2 │ let main = size [1, "two"]
+     •                     ┬────
 ─────╯

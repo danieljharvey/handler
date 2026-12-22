@@ -24,8 +24,8 @@ case. `just accept` records it like any other file.
 
 ## Add a case
 
-1. Write `input.hnd`. A program is the effect declarations, then one
-   expression.
+1. Write `input.hnd`. A program is its declarations, and binds `main`,
+   which is what it runs.
 2. Run `just accept`. It records the missing file.
 3. Read what it recorded. Commit it only if it is correct.
 

@@ -36,18 +36,18 @@ let digit d =
     7 -> "7",
     8 -> "8",
     other -> "9"
-  };
+  }
 
 let rec digits n =
-  if n < 10 then digit n else digits (n / 10) ++ digit (n - 10 * (n / 10));
+  if n < 10 then digit n else digits (n / 10) ++ digit (n - 10 * (n / 10))
 
-let show n = if n < 0 then "-" ++ digits (0 - n) else digits n;
+let show n = if n < 0 then "-" ++ digits (0 - n) else digits n
 
 let rec look s key =
   match s with {
     Top -> perform unbound key,
     Push { key: k, held, under } -> if k == key then held else look under key
-  };
+  }
 
 -- The body is a block, so it needs brackets: a bound expression is one
 -- expression, or the rest of the file would belong to eval.
@@ -65,7 +65,7 @@ let rec eval env e =
       When { condition, yes, no } ->
         if eval env condition != 0 then eval env yes else eval env no
     }
-  );
+  )
 
 let report label e =
   (
@@ -95,32 +95,33 @@ let report label e =
         ),
       Missing n -> perform print_string (label ++ " ! unbound " ++ n)
     }
-  );
+  )
 
--- let x = 6 in let y = x + 1 in x * y
-report "x=6; y=x+1; x*y" (
-  Bind {
-    name: "x",
-    bound: Lit 6,
-    body: Bind {
-      name: "y",
-      bound: Add { left: Var "x", right: Lit 1 },
-      body: Mul { left: Var "x", right: Var "y" }
-    }
-  }
-);
-
--- if x - 5 then x * 10 else 0, with x bound to 7
-report "x=7; if x-5 then x*10 else 0" (
-  Bind {
-    name: "x",
-    bound: Lit 7,
-    body: When {
-      condition: Sub { left: Var "x", right: Lit 5 },
-      yes: Mul { left: Var "x", right: Lit 10 },
-      no: Lit 0
-    }
-  }
-);
-
-report "y + 1, with y unbound" (Add { left: Var "y", right: Lit 1 })
+let main =
+  (
+    -- let x = 6 in let y = x + 1 in x * y
+    report "x=6; y=x+1; x*y" (
+      Bind {
+        name: "x",
+        bound: Lit 6,
+        body: Bind {
+          name: "y",
+          bound: Add { left: Var "x", right: Lit 1 },
+          body: Mul { left: Var "x", right: Var "y" }
+        }
+      }
+    );
+    -- if x - 5 then x * 10 else 0, with x bound to 7
+    report "x=7; if x-5 then x*10 else 0" (
+      Bind {
+        name: "x",
+        bound: Lit 7,
+        body: When {
+          condition: Sub { left: Var "x", right: Lit 5 },
+          yes: Mul { left: Var "x", right: Lit 10 },
+          no: Lit 0
+        }
+      }
+    );
+    report "y + 1, with y unbound" (Add { left: Var "y", right: Lit 1 })
+  )

@@ -1,6 +1,6 @@
 [error]: {x: Int, y: Int} is not a Point. A Point is built by its name: Point { .. }
-     ╭──▶ input@11:17-11:22
+     ╭──▶ input@11:28-11:33
      │
-  11 │ perform discard shape
-     •                 ┬────
+  11 │ let main = perform discard shape
+     •                            ┬────
 ─────╯

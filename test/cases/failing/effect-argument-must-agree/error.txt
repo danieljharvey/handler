@@ -1,6 +1,6 @@
 [error]: cannot match Int with String
-     ╭──▶ input@6:9-6:61
+     ╭──▶ input@7:11-7:63
      │
-   6 │ handle (let first = perform throw 1; perform throw "second") with error {
-     •         ┬───────────────────────────────────────────────────
+   7 │   handle (let first = perform throw 1; perform throw "second") with error {
+     •           ┬───────────────────────────────────────────────────
 ─────╯

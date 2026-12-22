@@ -1,7 +1,8 @@
 -- A file imports what it names, and may call it something else here. Its own
 -- helper is not the library's helper, though both have the name.
-import "./list.hnd" (Cons, Nil, size as count);
+import "./list.hnd" (Cons, Nil, size as count)
 
-let helper x = x + 100;
+let helper x = x + 100
 
-count (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }) + helper 0
+let main =
+  count (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }) + helper 0

@@ -1,6 +1,6 @@
 [error]: cannot read the field x of Int
-     ╭──▶ input@1:1-1:4
+     ╭──▶ input@1:12-1:15
      │
-   1 │ 1.x
-     • ┬──
+   1 │ let main = 1.x
+     •            ┬──
 ─────╯

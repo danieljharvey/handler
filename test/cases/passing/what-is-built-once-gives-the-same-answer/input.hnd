@@ -11,40 +11,46 @@ let rec scan xs i limit =
   match get xs i with {
     Some v -> if v > limit then perform found v else scan xs (i + 1) limit,
     None -> 0
-  };
+  }
 
 -- The clause reads limit, so it is built where the handler is installed.
 let first_over xs limit =
-  handle scan xs 0 limit with stop { found v k -> v * 10 + limit };
+  handle scan xs 0 limit with stop { found v k -> v * 10 + limit }
 
-let lights = [Off, On 3, Off];
+let lights = [Off, On 3, Off]
 
-let lit l = match l with { Off -> 0, On n -> n };
+let lit l = match l with { Off -> 0, On n -> n }
 
 let rec count xs i =
-  match get xs i with { Some l -> lit l + count xs (i + 1), None -> 0 };
+  match get xs i with { Some l -> lit l + count xs (i + 1), None -> 0 }
 
 -- A large int is boxed, so it is not an i31.
-let make n s = { a: n, b: s };
+let make n s = { a: n, b: s }
 
-let half n = to_float n / 2.0;
+let half n = to_float n / 2.0
 
 -- Truncated towards zero, as the instructions are.
-let divided n = n / 2 + n % 2 * 100 + n / -3 * 1000 + n % -3 * 10000;
+let divided n = n / 2 + n % 2 * 100 + n / -3 * 1000 + n % -3 * 10000
 
-first_over [1, 5, 9] 4
-  + first_over [1, 2] 4
-  + count lights 0
-  + (if Off == Off then 1 else 0)
-  + divided (size lights * -3 + 2)
-  + (if make 2000000000 "x" == make 2000000000 "x" then 100 else 0)
-  + (if make 2000000000 "x" == make 2000000001 "x" then 1000 else 0)
-  + (if make 1 "x" == make 1 "y" then 1000 else 0)
-  + (if { p: make 1 "x", ok: true } == { p: make 1 "x", ok: true } then 10 else 0)
-  + (
-    if { p: make 1 "x", ok: true } == { p: make 1 "x", ok: false } then
-      1000
-    else
-      0
-  )
-  + (if { f: half 3 } == { f: 1.5 } then 2 else 0)
+let main =
+  first_over [1, 5, 9] 4
+    + first_over [1, 2] 4
+    + count lights 0
+    + (if Off == Off then 1 else 0)
+    + divided (size lights * -3 + 2)
+    + (if make 2000000000 "x" == make 2000000000 "x" then 100 else 0)
+    + (if make 2000000000 "x" == make 2000000001 "x" then 1000 else 0)
+    + (if make 1 "x" == make 1 "y" then 1000 else 0)
+    + (
+      if { p: make 1 "x", ok: true } == { p: make 1 "x", ok: true } then
+        10
+      else
+        0
+    )
+    + (
+      if { p: make 1 "x", ok: true } == { p: make 1 "x", ok: false } then
+        1000
+      else
+        0
+    )
+    + (if { f: half 3 } == { f: 1.5 } then 2 else 0)

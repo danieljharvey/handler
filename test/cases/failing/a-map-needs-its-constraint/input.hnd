@@ -1,4 +1,4 @@
 -- A signature says its constraints, and map needs Functor f.
-let bump xs: f<Int> -> f<Int> = map (\x -> x + 1) xs;
+let bump xs: f<Int> -> f<Int> = map (\x -> x + 1) xs
 
-1
+let main = 1

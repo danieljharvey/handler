@@ -53,7 +53,7 @@ export let level1 =
       ++ "000000000000000000000000000000",
     night: "",
     night_turns: ""
-  };
+  }
 
 export let level2 =
   LevelData {
@@ -124,7 +124,7 @@ export let level2 =
       ++ "000000000000000000000000000000"
       ++ "000000000000000000000000200000"
       ++ "000000000000000000000000000000"
-  };
+  }
 
 export let level3 =
   LevelData {
@@ -165,7 +165,7 @@ export let level3 =
       ++ "000000000000000000000000000000",
     night: "",
     night_turns: ""
-  };
+  }
 
 let level4 =
   LevelData {
@@ -206,7 +206,7 @@ let level4 =
       ++ "000000000000000000000000000000",
     night: "",
     night_turns: ""
-  };
+  }
 
 export let level5 =
   LevelData {
@@ -247,7 +247,7 @@ export let level5 =
       ++ "000000000000000000000000000000",
     night: "",
     night_turns: ""
-  };
+  }
 
 export let level6 =
   LevelData {
@@ -288,7 +288,7 @@ export let level6 =
       ++ "000000000000000000000000000000",
     night: "",
     night_turns: ""
-  };
+  }
 
 export let level7 =
   LevelData {
@@ -329,7 +329,7 @@ export let level7 =
       ++ "000000000000000000000000000000",
     night: "",
     night_turns: ""
-  };
+  }
 
 let level8 =
   LevelData {
@@ -400,8 +400,8 @@ let level8 =
       ++ "000000000000000000000000000000"
       ++ "000000000000000000000000000000"
       ++ "000000000000000000000000000000"
-  };
+  }
 
 -- In the order the game plays them.
 export let levels =
-  [level1, level2, level3, level4, level5, level6, level7, level8];
+  [level1, level2, level3, level4, level5, level6, level7, level8]

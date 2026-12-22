@@ -3,4 +3,5 @@ type Box = { held: Int }
 
 instance Eq Box { eq a = true }
 
-1
+let main =
+  1

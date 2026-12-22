@@ -3,4 +3,5 @@
 -- this one has nowhere to come from.
 type Wrong = { held: Bag<Int> }
 
-{ held: 1 }
+let main =
+  { held: 1 }

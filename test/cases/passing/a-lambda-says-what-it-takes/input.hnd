@@ -7,9 +7,9 @@ type State = { done: Int, name: String }
 
 effect tasks<s> { fork: { label: String, task: Unit -> s -> s } -> Unit }
 
-let bump = \s: State -> { ...s, done: s.done + 1 };
+let bump = \s: State -> { ...s, done: s.done + 1 }
 
-let twice = \(f: Int -> Int) n -> f (f n);
+let twice = \(f: Int -> Int) n -> f (f n)
 
 let load state: State -> State =
   (
@@ -18,16 +18,17 @@ let load state: State -> State =
       task: \u (s: State) -> { ...s, done: s.done + 10 }
     };
     state
-  );
+  )
 
 let run start: State -> State =
   handle load start with tasks {
     return x -> x,
     fork job k -> job.task () (k ())
-  };
+  }
 
-let apply f: (State -> State) -> State = f (State { done: 100, name: "a" });
+let apply f: (State -> State) -> State = f (State { done: 100, name: "a" })
 
-(run (bump (State { done: 1, name: "a" }))).done
-  + twice (\n -> n * 2) 3
-  + (apply (\s -> { ...s, done: s.done + 1 })).done
+let main =
+  (run (bump (State { done: 1, name: "a" }))).done
+    + twice (\n -> n * 2) 3
+    + (apply (\s -> { ...s, done: s.done + 1 })).done

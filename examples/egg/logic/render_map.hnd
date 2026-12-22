@@ -2,35 +2,35 @@
 -- the copies of a player half off one edge that are drawn at the other. It
 -- serves drawing, but nothing in it is the browser's, so a terminal can use
 -- it too.
-import "../lib/list.hnd" (List, Cons, Nil, concat_map, append, range, one, two);
-import "../lib/grid.hnd" (Grid, set, repeat, zip_cells);
-import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (BoardSize, empty_board);
+import "../lib/list.hnd" (List, Cons, Nil, concat_map, append, range, one, two)
+import "../lib/grid.hnd" (Grid, set, repeat, zip_cells)
+import "../lib/number.hnd" (modulo)
+import "../types/board.hnd" (BoardSize, empty_board)
 import "../types/coord.hnd" (
   Coord, add_coord, create_coord, create_full_coord, invert, total_x, total_y
-);
-import "../types/game_state.hnd" (GameState, create_game_state);
-import "../types/player.hnd" (Player, default_player);
-import "../types/tile.hnd" (Tile, tile_size);
-import "./board.hnd" (board_size_from_board);
+)
+import "../types/game_state.hnd" (GameState, create_game_state)
+import "../types/player.hnd" (Player, default_player)
+import "../types/tile.hnd" (Tile, tile_size)
+import "./board.hnd" (board_size_from_board)
 
 let needs_full_refresh old new: GameState -> GameState -> Bool =
-  old.rotate_angle != new.rotate_angle || old.turns == 0;
+  old.rotate_angle != new.rotate_angle || old.turns == 0
 
 let fill_whole_board value board: Bool -> Grid<Tile> -> Grid<Bool> =
-  repeat board.width board.height value;
+  repeat board.width board.height value
 
 let blank_render_map board: Grid<Tile> -> Grid<Bool> =
-  fill_whole_board false board;
+  fill_whole_board false board
 
-let tile_changed a b: Tile -> Tile -> Bool = a != b;
+let tile_changed a b: Tile -> Tile -> Bool = a != b
 
 -- Matrix.zipWith gives Nothing for two sizes, and then nothing is marked.
 let create_render_map before after: Grid<Tile> -> Grid<Tile> -> Grid<Bool> =
   if before.width == after.width && before.height == after.height then
     zip_cells tile_changed before after
   else
-    blank_render_map before;
+    blank_render_map before
 
 -- The squares round a player, and the player's own, wrapping at the edges.
 let get_player_coord_list rmap p: Grid<Bool> -> Player -> List<Coord> =
@@ -40,17 +40,17 @@ let get_player_coord_list rmap p: Grid<Bool> -> Player -> List<Coord> =
         (\ys -> create_coord (modulo xs rmap.width) (modulo ys rmap.height))
         (range (p.coords.y - 1) (p.coords.y + 1))
     )
-    (range (p.coords.x - 1) (p.coords.x + 1));
+    (range (p.coords.x - 1) (p.coords.x + 1))
 
 let add_player_to_render_map p rmap: Player -> Grid<Bool> -> Grid<Bool> =
   fold_right (\c marked -> set marked c.x c.y true) rmap (
     get_player_coord_list
       rmap
       p
-  );
+  )
 
 let add_players_to_render_map players rmap: List<Player> -> Grid<Bool> -> Grid<Bool> =
-  fold_right add_player_to_render_map rmap players;
+  fold_right add_player_to_render_map rmap players
 
 let game_states_to_render_map old new: GameState -> GameState -> Grid<Bool> =
   if needs_full_refresh old new then
@@ -60,7 +60,7 @@ let game_states_to_render_map old new: GameState -> GameState -> Grid<Bool> =
       add_players_to_render_map
         old.players
         (create_render_map old.board new.board)
-    );
+    )
 
 let add_players size p: BoardSize -> Player -> List<Player> =
   (
@@ -93,11 +93,11 @@ let add_players size p: BoardSize -> Player -> List<Player> =
       else
         Nil;
     Cons { head: p, tail: append left (append right (append top bottom)) }
-  );
+  )
 
 -- when a player is on the edge of the map, add a duplicate on other side for rendering
 export let add_edge_players board players: Grid<Tile> -> List<Player> -> List<Player> =
-  concat_map (\p -> add_players (board_size_from_board board) p) players;
+  concat_map (\p -> add_players (board_size_from_board board) p) players
 test "RenderMap" =
   (
     let test_board = empty_board 3;
@@ -108,7 +108,7 @@ test "RenderMap" =
       got: game_states_to_render_map game_state rotated,
       want: fill_whole_board true test_board
     }
-  );
+  )
 test "RenderMap / addEdgePlayers" =
   (
     let test_board = empty_board 3;
@@ -148,4 +148,4 @@ test "RenderMap / addEdgePlayers" =
         coords: create_full_coord 0 0 0 30
       }
     }
-  );
+  )

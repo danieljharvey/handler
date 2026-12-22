@@ -1,4 +1,5 @@
 -- A type's parameter takes no type arguments.
 type Holder<f> = { held: f<Int> }
 
-1
+let main =
+  1

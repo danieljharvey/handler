@@ -133,8 +133,8 @@ cacheTests =
               Input
                 "input.hnd"
                 ( M.fromList
-                    [ ("input.hnd", "import \"./b.hnd\" (four);\nfour 2\n"),
-                      ("b.hnd", "import \"./lib.hnd\" (twice);\nexport let four x = twice (twice x);\n"),
+                    [ ("input.hnd", "import \"./b.hnd\" (four)\nlet main = four 2\n"),
+                      ("b.hnd", "import \"./lib.hnd\" (twice)\nexport let four x = twice (twice x)\n"),
                       ("lib.hnd", library)
                     ]
                 )
@@ -145,30 +145,30 @@ cacheTests =
       -- changes. Each edit here changes something a file above reads, and
       -- the file above has to see it.
       testCase "a kept library sees a change to the type of what it imports" $
-        let files = M.fromList [("input.hnd", "import \"./b.hnd\" (four);\nfour 2 + 1\n"), ("b.hnd", "import \"./lib.hnd\" (twice);\nexport let four x = twice (twice x);\n"), ("lib.hnd", library)]
+        let files = M.fromList [("input.hnd", "import \"./b.hnd\" (four)\nlet main = four 2 + 1\n"), ("b.hnd", "import \"./lib.hnd\" (twice)\nexport let four x = twice (twice x)\n"), ("lib.hnd", library)]
             input = Input "input.hnd" files
             (_, kept, _) = runKept emptyKept input
-            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = \"no\";\n" files}
+            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = \"no\"\n" files}
             (outcome, _, _) = runKept kept edited
          in assertBool "fails" (failedToCheck outcome),
       testCase "a kept library sees a change to the type of what it passes on" $
         let files =
               M.fromList
-                [ ("input.hnd", "import \"./c.hnd\" (four);\nfour 2\n"),
-                  ("c.hnd", "import \"./b.hnd\" (twice);\nexport let four x = twice x + 1;\n"),
-                  ("b.hnd", "export import \"./lib.hnd\" (twice);\n"),
+                [ ("input.hnd", "import \"./c.hnd\" (four)\nlet main = four 2\n"),
+                  ("c.hnd", "import \"./b.hnd\" (twice)\nexport let four x = twice x + 1\n"),
+                  ("b.hnd", "export import \"./lib.hnd\" (twice)\n"),
                   ("lib.hnd", library)
                 ]
             input = Input "input.hnd" files
             (_, kept, _) = runKept emptyKept input
-            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = \"no\";\n" files}
+            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = \"no\"\n" files}
             (outcome, _, _) = runKept kept edited
          in assertBool "c.hnd fails to check" (failedToLink outcome),
       testCase "a kept library gives the answer of its new body" $
-        let files = M.fromList [("input.hnd", "import \"./b.hnd\" (four);\nfour 2\n"), ("b.hnd", "import \"./lib.hnd\" (twice);\nexport let four x = twice (twice x);\n"), ("lib.hnd", library)]
+        let files = M.fromList [("input.hnd", "import \"./b.hnd\" (four)\nlet main = four 2\n"), ("b.hnd", "import \"./lib.hnd\" (twice)\nexport let four x = twice (twice x)\n"), ("lib.hnd", library)]
             input = Input "input.hnd" files
             (first, kept, _) = runKept emptyKept input
-            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = x * 3;\n" files}
+            edited = input {inputFiles = M.insert "lib.hnd" "export let twice x = x * 3\n" files}
             (second, _, again) = runKept kept edited
          in do
               assertEqual "before" (Just "8") (answerOf first)
@@ -181,31 +181,31 @@ cacheTests =
     key = buildKey "compiler" "wasi" . linked
 
 program :: Text
-program = "let double x = x * 2;\ndouble 4\n"
+program = "let double x = x * 2\nlet main = double 4\n"
 
 -- | Two tests, each of which reaches one binding.
 tested :: Text
 tested =
-  "let double x = x * 2;\n"
-    <> "let next x = x + 1;\n"
-    <> "test \"double\" = perform equal { title: \"four\", got: double 2, want: 4 };\n"
-    <> "test \"next\" = perform equal { title: \"one\", got: next 0, want: 1 };\n"
-    <> "1\n"
+  "let double x = x * 2\n"
+    <> "let next x = x + 1\n"
+    <> "test \"double\" = perform equal { title: \"four\", got: double 2, want: 4 }\n"
+    <> "test \"next\" = perform equal { title: \"one\", got: next 0, want: 1 }\n"
+    <> "let main = 1\n"
 
 -- | A file that imports another, and has bindings of its own.
 importer :: Text
 importer =
-  "import \"./lib.hnd\" (twice);\n"
-    <> "let four = twice 2;\n"
-    <> "let eight = twice four;\n"
-    <> "eight\n"
+  "import \"./lib.hnd\" (twice)\n"
+    <> "let four = twice 2\n"
+    <> "let eight = twice four\n"
+    <> "let main = eight\n"
 
 library :: Text
-library = "export let twice x = x * 2;\n"
+library = "export let twice x = x * 2\n"
 
 -- | A property that fails only for a big number.
 rare :: Text
-rare = "property \"under a billion\" a: Int -> Unit = perform check { title: \"small\", ok: a < 1000000000 };\n1\n"
+rare = "property \"under a billion\" a: Int -> Unit = perform check { title: \"small\", ok: a < 1000000000 }\nlet main = 1\n"
 
 failedToCheck :: Outcome -> Bool
 failedToCheck = \case
@@ -238,7 +238,7 @@ effectFrom path =
   either (error . show) id $
     link
       ( M.fromList
-          [ ("input.hnd", "import \"" <> T.pack path <> "\" (io);\nperform say \"hi\";\n0\n"),
+          [ ("input.hnd", "import \"" <> T.pack path <> "\" (io)\nlet main = (perform say \"hi\"; 0)\n"),
             (drop 2 path, "export effect io { say: String -> Unit }\n")
           ]
       )

@@ -3,8 +3,9 @@
 -- holds what it held when it was captured.
 effect state { get: Unit -> Int, put: Int -> Unit }
 
-handle (let x = perform get (); x * 10) with state(s = 1) {
-  return x -> x + s,
-  get u k -> k s s + k s (s + 5),
-  put v k -> k () v
-}
+let main =
+  handle (let x = perform get (); x * 10) with state(s = 1) {
+    return x -> x + s,
+    get u k -> k s s + k s (s + 5),
+    put v k -> k () v
+  }

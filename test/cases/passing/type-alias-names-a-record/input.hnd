@@ -3,6 +3,6 @@
 -- and not the shape a Point stands for. A field read looks under the name.
 type Point = { x: Int, y: Int }
 
-let here = Point { x: 11, y: 22 };
+let here = Point { x: 11, y: 22 }
 
-here.x + here.y
+let main = here.x + here.y

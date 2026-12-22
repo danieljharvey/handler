@@ -10,13 +10,16 @@ let body u =
     let b = perform flip ();
     let _v = perform put (if b then s + 1 else s + 10);
     perform get ()
-  );
+  )
 
-(
-  handle (handle body () with choose { flip x k -> k true + k false }) with state {
-    return x -> \s -> x,
-    get u k -> \s -> (k s) s,
-    put v k -> \s -> (k ()) v
-  }
-)
-  1
+let main =
+  (
+    handle
+      (handle body () with choose { flip x k -> k true + k false })
+    with state {
+      return x -> \s -> x,
+      get u k -> \s -> (k s) s,
+      put v k -> \s -> (k ()) v
+    }
+  )
+    1

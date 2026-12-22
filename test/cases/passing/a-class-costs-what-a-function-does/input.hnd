@@ -66,32 +66,32 @@ instance Traversable List {
 
 type SizeDict<a> = { size_of: a -> Int }
 
-let box_dict = SizeDict { size_of: \b -> b.w * b.h };
+let box_dict = SizeDict { size_of: \b -> b.w * b.h }
 
-let area b: Box -> Int = b.w * b.h;
+let area b: Box -> Int = b.w * b.h
 
-let rec area_rec b: Box -> Int = b.w * b.h;
+let rec area_rec b: Box -> Int = b.w * b.h
 
 -- The same, written by hand for a list of boxes.
 let rec list_area xs: List<Box> -> Int =
-  match xs with { Nil -> 0, Cons c -> area c.head + list_area c.tail };
+  match xs with { Nil -> 0, Cons c -> area c.head + list_area c.tail }
 
 -- map, written by hand for a list.
 let rec list_map g xs: (a -> b) -> List<a> -> List<b> =
   match xs with {
     Nil -> Nil,
     Cons c -> Cons { head: g c.head, tail: list_map g c.tail }
-  };
+  }
 
 let rec total xs: List<Int> -> Int =
-  match xs with { Nil -> 0, Cons c -> c.head + total c.tail };
+  match xs with { Nil -> 0, Cons c -> c.head + total c.tail }
 
 -- The same through a constraint, for any f.
-let areas xs: f<Box> -> f<Int> where Functor f = map area xs;
+let areas xs: f<Box> -> f<Int> where Functor f = map area xs
 
 -- fold_left and traverse, written by hand for a list.
 let rec list_fold g start xs: (b -> a -> b) -> b -> List<a> -> b =
-  match xs with { Nil -> start, Cons c -> list_fold g (g start c.head) c.tail };
+  match xs with { Nil -> start, Cons c -> list_fold g (g start c.head) c.tail }
 
 let rec list_traverse g xs: (a -> Option<b>) -> List<a> -> Option<List<b>> =
   match xs with {
@@ -105,15 +105,15 @@ let rec list_traverse g xs: (a -> Option<b>) -> List<a> -> Option<List<b>> =
           },
         None -> None
       }
-  };
+  }
 
 -- The same steps as Traversable List with Option, written by hand: a
 -- closure mapped into an option, then applied.
 let option_map g o: (a -> b) -> Option<a> -> Option<b> =
-  match o with { Some x -> Some (g x), None -> None };
+  match o with { Some x -> Some (g x), None -> None }
 
 let option_apply og ox: Option<a -> b> -> Option<a> -> Option<b> =
-  match og with { Some g -> option_map g ox, None -> None };
+  match og with { Some g -> option_map g ox, None -> None }
 
 let rec list_traverse_applied g xs: (a -> Option<b>) -> List<a> -> Option<List<b>> =
   match xs with {
@@ -122,58 +122,58 @@ let rec list_traverse_applied g xs: (a -> Option<b>) -> List<a> -> Option<List<b
       option_apply
         (option_map (\h -> \t -> Cons { head: h, tail: t }) (g c.head))
         (list_traverse_applied g c.tail)
-  };
+  }
 
-let positive b: Box -> Option<Int> = if b.w > 0 then Some (area b) else None;
+let positive b: Box -> Option<Int> = if b.w > 0 then Some (area b) else None
 
 let traversed o: Option<List<Int>> -> Int =
-  match o with { Some xs -> total xs, None -> -1 };
+  match o with { Some xs -> total xs, None -> -1 }
 
 let rec boxes n acc: Int -> List<Box> -> List<Box> =
   if n == 0 then
     acc
   else
-    boxes (n - 1) (Cons { head: Box { w: n, h: 2 }, tail: acc });
+    boxes (n - 1) (Cons { head: Box { w: n, h: 2 }, tail: acc })
 
 -- The same loop through a let, a let rec, an instance and a dictionary.
 let rec through_let n acc: Int -> Int -> Int =
-  if n == 0 then acc else through_let (n - 1) (acc + area (Box { w: n, h: 2 }));
+  if n == 0 then acc else through_let (n - 1) (acc + area (Box { w: n, h: 2 }))
 
 let rec through_rec n acc: Int -> Int -> Int =
   if n == 0 then
     acc
   else
-    through_rec (n - 1) (acc + area_rec (Box { w: n, h: 2 }));
+    through_rec (n - 1) (acc + area_rec (Box { w: n, h: 2 }))
 
 let rec through_instance n acc: Int -> Int -> Int =
   if n == 0 then
     acc
   else
-    through_instance (n - 1) (acc + size_of (Box { w: n, h: 2 }));
+    through_instance (n - 1) (acc + size_of (Box { w: n, h: 2 }))
 
 let rec through_dictionary d n acc: SizeDict<Box> -> Int -> Int -> Int =
   if n == 0 then
     acc
   else
-    through_dictionary d (n - 1) (acc + d.size_of (Box { w: n, h: 2 }));
+    through_dictionary d (n - 1) (acc + d.size_of (Box { w: n, h: 2 }))
 
 -- A generic function, given the dictionary and a way to make its values.
 let rec generic d make n acc: SizeDict<a> -> (Int -> a) -> Int -> Int -> Int =
-  if n == 0 then acc else generic d make (n - 1) (acc + d.size_of (make n));
+  if n == 0 then acc else generic d make (n - 1) (acc + d.size_of (make n))
 
 -- The same, with a constraint, Size a, in place of the dictionary.
 let rec generic_by_constraint make n acc =
   if n == 0 then
     acc
   else
-    generic_by_constraint make (n - 1) (acc + size_of (make n));
+    generic_by_constraint make (n - 1) (acc + size_of (make n))
 
 -- The same, with only the class below Size: size_of comes through it.
 let rec generic_by_superclass make n acc: (Int -> a) -> Int -> Int -> Int where Measure a =
   if n == 0 then
     acc
   else
-    generic_by_superclass make (n - 1) (acc + size_of (make n));
+    generic_by_superclass make (n - 1) (acc + size_of (make n))
 
 -- A function too large to copy into every call, and not recursive, given
 -- the dictionary from a loop. The sum stays below a million, so it fits in
@@ -186,7 +186,7 @@ let score_by_hand b: Box -> Int =
     let v = if u > 1000 then u - 1000 else u + 7;
     let w = if v % 3 == 0 then v / 3 else v * 2;
     if w > 50 then w - 50 else w + 50
-  );
+  )
 
 let score_by_dictionary d b: SizeDict<Box> -> Box -> Int =
   (
@@ -196,7 +196,7 @@ let score_by_dictionary d b: SizeDict<Box> -> Box -> Int =
     let v = if u > 1000 then u - 1000 else u + 7;
     let w = if v % 3 == 0 then v / 3 else v * 2;
     if w > 50 then w - 50 else w + 50
-  );
+  )
 
 -- The same, with a constraint, Size a, in place of the dictionary.
 let score_by_constraint b =
@@ -207,7 +207,7 @@ let score_by_constraint b =
     let v = if u > 1000 then u - 1000 else u + 7;
     let w = if v % 3 == 0 then v / 3 else v * 2;
     if w > 50 then w - 50 else w + 50
-  );
+  )
 
 let rec large_by_hand n acc: Int -> Int -> Int =
   if n == 0 then
@@ -220,7 +220,7 @@ let rec large_by_hand n acc: Int -> Int -> Int =
           + score_by_hand (Box { w: 2, h: n })
       )
         % 1000000
-    );
+    )
 
 let rec large_by_dictionary n acc: Int -> Int -> Int =
   if n == 0 then
@@ -233,7 +233,7 @@ let rec large_by_dictionary n acc: Int -> Int -> Int =
           + score_by_dictionary box_dict (Box { w: 2, h: n })
       )
         % 1000000
-    );
+    )
 
 let rec large_by_constraint n acc: Int -> Int -> Int =
   if n == 0 then
@@ -246,7 +246,7 @@ let rec large_by_constraint n acc: Int -> Int -> Int =
           + score_by_constraint (Box { w: 2, h: n })
       )
         % 1000000
-    );
+    )
 
 test "each way gives the same answer" =
   (
@@ -317,97 +317,97 @@ test "each way gives the same answer" =
       got: large_by_constraint 1000 0,
       want: large_by_hand 1000 0
     }
-  );
+  )
 
 bench "a let" n =
-  perform equal { title: "sum", got: through_let n 0, want: n * (n + 1) };
+  perform equal { title: "sum", got: through_let n 0, want: n * (n + 1) }
 
 bench "a let rec" n =
-  perform equal { title: "sum", got: through_rec n 0, want: n * (n + 1) };
+  perform equal { title: "sum", got: through_rec n 0, want: n * (n + 1) }
 
 bench "an instance" n =
-  perform equal { title: "sum", got: through_instance n 0, want: n * (n + 1) };
+  perform equal { title: "sum", got: through_instance n 0, want: n * (n + 1) }
 
 bench "a dictionary" n =
   perform equal {
     title: "sum",
     got: through_dictionary box_dict n 0,
     want: n * (n + 1)
-  };
+  }
 
 bench "a generic function given a dictionary" n =
   perform equal {
     title: "sum",
     got: generic box_dict (\i -> Box { w: i, h: 2 }) n 0,
     want: n * (n + 1)
-  };
+  }
 
 bench "a generic function with a constraint" n =
   perform equal {
     title: "sum",
     got: generic_by_constraint (\i -> Box { w: i, h: 2 }) n 0,
     want: n * (n + 1)
-  };
+  }
 
 bench "a large function by hand" n =
-  perform check { title: "runs", ok: large_by_hand n 0 >= 0 };
+  perform check { title: "runs", ok: large_by_hand n 0 >= 0 }
 
 bench "a large function given a dictionary" n =
-  perform check { title: "runs", ok: large_by_dictionary n 0 >= 0 };
+  perform check { title: "runs", ok: large_by_dictionary n 0 >= 0 }
 
 bench "a large function with a constraint" n =
-  perform check { title: "runs", ok: large_by_constraint n 0 >= 0 };
+  perform check { title: "runs", ok: large_by_constraint n 0 >= 0 }
 
 bench "a list by hand" n =
-  perform check { title: "runs", ok: list_area (boxes n Nil) >= 0 };
+  perform check { title: "runs", ok: list_area (boxes n Nil) >= 0 }
 
 bench "a list by an instance that needs one" n =
-  perform check { title: "runs", ok: size_of (boxes n Nil) >= 0 };
+  perform check { title: "runs", ok: size_of (boxes n Nil) >= 0 }
 
 bench "a map by hand" n =
-  perform check { title: "runs", ok: total (list_map area (boxes n Nil)) >= 0 };
+  perform check { title: "runs", ok: total (list_map area (boxes n Nil)) >= 0 }
 
 bench "a map by Functor" n =
-  perform check { title: "runs", ok: total (map area (boxes n Nil)) >= 0 };
+  perform check { title: "runs", ok: total (map area (boxes n Nil)) >= 0 }
 
 bench "a map with a constraint" n =
-  perform check { title: "runs", ok: total (areas (boxes n Nil)) >= 0 };
+  perform check { title: "runs", ok: total (areas (boxes n Nil)) >= 0 }
 
 bench "a fold by hand" n =
   perform check {
     title: "runs",
     ok: list_fold (\a b -> a + area b) 0 (boxes n Nil) >= 0
-  };
+  }
 
 bench "a fold by Foldable" n =
   perform check {
     title: "runs",
     ok: fold_left (\a b -> a + area b) 0 (boxes n Nil) >= 0
-  };
+  }
 
 bench "a traverse by hand" n =
   perform check {
     title: "runs",
     ok: traversed (list_traverse positive (boxes n Nil)) >= 0
-  };
+  }
 
 bench "a traverse by hand, with map and apply" n =
   perform check {
     title: "runs",
     ok: traversed (list_traverse_applied positive (boxes n Nil)) >= 0
-  };
+  }
 
 bench "a traverse by Traversable" n =
   perform check {
     title: "runs",
     ok: traversed (traverse positive (boxes n Nil)) >= 0
-  };
+  }
 
 bench "a generic function with a superclass" n =
   perform equal {
     title: "sum",
     got: generic_by_superclass (\i -> Box { w: i, h: 2 }) n 0,
     want: n * (n + 1)
-  };
+  }
 
-through_instance 10 0
+let main = through_instance 10 0

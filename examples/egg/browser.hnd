@@ -5,21 +5,21 @@
 -- The board is drawn the way the original draws it. It is turned back by
 -- rotate_angle, and the page turns the whole canvas forward by the angle
 -- frame gives, so a turn animates and the eggs stay upright.
-import "./lib/list.hnd" (filter);
-import "./lib/array.hnd" (from_list);
-import "./lib/grid.hnd" (Grid, to_indexed);
-import "./game.hnd" (start, play);
-import "./logic/map.hnd" (rotate_board, rotate_player, rotate_offset);
-import "./logic/board.hnd" (board_size_from_board);
-import "./logic/render_map.hnd" (add_edge_players);
-import "./types/board.hnd" (BoardSize);
-import "./types/clockwise.hnd" (Clockwise, AntiClockwise);
-import "./types/coord.hnd" (add_coord, total_x, total_y);
-import "./types/game_state.hnd" (GameState);
-import "./types/player.hnd" (Player);
-import "./types/render_angle.hnd" (RenderAngle, increase);
-import "./types/tile.hnd" (Tile);
-import "./lib/text.hnd" (Show);
+import "./lib/list.hnd" (filter)
+import "./lib/array.hnd" (from_list)
+import "./lib/grid.hnd" (Grid, to_indexed)
+import "./game.hnd" (start, play)
+import "./logic/map.hnd" (rotate_board, rotate_player, rotate_offset)
+import "./logic/board.hnd" (board_size_from_board)
+import "./logic/render_map.hnd" (add_edge_players)
+import "./types/board.hnd" (BoardSize)
+import "./types/clockwise.hnd" (Clockwise, AntiClockwise)
+import "./types/coord.hnd" (add_coord, total_x, total_y)
+import "./types/game_state.hnd" (GameState)
+import "./types/player.hnd" (Player)
+import "./types/render_angle.hnd" (RenderAngle, increase)
+import "./types/tile.hnd" (Tile)
+import "./lib/text.hnd" (Show)
 
 -- A frame is one call: each tile at a place on the board, each player at a
 -- place in pixels with which of its picture's frames to show, and what the
@@ -48,7 +48,7 @@ let board_for_render angle board: RenderAngle -> Grid<Tile> -> Grid<Tile> =
   else if angle == 270 then
     rotate_board Clockwise board
   else
-    board;
+    board
 
 -- A player turned with the board, the part of a tile it is into as well.
 let turn_player size turn p: BoardSize -> Clockwise -> Player -> Player =
@@ -58,7 +58,7 @@ let turn_player size turn p: BoardSize -> Clockwise -> Player -> Player =
       ...rotated,
       coords: add_coord rotated.coords (rotate_offset turn p.coords)
     }
-  );
+  )
 
 let player_for_render angle size p: RenderAngle -> BoardSize -> Player -> Player =
   if angle == 90 then
@@ -68,7 +68,7 @@ let player_for_render angle size p: RenderAngle -> BoardSize -> Player -> Player
   else if angle == 270 then
     turn_player size Clockwise p
   else
-    p;
+    p
 
 let display n gs: Int -> GameState -> Unit =
   (
@@ -106,11 +106,11 @@ let display n gs: Int -> GameState -> Unit =
       width: board.width,
       height: board.height
     }
-  );
+  )
 
-let wait ms: Int -> Unit = perform sleep ms;
+let wait ms: Int -> Unit = perform sleep ms
 
-let read u: Unit -> Int = perform key ();
+let read u: Unit -> Int = perform key ()
 
 -- The first frame of the first level, and then quit. Level 1 is fourteen
 -- tiles square and starts with one egg.
@@ -147,6 +147,7 @@ test "the first frame" =
       perform equal { title: "fourteen wide", got: drawn.width, want: 14 };
       perform equal { title: "one egg", got: drawn.sprites, want: 1 };
       perform check { title: "some tiles", ok: drawn.squares > 0 }
-  };
+  }
 
-match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }
+let main =
+  match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }

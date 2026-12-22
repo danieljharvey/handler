@@ -14,31 +14,32 @@ let rec simplify e =
     Neg (Neg inner) -> simplify inner,
     Neg inner -> Neg (simplify inner),
     Lit n -> Lit n
-  };
+  }
 
 let rec value e =
   match e with {
     Lit n -> n,
     Neg inner -> 0 - value inner,
     Add { left, right } -> value left + value right
-  };
+  }
 
 let rec size e =
   match e with {
     Lit -> 1,
     Neg inner -> 1 + size inner,
     Add { left, right } -> 1 + size left + size right
-  };
+  }
 
 let e =
-  Add { left: Lit 0, right: Add { left: Neg (Neg (Lit 5)), right: Lit 0 } };
+  Add { left: Lit 0, right: Add { left: Neg (Neg (Lit 5)), right: Lit 0 } }
 
-let f = Add { left: Neg (Lit 3), right: Lit 10 };
+let f = Add { left: Neg (Lit 3), right: Lit 10 }
 
-let g = Add { left: Neg (Lit 3), right: Neg (Lit 10) };
+let g = Add { left: Neg (Lit 3), right: Neg (Lit 10) }
 
-size (simplify e) * 10000
-  + value (simplify e) * 1000
-  + value (simplify f) * 100
-  + size (simplify f) * 10
-  + size (simplify g)
+let main =
+  size (simplify e) * 10000
+    + value (simplify e) * 1000
+    + value (simplify f) * 100
+    + size (simplify f) * 10
+    + size (simplify g)

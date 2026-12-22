@@ -27,7 +27,7 @@ diagnoseTests =
           (relabel "lib/app.hnd" message),
       testCase "three syntax errors are three errors" $ do
         let found = places threeBroken
-        assertEqual "where" ["input.hnd:3:1", "input.hnd:5:20", "input.hnd:7:16"] (map fst found),
+        assertEqual "where" ["input.hnd:1:21", "input.hnd:5:20", "input.hnd:7:16"] (map fst found),
       testCase "a skipped binding's uses say nothing" $ do
         let found = places threeBroken
         assertBool "no use of a skipped name is reported" (not (any (("not in scope" `isInfixOf`) . snd) found)),
@@ -38,7 +38,7 @@ diagnoseTests =
         let found = places typeErrors
         assertEqual "three, and none for uses_wrong" 3 (length found),
       testCase "a file with nothing wrong has nothing to say" $
-        assertEqual "none" [] (places "let double x = x * 2;\ndouble 4\n"),
+        assertEqual "none" [] (places "let double x = x * 2\nlet main = double 4\n"),
       testCase "the type of what is under the cursor" $ do
         let at prefix = typeIn hovered (fst (T.breakOn prefix hovered) <> prefix)
         assertEqual "a binding's name, with no effect row" (Just "double: Int -> Int") (at "let dou")
@@ -50,9 +50,9 @@ diagnoseTests =
       testCase "a type declaration, and a parameter in the head of a binding" $ do
         let source =
               "type Colour = < Red, Green >\n\n"
-                <> "let name c = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
-                <> "let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1);\n\n"
-                <> "0\n"
+                <> "let name c = match c with { Red -> \"red\", Green -> \"green\" }\n\n"
+                <> "let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1)\n\n"
+                <> "let main = 0\n"
             at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
         assertEqual "the type's name" (Just "type Colour = < Red, Green >") (at "type C")
         assertEqual "the binding's name" (Just "name: Colour -> String") (at "let na")
@@ -65,9 +65,9 @@ diagnoseTests =
                 <> "type Box = < Full: Int, Empty >\n\n"
                 <> "type Wrap<a> = < Wrap: a >\n\n"
                 <> "type Pair = { left: Colour, right: Colour }\n\n"
-                <> "let name c: Colour -> String = match c with { Red -> \"red\", Green -> \"green\" };\n\n"
-                <> "let full = Full 3;\n\n"
-                <> "0\n"
+                <> "let name c: Colour -> String = match c with { Red -> \"red\", Green -> \"green\" }\n\n"
+                <> "let full = Full 3\n\n"
+                <> "let main = 0\n"
             at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
         assertEqual "a case in an arm" (Just "Red: Colour") (at "{ Re")
         assertEqual "a case with a payload" (Just "Full: Int -> Box") (at "= Fu")
@@ -79,23 +79,23 @@ diagnoseTests =
         let source =
               "class Describe a { describe: a -> String }\n\n"
                 <> "instance Describe Bool { describe b = \"yes\" }\n\n"
-                <> "let say x = describe x;\n\n"
-                <> "let twice b = say b ++ say b;\n\n"
-                <> "say true\n"
+                <> "let say x = describe x\n\n"
+                <> "let twice b = say b ++ say b\n\n"
+                <> "let main = say true\n"
             at prefix = typeIn source (fst (T.breakOn prefix source) <> prefix)
         assertEqual "the binding's name says what it needs" (Just "say: a -> String where Describe a") (at "let sa")
-        assertEqual "a use, with no dictionary in sight" (Just "Bool -> String") (at "\nsa")
+        assertEqual "a use, with no dictionary in sight" (Just "Bool -> String") (at "main = sa")
         assertEqual "a method, with none either" (Just "a -> String") (at "= describ"),
       testCase "an import's path goes to the file, and a name to where it is declared" $ do
         let entry =
-              "import \"./rooms/office.hnd\" (office_room, type Thing, Desk, writer, shout);\n"
-                <> "import \"./nowhere.hnd\" (gone);\n"
-                <> "office_room\n"
+              "import \"./rooms/office.hnd\" (office_room, type Thing, Desk, writer, shout)\n"
+                <> "import \"./nowhere.hnd\" (gone)\n"
+                <> "let main = office_room\n"
             office =
-              "export import \"../engine.hnd\" (type Thing);\n\n"
+              "export import \"../engine.hnd\" (type Thing)\n\n"
                 <> "export type Furniture = < Desk, Chair >\n\n"
                 <> "export effect writer { shout: String -> Unit }\n\n"
-                <> "export let office_room = 1;\n"
+                <> "export let office_room = 1\n"
             engine = "export type Thing = { id: Int }\n"
             files = M.fromList [("main.hnd", entry), ("rooms/office.hnd", office), ("engine.hnd", engine)]
             at prefix = definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix entry)) + 1)
@@ -112,14 +112,14 @@ diagnoseTests =
         assertEqual "not on a name" Nothing (definitionAt files "main.hnd" (T.length entry)),
       testCase "a name the code uses goes to where it is bound" $ do
         let source =
-              "let double x = x + x;\n\n"
-                <> "let rec count n = if n == 0 then 0 else count (n - 1);\n\n"
-                <> "let pick o = match o with { Some v -> v, None -> 0 };\n\n"
-                <> "let shadow = \\double -> double 1;\n\n"
+              "let double x = x + x\n\n"
+                <> "let rec count n = if n == 0 then 0 else count (n - 1)\n\n"
+                <> "let pick o = match o with { Some v -> v, None -> 0 }\n\n"
+                <> "let shadow = \\double -> double 1\n\n"
                 <> "class Describe a { describe: a -> String }\n\n"
                 <> "instance Describe Bool { describe b = \"yes\" }\n\n"
-                <> "let say y = describe y;\n\n"
-                <> "double (count 3)\n"
+                <> "let say y = describe y\n\n"
+                <> "let main = double (count 3)\n"
             files = M.fromList [("main.hnd", source)]
             at prefix = snd <$> definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix source)) + 1)
             start prefix = Just (T.length (fst (T.breakOn prefix source)))
@@ -134,18 +134,18 @@ diagnoseTests =
       testCase "a name a handler or a lambda binds goes to where it is bound" $ do
         let source =
               "effect tasks<s> { fork: { label: String, task: Unit -> s -> s } -> Unit }\n\n"
-                <> "let twice = \\f: (Int -> Int) -> \\n -> f (f n);\n\n"
+                <> "let twice = \\f: (Int -> Int) -> \\n -> f (f n)\n\n"
                 <> "let run start: Int -> Int =\n"
                 <> "  handle twice (\\m -> m) start with tasks {\n"
                 <> "    return x -> x,\n"
                 <> "    fork job k -> job.task () (k ())\n"
-                <> "  };\n\n"
-                <> "run 1\n"
+                <> "  }\n\n"
+                <> "let main = run 1\n"
             files = M.fromList [("main.hnd", source)]
             at prefix = snd <$> definitionAt files "main.hnd" (T.length (fst (T.breakOn prefix source)) + 1)
             start prefix = Just (T.length (fst (T.breakOn prefix source)))
         assertEqual "a lambda's parameter" (start "f: (") (at "f (f")
-        assertEqual "a nested one" (start "n -> f") (at "n);")
+        assertEqual "a nested one" (start "n -> f") (at "n)\n")
         assertEqual "a parameter in the head" (start "start: Int") (at "start with")
         assertEqual "what return binds" (start "x -> x") (at "x,\n")
         assertEqual "what a clause binds" (start "job k") (at "job.task")
@@ -167,21 +167,21 @@ diagnoseTests =
                   "  , look: String = \"\"",
                   "  }",
                   "",
-                  "let nothing = 0;"
+                  "let nothing = 0"
                 ]
             office =
               T.unlines
-                [ "import \"../engine.hnd\" (Verb, Look, Use, Thing);",
+                [ "import \"../engine.hnd\" (Verb, Look, Use, Thing)",
                   "",
-                  "let desk = Thing { id: 1, look: \"A desk.\" };",
+                  "let desk = Thing { id: 1, look: \"A desk.\" }",
                   "",
-                  "let seen = desk.look;",
+                  "let seen = desk.look",
                   "",
-                  "let more = { ...desk, look: \"x\" };",
+                  "let more = { ...desk, look: \"x\" }",
                   "",
-                  "let verb v = match v with { Look -> 1, Use n -> n };",
+                  "let verb v = match v with { Look -> 1, Use n -> n }",
                   "",
-                  "desk.id"
+                  "let main = desk.id"
                 ]
             files = M.fromList [("engine.hnd", engine), ("rooms/office.hnd", office)]
             analysis = fst (analyse emptyTypeCache files "rooms/office.hnd")
@@ -193,33 +193,32 @@ diagnoseTests =
         assertEqual "the type, in the import list" (Just thing) (at "Thing)")
         assertEqual "a field with a doc" (Just "Its id.\n\n```\nThing { id: Int }\n```") (at "id: 1")
         assertEqual "a field with a default" (Just look) (at "look: \"A")
-        assertEqual "a field read" (Just look) (at "look;")
+        assertEqual "a field read" (Just look) (at "look\n")
         assertEqual "a field a spread sets" (Just look) (at "look: \"x")
         assertEqual "a case with a doc" (Just ("Look at it.\n\n```\nLook: Verb\n```\n\n" <> verb)) (at "Look ->")
         assertEqual "a case with none" (Just ("```\nUse: Int -> Verb\n```\n\n" <> verb)) (at "Use n")
         assertEqual "the variant, with its doc" (Just ("What the player does.\n\n" <> verb)) (at "Verb,")
         assertEqual "anything else, its type" (Just "```\nseen: String\n```") (at "seen"),
       testCase "a type next to an error, and none for what did not check" $ do
-        let at = typeIn ("let broken = 1 + true;\n" <> "let fine = 2;\n" <> "0\n")
-        assertEqual "the binding that checked" (Just "fine: Int") (at "let broken = 1 + true;\nlet fi")
+        let at = typeIn ("let broken = 1 + true\n" <> "let fine = 2\n" <> "let main = 0\n")
+        assertEqual "the binding that checked" (Just "fine: Int") (at "let broken = 1 + true\nlet fi")
         assertEqual "the one that did not" Nothing (at "let bro"),
       testCase "a binding nothing reads is a warning, at its name" $ do
         let source =
               T.unlines
                 [ "effect console { print: String -> Unit }",
-                  "let helper x = x + 1;",
+                  "let helper x = x + 1",
                   "let used y = (",
                   "  let tmp = y * 2;",
                   "  let _quiet = 3;",
                   "  let rec go n = if n == 0 then 0 else go (n - 1)",
                   "  and stop n = n;",
                   "  y + go 3",
-                  ");",
-                  "let rec self n = if n == 0 then 0 else self (n - 1);",
-                  "let tested = 1;",
-                  "test \"t\" = tested == 1;",
-                  "perform print \"x\";",
-                  "used 1"
+                  ")",
+                  "let rec self n = if n == 0 then 0 else self (n - 1)",
+                  "let tested = 1",
+                  "test \"t\" = tested == 1",
+                  "let main = (perform print \"x\"; used 1)"
                 ]
         assertEqual
           "where, and nothing for _quiet, what a test reads, or a statement"
@@ -231,7 +230,7 @@ diagnoseTests =
           (warningsIn (M.singleton "input.hnd" source) "input.hnd")
         assertEqual "a warning is not an error" [] (places source),
       testCase "a library's exported bindings are what it gives, but a private or a local one is not" $ do
-        let library = "export let given x = (let spare = 1; x);\nlet hidden = 2;\nlet tested = 3;\ntest \"t\" = tested == 3;\n"
+        let library = "export let given x = (let spare = 1; x)\nlet hidden = 2\nlet tested = 3\ntest \"t\" = tested == 3\n"
         assertEqual
           "the local one and the private one"
           ["input.hnd:1:27", "input.hnd:2:5"]
@@ -242,15 +241,15 @@ diagnoseTests =
                 [ "export type Shape = < Circle: Int, Square: Int >",
                   "export effect log { say: String -> Unit }",
                   "export class Describe a { describe: a -> String }",
-                  "export let area s = match s with { Circle r -> r * r, Square w -> w * w };",
-                  "export let spare = 5;"
+                  "export let area s = match s with { Circle r -> r * r, Square w -> w * w }",
+                  "export let spare = 5"
                 ]
             main' =
               T.unlines
-                [ "import \"./lib.hnd\" (type Shape, Circle, Square, area, effect log, Describe, spare as other);",
-                  "let say_it s = perform say s;",
-                  "let size: Shape -> Int = area;",
-                  "say_it \"x\"; size (Circle 2)"
+                [ "import \"./lib.hnd\" (type Shape, Circle, Square, area, effect log, Describe, spare as other)",
+                  "let say_it s = perform say s",
+                  "let size: Shape -> Int = area",
+                  "let main = (say_it \"x\"; size (Circle 2))"
                 ]
             files = M.fromList [("lib.hnd", lib), ("main.hnd", main')]
         assertEqual
@@ -269,8 +268,8 @@ diagnoseTests =
                   "type Uses = { s: Shape }",
                   "type ForTest = < T >",
                   "type Alias = Int",
-                  "export let make: Alias -> Hidden = \\x -> H;",
-                  "test \"t\" = (let _x = T; true);"
+                  "export let make: Alias -> Hidden = \\x -> H",
+                  "test \"t\" = (let _x = T; true)"
                 ]
         assertEqual
           "Self names only itself, and nothing names Uses"
@@ -298,11 +297,11 @@ typeIn source prefix =
 hovered :: Text
 hovered =
   "effect console { print: String -> Unit }\n"
-    <> "let double x = x * 2;\n"
-    <> "let greet name = \"hello \" ++ name;\n"
-    <> "let first a b = a;\n"
-    <> "let say s = perform print s;\n"
-    <> "0\n"
+    <> "let double x = x * 2\n"
+    <> "let greet name = \"hello \" ++ name\n"
+    <> "let first a b = a\n"
+    <> "let say s = perform print s\n"
+    <> "let main = 0\n"
 
 -- | Each error as the CLI's --check writes its place, with its message.
 places :: Text -> [(String, String)]
@@ -311,31 +310,32 @@ places source =
   | Diagnostic at message <- fst (diagnose emptyTypeCache (M.singleton "input.hnd" source) "input.hnd")
   ]
 
--- | A missing ;, an operator with nothing after it, and a let with no =.
--- Each of the three bindings after them uses one that was skipped.
+-- | A ; after a declaration, an operator with nothing after it, and a let
+-- with no =. Each of the three bindings after them uses one that was
+-- skipped.
 threeBroken :: Text
 threeBroken =
-  "let double x = x * 2\n"
+  "let double x = x * 2;\n"
     <> "\n"
-    <> "let triple x = x * 3;\n"
+    <> "let triple x = x * 3\n"
     <> "\n"
     <> "let broken y = (y +;\n"
     <> "\n"
     <> "let missing z z;\n"
     <> "\n"
-    <> "let a = double 1;\n"
-    <> "let b = broken 2;\n"
-    <> "let c = missing 3;\n"
-    <> "triple 1\n"
+    <> "let a = double 1\n"
+    <> "let b = broken 2\n"
+    <> "let c = missing 3\n"
+    <> "let main = triple 1\n"
 
 -- | Three bindings of the wrong type, and one that uses the first of them.
 typeErrors :: Text
 typeErrors =
-  "let wrong = 1 + true;\n"
+  "let wrong = 1 + true\n"
     <> "\n"
-    <> "let also_wrong = \"a\" + 1;\n"
+    <> "let also_wrong = \"a\" + 1\n"
     <> "\n"
-    <> "let uses_wrong = wrong + 1;\n"
+    <> "let uses_wrong = wrong + 1\n"
     <> "\n"
-    <> "test \"a check of an int\" = perform check { title: \"t\", ok: 1 };\n"
-    <> "0\n"
+    <> "test \"a check of an int\" = perform check { title: \"t\", ok: 1 }\n"
+    <> "let main = 0\n"

@@ -1,14 +1,14 @@
 -- Egg.Data.TileSet: every tile the levels are made of, by id.
-import "../lib/list.hnd" (List, Cons, Nil);
-import "../lib/map.hnd" (Table, Entry, values, lookup);
-import "../types/player_type.hnd" (Egg, SilverEgg, Blade, FindBlade);
-import "../types/resource_url.hnd" (ResourceUrl, TileResource);
-import "../types/tile.hnd" (Tile, default_tile, empty_tile);
+import "../lib/list.hnd" (List, Cons, Nil)
+import "../lib/map.hnd" (Table, Entry, values, lookup)
+import "../types/player_type.hnd" (Egg, SilverEgg, Blade, FindBlade)
+import "../types/resource_url.hnd" (ResourceUrl, TileResource)
+import "../types/tile.hnd" (Tile, default_tile, empty_tile)
 import "../types/tile_action.hnd" (
   Collectable, CompleteLevel, Switch, Teleport, SplitEggs, Pink, Green
-);
+)
 
-let same_id a b: Int -> Int -> Bool = a == b;
+let same_id a b: Int -> Int -> Bool = a == b
 
 -- A table written out.
 export let tiles: Table<Int, Tile> =
@@ -254,9 +254,9 @@ export let tiles: Table<Int, Tile> =
         }
       }
     ]
-  };
+  }
 
-let tile_resources: List<ResourceUrl> = map (\t -> t.img) (values tiles);
+let tile_resources: List<ResourceUrl> = map (\t -> t.img) (values tiles)
 test "the tile set" =
   (
     perform equal {
@@ -277,4 +277,4 @@ test "the tile set" =
       },
       want: TileResource "sky"
     }
-  );
+  )

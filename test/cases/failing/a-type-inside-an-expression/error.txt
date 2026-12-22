@@ -1,6 +1,6 @@
 [error]: a type, an effect, a class or an instance is declared in the block a file is, not inside an expression
-     ╭──▶ input@3:3-3:4
+     ╭──▶ input@4:5-4:6
      │
-   3 │   type Light = < Red, Green >
-     •   ┬
+   4 │     type Light = < Red, Green >
+     •     ┬
 ─────╯

@@ -2,4 +2,5 @@
 -- pattern has no arm after it for what the case does not match.
 type Number = < Lit: Int, Neg: Int >
 
-match { left: Lit 1 } with { { left: Lit n } -> n }
+let main =
+  match { left: Lit 1 } with { { left: Lit n } -> n }

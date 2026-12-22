@@ -9,7 +9,7 @@
 -- `Ok`, and a failure into `Err`.
 import "./json.hnd" (
   type Json, Null, Boolean, Number, Text, Items, Fields, Parsed, Failed, parse
-);
+)
 
 export type Decoded<a> = < Ok: a, Err: String >
 
@@ -21,7 +21,7 @@ effect decoding { failed: String -> a }
 
 -- Run a decoder that fails through the effect.
 export let decoding run =
-  handle run () with decoding { return x -> Ok x, failed why k -> Err why };
+  handle run () with decoding { return x -> Ok x, failed why k -> Err why }
 
 -- Decode the JSON a string holds.
 export let from_text s =
@@ -29,7 +29,7 @@ export let from_text s =
     Parsed j -> decode j,
     Failed e ->
       Err ("not JSON at " ++ show_int64 (to_int64 e.at) ++ ": " ++ e.why)
-  };
+  }
 
 instance Decode Bool {
   decode j = match j with { Boolean b -> Ok b, _ -> Err "expected a boolean" }
@@ -82,7 +82,7 @@ let rec each xs i acc: Array<Json> -> Int -> Array<a> -> Decoded<Array<a>> where
         Ok v -> each xs (i + 1) (push acc v),
         Err why -> Err ("item " ++ show_int64 (to_int64 i) ++ ": " ++ why)
       }
-  };
+  }
 
 -- Each item in turn. An error says which one.
 instance Decode Array<a> where Decode a {
@@ -94,7 +94,7 @@ let rec lookup fields key i =
   match get fields i with {
     None -> Null,
     Some f -> if f.key == key then f.value else lookup fields key (i + 1)
-  };
+  }
 
 -- One field of an object. A missing field reads as null, so an optional
 -- one is None, and any other says it is missing.
@@ -112,7 +112,7 @@ export let field key j =
           )
       },
     _ -> perform failed "expected an object"
-  };
+  }
 
 instance Encode Bool { encode b = Boolean b }
 
@@ -134,9 +134,9 @@ let rec joined_from xs i acc =
   match get xs i with {
     None -> acc,
     Some x -> joined_from xs (i + 1) (if i == 0 then x else acc ++ "," ++ x)
-  };
+  }
 
-let joined xs = joined_from xs 0 "";
+let joined xs = joined_from xs 0 ""
 
 let escaped c =
   if c == '"' then
@@ -150,15 +150,15 @@ let escaped c =
   else if c == '\r' then
     "\\r"
   else
-    show_char c;
+    show_char c
 
 let rec quote_from s i acc =
   match char_at s i with {
     None -> acc,
     Some c -> quote_from s (i + 1) (acc ++ escaped c)
-  };
+  }
 
-let quote s = "\"" ++ quote_from s 0 "" ++ "\"";
+let quote s = "\"" ++ quote_from s 0 "" ++ "\""
 
 -- JSON text for a value. A whole number up to 2^53 is written with no
 -- point, as JSON.stringify writes it.
@@ -176,7 +176,7 @@ export let rec render j =
     Items xs -> "[" ++ joined (map render xs) ++ "]",
     Fields fs ->
       "{" ++ joined (map (\f -> quote f.key ++ ":" ++ render f.value) fs) ++ "}"
-  };
+  }
 
 -- A type of your own, and its two instances.
 type User =
@@ -218,7 +218,7 @@ let ada =
     age: 36,
     email: Some "ada@example.com",
     tags: ["maths", "engines"]
-  };
+  }
 
 test "decode" =
   (
@@ -235,7 +235,7 @@ test "decode" =
     };
     let many: Decoded<Array<Int>> = from_text "[1, 2, 3]";
     perform equal { title: "an array of ints", got: many, want: Ok [1, 2, 3] }
-  );
+  )
 
 test "errors name where" =
   (
@@ -267,7 +267,7 @@ test "errors name where" =
       got: broken,
       want: Err "not JSON at 9: expected a key"
     }
-  );
+  )
 
 test "round trip" =
   (
@@ -279,12 +279,12 @@ test "round trip" =
     };
     let back: Decoded<User> = from_text text;
     perform equal { title: "and back", got: back, want: Ok ada }
-  );
+  )
 
-let rec users n i acc = if i == n then acc else users n (i + 1) (push acc ada);
+let rec users n i acc = if i == n then acc else users n (i + 1) (push acc ada)
 
 let rec count_ok r: Decoded<Array<User>> -> Int =
-  match r with { Ok xs -> size xs, Err -> 0 - 1 };
+  match r with { Ok xs -> size xs, Err -> 0 - 1 }
 
 -- Text, to JSON, to users, n of them.
 bench "decode users" n =
@@ -295,7 +295,7 @@ bench "decode users" n =
       got: count_ok (from_text text),
       want: n
     }
-  );
+  )
 
 -- Users, to JSON, to text.
 bench "encode users" n =
@@ -306,7 +306,8 @@ bench "encode users" n =
       got: length (render (encode all)) > n,
       want: true
     }
-  );
+  )
 
-from_text "{\"id\": 3, \"name\": \"Ed\", \"age\": 40, \"tags\": [\"x\"]}"
-  == Ok (User { id: 3, name: "Ed", age: 40, email: None, tags: ["x"] })
+let main =
+  from_text "{\"id\": 3, \"name\": \"Ed\", \"age\": 40, \"tags\": [\"x\"]}"
+    == Ok (User { id: 3, name: "Ed", age: 40, email: None, tags: ["x"] })
