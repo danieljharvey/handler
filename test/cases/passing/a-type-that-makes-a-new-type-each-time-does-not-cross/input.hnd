@@ -6,6 +6,4 @@ type Nested<a> = < Flat: a, Deeper: Nested<Array<a>> >
 
 effect sink { discard: Nested<Int> -> Unit }
 
-perform discard (Deeper (Flat [1, 2]));
-
-1
+let main = (perform discard (Deeper (Flat [1, 2])); 1)

@@ -1,6 +1,6 @@
 -- A test performs test and nothing else. Anything else it handles itself.
 effect console { read: Unit -> Int }
 
-test "reads" = perform check { title: "one", ok: perform read () == 1 };
+test "reads" = perform check { title: "one", ok: perform read () == 1 }
 
-1
+let main = 1

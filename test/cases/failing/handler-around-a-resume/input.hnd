@@ -10,8 +10,9 @@ effect reader { read: Unit -> Int }
 
 effect writer { print: Int -> Unit }
 
-handle
-  (let a = perform read (); let b = perform read (); perform print b)
-with reader {
-  read x k -> handle k 1 with reader { read y k2 -> k2 2 }
-}
+let main =
+  handle
+    (let a = perform read (); let b = perform read (); perform print b)
+  with reader {
+    read x k -> handle k 1 with reader { read y k2 -> k2 2 }
+  }

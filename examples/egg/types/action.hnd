@@ -1,7 +1,7 @@
 -- Egg.Types.Action: what the game is doing between frames. PureScript's
 -- constructors with several fields carry a record here.
-import "../lib/text.hnd" (Show);
-import "./clockwise.hnd" (Clockwise);
+import "../lib/text.hnd" (Show)
+import "./clockwise.hnd" (Clockwise)
 
 export type Action =
   < Paused
@@ -34,4 +34,4 @@ test "show" =
       got: show (Resize { width: 1, height: 2, action: Paused }),
       want: "Resize (1,2): Paused"
     }
-  );
+  )

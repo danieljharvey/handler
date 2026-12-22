@@ -1,17 +1,17 @@
 -- It Is The Egg, in a terminal. The rules are the original's, in logic/; this
 -- draws the board as text and plays the levels one after another. Left and
 -- right turn the board; q quits. What it answers is the score.
-import "./lib/list.hnd" (List, Cons, Nil);
-import "./lib/grid.hnd" (set, indexed_map, to_rows);
-import "./lib/text.hnd" (Show);
-import "./game.hnd" (start, play);
-import "./types/game_state.hnd" (GameState);
+import "./lib/list.hnd" (List, Cons, Nil)
+import "./lib/grid.hnd" (set, indexed_map, to_rows)
+import "./lib/text.hnd" (Show)
+import "./game.hnd" (start, play)
+import "./types/game_state.hnd" (GameState)
 import "./types/player_type.hnd" (
   PlayerKind, Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade,
   FindBlade
-);
-import "./types/coord.hnd" (subparts, total_x, total_y);
-import "./types/tile.hnd" (Tile);
+)
+import "./types/coord.hnd" (subparts, total_x, total_y)
+import "./types/tile.hnd" (Tile)
 
 effect screen { draw: String -> Unit }
 
@@ -52,7 +52,7 @@ let tile_text t: Tile -> String =
   else if t.id == 24 then
     "YY"
   else
-    "  ";
+    "  "
 
 let player_text k: PlayerKind -> String =
   match k with {
@@ -64,20 +64,20 @@ let player_text k: PlayerKind -> String =
     SilverEgg -> "(s",
     Blade -> "><",
     FindBlade -> "}{"
-  };
+  }
 
 -- The cell a player is nearest. A player between two cells is drawn in the
 -- one it is more than half way into.
-let nearest total: Int -> Int = (total + subparts / 2) / subparts;
+let nearest total: Int -> Int = (total + subparts / 2) / subparts
 
 let rec row_text cells: List<String> -> String =
-  match cells with { Nil -> "", Cons { head, tail } -> head ++ row_text tail };
+  match cells with { Nil -> "", Cons { head, tail } -> head ++ row_text tail }
 
 let rec rows_text rows: List<List<String>> -> String =
   match rows with {
     Nil -> "",
     Cons { head, tail } -> row_text head ++ "\n" ++ rows_text tail
-  };
+  }
 
 let render gs: GameState -> String =
   (
@@ -94,15 +94,15 @@ let render gs: GameState -> String =
         cells
         gs.players;
     rows_text (to_rows drawn) ++ "score " ++ show gs.score
-  );
+  )
 
 -- The terminal's three functions for the loop.
 let display n gs: Int -> GameState -> Unit =
-  perform draw ("level " ++ show n ++ "\n" ++ render gs);
+  perform draw ("level " ++ show n ++ "\n" ++ render gs)
 
-let wait ms: Int -> Unit = perform sleep ms;
+let wait ms: Int -> Unit = perform sleep ms
 
-let read u: Unit -> Int = perform key ();
+let read u: Unit -> Int = perform key ()
 
 -- The first level, played for twenty ticks with no key and then quit. Every
 -- tick draws a frame, and the one before quitting makes twenty-one.
@@ -136,6 +136,7 @@ test "the first level" =
       };
     perform equal { title: "twenty-one frames", got: played.frames, want: 21 };
     perform check { title: "a score", ok: played.score >= 0 }
-  );
+  )
 
-match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }
+let main =
+  match start 1 with { Some gs -> play display wait read 1 gs, None -> 0 }

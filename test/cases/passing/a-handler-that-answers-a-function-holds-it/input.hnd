@@ -7,7 +7,7 @@ effect state { get: Unit -> Int, put: Int -> Unit, bump: Unit -> Unit }
 
 effect log { say: Int -> Unit }
 
-let apply f x = f x;
+let apply f x = f x
 
 let body u =
   (
@@ -16,7 +16,7 @@ let body u =
     let _w = perform bump ();
     let b = perform get ();
     a * 10 + b
-  );
+  )
 
 let run first =
   (
@@ -27,7 +27,7 @@ let run first =
       bump u k -> \s -> (let _w = perform say s; apply (k ()) (s + 5))
     }
   )
-    first;
+    first
 
 let twice =
   (
@@ -39,8 +39,8 @@ let twice =
         bump u k -> \s -> (k ()) s
       };
     h 1 + h 2
-  );
+  )
 
-let said = handle run 3 with log { say n k -> k () + n * 100000 };
+let said = handle run 3 with log { say n k -> k () + n * 100000 }
 
-said + twice
+let main = said + twice

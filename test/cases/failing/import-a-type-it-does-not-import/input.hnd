@@ -1,6 +1,7 @@
 -- Shape is a type of shapes.hnd, which this file imports from, but Shape
 -- itself is not imported. The error names the file to import it from.
-import "./shapes.hnd" (Circle, area);
+import "./shapes.hnd" (Circle, area)
 
-let twice s: Shape -> Int = area s * 2;
-twice (Circle 1)
+let twice s: Shape -> Int = area s * 2
+let main =
+  twice (Circle 1)

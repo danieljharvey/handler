@@ -6,12 +6,13 @@
 -- The four assignments give 11, 1, 10 and 0, and the handler adds them.
 effect choice { flip: Unit -> Bool }
 
-handle
-  (
-    let a = perform flip ();
-    let b = perform flip ();
-    (if a then 1 else 0) + (if b then 10 else 0)
-  )
-with choice {
-  flip u k -> k true + k false
-}
+let main =
+  handle
+    (
+      let a = perform flip ();
+      let b = perform flip ();
+      (if a then 1 else 0) + (if b then 10 else 0)
+    )
+  with choice {
+    flip u k -> k true + k false
+  }

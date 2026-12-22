@@ -1,2 +1,2 @@
 -- Every value an array holds is one type.
-size [1, "two"]
+let main = size [1, "two"]

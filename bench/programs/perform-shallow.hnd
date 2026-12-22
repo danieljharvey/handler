@@ -2,5 +2,6 @@
 
 effect reader { read : Unit -> Int }
 
-let rec loop n acc = if n == 0 then acc else loop (n - 1) (acc + perform read ());
-handle loop {{N}} 0 with reader { read x k -> k 1 }
+let rec loop n acc = if n == 0 then acc else loop (n - 1) (acc + perform read ())
+let main =
+  handle loop {{N}} 0 with reader { read x k -> k 1 }

@@ -1,7 +1,7 @@
 -- An import may say which namespace it means. This file wants the type and
 -- not the function, so it can bind a point of its own.
-import "./point.hnd" (type Point);
+import "./point.hnd" (type Point)
 
-let point n: Int -> Point = Point { x: n, y: n };
+let point n: Int -> Point = Point { x: n, y: n }
 
-(point 3).x + (point 4).y
+let main = (point 3).x + (point 4).y

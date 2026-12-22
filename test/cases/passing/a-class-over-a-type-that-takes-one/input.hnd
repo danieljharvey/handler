@@ -12,16 +12,17 @@ instance Functor List {
     }
 }
 
-let double xs: f<Int> -> f<Int> where Functor f = map (\x -> x * 2) xs;
+let double xs: f<Int> -> f<Int> where Functor f = map (\x -> x * 2) xs
 
-let rec sum xs = match xs with { Nil -> 0, Cons c -> c.head + sum c.tail };
+let rec sum xs = match xs with { Nil -> 0, Cons c -> c.head + sum c.tail }
 
 let lengths xs: f<Int> -> f<Bool> where Functor f =
-  map (\n -> n > 2) (double xs);
+  map (\n -> n > 2) (double xs)
 
-let total = sum (double (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }));
+let total = sum (double (Cons { head: 1, tail: Cons { head: 2, tail: Nil } }))
 
-match lengths (Some 1) with {
-  Some b -> if b then total else 0 - total,
-  None -> 0
-}
+let main =
+  match lengths (Some 1) with {
+    Some b -> if b then total else 0 - total,
+    None -> 0
+  }

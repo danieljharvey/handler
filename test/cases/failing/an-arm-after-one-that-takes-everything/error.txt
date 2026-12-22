@@ -1,6 +1,6 @@
 [error]: this arm can never run: the arms above take every value it could
-     ╭──▶ input@4:28-4:36
+     ╭──▶ input@5:30-5:38
      │
-   4 │ match A 1 with { A n -> n, A 0 -> 1, B n -> n }
-     •                            ┬───────
+   5 │   match A 1 with { A n -> n, A 0 -> 1, B n -> n }
+     •                              ┬───────
 ─────╯

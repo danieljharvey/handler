@@ -1,0 +1,6 @@
+[error]: a declaration needs no ;: a ; only splits the statements of a block
+     ╭──▶ input@3:21-3:22
+     │
+   3 │ let double x = x * 2;
+     •                     ┬
+─────╯

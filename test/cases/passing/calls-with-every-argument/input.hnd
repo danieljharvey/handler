@@ -4,29 +4,30 @@
 -- is called, and then what it answers is called.
 effect reader { read: Unit -> Int }
 
-let rec sum3 a b c = if a == 0 then b + c else sum3 (a - 1) (b + 1) c;
+let rec sum3 a b c = if a == 0 then b + c else sum3 (a - 1) (b + 1) c
 
-let add x y = x + y;
+let add x y = x + y
 
-let twice f x = f (f x);
+let twice f x = f (f x)
 
-let inc y = add 1 y;
+let inc y = add 1 y
 
-let both y = add 10 y;
+let both y = add 10 y
 
-let pick b = if b then add 2 3 else 0;
+let pick b = if b then add 2 3 else 0
 
-let more u = add;
+let more u = add
 
-handle
-  (
-    let a = sum3 3 4 5;
-    let b = twice inc 7;
-    let c = both 1 + both 2;
-    let d = add (perform read ()) (perform read ());
-    let e = (more ()) 1 2;
-    a + b + c + d + e + pick true
-  )
-with reader {
-  read u k -> k 100
-}
+let main =
+  handle
+    (
+      let a = sum3 3 4 5;
+      let b = twice inc 7;
+      let c = both 1 + both 2;
+      let d = add (perform read ()) (perform read ());
+      let e = (more ()) 1 2;
+      a + b + c + d + e + pick true
+    )
+  with reader {
+    read u k -> k 100
+  }

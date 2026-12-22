@@ -6,6 +6,4 @@ type Discard = < Red, Green >
 
 effect sink { discard: Discard -> Unit }
 
-perform discard Red;
-
-1
+let main = (perform discard Red; 1)

@@ -3,7 +3,7 @@
 -- the instance and the test names no value of K.
 class Dec a { dec: String -> Option<a> }
 
-let get name: String -> Option<k> where Dec k = dec name;
+let get name: String -> Option<k> where Dec k = dec name
 
 type K = < A, B >
 
@@ -13,6 +13,6 @@ test "a test right after an instance" =
   (
     let x: Option<K> = get "a";
     perform equal { title: "get finds A", got: x, want: Some A }
-  );
+  )
 
-match get "b" with { Some A -> 1, Some B -> 2, None -> 0 }
+let main = match get "b" with { Some A -> 1, Some B -> 2, None -> 0 }

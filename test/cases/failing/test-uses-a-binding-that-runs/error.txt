@@ -1,6 +1,6 @@
-[error]: the test "seed" uses seed, and binding seed performs or handles something where it is bound, so a test cannot have it
-     ╭──▶ input@7:1-7:60
+[error]: the test "main" uses main, and binding main performs or handles something where it is bound, so a test cannot have it
+     ╭──▶ input@6:1-6:60
      │
-   7 │ test "seed" = perform check { title: "one", ok: seed == 1 };
+   6 │ test "main" = perform check { title: "one", ok: main == 1 }
      • ┬──────────────────────────────────────────────────────────
 ─────╯

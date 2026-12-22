@@ -6,8 +6,8 @@ effect host { ask: Unit -> Int }
 type Job = { work: Unit -> (Int -> Int) }
 
 let run_job j: Job -> (Int -> Int) =
-  handle j.work () with host { return f -> f, ask u k -> k 10 };
+  handle j.work () with host { return f -> f, ask u k -> k 10 }
 
-let job = Job { work: \u -> (let n = perform ask (); \x -> x + n) };
+let job = Job { work: \u -> (let n = perform ask (); \x -> x + n) }
 
-(run_job job) 32
+let main = (run_job job) 32

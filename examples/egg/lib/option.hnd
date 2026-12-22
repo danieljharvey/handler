@@ -2,9 +2,9 @@
 -- built in. PureScript calls it Maybe.
 
 export let with_default fallback o =
-  match o with { Some held -> held, None -> fallback };
+  match o with { Some held -> held, None -> fallback }
 test "with_default" =
   (
     perform equal { title: "some", got: with_default 0 (Some 3), want: 3 };
     perform equal { title: "none", got: with_default 0 None, want: 0 }
-  );
+  )

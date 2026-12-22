@@ -19,9 +19,9 @@ instance Foldable Id {
 
 -- And a second Traversable.
 let count xs: f<t<Int>> -> Int where Foldable f, Foldable t =
-  fold_left (\n inner -> n + fold_left (\m x -> m + 1) 0 inner) 0 xs;
+  fold_left (\n inner -> n + fold_left (\m x -> m + 1) 0 inner) 0 xs
 
-let sum xs: t<Int> -> Int where Foldable t = fold_left (\a b -> a + b) 0 xs;
+let sum xs: t<Int> -> Int where Foldable t = fold_left (\a b -> a + b) 0 xs
 
 -- Too large to copy into each call, and used at Array with Option and at
 -- Option with Id, so its dictionaries stay parameters at run time.
@@ -51,8 +51,9 @@ let large wrap xs: (Int -> f<Int>) -> t<Int> -> String where Traversable t, Appl
     ++ (if count (traverse (\n -> wrap (n + 22)) xs) == 22 then "22" else "")
     ++ (if count (traverse (\n -> wrap (n + 23)) xs) == 23 then "23" else "")
     ++ (if count (traverse (\n -> wrap (n + 24)) xs) == 24 then "24" else "")
-    ++ (if sum xs > 0 then "+" else "-");
+    ++ (if sum xs > 0 then "+" else "-")
 
-large (\n -> if n > 0 then Some n else None) [1, 2, 3]
-  ++ " "
-  ++ large (\n -> Id { value: n }) (Some 5)
+let main =
+  large (\n -> if n > 0 then Some n else None) [1, 2, 3]
+    ++ " "
+    ++ large (\n -> Id { value: n }) (Some 5)

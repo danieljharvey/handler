@@ -8,22 +8,23 @@ type Point = { x: Int, y: Int }
 
 type Outcome = < Ok: Point, Err: String >
 
-let show b = if b then "true" else "false";
+let show b = if b then "true" else "false"
 
-let here = { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } };
+let here = { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } }
 
-let there = { a: { x: 1, y: 2 }, b: { x: 3, y: 5 } };
+let there = { a: { x: 1, y: 2 }, b: { x: 3, y: 5 } }
 
-show ({ x: 1, y: 2 } == { x: 1, y: 2 })
-  ++ " "
-  ++ show (here == there)
-  ++ " "
-  ++ show (here == here)
-  ++ " "
-  ++ show (Ok (Point { x: 1, y: 2 }) == Ok (Point { x: 1, y: 2 }))
-  ++ " "
-  ++ show (Ok (Point { x: 1, y: 2 }) == Err "no")
-  ++ " "
-  ++ show ({ tag: "same", size: 1 } == { tag: "same", size: 1 })
-  ++ " "
-  ++ show ({ tag: "same", size: 1 } == { tag: "other", size: 1 })
+let main =
+  show ({ x: 1, y: 2 } == { x: 1, y: 2 })
+    ++ " "
+    ++ show (here == there)
+    ++ " "
+    ++ show (here == here)
+    ++ " "
+    ++ show (Ok (Point { x: 1, y: 2 }) == Ok (Point { x: 1, y: 2 }))
+    ++ " "
+    ++ show (Ok (Point { x: 1, y: 2 }) == Err "no")
+    ++ " "
+    ++ show ({ tag: "same", size: 1 } == { tag: "same", size: 1 })
+    ++ " "
+    ++ show ({ tag: "same", size: 1 } == { tag: "other", size: 1 })

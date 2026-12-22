@@ -1,6 +1,6 @@
 [error]: \u{110000} is past 10FFFF, the last code point
      ╭──▶ input@2:20-2:21
      │
-   2 │ let s = "\u{110000}";
+   2 │ let s = "\u{110000}"
      •                    ┬
 ─────╯

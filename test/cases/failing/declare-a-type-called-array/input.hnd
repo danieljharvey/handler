@@ -1,4 +1,5 @@
 -- array is built in, so a program may not declare its own.
 type Array<a> = { first: a }
 
-1
+let main =
+  1

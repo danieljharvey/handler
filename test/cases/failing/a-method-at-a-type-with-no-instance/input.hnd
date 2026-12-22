@@ -3,4 +3,4 @@ class Describe a { describe: a -> String }
 
 instance Describe Bool { describe b = if b then "yes" else "no" }
 
-describe 3
+let main = describe 3

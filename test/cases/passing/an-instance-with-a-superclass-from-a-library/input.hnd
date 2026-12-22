@@ -1,4 +1,4 @@
 -- Pretty Int is in pretty.hnd, and Show, the class above it, in show.hnd.
-import "./pretty.hnd" (Pretty);
+import "./pretty.hnd" (Pretty)
 
-pretty 1
+let main = pretty 1

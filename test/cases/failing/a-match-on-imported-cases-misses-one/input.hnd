@@ -1,5 +1,5 @@
 -- A case the file does not import can still be the one no arm takes.
-import "./verbs.hnd" (type Verb, Look, Use, Broom, Bucket);
+import "./verbs.hnd" (type Verb, Look, Use, Broom, Bucket)
 
 let f v: Verb -> Int =
   match v with {
@@ -7,5 +7,6 @@ let f v: Verb -> Int =
     Use (Some Bucket) -> 2,
     Use None -> 3,
     Look -> 5
-  };
-f Look
+  }
+let main =
+  f Look

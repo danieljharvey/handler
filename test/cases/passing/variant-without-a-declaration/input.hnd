@@ -3,8 +3,8 @@
 --
 -- Two such sites join. Low and High are separate constructors, and the row
 -- that reaches the match holds both.
-let sorted n = if n < 0 then Low n else High ("big " ++ "one");
+let sorted n = if n < 0 then Low n else High ("big " ++ "one")
 
-let named e = match e with { Low -> "low", High said -> said };
+let named e = match e with { Low -> "low", High said -> said }
 
-named (sorted (0 - 1)) ++ " " ++ named (sorted 4)
+let main = named (sorted (0 - 1)) ++ " " ++ named (sorted 4)

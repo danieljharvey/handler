@@ -2,6 +2,7 @@
 -- bytes, so each step costs the same, and the whole is linear. The string is
 -- built at its end, where ++ has room to grow, so building it is linear too.
 
-let rec repeat n s acc = if n == 0 then acc else repeat (n - 1) s (acc ++ s);
-let rec count s acc = if length s == 0 then acc else count (drop s 1) (acc + 1);
-count (repeat {{N}} "a" "") 0
+let rec repeat n s acc = if n == 0 then acc else repeat (n - 1) s (acc ++ s)
+let rec count s acc = if length s == 0 then acc else count (drop s 1) (acc + 1)
+let main =
+  count (repeat {{N}} "a" "") 0

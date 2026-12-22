@@ -24,7 +24,7 @@ export let level1 =
       ++ "23913893939132"
       ++ "2391e891139132"
       ++ "23222222222232"
-  };
+  }
 
 export let level2 =
   Level {
@@ -45,7 +45,7 @@ export let level2 =
       ++ "22232189181888"
       ++ "13212198384511"
       ++ "242121893818c8"
-  };
+  }
 
 export let level3 =
   Level {
@@ -64,7 +64,7 @@ export let level3 =
       ++ "139112111211"
       ++ "113912181211"
       ++ "113912183211"
-  };
+  }
 
 export let level4 =
   Level {
@@ -85,7 +85,7 @@ export let level4 =
       ++ "11212121212111"
       ++ "11212121212121"
       ++ "23232323232323"
-  };
+  }
 
 export let level5 =
   Level {
@@ -106,7 +106,7 @@ export let level5 =
       ++ "8c51111111c548"
       ++ "811113bb1111h8"
       ++ "888113bb111888"
-  };
+  }
 
 export let level6 =
   Level {
@@ -127,7 +127,7 @@ export let level6 =
       ++ "bb14881111111b"
       ++ "b1488111111cbb"
       ++ "1e88111111kbb1"
-  };
+  }
 
 export let level7 =
   Level {
@@ -147,7 +147,7 @@ export let level7 =
       ++ "ac8183848o85a"
       ++ "11g151111111h"
       ++ "aka1afa4aja1a"
-  };
+  }
 
 export let level8 =
   Level {
@@ -166,7 +166,7 @@ export let level8 =
       ++ "483a1f12111g"
       ++ "483a4212111k"
       ++ "113a1111111g"
-  };
+  }
 
 export let level9 =
   Level {
@@ -186,7 +186,7 @@ export let level9 =
       ++ "8112111111111"
       ++ "98e2111111118"
       ++ "8982111111189"
-  };
+  }
 
 export let level10 =
   Level {
@@ -203,7 +203,7 @@ export let level10 =
       ++ "23abbbba39"
       ++ "23333333c9"
       ++ "a88888888a"
-  };
+  }
 
 export let level11 =
   Level {
@@ -226,7 +226,7 @@ export let level11 =
       ++ "1aaaaaaaaaaa1818"
       ++ "11111111111118e8"
       ++ "8888888888888888"
-  };
+  }
 
 export let level12 =
   Level {
@@ -245,7 +245,7 @@ export let level12 =
       ++ "888888191918"
       ++ "914444444418"
       ++ "919999999918"
-  };
+  }
 
 export let level13 =
   Level {
@@ -264,7 +264,7 @@ export let level13 =
       ++ "bjaa4884aaib"
       ++ "4lgg1111ff14"
       ++ "b4bbbbbbbb4b"
-  };
+  }
 
 export let level14 =
   Level {
@@ -284,7 +284,7 @@ export let level14 =
       ++ "3232112h2h212"
       ++ "3232112121212"
       ++ "3232112121212"
-  };
+  }
 
 export let level15 =
   Level {
@@ -302,7 +302,7 @@ export let level15 =
       ++ "84848484848"
       ++ "81148114848"
       ++ "88888888888"
-  };
+  }
 
 export let level16 =
   Level {
@@ -321,7 +321,7 @@ export let level16 =
       ++ "21bbbbbbbb12"
       ++ "2c11111111c2"
       ++ "222222222222"
-  };
+  }
 
 export let level17 =
   Level {
@@ -348,7 +348,7 @@ export let level17 =
       ++ "be4444i4b19333333e91"
       ++ "bbbbbbbbb19999999991"
       ++ "11111111111111111111"
-  };
+  }
 
 export let level18 =
   Level {
@@ -375,7 +375,7 @@ export let level18 =
       ++ "111a3a111a1a11111133"
       ++ "aaaa3a111a1a1aaa1aaa"
       ++ "m1113a111a111111111a"
-  };
+  }
 
 export let level19 =
   Level {
@@ -402,7 +402,7 @@ export let level19 =
       ++ "21a4a111111111111a42"
       ++ "21a4a111111111111a42"
       ++ "21a4a222222222222a42"
-  };
+  }
 
 export let level20 =
   Level {
@@ -422,7 +422,7 @@ export let level20 =
       ++ "2121211111111"
       ++ "21j1211111111"
       ++ "2h21211111111"
-  };
+  }
 
 export let level21 =
   Level {
@@ -439,7 +439,7 @@ export let level21 =
       ++ "00a0042240"
       ++ "000ak0422c"
       ++ "0000a00422"
-  };
+  }
 
 export let level22 =
   Level {
@@ -457,4 +457,4 @@ export let level22 =
       ++ "80958885808"
       ++ "10000ikh801"
       ++ "88848888818"
-  };
+  }

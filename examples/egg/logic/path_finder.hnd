@@ -3,21 +3,21 @@
 import "../lib/list.hnd" (
   List, Cons, Nil, filter, concat, present, sort, sort_by, first,
   size as list_size, reverse, nth, last, two
-);
-import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, at);
-import "../lib/array.hnd" (from_list);
-import "../lib/number.hnd" (modulo);
-import "../types/board.hnd" (BoardSize);
+)
+import "../lib/option.hnd" (with_default)
+import "../lib/grid.hnd" (Grid, at)
+import "../lib/array.hnd" (from_list)
+import "../lib/number.hnd" (modulo)
+import "../types/board.hnd" (BoardSize)
 import "../types/coord.hnd" (
   Coord, SmallCoord, add_small_coord, from_coord, to_coord, direction_coord,
   create_coord
-);
-import "../types/path_map.hnd" (check_square, get_map_size, create_empty);
+)
+import "../types/path_map.hnd" (check_square, get_map_size, create_empty)
 import "../types/path_list.hnd" (
   PathEntry, fold_map_path_list, is_key, item_to_list, list_to_items,
   list_length, lookup, singleton
-);
+)
 
 let rec overflow max num: Int -> Int -> Int =
   if num < 0 then
@@ -25,10 +25,10 @@ let rec overflow max num: Int -> Int -> Int =
   else if num < max then
     num
   else
-    modulo num max;
+    modulo num max
 
 let wrap_coord size c: BoardSize -> SmallCoord -> SmallCoord =
-  SmallCoord { x: overflow size.width c.x, y: overflow size.height c.y };
+  SmallCoord { x: overflow size.width c.x, y: overflow size.height c.y }
 
 -- The four squares round c that are open and not in a path already. found
 -- says whether a square is in one.
@@ -54,7 +54,7 @@ let find_adjacent_by path_map found c: Grid<Bool> -> (SmallCoord -> Bool) -> Sma
         }
       }
     )
-  );
+  )
 
 -- What the original's iteratePathList asks of getPreviouslyFound is only
 -- whether a square is in it, and asking a list of every square of every path
@@ -72,7 +72,7 @@ let found_numbers path_map coords: Grid<Bool> -> List<SmallCoord> -> Array<Int> 
         )
         coords;
     from_list (sort (map (\c -> c.y * path_map.width + c.x) on_grid))
-  );
+  )
 
 -- Whether n is in the sorted numbers between low and high.
 let rec has_number numbers n low high: Array<Int> -> Int -> Int -> Int -> Bool =
@@ -91,10 +91,10 @@ let rec has_number numbers n low high: Array<Int> -> Int -> Int -> Int -> Bool =
           ),
         None -> false
       }
-    );
+    )
 
 let on_a_path path_map numbers c: Grid<Bool> -> Array<Int> -> SmallCoord -> Bool =
-  has_number numbers (c.y * path_map.width + c.x) 0 (size numbers);
+  has_number numbers (c.y * path_map.width + c.x) 0 (size numbers)
 
 let item_list_to_new_list_by path_map found items: Grid<Bool> -> (SmallCoord -> Bool) -> List<SmallCoord> -> List<PathEntry> =
   match items with {
@@ -105,7 +105,7 @@ let item_list_to_new_list_by path_map found items: Grid<Bool> -> (SmallCoord -> 
           (\i -> Cons { head: i, tail: items })
           (find_adjacent_by path_map found head)
       )
-  };
+  }
 
 let iterate_path_list path_map items: Grid<Bool> -> List<PathEntry> -> List<PathEntry> =
   (
@@ -118,7 +118,7 @@ let iterate_path_list path_map items: Grid<Bool> -> List<PathEntry> -> List<Path
           xs
       )
       (list_to_items items)
-  );
+  )
 
 -- iteratively search through available spaces for seek
 -- limit stops us recursing forever
@@ -128,7 +128,7 @@ let rec seek_until path_map seek limit paths: Grid<Bool> -> SmallCoord -> Int ->
   else if is_key seek paths then
     lookup seek paths
   else
-    None;
+    None
 
 let list_to_direction path: List<SmallCoord> -> Coord =
   (
@@ -136,11 +136,11 @@ let list_to_direction path: List<SmallCoord> -> Coord =
       match last path with { Some c -> to_coord c, None -> create_coord 0 0 };
     let second_last = with_default current (map to_coord (nth (reverse path) 1));
     direction_coord current second_last
-  );
+  )
 
 -- compareNEALengths: the shorter path first.
 let shorter_first a b: List<SmallCoord> -> List<SmallCoord> -> Ordering =
-  compare (list_size a) (list_size b);
+  compare (list_size a) (list_size b)
 
 -- pass a map, a list of possible locations, a current location
 -- and it will return a direction towards the closest one (if any)
@@ -155,10 +155,10 @@ let choose_direction path_map targets current: Grid<Bool> -> List<Coord> -> Coor
           targets
       );
     map list_to_direction (first (sort_by shorter_first possibilities))
-  );
+  )
 
 let is_found o: Option<List<SmallCoord>> -> Bool =
-  match o with { Some -> true, None -> false };
+  match o with { Some -> true, None -> false }
 test "PathFinder / overflow" =
   (
     perform equal { title: "Is fine within range", got: overflow 10 0, want: 0 };
@@ -173,7 +173,7 @@ test "PathFinder / overflow" =
       want: 9
     };
     perform equal { title: "Goes back over", got: overflow 10 11, want: 1 }
-  );
+  )
 test "PathFinder / wrapValue" =
   perform equal {
     title: "Wraps height and width under",
@@ -184,7 +184,7 @@ test "PathFinder / wrapValue" =
       }
     ),
     want: SmallCoord { x: 1, y: 0 }
-  };
+  }
 test "PathFinder / iteratePathList" =
   (
     let initial = singleton (SmallCoord { x: 1, y: 1 });
@@ -215,7 +215,7 @@ test "PathFinder / iteratePathList" =
       ),
       want: 6
     }
-  );
+  )
 test "PathFinder / seekUntil: Does not finds because limit" =
   perform equal {
     title: "Does not finds because limit",
@@ -228,7 +228,7 @@ test "PathFinder / seekUntil: Does not finds because limit" =
       )
     ),
     want: None
-  };
+  }
 test "PathFinder / seekUntil: Does find because small board" =
   perform check {
     title: "Does find because small board",
@@ -238,7 +238,7 @@ test "PathFinder / seekUntil: Does find because small board" =
           (SmallCoord { x: 5, y: 5 })
       )
     )
-  };
+  }
 test "PathFinder / seekUntil: Finds in big board" =
   perform check {
     title: "Finds in big board",
@@ -248,7 +248,7 @@ test "PathFinder / seekUntil: Finds in big board" =
           (SmallCoord { x: 10, y: 10 })
       )
     )
-  };
+  }
 test "PathFinder / seekUntil: Finds across border" =
   perform check {
     title: "Finds across border",
@@ -258,7 +258,7 @@ test "PathFinder / seekUntil: Finds across border" =
           (SmallCoord { x: 0, y: 0 })
       )
     )
-  };
+  }
 test "PathFinder / seekUntil: Finds across border other way" =
   perform check {
     title: "Finds across border other way",
@@ -268,7 +268,7 @@ test "PathFinder / seekUntil: Finds across border other way" =
           (SmallCoord { x: 2, y: 2 })
       )
     )
-  };
+  }
 test "PathFinder / chooseDirection" =
   perform equal {
     title: "Does something sensible",
@@ -277,4 +277,4 @@ test "PathFinder / chooseDirection" =
       (two (create_coord 2 0) (create_coord 7 7))
       (create_coord 2 2),
     want: Some (create_coord 0 (-1))
-  };
+  }

@@ -1,6 +1,6 @@
 [error]: == cannot compare Int -{e}-> Int. It walks a record, a variant and an array, but a function has no answer and an open one does not say what it holds
-     ╭──▶ input@7:1-7:5
+     ╭──▶ input@7:12-7:16
      │
-   7 │ same inc inc
-     • ┬───
+   7 │ let main = same inc inc
+     •            ┬───
 ─────╯

@@ -1,5 +1,5 @@
 effect writer { print_string: String -> Unit }
 
-let person = { name: "ada", greeting: "hello, " };
+let person = { name: "ada", greeting: "hello, " }
 
-perform print_string (person.greeting ++ person.name)
+let main = perform print_string (person.greeting ++ person.name)

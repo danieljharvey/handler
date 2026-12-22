@@ -1,6 +1,6 @@
 [error]: a spread copies every field of its record, and {x: Int | a} could have more. A signature says which record it is, or a type on a lambda's parameter: \s: State -> ..
      ╭──▶ input@3:14-3:28
      │
-   3 │ let move p = { ...p, x: 1 };
+   3 │ let move p = { ...p, x: 1 }
      •              ┬─────────────
 ─────╯

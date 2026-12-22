@@ -1,5 +1,5 @@
 -- Egg.Types.TileAction: what a tile does to a player that reaches it.
-import "../lib/text.hnd" (Show);
+import "../lib/text.hnd" (Show)
 
 export type SwitchColour = < Pink, Green >
 
@@ -37,4 +37,4 @@ test "show" =
       got: show (Switch Green),
       want: "Green Switch"
     }
-  );
+  )

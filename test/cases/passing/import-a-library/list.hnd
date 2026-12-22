@@ -2,7 +2,7 @@
 -- it, so the program that imports size never has it.
 export type List<a> = < Nil, Cons: { head: a, tail: List<a> } >
 
-let helper x = x;
+let helper x = x
 
 export let rec size xs =
-  match xs with { Nil -> 0, Cons { head, tail } -> 1 + helper (size tail) };
+  match xs with { Nil -> 0, Cons { head, tail } -> 1 + helper (size tail) }

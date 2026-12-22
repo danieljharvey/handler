@@ -1,3 +1,4 @@
 -- Every value has an arm, so a _ after them could never run.
 type K = < A, B >
-match A with { A -> 1, B -> 2, _ -> 3 }
+let main =
+  match A with { A -> 1, B -> 2, _ -> 3 }

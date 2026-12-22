@@ -2,7 +2,8 @@
 -- same call. Resuming with only the answer gives too few arguments.
 effect state { get: Unit -> Int, put: Int -> Unit }
 
-handle perform get () + 1 with state(s = 0) {
-  get u k -> k s + 1,
-  put v k -> k () v
-}
+let main =
+  handle perform get () + 1 with state(s = 0) {
+    get u k -> k s + 1,
+    put v k -> k () v
+  }

@@ -1,4 +1,4 @@
-import "./show.hnd" (Show);
+import "./show.hnd" (Show)
 
 export type Coord = { x: Int, y: Int }
 

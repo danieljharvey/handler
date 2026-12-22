@@ -8,4 +8,4 @@ export let reverse xs =
         Cons c -> go (Cons { head: c.head, tail: done }) c.tail
       };
     go Nil xs
-  );
+  )

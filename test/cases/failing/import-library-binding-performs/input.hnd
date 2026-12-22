@@ -1,5 +1,6 @@
 -- A library may call a function, but not one that performs: a file that
 -- is imported performs nothing.
-import "./noisy.hnd" (done);
+import "./noisy.hnd" (done)
 
-done
+let main =
+  done

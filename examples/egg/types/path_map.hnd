@@ -1,17 +1,17 @@
 -- Egg.Types.PathMap: where a path may go, a grid<bool> where true is open.
 -- It has no name of its own, and is written out as grid<bool> where it is used.
-import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, get, repeat);
-import "./board.hnd" (BoardSize);
-import "./coord.hnd" (SmallCoord);
+import "../lib/option.hnd" (with_default)
+import "../lib/grid.hnd" (Grid, get, repeat)
+import "./board.hnd" (BoardSize)
+import "./coord.hnd" (SmallCoord)
 
 export let get_map_size path_map: Grid<Bool> -> BoardSize =
-  BoardSize { width: path_map.width, height: path_map.height };
+  BoardSize { width: path_map.width, height: path_map.height }
 
 export let check_square path_map c: Grid<Bool> -> SmallCoord -> Bool =
-  with_default false (get path_map c.x c.y);
+  with_default false (get path_map c.x c.y)
 
-export let create_empty i: Int -> Grid<Bool> = repeat i i true;
+export let create_empty i: Int -> Grid<Bool> = repeat i i true
 test "a path map" =
   (
     let m = create_empty 2;
@@ -28,4 +28,4 @@ test "a path map" =
       got: get_map_size m,
       want: BoardSize { width: 2, height: 2 }
     }
-  );
+  )

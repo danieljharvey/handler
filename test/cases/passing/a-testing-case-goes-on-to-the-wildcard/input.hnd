@@ -5,13 +5,14 @@ type Shape = < Box: { width: Int, height: Int }, Dot: Int, Gone >
 
 type Expr = < Lit: Int, Neg: Expr >
 
-let flat s = match s with { Box { height: 0 } -> 1, Dot 0 -> 1, _ -> 0 };
+let flat s = match s with { Box { height: 0 } -> 1, Dot 0 -> 1, _ -> 0 }
 
-let zero e = match e with { Neg (Lit 0) -> 1, _ -> 0 };
+let zero e = match e with { Neg (Lit 0) -> 1, _ -> 0 }
 
-flat (Box { width: 3, height: 0 }) * 100000
-  + flat (Box { width: 3, height: 4 }) * 10000
-  + flat (Dot 0) * 1000
-  + flat Gone * 100
-  + zero (Neg (Lit 0)) * 10
-  + zero (Neg (Lit 2))
+let main =
+  flat (Box { width: 3, height: 0 }) * 100000
+    + flat (Box { width: 3, height: 4 }) * 10000
+    + flat (Dot 0) * 1000
+    + flat Gone * 100
+    + zero (Neg (Lit 0)) * 10
+    + zero (Neg (Lit 2))

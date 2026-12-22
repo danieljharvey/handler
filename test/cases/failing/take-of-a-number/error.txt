@@ -1,6 +1,6 @@
 [error]: cannot match String with Int
      ╭──▶ input@2:14-2:16
      │
-   2 │ let n = take 12 1;
+   2 │ let n = take 12 1
      •              ┬─
 ─────╯

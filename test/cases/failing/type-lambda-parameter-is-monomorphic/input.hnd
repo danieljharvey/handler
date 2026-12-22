@@ -2,4 +2,4 @@
 -- Bind it with let and the same body is accepted.
 --
 -- The body of a lambda is one expression, so a block needs brackets.
-(\f -> (let a = f 1; f ())) (\x -> x)
+let main = (\f -> (let a = f 1; f ())) (\x -> x)

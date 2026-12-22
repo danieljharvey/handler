@@ -1,6 +1,6 @@
 [error]: this match has no arm for Err _
-     ╭──▶ input@3:1-3:30
+     ╭──▶ input@4:3-4:32
      │
-   3 │ match Ok 1 with { Ok n -> n }
-     • ┬────────────────────────────
+   4 │   match Ok 1 with { Ok n -> n }
+     •   ┬────────────────────────────
 ─────╯

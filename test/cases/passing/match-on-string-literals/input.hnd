@@ -1,6 +1,6 @@
 -- The same match on a string, which works because == compares two scalars
 -- of any one type.
 let weight day =
-  match day with { "mon" -> 1, "sat" -> 5, "sun" -> 5, other -> 2 };
+  match day with { "mon" -> 1, "sat" -> 5, "sun" -> 5, other -> 2 }
 
-weight "sun" + weight "wed"
+let main = weight "sun" + weight "wed"

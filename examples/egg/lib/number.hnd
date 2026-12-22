@@ -6,7 +6,7 @@ export let modulo a b =
   if b == 0 then
     0
   else
-    (let r = a % b; if r < 0 then if b < 0 then r - b else r + b else r);
+    (let r = a % b; if r < 0 then if b < 0 then r - b else r + b else r)
 
 -- Division rounded down, which is what floor of a quotient gives.
 export let floor_div a b =
@@ -15,13 +15,13 @@ export let floor_div a b =
   else if a % b != 0 && (a < 0) != (b < 0) then
     a / b - 1
   else
-    a / b;
+    a / b
 
-export let max a b = if a > b then a else b;
+export let max a b = if a > b then a else b
 
-export let min a b = if a < b then a else b;
+export let min a b = if a < b then a else b
 
-export let negate a = 0 - a;
+export let negate a = 0 - a
 test "modulo" =
   (
     perform equal { title: "inside", got: modulo 3 10, want: 3 };
@@ -34,23 +34,23 @@ test "modulo" =
       got: modulo (-7) (-2),
       want: 1
     }
-  );
+  )
 test "floor_div" =
   (
     perform equal { title: "exact", got: floor_div 8 2, want: 4 };
     perform equal { title: "down", got: floor_div 7 2, want: 3 };
     perform equal { title: "below zero", got: floor_div (-7) 2, want: -4 };
     perform equal { title: "by zero", got: floor_div 7 0, want: 0 }
-  );
+  )
 test "max and min" =
   (
     perform equal { title: "max", got: max 3 (-4), want: 3 };
     perform equal { title: "min", got: min 3 (-4), want: -4 };
     perform equal { title: "negate", got: negate 5, want: -5 }
-  );
+  )
 property "modulo is never below zero, and below what it divides by" a b: Int -> Int -> Unit =
   if b > 0 then
-    perform check { title: "in range", ok: modulo a b >= 0 && modulo a b < b };
+    perform check { title: "in range", ok: modulo a b >= 0 && modulo a b < b }
 -- Division rounded down and the remainder that never goes below zero put
 -- a number back together, whatever the signs, as PureScript's do.
 property "floor_div and modulo put a number back together" a b: Int -> Int -> Unit =
@@ -59,4 +59,4 @@ property "floor_div and modulo put a number back together" a b: Int -> Int -> Un
       title: "the same number",
       got: floor_div a b * b + modulo a b,
       want: a
-    };
+    }

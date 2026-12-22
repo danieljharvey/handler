@@ -4,4 +4,5 @@
 type Found = { at: Int, size: Int }
 type Search = < Found: Found, Missing >
 
-match Found { at: 3, size: 7 } with { Found f -> f.at * f.size, Missing -> 0 }
+let main =
+  match Found { at: 3, size: 7 } with { Found f -> f.at * f.size, Missing -> 0 }

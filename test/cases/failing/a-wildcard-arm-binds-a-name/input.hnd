@@ -1,4 +1,5 @@
 -- The last arm of a match on cases may be _, which binds nothing. A name
 -- there would be the whole value, and this is a match on its cases.
 type K = < A, B >
-match A with { A -> 1, other -> 2 }
+let main =
+  match A with { A -> 1, other -> 2 }

@@ -277,31 +277,31 @@ declarationTests =
   testGroup
     "Declarations"
     [ testCase "An effect declares a group of operations" $
-        fmap (map edName . declared) (parseProgram (consoleDecl <> "1"))
+        fmap (map edName . declared) (parseProgram consoleDecl)
           @?= Right [Effect "console"],
       testCase "Every operation of the group is kept, in order" $
-        fmap (map opName . allOps) (parseProgram (consoleDecl <> "1"))
+        fmap (map opName . allOps) (parseProgram consoleDecl)
           @?= Right [Operation "print_int", Operation "read_int"],
       testCase "An operation keeps its parameter and result types" $
         fmap
           (map (\o -> (opParam o, opResult o)) . allOps)
-          (parseProgram (consoleDecl <> "1"))
+          (parseProgram consoleDecl)
           @?= Right [(TInt, TUnit), (TUnit, TInt)],
       testCase "A declaration carries a span" $
-        fmap (map edSpan . declared) (parseProgram (consoleDecl <> "1"))
+        fmap (map edSpan . declared) (parseProgram consoleDecl)
           @?= Right [Span 0 67],
       testCase "An operation signature carries a span" $
-        fmap (map opSpan . allOps) (parseProgram (consoleDecl <> "1"))
+        fmap (map opSpan . allOps) (parseProgram consoleDecl)
           @?= Right [Span 17 40, Span 42 65],
       testCase "A signature takes a type variable" $
         fmap
           resultTypes
-          (parseProgram "effect abort { fail : Unit -> a } 1")
+          (parseProgram "effect abort { fail : Unit -> a }")
           @?= Right [TVar (TyVar "a")],
       testCase "A signature arrow goes to the right" $
         fmap
           resultTypes
-          (parseProgram "effect f { g : Int -> Int -> Unit } 1")
+          (parseProgram "effect f { g : Int -> Int -> Unit }")
           @?= Right [TFun [TInt] TUnit]
     ]
   where

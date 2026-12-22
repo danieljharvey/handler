@@ -5,19 +5,20 @@
 -- Counting alone would have needed no record; reporting two things does.
 effect choice { flip: Unit -> Bool }
 
-handle
-  (
-    let a = perform flip ();
-    let b = perform flip ();
-    (if a then 1 else 0) + (if b then 10 else 0)
-  )
-with choice {
-  return x -> { count: 1, best: x },
-  flip u k ->
-    let yes = k true;
-    let no = k false;
-    {
-      count: yes.count + no.count,
-      best: if yes.best > no.best then yes.best else no.best
-    }
-}
+let main =
+  handle
+    (
+      let a = perform flip ();
+      let b = perform flip ();
+      (if a then 1 else 0) + (if b then 10 else 0)
+    )
+  with choice {
+    return x -> { count: 1, best: x },
+    flip u k ->
+      let yes = k true;
+      let no = k false;
+      {
+        count: yes.count + no.count,
+        best: if yes.best > no.best then yes.best else no.best
+      }
+  }

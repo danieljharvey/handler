@@ -1,6 +1,6 @@
 [error]: the effect sink is polymorphic, so it cannot be an import
-     ╭──▶ input@7:1-7:21
+     ╭──▶ input@7:1-7:32
      │
-   7 │ perform show (One 3)
-     • ┬───────────────────
+   7 │ let main = perform show (One 3)
+     • ┬──────────────────────────────
 ─────╯

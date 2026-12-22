@@ -1,6 +1,6 @@
 [error]: a Coord has a field y, and it is not written here
-     ╭──▶ input@4:1-4:15
+     ╭──▶ input@4:12-4:26
      │
-   4 │ Coord { x: 1 }
-     • ┬─────────────
+   4 │ let main = Coord { x: 1 }
+     •            ┬─────────────
 ─────╯

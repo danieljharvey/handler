@@ -17,6 +17,6 @@ let search limit =
       else
         find (n + 1);
     handle find 1 with abort { return x -> Found x, fail u k -> Missing }
-  );
+  )
 
-match search 20 with { Found n -> n, Missing -> 0 - 1 }
+let main = match search 20 with { Found n -> n, Missing -> 0 - 1 }

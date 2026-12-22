@@ -1,6 +1,6 @@
 [error]: Describe b is about b, and the type has no b
      ╭──▶ input@4:1-4:42
      │
-   4 │ let say x: a -> String where Describe b = "";
+   4 │ let say x: a -> String where Describe b = ""
      • ┬────────────────────────────────────────
 ─────╯

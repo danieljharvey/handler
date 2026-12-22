@@ -1,3 +1,4 @@
 type Result = < Ok: Int, Err: String >
 
-match Ok 1 with { Ok n -> n }
+let main =
+  match Ok 1 with { Ok n -> n }

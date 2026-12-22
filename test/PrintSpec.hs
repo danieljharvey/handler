@@ -36,48 +36,48 @@ examples =
   testGroup
     "Rewritten"
     [ testCase "an else that gives () is left out" $
-        "let f a = if a then g 1 else ();\nf true\n"
-          `printsAs` "let f a = if a then g 1;\n\nf true\n",
+        "let f a = if a then g 1 else ()\nlet main = f true\n"
+          `printsAs` "let f a = if a then g 1\n\nlet main = f true\n",
       testCase "a then that ends in an if with no else is bracketed before an else" $
-        "let f a b = if a then (if b then g 1 else ()) else g 2;\nf true\n"
-          `printsAs` "let f a b = if a then (if b then g 1) else g 2;\n\nf true\n",
+        "let f a b = if a then (if b then g 1 else ()) else g 2\nlet main = f true\n"
+          `printsAs` "let f a b = if a then (if b then g 1) else g 2\n\nlet main = f true\n",
       testCase "an else goes with the nearest if, so nothing is bracketed" $
-        "let f a b = if a then (if b then g 1 else g 2);\nf true\n"
-          `printsAs` "let f a b = if a then if b then g 1 else g 2;\n\nf true\n",
+        "let f a b = if a then (if b then g 1 else g 2)\nlet main = f true\n"
+          `printsAs` "let f a b = if a then if b then g 1 else g 2\n\nlet main = f true\n",
       testCase "a long if with no else breaks after then" $
-        "let f a = if a then a_function_with_a_long_name 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 else ();\nf true\n"
-          `printsAs` "let f a =\n  if a then\n    a_function_with_a_long_name 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18;\n\nf true\n",
+        "let f a = if a then a_function_with_a_long_name 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 else ()\nlet main = f true\n"
+          `printsAs` "let f a =\n  if a then\n    a_function_with_a_long_name 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18\n\nlet main = f true\n",
       testCase "a nullary case in a pattern loses its brackets" $
-        "type Item = < Broom, Mop >\nlet f v = match v with { Some (Broom) -> 1, Some m -> 2, None -> 0 };\nf None\n"
-          `printsAs` "type Item = < Broom, Mop >\n\nlet f v = match v with { Some Broom -> 1, Some m -> 2, None -> 0 };\n\nf None\n",
+        "type Item = < Broom, Mop >\nlet f v = match v with { Some (Broom) -> 1, Some m -> 2, None -> 0 }\nlet main = f None\n"
+          `printsAs` "type Item = < Broom, Mop >\n\nlet f v = match v with { Some Broom -> 1, Some m -> 2, None -> 0 }\n\nlet main = f None\n",
       testCase "a comment after a '\"' character is kept" $
         unlines
-          [ "let quote c = c == '\"';",
+          [ "let quote c = c == '\"'",
             "",
             "-- After a quote character.",
-            "let dash c = c == '-' || c == '\\'';",
+            "let dash c = c == '-' || c == '\\''",
             "",
             "-- After a dash and an escaped quote.",
-            "let f x' = x';",
+            "let f x' = x'",
             "",
             "-- After a name with a quote in it.",
-            "let s = \"text\";",
+            "let s = \"text\"",
             "",
-            "quote 'a'"
+            "let main = quote 'a'"
           ]
           `printsAs` unlines
-            [ "let quote c = c == '\"';",
+            [ "let quote c = c == '\"'",
               "",
               "-- After a quote character.",
-              "let dash c = c == '-' || c == '\\'';",
+              "let dash c = c == '-' || c == '\\''",
               "",
               "-- After a dash and an escaped quote.",
-              "let f x' = x';",
+              "let f x' = x'",
               "",
               "-- After a name with a quote in it.",
-              "let s = \"text\";",
+              "let s = \"text\"",
               "",
-              "quote 'a'"
+              "let main = quote 'a'"
             ],
       testCase "a comment above an and stays above it" $
         unlines
@@ -89,18 +89,18 @@ examples =
             "  (",
             "    let m = n;",
             "    f m",
-            "  );",
+            "  )",
             "",
-            "f 1"
+            "let main = f 1"
           ]
           `printsAs` unlines
             [ "-- f and g.",
               "let rec f n = if n == 0 then 0 else g (n - 1)",
               "",
               "-- A comment on g.",
-              "and g n = (let m = n; f m);",
+              "and g n = (let m = n; f m)",
               "",
-              "f 1"
+              "let main = f 1"
             ],
       testCase "a comment in a record type stays above its field, and breaks the type" $
         unlines
@@ -109,7 +109,7 @@ examples =
             "  flag: Bool, n: Int -- how many",
             "  -- nothing after",
             "}",
-            "Count { flag: true, n: 1 }"
+            "let main = Count { flag: true, n: 1 }"
           ]
           `printsAs` unlines
             [ "-- A count.",
@@ -120,40 +120,40 @@ examples =
               "  -- nothing after",
               "  }",
               "",
-              "Count { flag: true, n: 1 }"
+              "let main = Count { flag: true, n: 1 }"
             ],
       testCase "a comment in a variant type stays above its case" $
-        "type Verb = < Look,\n-- on foot\n\n-- walk\nWalk >\nLook\n"
-          `printsAs` "type Verb =\n  < Look\n  -- on foot\n\n  -- walk\n  , Walk\n  >\n\nLook\n",
+        "type Verb = < Look,\n-- on foot\n\n-- walk\nWalk >\nlet main = Look\n"
+          `printsAs` "type Verb =\n  < Look\n  -- on foot\n\n  -- walk\n  , Walk\n  >\n\nlet main = Look\n",
       testCase "one blank line between things at the top, and none between imports" $
         unlines
-          [ "import \"./a.hnd\" (x);",
+          [ "import \"./a.hnd\" (x)",
             "",
             "",
-            "import \"./b.hnd\" (y);",
-            "let a = x;",
+            "import \"./b.hnd\" (y)",
+            "let a = x",
             "-- about b",
-            "let b = (let c = 1; let d = 2; c + d);",
-            "test \"t\" = a == 1;",
-            "a + b + y"
+            "let b = (let c = 1; let d = 2; c + d)",
+            "test \"t\" = a == 1",
+            "let main = a + b + y"
           ]
           `printsAs` unlines
-            [ "import \"./a.hnd\" (x);",
-              "import \"./b.hnd\" (y);",
+            [ "import \"./a.hnd\" (x)",
+              "import \"./b.hnd\" (y)",
               "",
-              "let a = x;",
+              "let a = x",
               "",
               "-- about b",
-              "let b = (let c = 1; let d = 2; c + d);",
+              "let b = (let c = 1; let d = 2; c + d)",
               "",
-              "test \"t\" = a == 1;",
+              "test \"t\" = a == 1",
               "",
-              "a + b + y"
+              "let main = a + b + y"
             ]
     ]
   where
     printsAs source expected = do
-      let files = M.fromList [("input.hnd", T.pack source), ("a.hnd", T.pack "export let x = 1;\n"), ("b.hnd", T.pack "export let y = 2;\n")]
+      let files = M.fromList [("input.hnd", T.pack source), ("a.hnd", T.pack "export let x = 1\n"), ("b.hnd", T.pack "export let y = 2\n")]
       case parseFile files "input.hnd" of
         Left _ -> assertFailure "does not parse"
         Right program -> do

@@ -8,6 +8,6 @@ let rec nth xs n =
   match xs with {
     Nil -> 0,
     Cons { head, tail } -> if n == 0 then head else nth tail (n - 1)
-  };
+  }
 
-nth (Cons { head: 5, tail: Cons { head: 6, tail: Nil } }) 1
+let main = nth (Cons { head: 5, tail: Cons { head: 6, tail: Nil } }) 1

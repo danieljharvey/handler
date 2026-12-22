@@ -1,6 +1,6 @@
 [error]: no type named PathMap is declared
      ╭──▶ input@3:1-3:30
      │
-   3 │ let width m: PathMap -> Int = m.width;
+   3 │ let width m: PathMap -> Int = m.width
      • ┬────────────────────────────
 ─────╯

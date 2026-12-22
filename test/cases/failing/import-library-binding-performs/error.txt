@@ -1,6 +1,6 @@
-[error]: a file that is imported performs nothing, and a binding here calls something that performs log
+[error]: done performs log where it is bound, and only main may: main is what the program runs. Give done a parameter, so it runs when it is called, or move it into main
      ╭──▶ noisy.hnd@5:19-5:32
      │
-   5 │ export let done = shout "hello";
+   5 │ export let done = shout "hello"
      •                   ┬────────────
 ─────╯

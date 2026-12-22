@@ -29,12 +29,12 @@ let rec insert x xs: a -> List<a> -> List<a> where Ranked a =
         Cons { head: x, tail: xs }
       else
         Cons { head: c.head, tail: insert x c.tail }
-  };
+  }
 
 -- show, from Pretty a alone.
-let both x: a -> String where Pretty a = show x ++ pretty x;
+let both x: a -> String where Pretty a = show x ++ pretty x
 
 let rec all xs: List<a> -> String where Pretty a =
-  match xs with { Nil -> "", Cons c -> both c.head ++ all c.tail };
+  match xs with { Nil -> "", Cons c -> both c.head ++ all c.tail }
 
-all (insert 2 (insert (-1) (insert 3 (insert 2 Nil))))
+let main = all (insert 2 (insert (-1) (insert 3 (insert 2 Nil))))

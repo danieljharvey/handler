@@ -1,0 +1,6 @@
+[error]: launched performs missiles where it is bound, and only main may: main is what the program runs. Give launched a parameter, so it runs when it is called, or move it into main
+     ╭──▶ input@6:16-6:34
+     │
+   6 │ let launched = launch_missiles ()
+     •                ┬─────────────────
+─────╯

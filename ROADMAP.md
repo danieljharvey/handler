@@ -237,25 +237,69 @@ an import's argument or a program's answer. Three ways, best first:
 The arena is the one to build first: it keeps the value a value, and only
 `crosses`, the WIT writer, and `flatten`/`storeInto`/`loadFrom` change.
 
-## Blocks, and where a binding may go
+## A file holds declarations only
 
-A program is a block: bindings separated by `;`, then the expression they
-are for. There is no `in`.
+A file is its declarations, one after another, with nothing between them:
+imports, types, effects, classes, instances, bindings and tests. A program
+is a file that binds `main`, and `main` is what it runs. A file that binds
+no `main` is a library.
 
 ```
-let double x = x * 2;
-let rec sum n = if n == 0 then 0 else n + sum (n - 1);
-perform print (double 3);
-sum 10
+effect console { print: Int -> Unit }
+
+let double x = x * 2
+
+let rec sum n = if n == 0 then 0 else n + sum (n - 1)
+
+let main = (perform print (double 3); sum 10)
+```
+
+**A `;` only splits the statements of a block.** A declaration ends where
+the next one starts, because each starts with a keyword no expression can
+hold. So a `;` after one is an error, `a declaration needs no ;`.
+
+**There is no expression in a file.** A file used to be a block that ended
+in the expression it ran, and that last expression needed a `;` before it:
+`let x = 1` then `x + 1` reads as `let x = 1 x + 1`. A statement such as
+`perform print 1;` at the top of a file is refused too: it goes in a
+binding.
+
+**`main` is a binding like any other.** The parser ends the file's block
+with `main`, written nowhere, so nothing after the parser knows where the
+value came from. A test runs without it. An imported file that binds `main`
+is refused, the way one that performs when it is bound is.
+
+**Only `main` performs where it is bound.** Every other binding of a file
+is a function or a value that runs nothing, so a binding nothing reads
+never runs, and reading the file in order says nothing about what happens
+when. `let launch = perform launch_missiles "go"` is refused:
+`launch performs missiles where it is bound, and only main may`. Written
+`let launch u = ..`, it runs when it is called. The typechecker checks this
+on the block that is left once the value units are checked, because a
+binding may call a function that performs, and only the types say so. The
+test harness binds its runs with keywords, which no file can bind, so it is
+not held to it.
+
+## Blocks, and where a binding may go
+
+A block is bindings separated by `;`, then the expression they are for.
+There is no `in`.
+
+```
+(
+  let double x = x * 2;
+  let rec sum n = if n == 0 then 0 else n + sum (n - 1);
+  perform print (double 3);
+  sum 10
+)
 ```
 
 A binding takes parameters, so `let f x y = e` is `let f = \x y -> e`.
 An expression before a `;` is a binding too, to a name nothing reads. That
 is what makes `perform print (double 3);` a statement.
 
-**A block is in four places only**: the whole program, inside brackets, a
-match arm body, and a handler clause body. Everywhere else takes one
-expression.
+**A block is in three places only**: inside brackets, a match arm body,
+and a handler clause body. Everywhere else takes one expression.
 
 That rule is what makes `let f x = e; rest` read one way. If a bound
 expression could be a block, `rest` could belong either to `f` or to the
@@ -691,7 +735,7 @@ the language server shows. Docs are not in a unit's hash, so editing one
 rebuilds nothing.
 
 There is one blank line between the things at the top of a file: each
-declaration, test, `let` or `let rec` group, and the expression at the end.
+declaration, test, and `let` or `let rec` group.
 Imports stay together. A comment above something stays with it, and the
 blank line goes above the comment. The statements of a block inside brackets
 are left as they are.
@@ -2774,8 +2818,8 @@ same and calls it generational.
 ### Files, and what one may import
 
 **A file is a module, and every file is a set of units.** A library file is
-declarations and values only, with no expression at the end. The file a
-build starts from is the same, plus the entry point.
+declarations and values only. The file a build starts from is the same, and
+binds `main`, which is what it runs.
 
 ```
 -- list.hnd

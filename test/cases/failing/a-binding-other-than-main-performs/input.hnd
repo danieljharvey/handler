@@ -1,0 +1,7 @@
+-- Only main may perform where it is bound: main is what the program runs.
+-- Anything else that performs is a function, and runs when it is called.
+effect missiles { launch: String -> Unit }
+
+let launch_missiles = perform launch "go"
+
+let main = 1

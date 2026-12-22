@@ -1,6 +1,6 @@
 [error]: cannot match Int with Int -{e}-> a
-     ╭──▶ input@1:1-1:2
+     ╭──▶ input@1:12-1:13
      │
-   1 │ 1 2
-     • ┬
+   1 │ let main = 1 2
+     •            ┬
 ─────╯

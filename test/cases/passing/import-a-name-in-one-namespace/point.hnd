@@ -1,4 +1,4 @@
 -- A type and the function that makes one, under one name.
 export type Point = { x: Int, y: Int }
 
-export let point x y = { x: x, y: y };
+export let point x y = { x: x, y: y }

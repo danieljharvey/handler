@@ -3,12 +3,12 @@
 -- own, so each has its own budget.
 --
 -- Larder and Featherweight have no route in the original either.
-import "./game.hnd" (Game, step, from_level);
-import "./physics.hnd" (Input, nothing);
+import "./game.hnd" (Game, step, from_level)
+import "./physics.hnd" (Input, nothing)
 import "./levels/levels.hnd" (
   level1, level2, level3, level5, level6, level7, LevelData
-);
-import "../egg/lib/list.hnd" (List, Cons, Nil);
+)
+import "../egg/lib/list.hnd" (List, Cons, Nil)
 
 -- The keys a route holds, the way game.rs's tests write them.
 let keys k: String -> Input =
@@ -23,28 +23,28 @@ let keys k: String -> Input =
   else if k == "T" then
     { ...nothing, switch: true }
   else
-    nothing;
+    nothing
 
 let rec hold n held g: Int -> Input -> Game -> Game =
-  if n <= 0 || g.won then g else hold (n - 1) held (step held g);
+  if n <= 0 || g.won then g else hold (n - 1) held (step held g)
 
 -- A route is steps and the keys held for them, one after another.
 let rec play route g: List<{ n: Int, k: String }> -> Game -> Game =
   match route with {
     Nil -> g,
     Cons r -> play r.tail (hold r.head.n (keys r.head.k) g)
-  };
+  }
 
 let rec listed xs i: Array<{ n: Int, k: String }> -> Int -> List<{ n: Int, k: String }> =
   match get xs i with {
     Some v -> Cons { head: v, tail: listed xs (i + 1) },
     None -> Nil
-  };
+  }
 
-let r n k = { n: n, k: k };
+let r n k = { n: n, k: k }
 
 let finishes level route: LevelData -> Array<{ n: Int, k: String }> -> Bool =
-  (play (listed route 0) (from_level level)).won;
+  (play (listed route 0) (from_level level)).won
 test "letterbox can be finished" =
   perform check {
     title: "by its route",
@@ -62,7 +62,7 @@ test "letterbox can be finished" =
       r 210 "",
       r 250 ">"
     ]
-  };
+  }
 test "crate escape can be finished" =
   perform check {
     title: "by its route",
@@ -81,17 +81,17 @@ test "crate escape can be finished" =
       r 5 ">",
       r 400 ""
     ]
-  };
+  }
 test "doorman can be finished" =
   perform check {
     title: "by its route",
     ok: finishes level3 [r 20 "", r 15 ">", r 1 "T", r 90 ">", r 230 "<"]
-  };
+  }
 test "washing line can be finished" =
   perform check {
     title: "by its route",
     ok: finishes level5 [r 122 "<", r 200 ""]
-  };
+  }
 test "ceiling can be finished" =
   perform check {
     title: "by its route",
@@ -108,7 +108,7 @@ test "ceiling can be finished" =
       r 40 "<",
       r 900 ">"
     ]
-  };
+  }
 test "zigzag can be finished" =
   perform check {
     title: "by its route, with a drifter to throw its switch",
@@ -130,4 +130,4 @@ test "zigzag can be finished" =
       r 30 "",
       r 300 ">"
     ]
-  };
+  }

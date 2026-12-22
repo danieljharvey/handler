@@ -3,4 +3,5 @@ type Show = { text: String }
 
 class Show a { show: a -> String }
 
-1
+let main =
+  1

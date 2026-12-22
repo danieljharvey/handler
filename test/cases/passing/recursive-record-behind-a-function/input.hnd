@@ -7,6 +7,6 @@ type Stream = { head: Int, rest: Unit -> Stream }
 
 effect host { discard: Stream -> Unit }
 
-let rec spin u = spin u;
+let rec spin u = spin u
 
-perform discard (Stream { head: 1, rest: spin })
+let main = perform discard (Stream { head: 1, rest: spin })

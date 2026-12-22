@@ -2,4 +2,5 @@
 -- out, so it may not run anything.
 type Thing = { id: Int, weight: Int = 1 + 2 }
 
-Thing { id: 1 }
+let main =
+  Thing { id: 1 }

@@ -3,7 +3,8 @@
 -- same way a record cannot have one field at two types.
 effect error<e> { throw: e -> a }
 
-handle (let first = perform throw 1; perform throw "second") with error {
-  return v -> v,
-  throw n k -> 0
-}
+let main =
+  handle (let first = perform throw 1; perform throw "second") with error {
+    return v -> v,
+    throw n k -> 0
+  }

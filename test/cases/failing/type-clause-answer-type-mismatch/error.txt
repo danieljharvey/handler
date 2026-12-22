@@ -1,6 +1,6 @@
 [error]: cannot match Int with Unit
-     ╭──▶ input@3:50-3:52
+     ╭──▶ input@3:61-3:63
      │
-   3 │ handle perform read () with reader { read x k -> () }
-     •                                                  ┬─
+   3 │ let main = handle perform read () with reader { read x k -> () }
+     •                                                             ┬─
 ─────╯

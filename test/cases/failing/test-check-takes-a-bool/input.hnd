@@ -1,4 +1,4 @@
 -- A test is typechecked like everything else.
-test "ok is a bool" = perform check { title: "one", ok: 1 };
+test "ok is a bool" = perform check { title: "one", ok: 1 }
 
-1
+let main = 1

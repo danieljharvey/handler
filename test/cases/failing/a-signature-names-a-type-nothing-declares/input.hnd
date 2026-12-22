@@ -1,4 +1,5 @@
 -- PathMap is declared nowhere. A capitalised name in a type is a type's
 -- name, so this is an error where it is written, and not a variable.
-let width m: PathMap -> Int = m.width;
-width { width: 3 }
+let width m: PathMap -> Int = m.width
+let main =
+  width { width: 3 }

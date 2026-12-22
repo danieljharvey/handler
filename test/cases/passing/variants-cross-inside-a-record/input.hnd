@@ -6,13 +6,14 @@ type Light = < Red, Amber, Green >
 type Either<a, b> = < Left: a, Right: b >
 
 -- Right alone leaves Left's type open, and an open type cannot cross.
-let pick: Either<Int, String> = Right "right";
+let pick: Either<Int, String> = Right "right"
 
-{
-  lights: [Red, Green, Amber],
-  maybe: Some "text",
-  missing: to_int "x",
-  on: true,
-  pick: pick,
-  count: 7
-}
+let main =
+  {
+    lights: [Red, Green, Amber],
+    maybe: Some "text",
+    missing: to_int "x",
+    on: true,
+    pick: pick,
+    count: 7
+  }

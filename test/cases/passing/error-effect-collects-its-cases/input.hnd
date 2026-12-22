@@ -14,7 +14,7 @@ let checked n =
   else if n > 9 then
     perform throw (AboveNine "too big")
   else
-    n;
+    n
 
 let report n =
   handle
@@ -26,10 +26,6 @@ let report n =
         BelowZero -> perform print_string "below zero",
         AboveNine said -> perform print_string ("above nine: " ++ said)
       }
-  };
+  }
 
-report 7;
-
-report (0 - 2);
-
-report 20
+let main = (report 7; report (0 - 2); report 20)

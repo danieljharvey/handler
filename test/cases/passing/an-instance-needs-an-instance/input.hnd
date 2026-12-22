@@ -22,14 +22,15 @@ instance Show Array<a> where Show a {
     match get xs 0 with { Some x -> "[" ++ show x ++ " ..]", None -> "[]" }
 }
 
-let both xs: List<a> -> String where Show a = show xs ++ " " ++ show xs;
+let both xs: List<a> -> String where Show a = show xs ++ " " ++ show xs
 
-let nested = Cons { head: Cons { head: true, tail: Nil }, tail: Nil };
+let nested = Cons { head: Cons { head: true, tail: Nil }, tail: Nil }
 
-show (Cons { head: 1, tail: Cons { head: -2, tail: Nil } })
-  ++ " "
-  ++ both (Cons { head: false, tail: Nil })
-  ++ " "
-  ++ show nested
-  ++ " "
-  ++ show [0, 1]
+let main =
+  show (Cons { head: 1, tail: Cons { head: -2, tail: Nil } })
+    ++ " "
+    ++ both (Cons { head: false, tail: Nil })
+    ++ " "
+    ++ show nested
+    ++ " "
+    ++ show [0, 1]

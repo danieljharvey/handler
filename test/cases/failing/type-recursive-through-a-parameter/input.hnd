@@ -3,4 +3,5 @@
 type Box<a> = a
 type T = Box<T>
 
-1
+let main =
+  1

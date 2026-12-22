@@ -7,15 +7,16 @@
 -- false and true || anything is true.
 effect writer { print_string: String -> Unit }
 
-let shout s answer = (perform print_string s; answer);
+let shout s answer = (perform print_string s; answer)
 
-handle
-  (
-    let a = shout "ran" true && shout "ran too" false;
-    let b = false && shout "skipped" true;
-    let c = true || shout "skipped" true;
-    if a then 0 else if b then 1 else if c then 2 else 3
-  )
-with writer {
-  print_string s k -> perform print_string s; k ()
-}
+let main =
+  handle
+    (
+      let a = shout "ran" true && shout "ran too" false;
+      let b = false && shout "skipped" true;
+      let c = true || shout "skipped" true;
+      if a then 0 else if b then 1 else if c then 2 else 3
+    )
+  with writer {
+    print_string s k -> perform print_string s; k ()
+  }

@@ -49,6 +49,6 @@ let both x: a -> String where Box a =
     ++ (if open x (\n -> n == 37) then "37" else "")
     ++ (if open x (\n -> n == 38) then "38" else "")
     ++ (if open x (\n -> n == 39) then "39" else "")
-    ++ open x (\n -> "!");
+    ++ open x (\n -> "!")
 
-both 3 ++ both true
+let main = both 3 ++ both true

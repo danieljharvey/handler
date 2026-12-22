@@ -1,6 +1,6 @@
 [error]: \u{D800} is a surrogate, which is half of a UTF-16 pair and no character
      ╭──▶ input@2:18-2:19
      │
-   2 │ let s = "\u{D800}";
+   2 │ let s = "\u{D800}"
      •                  ┬
 ─────╯

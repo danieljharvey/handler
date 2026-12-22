@@ -9,16 +9,16 @@
 --
 -- This file is how they move on the board. What they do to switches, doors
 -- and eggs is in game.hnd.
-import "../egg/lib/number.hnd" (modulo, min);
-import "../egg/lib/list.hnd" (List, filter, map_with_index);
-import "./board.hnd" (Board, solid_at, by_column);
+import "../egg/lib/number.hnd" (modulo, min)
+import "../egg/lib/list.hnd" (List, filter, map_with_index)
+import "./board.hnd" (Board, solid_at, by_column)
 import "./physics.hnd" (
   unit, cell_size, gravity, max_fall, move_box_x, move_box_y, cell_of
-);
-import "./tiles.hnd" (EnemyKind, Enemy, Saw, Drifter, SawVertical);
+)
+import "./tiles.hnd" (EnemyKind, Enemy, Saw, Drifter, SawVertical)
 
 -- A blade is 26 pixels square.
-export let blade_size = 26 * unit;
+export let blade_size = 26 * unit
 
 -- dir is 1 to the right, or down for an up-down saw, and -1 the other way.
 export type Blade =
@@ -38,10 +38,10 @@ export type Blade =
 -- 85 pixels a second for a saw, 130 for a drifter, which is most of what
 -- tells the two apart to look at, and 120 for an up-down saw.
 let speed_of k: EnemyKind -> Int =
-  match k with { Saw -> 363, Drifter -> 555, SawVertical -> 512 };
+  match k with { Saw -> 363, Drifter -> 555, SawVertical -> 512 }
 
 -- Only a drifter's weight counts on a switch or a plate.
-export let works_switches k: EnemyKind -> Bool = k == Drifter;
+export let works_switches k: EnemyKind -> Bool = k == Drifter
 
 -- The blades a layer's enemy tiles place, in the middle of the bottom of
 -- their cells, column by column. They set off left and right by turns, the
@@ -85,7 +85,7 @@ export let blades_of night first b: Bool -> Int -> Board -> List<Blade> =
         by_column
           b
       )
-    );
+    )
 
 -- One step of a blade's own movement on the board.
 export let move_blade b e: Board -> Blade -> Blade =
@@ -134,4 +134,4 @@ export let move_blade b e: Board -> Blade -> Blade =
         x: modulo landed.x (b.width * cell_size),
         y: modulo landed.y (b.height * cell_size)
       }
-  };
+  }

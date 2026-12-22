@@ -1,6 +1,6 @@
 [error]: cannot match Int with <No: Unit, Yes: Unit>
-     ╭──▶ input@4:1-4:6
+     ╭──▶ input@4:12-4:17
      │
-   4 │ agree + 1
-     • ┬────
+   4 │ let main = agree + 1
+     •            ┬────
 ─────╯

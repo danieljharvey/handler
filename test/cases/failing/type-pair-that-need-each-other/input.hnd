@@ -1,4 +1,5 @@
 type A = < X: B >
 type B = < Y: A >
 
-1
+let main =
+  1

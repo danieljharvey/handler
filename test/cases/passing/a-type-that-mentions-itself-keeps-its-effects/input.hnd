@@ -9,6 +9,6 @@ effect host { count: Unit -> Int }
 type Chain = < Stop: Int, More: Unit -> Chain >
 
 let rec drive s: Chain -> Int =
-  match s with { Stop n -> n, More k -> drive (k ()) };
+  match s with { Stop n -> n, More k -> drive (k ()) }
 
-if false then drive (More (\u -> Stop (perform count ()))) else 1
+let main = if false then drive (More (\u -> Stop (perform count ()))) else 1

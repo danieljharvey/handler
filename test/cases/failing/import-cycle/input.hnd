@@ -1,4 +1,5 @@
 -- a imports b, and b imports a.
-import "./a.hnd" (one);
+import "./a.hnd" (one)
 
-one 1
+let main =
+  one 1

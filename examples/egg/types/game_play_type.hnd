@@ -2,4 +2,4 @@
 -- LevelUrl, a newtype over String, is the string.
 
 -- LevelUrl's Show.
-export let show_level_url url: String -> String = url;
+export let show_level_url url: String -> String = url

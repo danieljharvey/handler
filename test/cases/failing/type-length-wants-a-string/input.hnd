@@ -1,2 +1,2 @@
 -- length counts the characters of a string, so an int is not an operand.
-length 1
+let main = length 1

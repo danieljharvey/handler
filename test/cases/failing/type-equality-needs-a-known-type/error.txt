@@ -1,6 +1,6 @@
-[error]: == has to know what it compares, and nothing here says. A binding around it would take Eq of it, and this is not in one
-     ╭──▶ input@4:9-4:15
+[error]: == has to know what it compares, and nothing here says. A binding around it would take Eq of it, and main takes nothing: it is what the program runs
+     ╭──▶ input@4:21-4:22
      │
-   4 │ \x y -> x == y
-     •         ┬─────
+   4 │ let main x y = x == y
+     •                     ┬
 ─────╯

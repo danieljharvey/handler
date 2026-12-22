@@ -40,7 +40,7 @@ export type Tile =
 -- was painted at.
 export type Cell = { tile: Tile, turn: Int }
 
-export let sky = Cell { tile: Sky, turn: 0 };
+export let sky = Cell { tile: Sky, turn: 0 }
 
 -- A tile from its character in levels.hnd. convert.mjs has the same table.
 export let decode_tile c: String -> Tile =
@@ -77,7 +77,7 @@ export let decode_tile c: String -> Tile =
     "z" -> Enemy Drifter,
     "v" -> Enemy SawVertical,
     other -> Sky
-  };
+  }
 
 -- A tile's character in levels.hnd, the other way from decode_tile.
 export let encode_tile t: Tile -> String =
@@ -114,7 +114,7 @@ export let encode_tile t: Tile -> String =
     Enemy Saw -> "x",
     Enemy Drifter -> "z",
     Enemy -> "v"
-  };
+  }
 
 -- What the editor paints with, in the original's order: see PALETTE in
 -- tiles.rs.
@@ -152,7 +152,7 @@ export let palette =
     Enemy Saw,
     Enemy Drifter,
     Enemy SawVertical
-  ];
+  ]
 
 -- The name the editor shows under its palette.
 export let title_of t: Tile -> String =
@@ -189,7 +189,7 @@ export let title_of t: Tile -> String =
     Enemy Saw -> "Saw",
     Enemy Drifter -> "Drifting saw",
     Enemy -> "Up-down saw"
-  };
+  }
 
 -- Solid on every side. A crate stops everyone until a heavy egg smashes it,
 -- and a closed door stops everyone until it opens.
@@ -202,11 +202,11 @@ export let is_solid t: Tile -> Bool =
     WorkSurface -> true,
     Door { state: Closed } -> true,
     _ -> false
-  };
+  }
 
-let tile_image name = "img/tiles/" ++ name ++ ".png";
+let tile_image name = "img/tiles/" ++ name ++ ".png"
 
-export let sprite_image name = "img/sprites/" ++ name ++ ".png";
+export let sprite_image name = "img/sprites/" ++ name ++ ".png"
 
 -- The picture a tile is drawn with. Several tiles share one, and 'tint'
 -- tells them apart.
@@ -236,7 +236,7 @@ export let image t: Tile -> String =
     Enemy Drifter -> sprite_image "find-blade-sprite",
     Enemy -> sprite_image "blade-sprite",
     Splitter -> tile_image "egg-splitter"
-  };
+  }
 
 -- How a teleporter's colour recolours the door picture, as a CSS filter.
 let colour_tint c: Colour -> String =
@@ -245,7 +245,7 @@ let colour_tint c: Colour -> String =
     Orange -> "sepia(1) saturate(7) hue-rotate(-25deg)",
     Green -> "sepia(1) saturate(6) hue-rotate(70deg)",
     Pink -> "sepia(1) saturate(9) hue-rotate(280deg)"
-  };
+  }
 
 -- How an egg's kind recolours the egg sprite, as a CSS filter.
 export let egg_tint k: EggKind -> String =
@@ -255,7 +255,7 @@ export let egg_tint k: EggKind -> String =
     Sticky -> "sepia(1) saturate(5) hue-rotate(65deg) brightness(1.05)",
     Bouncy -> "sepia(1) saturate(9) hue-rotate(285deg) brightness(1.1)",
     Float -> "sepia(1) saturate(3) hue-rotate(170deg) brightness(1.3)"
-  };
+  }
 
 -- The recolour a tile is drawn with, from draw_filter in tiles.rs. Empty is
 -- none.
@@ -268,7 +268,7 @@ export let tint t: Tile -> String =
     Plate -> "saturate(0.3) brightness(1.35)",
     PlayerStart k -> egg_tint k,
     _ -> ""
-  };
+  }
 
 test "solid tiles" =
   (
@@ -286,7 +286,7 @@ test "solid tiles" =
       title: "cacti hurt, but do not hold",
       ok: not (is_solid Cacti)
     }
-  );
+  )
 
 test "the character table" =
   (
@@ -300,7 +300,7 @@ test "the character table" =
       ok: decode_tile "H" == PlayerStart Heavy
     };
     perform check { title: "anything else", ok: decode_tile "?" == Sky }
-  );
+  )
 
 test "pictures" =
   (
@@ -314,19 +314,19 @@ test "pictures" =
       got: image (Door { colour: Green, state: Closed }),
       want: "img/tiles/green-door.png"
     }
-  );
+  )
 
 let rec all_tiles_round_trip i: Int -> Bool =
   match get palette i with {
     Some t -> decode_tile (encode_tile t) == t && all_tiles_round_trip (i + 1),
     None -> true
-  };
+  }
 
 test "every tile in the palette keeps its character" =
   perform check {
     title: "decode_tile reads back what encode_tile writes",
     ok: all_tiles_round_trip 0
-  };
+  }
 
 -- Whether the original can have a tile. One colour type serves a door, a
 -- switch and a plate as well as a teleporter, so the type has a blue door,
@@ -337,7 +337,7 @@ let real t: Tile -> Bool =
     Switch c -> c == Pink || c == Green,
     Plate c -> c == Pink || c == Green,
     _ -> true
-  };
+  }
 -- Every tile there is, not only the palette's: a tile is a closed variant
 -- with a few cases, so the harness lists all of them.
 property "a tile keeps its character" t: Tile -> Unit =
@@ -346,4 +346,4 @@ property "a tile keeps its character" t: Tile -> Unit =
       title: "decode_tile reads back what encode_tile writes",
       got: decode_tile (encode_tile t),
       want: t
-    };
+    }

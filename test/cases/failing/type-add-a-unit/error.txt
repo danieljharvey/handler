@@ -1,6 +1,6 @@
 [error]: cannot match Int with Unit
-     ╭──▶ input@1:5-1:7
+     ╭──▶ input@1:16-1:18
      │
-   1 │ 1 + ()
-     •     ┬─
+   1 │ let main = 1 + ()
+     •                ┬─
 ─────╯

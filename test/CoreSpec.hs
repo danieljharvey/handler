@@ -32,21 +32,21 @@ freeVarTests =
   testGroup
     "Free variables"
     [ testCase "A closed term has none" $
-        freeIn "(\\x -> x) 1" @?= [],
+        freeIn "let main = (\\x -> x) 1" @?= [],
       testCase "A lambda does not capture its own parameter" $
-        capturedBy "\\x -> x" @?= [],
+        capturedBy "let main = \\x -> x" @?= [],
       testCase "A lambda captures what it uses from outside" $
-        capturedBy "let y = 1; \\x -> y" @?= ["y"],
+        capturedBy "let y = 1\nlet main = \\x -> y" @?= ["y"],
       testCase "A let binder is not free in its own body" $
-        freeIn "let a = 1; a" @?= [],
+        freeIn "let a = 1\nlet main = a" @?= [],
       testCase "A recursive function does not capture its own name" $
-        capturedBy "let rec f x = f x; f" @?= [],
+        capturedBy "let rec f x = f x\nlet main = f" @?= [],
       testCase "A recursive function still captures the rest" $
-        capturedBy "let y = 1; let rec f x = f y; f" @?= ["y"],
+        capturedBy "let y = 1\nlet rec f x = f y\nlet main = f" @?= ["y"],
       testCase "A group captures neither of its own names" $
-        capturedBy "let rec even n = odd n and odd n = even n; even" @?= [],
+        capturedBy "let rec even n = odd n and odd n = even n\nlet main = even" @?= [],
       testCase "A group captures what both bodies need" $
-        capturedBy "let y = 1; let rec even n = odd y and odd n = even n; even"
+        capturedBy "let y = 1\nlet rec even n = odd y and odd n = even n\nlet main = even"
           @?= ["y"]
     ]
 
@@ -61,15 +61,15 @@ joinPointTests =
   testGroup
     "Join points"
     [ testCase "A match pushed into three ways out keeps one copy of its arm" $
-        copiesOf "reported: " (failing <> "\\n -> match check n with { Ok v -> \"fine\", Err why -> \"reported: \" ++ why ++ \" (\" ++ why ++ \")\" }")
+        copiesOf "reported: " (failing <> "let main = \\n -> match check n with { Ok v -> \"fine\", Err why -> \"reported: \" ++ why ++ \" (\" ++ why ++ \")\" }")
           @?= Right 1,
       testCase "A copy of a function that holds a join point keeps one copy of the arm" $
-        copiesOf "reported: " (failing <> "let report n = match check n with { Ok v -> \"fine\", Err why -> \"reported: \" ++ why ++ \" (\" ++ why ++ \")\" };\n\\m -> report m")
+        copiesOf "reported: " (failing <> "let report n = match check n with { Ok v -> \"fine\", Err why -> \"reported: \" ++ why ++ \" (\" ++ why ++ \")\" }\nlet main = \\m -> report m")
           @?= Right 1
     ]
   where
     failing =
-      "let check n = if n == 0 then Err \"zero\" else if n == 1 then Err \"one\" else if n == 2 then Err \"two\" else Ok n;\n"
+      "let check n = if n == 0 then Err \"zero\" else if n == 1 then Err \"one\" else if n == 2 then Err \"two\" else Ok n\n"
 
 -------------------------------------------------------------------------------
 -- dead branches
@@ -96,10 +96,10 @@ deadBranchTests =
       testCase "== on a different nested case drops the first branch" $
         both "if phone == Phone Android then desktop n else mobile n" @?= Right (1, 0),
       testCase "A setting not known at compile time keeps both branches" $
-        copiesIn "\\m -> if m == Mobile then mobile \"x\" else desktop \"x\"" @?= Right (1, 1)
+        copiesIn "let main = \\m -> if m == Mobile then mobile \"x\" else desktop \"x\"" @?= Right (1, 1)
     ]
   where
-    both chosen = copiesIn ("\\n -> " <> chosen)
+    both chosen = copiesIn ("let main = \\n -> " <> chosen)
     copiesIn rest = do
       let source = settings <> rest
       (,) <$> copiesOf "MOBILE" source <*> copiesOf "DESKTOP" source
@@ -109,10 +109,10 @@ deadBranchTests =
       T.unlines
         [ "type Os = < IOS, Android >",
           "type Mode = < Mobile, Desktop, Sized: { width: Int }, Phone: Os >",
-          "let mobile = \\u -> \"MOBILE\" ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u;",
-          "let desktop = \\u -> \"DESKTOP\" ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u;",
-          "let mode: Mode = Mobile;",
-          "let phone: Mode = Phone IOS;"
+          "let mobile = \\u -> \"MOBILE\" ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u",
+          "let desktop = \\u -> \"DESKTOP\" ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u ++ u",
+          "let mode: Mode = Mobile",
+          "let phone: Mode = Phone IOS"
         ]
 
 -- | How many times the simplified program holds the string literal.

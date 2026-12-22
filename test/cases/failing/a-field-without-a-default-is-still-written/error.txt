@@ -1,6 +1,6 @@
 [error]: a Thing has a field id, and it is not written here
-     ╭──▶ input@4:1-4:23
+     ╭──▶ input@4:12-4:34
      │
-   4 │ Thing { name: "lamp" }
-     • ┬─────────────────────
+   4 │ let main = Thing { name: "lamp" }
+     •            ┬─────────────────────
 ─────╯

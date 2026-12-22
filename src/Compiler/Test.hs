@@ -920,7 +920,9 @@ isAbove h test = headStart h <= spanStart (testSpan test)
 -- | The program the module is built from. See 'harnessModule'.
 harnessProgram :: EffectDecl -> Program Span -> [(TestDecl Span, Work, [Int])] -> Either String (Program Span)
 harnessProgram effect program slots = do
-  let prefix = takeWhile headIsUnit (heads (pBody program))
+  -- A program's main is what it runs, and a test runs without it.
+  let runs h = pEntry program && Identifier "main" `elem` headNames h
+      prefix = takeWhile headIsUnit (filter (not . runs) (heads (pBody program)))
       -- Where a test goes: after every binding above it, as 'prepare'
       -- counts them.
       after decl = length (takeWhile (\h -> imported h || isAbove h decl) prefix)
@@ -941,7 +943,9 @@ harnessProgram effect program slots = do
   where
     at = Span 0 0
     node = Expr at
-    andThen first rest = node (Let (Identifier "_") Nothing first rest)
+    -- Named with a keyword, which no file can bind, so the typechecker
+    -- knows a test's run is not a binding of the file.
+    andThen first rest = node (Let (Identifier "test") Nothing first rest)
     start n = node (Perform (edName harnessEffect) (Operation "start") (node (Lit (LInt n))))
     run (decl, work, mine) rest = case work of
       Once -> case mine of

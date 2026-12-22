@@ -11,23 +11,22 @@ effect writer { print_string: String -> Unit }
 -- option says whether there is an answer. It carries no reason, which is the
 -- whole difference between the two.
 let rec named n =
-  if n == 0 then None else if n == 3 then Some "three" else named (n - 1);
+  if n == 0 then None else if n == 3 then Some "three" else named (n - 1)
 
-let spell o = match o with { Some text -> text, None -> "nothing" };
+let spell o = match o with { Some text -> text, None -> "nothing" }
 
 -- result says why there is none. Here the reason is a string, but e is a
 -- parameter, so it could be anything.
 let checked n =
-  if n < 0 then Err "below zero" else if n > 9 then Err "above nine" else Ok n;
+  if n < 0 then Err "below zero" else if n > 9 then Err "above nine" else Ok n
 
-let report r = match r with { Ok value -> spell (named value), Err why -> why };
+let report r = match r with { Ok value -> spell (named value), Err why -> why }
 
-perform print_string (spell (named 5));
-
-perform print_string (spell (named 2));
-
-perform print_string (report (checked 3));
-
-perform print_string (report (checked 20));
-
-report (checked (0 - 1))
+let main =
+  (
+    perform print_string (spell (named 5));
+    perform print_string (spell (named 2));
+    perform print_string (report (checked 3));
+    perform print_string (report (checked 20));
+    report (checked (0 - 1))
+  )

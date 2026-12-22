@@ -1,6 +1,6 @@
 [error]: cannot match Int with String
-     ╭──▶ input@3:39-3:40
+     ╭──▶ input@3:50-3:51
      │
-   3 │ match Ok 1 with { Ok n -> n, Err e -> e }
-     •                                       ┬
+   3 │ let main = match Ok 1 with { Ok n -> n, Err e -> e }
+     •                                                  ┬
 ─────╯

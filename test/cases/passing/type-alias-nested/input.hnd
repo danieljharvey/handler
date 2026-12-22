@@ -6,4 +6,4 @@ type Person = { home: Point, name: String }
 
 effect host { discard: Person -> Unit }
 
-perform discard (Person { name: "ada", home: Point { x: 1, y: 2 } })
+let main = perform discard (Person { name: "ada", home: Point { x: 1, y: 2 } })

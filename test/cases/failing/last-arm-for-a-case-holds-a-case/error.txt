@@ -1,6 +1,6 @@
 [error]: this match has no arm for Neg (Neg _)
-     ╭──▶ input@4:1-4:56
+     ╭──▶ input@5:3-5:58
      │
-   4 │ match Neg (Lit 1) with { Neg (Lit n) -> n, Lit n -> n }
-     • ┬──────────────────────────────────────────────────────
+   5 │   match Neg (Lit 1) with { Neg (Lit n) -> n, Lit n -> n }
+     •   ┬──────────────────────────────────────────────────────
 ─────╯

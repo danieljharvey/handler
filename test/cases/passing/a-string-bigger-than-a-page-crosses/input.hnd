@@ -2,10 +2,11 @@
 -- memory grows. This string is 204,800 bytes, which is more than three pages.
 effect host { discard: String -> Unit }
 
-let rec doubled s n = if n == 0 then s else doubled (s ++ s) (n - 1);
+let rec doubled s n = if n == 0 then s else doubled (s ++ s) (n - 1)
 
-perform discard (
-  doubled
-    "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv"
-    11
-)
+let main =
+  perform discard (
+    doubled
+      "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv"
+      11
+  )

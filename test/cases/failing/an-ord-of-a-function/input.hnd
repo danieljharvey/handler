@@ -3,4 +3,4 @@ type Fn = { run: Int -> Int }
 
 instance Ord Fn { compare f g = Equal }
 
-1
+let main = 1

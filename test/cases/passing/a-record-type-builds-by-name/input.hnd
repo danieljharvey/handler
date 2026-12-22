@@ -6,10 +6,10 @@ type Coord = { x: Int, y: Int }
 
 type Box<a> = { held: a }
 
-let start = Coord { x: 1, y: 2 };
+let start = Coord { x: 1, y: 2 }
 
-let moved = { ...start, x: 5 };
+let moved = { ...start, x: 5 }
 
-let boxed = Box { held: moved };
+let boxed = Box { held: moved }
 
-boxed.held.x + boxed.held.y
+let main = boxed.held.x + boxed.held.y

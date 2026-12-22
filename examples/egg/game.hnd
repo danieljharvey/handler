@@ -1,22 +1,22 @@
 -- What every front end shares: how a level starts, what a key means, and the
 -- loop that plays the levels one after another. The front end gives the loop
 -- three functions, so this file performs nothing of its own.
-import "./levels/level.hnd" (numbered);
-import "./data/tile_set.hnd" (tiles);
-import "./logic/load_level.hnd" (convert, to_json_level);
-import "./logic/initialise_level.hnd" (initialise_game_state);
-import "./logic/take_turn.hnd" (go);
-import "./types/game_state.hnd" (GameState);
-import "./types/input_event.hnd" (InputEvent, LeftArrow, RightArrow);
-import "./lib/list.hnd" (List, Cons, Nil, all_of);
-import "./lib/number.hnd" (modulo, min);
-import "./logic/board.hnd" (board_size_from_board);
+import "./levels/level.hnd" (numbered)
+import "./data/tile_set.hnd" (tiles)
+import "./logic/load_level.hnd" (convert, to_json_level)
+import "./logic/initialise_level.hnd" (initialise_game_state)
+import "./logic/take_turn.hnd" (go)
+import "./types/game_state.hnd" (GameState)
+import "./types/input_event.hnd" (InputEvent, LeftArrow, RightArrow)
+import "./lib/list.hnd" (List, Cons, Nil, all_of)
+import "./lib/number.hnd" (modulo, min)
+import "./logic/board.hnd" (board_size_from_board)
 
 -- How long a tick is. The rules move a player by the time passed, so this is
 -- also the time each tick says has passed. A turn and an egg's roll move one
 -- step a tick whatever the time, so this is the original's frame, a
 -- sixtieth of a second, or a turn takes twice as long as it should.
-let tick = 16;
+let tick = 16
 
 -- A level ready to play, when there is one with that number.
 export let start n: Int -> Option<GameState> =
@@ -27,7 +27,7 @@ export let start n: Int -> Option<GameState> =
         None -> None,
         Some level -> Some (initialise_game_state level.board)
       }
-  };
+  }
 
 -- Key 3 and 4 are left and right, and 5 is quit.
 let input_of key: Int -> Option<InputEvent> =
@@ -36,9 +36,9 @@ let input_of key: Int -> Option<InputEvent> =
   else if key == 4 then
     Some RightArrow
   else
-    None;
+    None
 
-let is_quit key: Int -> Bool = key == 5;
+let is_quit key: Int -> Bool = key == 5
 
 -- show draws level n, wait lets a tick go by, and read is the last key.
 -- None from the rules is a level finished, and then the next one starts with
@@ -60,7 +60,7 @@ export let rec play show wait read n gs =
             None -> gs.score
           }
       }
-  );
+  )
 -- Whatever keys are pressed on whichever level, and for however many
 -- ticks, every egg stays on the board and the score never falls. A key is
 -- held for up to 30 ticks, so a smaller number is a shorter hold.
@@ -118,4 +118,4 @@ property "no keys take an egg off the board or lose points" n keys: Int -> List<
             }
         };
       play first keys
-  };
+  }

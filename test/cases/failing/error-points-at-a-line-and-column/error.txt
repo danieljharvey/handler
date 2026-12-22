@@ -1,6 +1,6 @@
 [error]: no effect declares the operation nope
-     ╭──▶ input@4:1-4:16
+     ╭──▶ input@5:3-5:18
      │
-   4 │ perform nope ()
-     • ┬──────────────
+   5 │   perform nope ()
+     •   ┬──────────────
 ─────╯

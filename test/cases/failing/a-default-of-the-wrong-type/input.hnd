@@ -2,4 +2,4 @@
 -- leaves the field out.
 type Thing = { id: Int, takeable: Bool = 0 }
 
-Thing { id: 1, takeable: true }
+let main = Thing { id: 1, takeable: true }

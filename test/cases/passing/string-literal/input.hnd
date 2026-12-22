@@ -2,4 +2,4 @@
 -- bytes each time it is evaluated.
 effect writer { print_string: String -> Unit }
 
-perform print_string "hello, world"
+let main = perform print_string "hello, world"

@@ -1,5 +1,5 @@
 -- Egg.Types.Outcome: whether the level goes on.
-import "../lib/text.hnd" (Show);
+import "../lib/text.hnd" (Show)
 
 export type Outcome = < KeepPlaying, BackAtTheEggCup >
 
@@ -16,4 +16,4 @@ test "show" =
     title: "back",
     got: show BackAtTheEggCup,
     want: "BackAtTheEggCup"
-  };
+  }

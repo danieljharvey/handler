@@ -6,7 +6,7 @@ type Item = < Broom, Mop >
 type Verb = < Look, Walk, Use: Option<Item> >
 
 let f v: Verb -> Int =
-  match v with { Use (Some w) -> 10, Use None -> 20, Look -> 1, Walk -> 2 };
+  match v with { Use (Some w) -> 10, Use None -> 20, Look -> 1, Walk -> 2 }
 
 let g v: Verb -> Int =
   match v with {
@@ -15,7 +15,7 @@ let g v: Verb -> Int =
     Use None -> 3,
     Use (Some Broom) -> 4,
     _ -> 5
-  };
+  }
 
 let h v: Verb -> Int =
   match v with {
@@ -24,17 +24,18 @@ let h v: Verb -> Int =
     Use None -> 9,
     Look -> 1,
     Walk -> 2
-  };
+  }
 
-[
-  f (Use (Some Mop)),
-  f (Use None),
-  f Look,
-  g (Use (Some Mop)),
-  g (Use (Some Broom)),
-  g Walk,
-  h (Use (Some Broom)),
-  h (Use (Some Mop)),
-  h (Use None),
-  h Walk
-]
+let main =
+  [
+    f (Use (Some Mop)),
+    f (Use None),
+    f Look,
+    g (Use (Some Mop)),
+    g (Use (Some Broom)),
+    g Walk,
+    h (Use (Some Broom)),
+    h (Use (Some Mop)),
+    h (Use None),
+    h Walk
+  ]

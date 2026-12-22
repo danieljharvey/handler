@@ -6,6 +6,4 @@ type Inches = Int
 
 effect host { read_int: Unit -> Inches }
 
-let here = perform read_int ();
-
-here + 1
+let main = (let here = perform read_int (); here + 1)

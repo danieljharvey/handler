@@ -8,8 +8,6 @@ effect host { ping: Unit -> Unit }
 
 type Thunk = Unit -> Unit
 
-let call f: Thunk -> Unit = f ();
+let call f: Thunk -> Unit = f ()
 
-if false then call (\u -> perform ping ());
-
-1
+let main = (if false then call (\u -> perform ping ()); 1)

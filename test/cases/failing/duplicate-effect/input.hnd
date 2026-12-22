@@ -1,4 +1,5 @@
 effect a { one: Unit -> Int }
 effect a { two: Unit -> Int }
 
-1
+let main =
+  1

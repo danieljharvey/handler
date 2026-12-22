@@ -3,4 +3,5 @@ class First a where Second a { one: a -> Int }
 
 class Second a where First a { two: a -> Int }
 
-1
+let main =
+  1

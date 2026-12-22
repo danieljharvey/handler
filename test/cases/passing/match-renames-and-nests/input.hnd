@@ -6,15 +6,17 @@
 -- record has to be known where a field is read.
 effect writer { print: Int -> Unit }
 
-let crate = { label: "crate", inner: { width: 3, height: 4 } };
+let crate = { label: "crate", inner: { width: 3, height: 4 } }
 
-(
-  let p = crate;
-  let _what = p.label;
-  let p1 = p.inner;
-  let width = p1.width;
-  let height = p1.height;
-  perform print (width * height)
-);
-
-crate.label
+let main =
+  (
+    (
+      let p = crate;
+      let _what = p.label;
+      let p1 = p.inner;
+      let width = p1.width;
+      let height = p1.height;
+      perform print (width * height)
+    );
+    crate.label
+  )

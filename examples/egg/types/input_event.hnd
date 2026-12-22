@@ -1,5 +1,5 @@
 -- Egg.Types.InputEvent: what the player pressed.
-import "../lib/text.hnd" (Show);
+import "../lib/text.hnd" (Show)
 
 export type InputEvent =
   < ResizeWindow: { width: Int, height: Int }
@@ -26,4 +26,4 @@ test "show" =
     title: "resize",
     got: show (ResizeWindow { width: 3, height: 4 }),
     want: "ResizeWindow 3, 4"
-  };
+  }

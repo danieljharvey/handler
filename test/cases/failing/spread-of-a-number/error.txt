@@ -1,6 +1,6 @@
 [error]: cannot match {x: a | b} with Int
-     ╭──▶ input@2:6-2:7
+     ╭──▶ input@2:17-2:18
      │
-   2 │ { ...1, x: 2 }
-     •      ┬
+   2 │ let main = { ...1, x: 2 }
+     •                 ┬
 ─────╯

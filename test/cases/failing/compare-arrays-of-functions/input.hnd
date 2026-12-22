@@ -1,5 +1,5 @@
 -- Two arrays are compared value by value, and a function has no answer to
 -- that.
-let fs = [\x -> x + 1];
+let fs = [\x -> x + 1]
 
-if fs == fs then 1 else 0
+let main = if fs == fs then 1 else 0

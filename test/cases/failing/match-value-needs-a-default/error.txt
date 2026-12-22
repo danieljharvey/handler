@@ -1,6 +1,6 @@
 [error]: the last arm of a match on a value has to bind a name, because a literal does not cover every value
-     ╭──▶ input@3:29-3:30
+     ╭──▶ input@4:31-4:32
      │
-   3 │ match 2 with { 0 -> "none", 1 -> "one" }
-     •                             ┬
+   4 │   match 2 with { 0 -> "none", 1 -> "one" }
+     •                               ┬
 ─────╯

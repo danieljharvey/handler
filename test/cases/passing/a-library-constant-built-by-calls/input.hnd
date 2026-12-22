@@ -1,7 +1,8 @@
 -- What a library computed is a value the file that imports it can use.
-import "./table.hnd" (Cons, Nil, colours, count);
+import "./table.hnd" (Cons, Nil, colours, count)
 
-{
-  count: count,
-  first: match colours with { Cons c -> c.head.value, Nil -> "" }
-}
+let main =
+  {
+    count: count,
+    first: match colours with { Cons c -> c.head.value, Nil -> "" }
+  }

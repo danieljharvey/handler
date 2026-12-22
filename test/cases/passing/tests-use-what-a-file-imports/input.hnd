@@ -1,6 +1,6 @@
 -- A test can use what its file imports, even when nothing else here does.
-import "./numbers.hnd" (triple);
+import "./numbers.hnd" (triple)
 
-test "triple" = perform equal { title: "four", got: triple 4, want: 12 };
+test "triple" = perform equal { title: "four", got: triple 4, want: 12 }
 
-1
+let main = 1

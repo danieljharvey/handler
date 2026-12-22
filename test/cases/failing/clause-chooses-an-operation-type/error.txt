@@ -1,6 +1,6 @@
 [error]: cannot match a with Int. The operation says a is any type, so the clause cannot choose one
-     ╭──▶ input@7:57-7:58
+     ╭──▶ input@7:68-7:69
      │
-   7 │ handle perform fail () ++ "x" with fail { fail u k -> k 5 }
-     •                                                         ┬
+   7 │ let main = handle perform fail () ++ "x" with fail { fail u k -> k 5 }
+     •                                                                    ┬
 ─────╯

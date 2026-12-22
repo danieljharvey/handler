@@ -1,0 +1,5 @@
+-- A declaration ends where the next one starts. A ; only splits the
+-- statements of a block.
+let double x = x * 2;
+
+let main = double 2

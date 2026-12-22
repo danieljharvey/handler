@@ -1,4 +1,5 @@
 -- No character has this code point.
-let s = "\u{D800}";
+let s = "\u{D800}"
 
-s
+let main =
+  s

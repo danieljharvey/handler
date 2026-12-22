@@ -5,19 +5,20 @@ type Shape = < Circle: Float, Square: Int >
 
 effect host { discard: Shape -> Unit }
 
-perform discard (Circle 2.5);
-
-perform discard (Square 3);
-
-{
-  a: 1.5,
-  b: 4.0,
-  c: 1e23,
-  d: [0.1, 2.0],
-  e: Some 3.25,
-  s: Circle 0.5,
-  t: Square 7,
-  z: -0.0,
-  big: 1e300,
-  tiny: 5e-324
-}
+let main =
+  (
+    perform discard (Circle 2.5);
+    perform discard (Square 3);
+    {
+      a: 1.5,
+      b: 4.0,
+      c: 1e23,
+      d: [0.1, 2.0],
+      e: Some 3.25,
+      s: Circle 0.5,
+      t: Square 7,
+      z: -0.0,
+      big: 1e300,
+      tiny: 5e-324
+    }
+  )

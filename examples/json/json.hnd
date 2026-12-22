@@ -18,16 +18,16 @@ effect bad_json { fail: { at: Int, why: String } -> a }
 
 -- The character at i, or '\0' past the end. JSON text holds no raw NUL,
 -- so it cannot be mistaken for one that is there.
-let peek s i = match char_at s i with { Some c -> c, None -> '\u{0}' };
+let peek s i = match char_at s i with { Some c -> c, None -> '\u{0}' }
 
 -- The characters from i up to j.
-let between s i j = take (drop s i) (j - i);
+let between s i j = take (drop s i) (j - i)
 
-let is_space c = c == ' ' || c == '\n' || c == '\t' || c == '\r';
+let is_space c = c == ' ' || c == '\n' || c == '\t' || c == '\r'
 
-let rec skip s i = if is_space (peek s i) then skip s (i + 1) else i;
+let rec skip s i = if is_space (peek s i) then skip s (i + 1) else i
 
-let expected i what = perform fail { at: i, why: "expected " ++ what };
+let expected i what = perform fail { at: i, why: "expected " ++ what }
 
 -- What the character after a backslash stands for.
 let unescape c at =
@@ -48,7 +48,7 @@ let unescape c at =
   else if c == 'f' then
     "\f"
   else
-    perform fail { at: at, why: "an escape this parser does not know" };
+    perform fail { at: at, why: "an escape this parser does not know" }
 
 -- A string's characters, from just after its opening quote. A run with no
 -- escape in it is a slice of the input, so it is not copied.
@@ -60,11 +60,11 @@ let rec text_from s start i acc =
       text_from s (i + 2) (i + 2) piece,
     '\u{0}' -> expected i "a closing quote",
     _ -> text_from s start (i + 1) acc
-  };
+  }
 
-let is_digit c = '0' <= c && c <= '9';
+let is_digit c = '0' <= c && c <= '9'
 
-let rec digits_to s i = if is_digit (peek s i) then digits_to s (i + 1) else i;
+let rec digits_to s i = if is_digit (peek s i) then digits_to s (i + 1) else i
 
 let number s i =
   (
@@ -90,13 +90,13 @@ let number s i =
         Some x -> { value: Number x, next: after },
         None -> expected after "a digit"
       }
-  );
+  )
 
 let word s i w v =
   if take (drop s i) (length w) == w then
     { value: v, next: i + length w }
   else
-    expected i w;
+    expected i w
 
 let rec value s i =
   match peek s i with {
@@ -146,7 +146,7 @@ and fields s i acc =
             _ -> expected j "a , or a }"
           }
         )
-    );
+    )
 
 export let parse s =
   handle
@@ -158,7 +158,7 @@ export let parse s =
   with bad_json {
     return r -> r,
     fail e k -> Failed e
-  };
+  }
 
 let rec nodes j =
   match j with {
@@ -178,9 +178,9 @@ and nodes_in fs i acc =
   match get fs i with {
     Some f -> nodes_in fs (i + 1) (acc + nodes f.value),
     None -> acc
-  };
+  }
 
-let count s = match parse s with { Parsed j -> nodes j, Failed -> 0 - 1 };
+let count s = match parse s with { Parsed j -> nodes j, Failed -> 0 - 1 }
 
 test "values" =
   (
@@ -245,7 +245,7 @@ test "values" =
         ]
       )
     }
-  );
+  )
 
 test "errors" =
   (
@@ -284,7 +284,7 @@ test "errors" =
       got: parse "-",
       want: Failed { at: 1, why: "expected a digit" }
     }
-  );
+  )
 
 -- n copies of piece, with between in between. Halving keeps the copying to
 -- n log n, where adding one piece at a time would be quadratic.
@@ -296,42 +296,42 @@ let rec copies n piece sep =
       let half = copies (n / 2) piece sep;
       let both = half ++ sep ++ half;
       if n % 2 == 0 then both else both ++ sep ++ piece
-    );
+    )
 
 let record =
-  "{\"id\": 12345, \"name\": \"widget\", \"ok\": true, \"tags\": [\"a\", \"b\"], \"gone\": null}";
+  "{\"id\": 12345, \"name\": \"widget\", \"ok\": true, \"tags\": [\"a\", \"b\"], \"gone\": null}"
 -- Like an API response: an array of small objects.
 bench "an array of objects" n =
   perform equal {
     title: "every value",
     got: count ("[" ++ copies n record ", " ++ "]"),
     want: 1 + 8 * n
-  };
+  }
 -- One flat array of numbers.
 bench "an array of numbers" n =
   perform equal {
     title: "every number",
     got: count ("[" ++ copies n "12345" ", " ++ "]"),
     want: 1 + n
-  };
+  }
 -- One long string, with no escape in it.
 bench "a long string" n =
   perform equal {
     title: "one string",
     got: count ("\"" ++ copies n "abcdefgh" "" ++ "\""),
     want: 1
-  };
+  }
 -- One long string with an escape in every eight characters.
 bench "a long string with escapes" n =
   perform equal {
     title: "one string",
     got: count ("\"" ++ copies n "abc\\ndef" "" ++ "\""),
     want: 1
-  };
+  }
 -- One long string that is not all ASCII. One character is enough.
 bench "a long string with one é" n =
   perform equal {
     title: "one string",
     got: count ("\"é" ++ copies n "abcdefgh" "" ++ "\""),
     want: 1
-  };
+  }

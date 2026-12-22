@@ -13,10 +13,11 @@ let area s =
     Dot 0 -> 0 - 1,
     Dot n -> n,
     Gone -> 0
-  };
+  }
 
-area (Box { width: 3, height: 4 })
-  + area (Box { width: 0, height: 4 })
-  + area (Dot 0)
-  + area (Dot 7)
-  + area Gone
+let main =
+  area (Box { width: 3, height: 4 })
+    + area (Box { width: 0, height: 4 })
+    + area (Dot 0)
+    + area (Dot 7)
+    + area Gone

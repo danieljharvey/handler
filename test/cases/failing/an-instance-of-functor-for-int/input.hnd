@@ -1,4 +1,5 @@
 -- Int takes no type argument, so there is nothing for Functor to leave off.
 instance Functor Int { map g n = n }
 
-1
+let main =
+  1

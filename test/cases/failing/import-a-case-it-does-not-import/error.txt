@@ -1,6 +1,6 @@
 [error]: Square is not imported. It is a case of Shape, from shapes.hnd, so import it from there
-     ╭──▶ input@6:6-6:16
+     ╭──▶ input@7:8-7:18
      │
-   6 │ area (Square 3)
-     •      ┬─────────
+   7 │   area (Square 3)
+     •        ┬─────────
 ─────╯

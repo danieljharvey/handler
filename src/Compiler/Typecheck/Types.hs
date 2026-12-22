@@ -423,6 +423,10 @@ data TypeError
   | -- | An effect at the entry point must be monomorphic, because the host
     -- cannot make a value of unknown type.
     PolymorphicBoundaryEffect Span Effect
+  | -- | A binding of a file that performs where it is bound, and is not
+    -- main: what it binds, its name, and an effect it performs. A function
+    -- runs nothing until it is called, so only main and functions may.
+    TopLevelPerforms Span Identifier Effect
   | -- | A binding said a variable where its body needs one type. The
     -- variable is what the signature wrote, and the type is what the body
     -- needs in its place.

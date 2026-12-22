@@ -1,8 +1,8 @@
-[error]: a file that is imported binds values and runs nothing, so it ends with its last binding
-     ╭──▶ noisy.hnd@5:1-7:20
+[error]: a file that is imported runs nothing, so no binding of it performs when it is bound
+     ╭──▶ noisy.hnd@5:1-7:19
      │
-   5 │ ╭┤ perform print one;
+   5 │ ╭┤ let printed = perform print one
    6 │ │
-   7 │ ├┤ export let two = 2;
+   7 │ ├┤ export let two = 2
      • │
 ─────╯

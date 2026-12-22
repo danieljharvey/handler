@@ -1,3 +1,3 @@
 effect writer { print: Int -> Unit }
 
-perform print 42
+let main = perform print 42

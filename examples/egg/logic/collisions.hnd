@@ -3,28 +3,28 @@
 import "../lib/list.hnd" (
   List, Cons, Nil, filter, concat_map, append, any_of, map_with_index, one, two,
   three
-);
-import "../lib/number.hnd" (max, negate);
+)
+import "../lib/number.hnd" (max, negate)
 import "../types/coord.hnd" (
   Coord, difference, total_x, total_y, create_coord, create_full_coord
-);
-import "../types/last_action.hnd" (Split);
-import "../types/player.hnd" (Player, default_player);
+)
+import "../types/last_action.hnd" (Split)
+import "../types/player.hnd" (Player, default_player)
 import "../types/player_type.hnd" (
   PlayerKind, Egg, RedEgg, YellowEgg, SilverEgg, player_value, value_to_player,
   default_player_type
-);
-import "../data/player_types.hnd" (get_player_type);
+)
+import "../data/player_types.hnd" (get_player_type)
 
 type Pair<a> = { first: a, second: a }
 
-let collision_distance = 30;
+let collision_distance = 30
 
-let always_positive i: Int -> Int = if i < 0 then negate i else i;
+let always_positive i: Int -> Int = if i < 0 then negate i else i
 
-let just_split p: Player -> Bool = p.last_action == Some Split;
+let just_split p: Player -> Bool = p.last_action == Some Split
 
-let is_collidable p: Player -> Bool = p.player_type.kind != SilverEgg;
+let is_collidable p: Player -> Bool = p.player_type.kind != SilverEgg
 
 let highest_distance a b: Coord -> Coord -> Int =
   (
@@ -32,14 +32,14 @@ let highest_distance a b: Coord -> Coord -> Int =
     max
       (always_positive (total_x distance))
       (always_positive (total_y distance))
-  );
+  )
 
 let check_collision a b: Player -> Player -> Bool =
   a != b && highest_distance a.coords b.coords < collision_distance && is_collidable
-    a && is_collidable b && not (just_split a) && not (just_split b);
+    a && is_collidable b && not (just_split a) && not (just_split b)
 
 -- zipWithIndex in the original: each item with where it is.
-let zip_with_index items = map_with_index (\i x -> { index: i, value: x }) items;
+let zip_with_index items = map_with_index (\i x -> { index: i, value: x }) items
 
 -- Every pair of items where the first comes before the second. The original
 -- asks for Eq, and never uses it.
@@ -58,36 +58,36 @@ let unique_pairs items =
           indexed
       )
       indexed
-  );
+  )
 
 let collided_pairs players: List<Player> -> List<Pair<Player>> =
-  filter (\p -> check_collision p.first p.second) (unique_pairs players);
+  filter (\p -> check_collision p.first p.second) (unique_pairs players)
 
-let in_pair c p: Player -> Pair<Player> -> Bool = c == p.first || c == p.second;
+let in_pair c p: Player -> Pair<Player> -> Bool = c == p.first || c == p.second
 
 let in_pairs pairs p: List<Pair<Player>> -> Player -> Bool =
-  any_of pairs (\pair -> in_pair p pair);
+  any_of pairs (\pair -> in_pair p pair)
 
 let remove_collided pairs players: List<Pair<Player>> -> List<Player> -> List<Player> =
-  filter (\p -> not (in_pairs pairs p)) players;
+  filter (\p -> not (in_pairs pairs p)) players
 
 let get_new_kinds a b: PlayerKind -> PlayerKind -> Option<PlayerKind> =
-  value_to_player (player_value a + player_value b);
+  value_to_player (player_value a + player_value b)
 
 let combine_players p: Pair<Player> -> List<Player> =
   match get_new_kinds p.first.player_type.kind p.second.player_type.kind with {
     Some k -> one { ...p.first, player_type: get_player_type k },
     None -> two p.first p.second
-  };
+  }
 
 export let check_all_collisions players: List<Player> -> List<Player> =
   (
     let pairs = collided_pairs players;
     append (remove_collided pairs players) (concat_map combine_players pairs)
-  );
+  )
 
 let create_test_player i c kind: Int -> Coord -> PlayerKind -> Player =
-  { ...default_player, id: i, coords: c, player_type: get_player_type kind };
+  { ...default_player, id: i, coords: c, player_type: get_player_type kind }
 test "Collisions / checkAllCollisions" =
   (
     perform equal {
@@ -104,7 +104,7 @@ test "Collisions / checkAllCollisions" =
       got: check_all_collisions (three first_player second_player third_player),
       want: two first_player combined
     }
-  );
+  )
 test "Collisions / uniquePairs" =
   (
     let other_player = { ...default_player, id: 100 };
@@ -127,7 +127,7 @@ test "Collisions / uniquePairs" =
         (Pair { first: default_player, second: another_player })
         (Pair { first: other_player, second: another_player })
     }
-  );
+  )
 test "Collisions / checkCollision" =
   (
     perform equal {
@@ -177,7 +177,7 @@ test "Collisions / checkCollision" =
       },
       want: false
     }
-  );
+  )
 test "Collisions / removeCollided" =
   (
     let first_player =
@@ -201,7 +201,7 @@ test "Collisions / removeCollided" =
         (two first_player second_player),
       want: Nil
     }
-  );
+  )
 test "Collisions / combinePlayers" =
   (
     perform equal {
@@ -221,4 +221,4 @@ test "Collisions / combinePlayers" =
       got: combine_players (Pair { first: first_player, second: second_player }),
       want: two first_player second_player
     }
-  );
+  )

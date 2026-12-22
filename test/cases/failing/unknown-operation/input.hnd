@@ -1,1 +1,2 @@
-perform nope ()
+let main =
+  perform nope ()

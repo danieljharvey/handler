@@ -2,6 +2,7 @@
 
 type List<a> = < Nil : Unit, Cons : { head : a, tail : List<a> } >
 
-let rec build n acc = if n == 0 then acc else build (n - 1) (Cons { head: n, tail: acc });
-let rec sum xs acc = match xs with { Nil -> acc, Cons c -> sum c.tail (acc + c.head) };
-sum (build {{N}} (Nil)) 0
+let rec build n acc = if n == 0 then acc else build (n - 1) (Cons { head: n, tail: acc })
+let rec sum xs acc = match xs with { Nil -> acc, Cons c -> sum c.tail (acc + c.head) }
+let main =
+  sum (build {{N}} (Nil)) 0

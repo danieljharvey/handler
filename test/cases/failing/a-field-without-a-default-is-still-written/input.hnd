@@ -1,4 +1,4 @@
 -- A field with no default still has to be written.
 type Thing = { id: Int, name: String, takeable: Bool = false }
 
-Thing { name: "lamp" }
+let main = Thing { name: "lamp" }

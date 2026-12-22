@@ -1,6 +1,6 @@
 -- Egg.Types.LastAction: something a player did that should not happen again
 -- straight away.
-import "../lib/text.hnd" (Show);
+import "../lib/text.hnd" (Show)
 
 export type LastAction = < Split, Teleported >
 
@@ -13,4 +13,4 @@ test "show" =
     title: "teleported",
     got: show Teleported,
     want: "Teleported"
-  };
+  }

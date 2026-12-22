@@ -11,14 +11,15 @@ let f v: Verb -> Int =
     Press { hard: false, times: 2 } -> 200,
     Press { hard: false } -> 300,
     Look -> 1
-  };
+  }
 
-[
-  f (Use (Some 3)),
-  f (Use (Some 5)),
-  f (Use None),
-  f (Press { hard: true, times: 1 }),
-  f (Press { hard: false, times: 2 }),
-  f (Press { hard: false, times: 7 }),
-  f Look
-]
+let main =
+  [
+    f (Use (Some 3)),
+    f (Use (Some 5)),
+    f (Use None),
+    f (Press { hard: true, times: 1 }),
+    f (Press { hard: false, times: 2 }),
+    f (Press { hard: false, times: 7 }),
+    f Look
+  ]

@@ -20,7 +20,7 @@ instance Counted List {
 
 instance Counted Option { count o = match o with { Some -> 1, None -> 0 } }
 
-let rec join xs = match xs with { Nil -> "", Cons c -> c.head ++ join c.tail };
+let rec join xs = match xs with { Nil -> "", Cons c -> c.head ++ join c.tail }
 
 let both xs: f<Int> -> String where Functor f, Counted f =
   (if count (map (\n -> n == 0) xs) == 0 then "0" else "")
@@ -53,20 +53,21 @@ let both xs: f<Int> -> String where Functor f, Counted f =
     ++ (if count (map (\n -> n == 27) xs) == 27 then "27" else "")
     ++ (if count (map (\n -> n == 28) xs) == 28 then "28" else "")
     ++ (if count (map (\n -> n == 29) xs) == 29 then "29" else "")
-    ++ (if count (map (\n -> "s") xs) == 3 then "!" else "?");
+    ++ (if count (map (\n -> "s") xs) == 3 then "!" else "?")
 
-both (
-  Cons {
-    head: 1,
-    tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } }
-  }
-)
-  ++ join (
-    map (\n -> if n > 1 then "b" else "a") (
-      Cons {
-        head: 1,
-        tail: Cons { head: 2, tail: Nil }
-      }
-    )
+let main =
+  both (
+    Cons {
+      head: 1,
+      tail: Cons { head: 2, tail: Cons { head: 3, tail: Nil } }
+    }
   )
-  ++ both (Some 7)
+    ++ join (
+      map (\n -> if n > 1 then "b" else "a") (
+        Cons {
+          head: 1,
+          tail: Cons { head: 2, tail: Nil }
+        }
+      )
+    )
+    ++ both (Some 7)

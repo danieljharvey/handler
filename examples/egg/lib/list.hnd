@@ -22,7 +22,7 @@ export let rec filter keep xs =
         Cons { head: head, tail: filter keep tail }
       else
         filter keep tail
-  };
+  }
 
 instance Foldable List {
   fold_right f start xs =
@@ -51,44 +51,44 @@ instance Traversable List {
 }
 
 export let append xs ys =
-  fold_right (\x rest -> Cons { head: x, tail: rest }) ys xs;
+  fold_right (\x rest -> Cons { head: x, tail: rest }) ys xs
 
-export let concat xss = fold_right append Nil xss;
+export let concat xss = fold_right append Nil xss
 
-export let concat_map f xs = concat (map f xs);
+export let concat_map f xs = concat (map f xs)
 
-export let size xs = fold_left (\n x -> n + 1) 0 xs;
+export let size xs = fold_left (\n x -> n + 1) 0 xs
 
 export let reverse xs =
-  fold_left (\done x -> Cons { head: x, tail: done }) Nil xs;
+  fold_left (\done x -> Cons { head: x, tail: done }) Nil xs
 
 export let first xs =
-  match xs with { Nil -> None, Cons { head, tail } -> Some head };
+  match xs with { Nil -> None, Cons { head, tail } -> Some head }
 
 export let rec find keep xs =
   match xs with {
     Nil -> None,
     Cons { head, tail } -> if keep head then Some head else find keep tail
-  };
+  }
 
 export let rec any_of xs keep =
   match xs with {
     Nil -> false,
     Cons { head, tail } -> keep head || any_of tail keep
-  };
+  }
 
-export let all_of xs keep = not (any_of xs (\x -> not (keep x)));
+export let all_of xs keep = not (any_of xs (\x -> not (keep x)))
 
 export let rec nth xs n =
   match xs with {
     Nil -> None,
     Cons { head, tail } -> if n == 0 then Some head else nth tail (n - 1)
-  };
+  }
 
 -- Every number from low to high, both included, the way Data.Array.range
 -- counts.
 export let rec range low high =
-  if low > high then Nil else Cons { head: low, tail: range (low + 1) high };
+  if low > high then Nil else Cons { head: low, tail: range (low + 1) high }
 
 let rec zip_with f xs ys =
   match xs with {
@@ -98,17 +98,17 @@ let rec zip_with f xs ys =
         Nil -> Nil,
         Cons b -> Cons { head: f a.head b.head, tail: zip_with f a.tail b.tail }
       }
-  };
+  }
 
 let rec map_from f n xs =
   match xs with {
     Nil -> Nil,
     Cons { head, tail } ->
       Cons { head: f n head, tail: map_from f (n + 1) tail }
-  };
+  }
 
 -- f is given each element's place, counting from zero.
-export let map_with_index f xs = map_from f 0 xs;
+export let map_with_index f xs = map_from f 0 xs
 
 -- The values the options hold, in order. PureScript calls it catMaybes.
 export let present xs =
@@ -120,7 +120,7 @@ export let present xs =
       }
     )
     Nil
-    xs;
+    xs
 
 -- The first n elements and the rest.
 let rec split_at n xs =
@@ -132,7 +132,7 @@ let rec split_at n xs =
       Cons { head, tail } ->
         let rest = split_at (n - 1) tail;
         { front: Cons { head: head, tail: rest.front }, back: rest.back }
-    };
+    }
 
 -- Two sorted lists as one. On a tie the left one goes first, which is what
 -- keeps sort_by stable.
@@ -148,7 +148,7 @@ let rec merge order xs ys =
           else
             Cons { head: a.head, tail: merge order a.tail ys }
       }
-  };
+  }
 
 -- Each pair of neighbouring sorted lists merged into one.
 let rec merge_pairs order xss =
@@ -163,7 +163,7 @@ let rec merge_pairs order xss =
             tail: merge_pairs order b.tail
           }
       }
-  };
+  }
 
 let rec merge_all order xss =
   match xss with {
@@ -173,7 +173,7 @@ let rec merge_all order xss =
         Nil -> a.head,
         Cons -> merge_all order (merge_pairs order xss)
       }
-  };
+  }
 
 -- A stable sort: order a b says how a and b compare, the way compare does,
 -- and two that are Equal keep the order they came in. Haskell's sortBy. It
@@ -181,10 +181,10 @@ let rec merge_all order xss =
 -- element in place one at a time would take n squared, which a test's step
 -- budget notices.
 export let sort_by order xs =
-  merge_all order (map (\x -> Cons { head: x, tail: Nil }) xs);
+  merge_all order (map (\x -> Cons { head: x, tail: Nil }) xs)
 
 -- The same, by what compare says.
-export let sort xs: List<a> -> List<a> where Ord a = sort_by compare xs;
+export let sort xs: List<a> -> List<a> where Ord a = sort_by compare xs
 
 -- Every element once, the first time it comes, by the test given. PureScript
 -- calls it nubEq.
@@ -199,7 +199,7 @@ export let nub_by same xs =
       )
       Nil
       xs
-  );
+  )
 
 -- The last element. PureScript's NonEmptyArray.last.
 export let rec last xs =
@@ -207,14 +207,14 @@ export let rec last xs =
     Nil -> None,
     Cons { head, tail } ->
       match tail with { Nil -> Some head, Cons -> last tail }
-  };
+  }
 
 -- A list written out, for the tests.
-export let one x = Cons { head: x, tail: Nil };
+export let one x = Cons { head: x, tail: Nil }
 
-export let two x y = Cons { head: x, tail: one y };
+export let two x y = Cons { head: x, tail: one y }
 
-export let three x y z = Cons { head: x, tail: two y z };
+export let three x y z = Cons { head: x, tail: two y z }
 
 test "map, filter and the folds" =
   (
@@ -239,7 +239,7 @@ test "map, filter and the folds" =
       got: fold_right (\x a -> a * 10 + x) 0 xs,
       want: 4321
     }
-  );
+  )
 
 test "putting lists together" =
   (
@@ -263,7 +263,7 @@ test "putting lists together" =
       got: reverse (three 1 2 3),
       want: three 3 2 1
     }
-  );
+  )
 
 test "looking in a list" =
   (
@@ -287,7 +287,7 @@ test "looking in a list" =
     };
     perform check { title: "any_of", ok: any_of (three 1 2 3) (\x -> x == 2) };
     perform check { title: "all_of", ok: all_of (three 1 2 3) (\x -> x > 0) }
-  );
+  )
 
 test "ranges, zips and sorting" =
   (
@@ -319,10 +319,10 @@ test "ranges, zips and sorting" =
       ),
       want: three { k: 0, v: "b" } { k: 1, v: "a" } { k: 1, v: "c" }
     }
-  );
+  )
 
 let same_k a b: { k: Int, v: String } -> { k: Int, v: String } -> Bool =
-  a.k == b.k;
+  a.k == b.k
 test "split_at and merge" =
   (
     perform equal {
@@ -345,7 +345,7 @@ test "split_at and merge" =
       got: sort (Cons { head: 5, tail: Cons { head: 1, tail: three 4 2 3 } }),
       want: Cons { head: 1, tail: Cons { head: 2, tail: three 3 4 5 } }
     }
-  );
+  )
 test "nub_by and last" =
   (
     perform equal {
@@ -364,15 +364,15 @@ test "nub_by and last" =
       got: last (filter (\x -> x > 5) (one 1)),
       want: None
     }
-  );
+  )
 property "reverse twice is the list" xs: List<Int> -> Unit =
-  perform equal { title: "the same", got: reverse (reverse xs), want: xs };
+  perform equal { title: "the same", got: reverse (reverse xs), want: xs }
 property "append adds the sizes" xs ys: List<Int> -> List<Int> -> Unit =
   perform equal {
     title: "the sum",
     got: size (append xs ys),
     want: size xs + size ys
-  };
+  }
 -- A sort keeps every element, and puts each one no later than the next.
 property "a sort is in order and keeps every element" xs: List<Int> -> Unit =
   (
@@ -388,7 +388,7 @@ property "a sort is in order and keeps every element" xs: List<Int> -> Unit =
       };
     perform equal { title: "every element", got: size sorted, want: size xs };
     perform check { title: "in order", ok: ordered sorted }
-  );
+  )
 test "traverse" =
   (
     let half n = if n % 2 == 0 then Some (n / 2) else None;
@@ -402,4 +402,4 @@ test "traverse" =
       got: traverse half (Cons { head: 2, tail: Cons { head: 3, tail: Nil } }),
       want: None
     }
-  );
+  )

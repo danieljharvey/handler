@@ -1,6 +1,6 @@
 [error]: cannot match Inches with Feet
-     ╭──▶ input@9:17-9:38
+     ╭──▶ input@9:28-9:49
      │
-   9 │ perform discard (perform read_int ())
-     •                 ┬────────────────────
+   9 │ let main = perform discard (perform read_int ())
+     •                            ┬────────────────────
 ─────╯

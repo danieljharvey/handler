@@ -1,6 +1,6 @@
 [error]: cannot match Int with String
-     ╭──▶ input@1:21-1:26
+     ╭──▶ input@1:32-1:37
      │
-   1 │ if true then 1 else "one"
-     •                     ┬────
+   1 │ let main = if true then 1 else "one"
+     •                                ┬────
 ─────╯

@@ -100,7 +100,7 @@ data Env = Env
 printProgram :: Text -> Program Span -> String
 printProgram source program =
   concatMap declaration declared
-    <> (if libraryEnd body then "" else block env False 0 body <> "\n")
+    <> (if libraryEnd body then "" else fileBlock env body <> "\n")
     <> unlines trailing
   where
     body = pBody program
@@ -197,19 +197,21 @@ spaced joined said = concat (zipWith chunk [0 :: Int ..] (chunks said))
       x : rest -> x : collapse rest
       [] -> []
 
--- | Where a library file's block stops: the @()@ the parser put there, with
--- nothing written under it. It is not printed.
+-- | Where a file's block stops: the @()@ the parser put at the end of a
+-- library, or the @main@ it put at the end of a program, each with nothing
+-- written under it. It is not printed.
 libraryEnd :: Expr Span -> Bool
 libraryEnd (Expr at body) = case body of
   Lit LUnit -> spanStart at == spanEnd at
+  Var _ -> spanStart at == spanEnd at
   _ -> False
 
--- | @test "title" = body;@, laid out the way a binding is, and a property
+-- | @test "title" = body@, laid out the way a binding is, and a property
 -- or a bench with its parameters and its signature, the way a binding has
 -- them.
 testDecl :: Env -> TestDecl Span -> String
 testDecl env t = case testKind t of
-  Example -> header env "test" title Nothing False 0 (testBody t) <> ";"
+  Example -> header env "test" title Nothing False 0 (testBody t)
   Property count -> function "property" count
   Bench -> function "bench" 1
   where
@@ -217,12 +219,12 @@ testDecl env t = case testKind t of
       | Let _ said bound _ <- exprBody (testBody t) =
           let (params, core) = lambdas bound
            in if length params == count
-                then header env word (unwords (title : map (spell env) params)) said False 0 core <> ";"
-                else header env "test" title Nothing False 0 (testBody t) <> ";"
-      | otherwise = header env "test" title Nothing False 0 (testBody t) <> ";"
+                then header env word (unwords (title : map (spell env) params)) said False 0 core
+                else header env "test" title Nothing False 0 (testBody t)
+      | otherwise = header env "test" title Nothing False 0 (testBody t)
     title = literalText (LString (T.pack (testTitle t)))
 
--- | @import "./list.hnd" (list, Cons, length as size);@, with @export@ in
+-- | @import "./list.hnd" (list, Cons, length as size)@, with @export@ in
 -- front when it passes them on.
 --
 -- One that does not fit in 'width' puts its names on the lines after it,
@@ -231,15 +233,15 @@ testDecl env t = case testKind t of
 -- > import "./app.hnd" (
 -- >   App, Layout, layout, opening, step_app,
 -- >   campaign_level, loaded
--- > );
+-- > )
 importDecl :: ImportDecl -> String
 importDecl decl
   | fits 0 flat = flat
-  | otherwise = opening <> "(\n" <> intercalate ",\n" (map ("  " <>) (packed names)) <> "\n);"
+  | otherwise = opening <> "(\n" <> intercalate ",\n" (map ("  " <>) (packed names)) <> "\n)"
   where
     opening = (if idExport decl then "export " else "") <> "import " <> show (idPath decl) <> " "
     names = map item (idItems decl)
-    flat = opening <> "(" <> intercalate ", " names <> ");"
+    flat = opening <> "(" <> intercalate ", " names <> ")"
     -- Each line takes names while it fits, and always takes one.
     packed [] = []
     packed (first : rest) = go first rest
@@ -480,15 +482,24 @@ caseText at pair = fieldText at pair
 -- broke happened to start. That is what keeps a nested record or a long
 -- operator run from walking off the right of the page.
 block :: Env -> Bool -> Int -> Expr Span -> String
-block env flat home e = case exprBody e of
+block = blockIn False
+
+-- | The block a file is: its declarations, one after another, with
+-- nothing between them. A @;@ only splits the statements of a block
+-- inside one.
+fileBlock :: Env -> Expr Span -> String
+fileBlock env = blockIn True env False 0
+
+blockIn :: Bool -> Env -> Bool -> Int -> Expr Span -> String
+blockIn file env flat home e = case exprBody e of
   -- An instance's dictionary starts where the statement after it does, and
   -- has nothing of its own in front of it. The statement says what it has.
-  Let held _ _ rest | held `S.member` envDictionaries env -> block env flat home rest
-  _ -> saidHere home (saidBefore env (offsetOf e)) <> blockAfterSaid env flat home e
+  Let held _ _ rest | held `S.member` envDictionaries env -> blockIn file env flat home rest
+  _ -> saidHere home (saidBefore env (offsetOf e)) <> blockAfterSaid file env flat home e
 
 -- | A block, once what is said in front of it is written.
-blockAfterSaid :: Env -> Bool -> Int -> Expr Span -> String
-blockAfterSaid env flat home e = laidOut
+blockAfterSaid :: Bool -> Env -> Bool -> Int -> Expr Span -> String
+blockAfterSaid file env flat home e = laidOut
   where
     -- Where a library's block stops, past an instance's dictionary, which
     -- nothing wrote.
@@ -513,9 +524,10 @@ blockAfterSaid env flat home e = laidOut
     -- separates it from what comes after.
     declaration line rest
       | ends rest = line
-      | otherwise = line <> "\n" <> pad home <> block env flat home rest
+      | otherwise = line <> "\n" <> pad home <> blockIn file env flat home rest
 
     statement line rest
+      | file = declaration line rest
       | ends rest = line <> ";"
       | flat = line <> "; " <> block env flat home rest
       | otherwise = line <> ";\n" <> pad home <> block env flat home rest

@@ -1,6 +1,6 @@
 [error]: == cannot compare {f: a -{e}-> a, tag: Int}. It walks a record, a variant and an array, but a function has no answer and an open one does not say what it holds
-     ╭──▶ input@5:1-5:13
+     ╭──▶ input@5:12-5:24
      │
-   5 │ held == held
-     • ┬───────────
+   5 │ let main = held == held
+     •            ┬───────────
 ─────╯

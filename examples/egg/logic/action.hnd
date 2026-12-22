@@ -1,50 +1,50 @@
 -- Egg.Logic.Action: what the tiles do to the players on them, and what the
 -- players do to the tiles below them.
-import "../lib/list.hnd" (any_of, one, two);
-import "../lib/option.hnd" (with_default);
-import "../lib/grid.hnd" (Grid, to_indexed);
-import "../lib/map.hnd" (lookup);
+import "../lib/list.hnd" (any_of, one, two)
+import "../lib/option.hnd" (with_default)
+import "../lib/grid.hnd" (Grid, to_indexed)
+import "../lib/map.hnd" (lookup)
 import "../types/coord.hnd" (
   Coord, add_coord, create_coord, create_full_coord, is_centered
-);
-import "../types/game_state.hnd" (GameState);
-import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup);
-import "../types/player.hnd" (Player, default_player);
-import "../types/score.hnd" (Score);
-import "../types/tile.hnd" (Tile, default_tile, empty_tile);
+)
+import "../types/game_state.hnd" (GameState)
+import "../types/outcome.hnd" (Outcome, KeepPlaying, BackAtTheEggCup)
+import "../types/player.hnd" (Player, default_player)
+import "../types/score.hnd" (Score)
+import "../types/tile.hnd" (Tile, default_tile, empty_tile)
 import "../types/tile_action.hnd" (
   TileAction, NoOp, Collectable, CompleteLevel, Switch, Teleport, SplitEggs,
   SwitchColour, Pink, Green
-);
-import "../data/tile_set.hnd" (tiles);
-import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array);
-import "./map.hnd" (switch_tiles);
+)
+import "../data/tile_set.hnd" (tiles)
+import "./board.hnd" (get_tile_by_coord, replace_tile, board_from_array)
+import "./map.hnd" (switch_tiles)
 
 type TileReturn = { outcome: Outcome, board: Grid<Tile>, score: Score }
 
-let player_is_over_tile p: Player -> Bool = is_centered p.coords && p.moved;
+let player_is_over_tile p: Player -> Bool = is_centered p.coords && p.moved
 
 let get_player_tile p board: Player -> Grid<Tile> -> Option<Tile> =
   if player_is_over_tile p then
     Some (get_tile_by_coord board p.coords)
   else
-    None;
+    None
 
 let return_outcome new_outcome vals: Outcome -> TileReturn -> TileReturn =
-  { ...vals, outcome: new_outcome };
+  { ...vals, outcome: new_outcome }
 
 let collect_item add_score c vals: Score -> Coord -> TileReturn -> TileReturn =
   TileReturn {
     outcome: vals.outcome,
     board: replace_tile vals.board c empty_tile,
     score: vals.score + add_score
-  };
+  }
 
 let do_switch colour vals: SwitchColour -> TileReturn -> TileReturn =
   match colour with {
     Pink -> { ...vals, board: switch_tiles 15 16 vals.board },
     Green -> { ...vals, board: switch_tiles 18 19 vals.board }
-  };
+  }
 
 let do_tile_action a c vals: TileAction -> Coord -> TileReturn -> TileReturn =
   match a with {
@@ -54,7 +54,7 @@ let do_tile_action a c vals: TileAction -> Coord -> TileReturn -> TileReturn =
     NoOp -> vals,
     Teleport -> vals,
     SplitEggs -> vals
-  };
+  }
 
 let check_player_tile_action p board s o: Player -> Grid<Tile> -> Score -> Outcome -> TileReturn =
   match get_player_tile p board with {
@@ -67,7 +67,7 @@ let check_player_tile_action p board s o: Player -> Grid<Tile> -> Score -> Outco
         }
       ),
     None -> TileReturn { outcome: o, board: board, score: s }
-  };
+  }
 
 let check_all_player_tile_actions gs: GameState -> GameState =
   fold_right
@@ -84,7 +84,7 @@ let check_all_player_tile_actions gs: GameState -> GameState =
       )
     )
     gs
-    gs.players;
+    gs.players
 
 let check_tile_below_player board p: Grid<Tile> -> Player -> Grid<Tile> =
   (
@@ -94,7 +94,7 @@ let check_tile_below_player board p: Grid<Tile> -> Player -> Grid<Tile> =
       replace_tile board below_coords empty_tile
     else
       board
-  );
+  )
 
 let check_all_tiles_below_player gs: GameState -> GameState =
   {
@@ -103,39 +103,39 @@ let check_all_tiles_below_player gs: GameState -> GameState =
       (\p board -> check_tile_below_player board p)
       gs.board
       gs.players
-  };
+  }
 
 -- checkAllPlayerTileActions <<< checkAllTilesBelowPlayer: the tiles below
 -- first.
 export let check_all_actions gs: GameState -> GameState =
-  check_all_player_tile_actions (check_all_tiles_below_player gs);
+  check_all_player_tile_actions (check_all_tiles_below_player gs)
 
 -- The spec's fixtures.
-let collectable: Tile = { ...default_tile, action: Collectable 100 };
+let collectable: Tile = { ...default_tile, action: Collectable 100 }
 
-let collectable_board: Grid<Tile> = board_from_array (one (one collectable));
+let collectable_board: Grid<Tile> = board_from_array (one (one collectable))
 
-let complete_level: Tile = { ...default_tile, action: CompleteLevel };
+let complete_level: Tile = { ...default_tile, action: CompleteLevel }
 
-let complete_board: Grid<Tile> = board_from_array (one (one complete_level));
+let complete_board: Grid<Tile> = board_from_array (one (one complete_level))
 
-let pink_switch_tile: Tile = { ...default_tile, action: Switch Pink };
+let pink_switch_tile: Tile = { ...default_tile, action: Switch Pink }
 
-let pink_block_tile: Tile = with_default empty_tile (lookup tiles 15);
+let pink_block_tile: Tile = with_default empty_tile (lookup tiles 15)
 
 let pink_switch_board: Grid<Tile> =
-  board_from_array (one (two pink_switch_tile pink_block_tile));
+  board_from_array (one (two pink_switch_tile pink_block_tile))
 
 let board_contains_id i board: Int -> Grid<Tile> -> Bool =
-  any_of (to_indexed board) (\item -> item.value.id == i);
+  any_of (to_indexed board) (\item -> item.value.id == i)
 
-let crate_tile: Tile = { ...default_tile, breakable: true };
+let crate_tile: Tile = { ...default_tile, breakable: true }
 
 let empty_board: Grid<Tile> =
-  board_from_array (two (one empty_tile) (one empty_tile));
+  board_from_array (two (one empty_tile) (one empty_tile))
 
 let smashable_board: Grid<Tile> =
-  board_from_array (two (one empty_tile) (one crate_tile));
+  board_from_array (two (one empty_tile) (one crate_tile))
 test "Action / checkPlayerTileAction" =
   (
     let not_centered_x =
@@ -208,7 +208,7 @@ test "Action / checkPlayerTileAction" =
       got: board_contains_id 16 switched.board,
       want: true
     }
-  );
+  )
 -- These three are in the same describe as the ones above in the original,
 -- but check checkTileBelowPlayer.
 test "Action / checkPlayerTileAction (checkTileBelowPlayer)" =
@@ -232,4 +232,4 @@ test "Action / checkPlayerTileAction (checkTileBelowPlayer)" =
       got: check_tile_below_player smashable_board falling,
       want: empty_board
     }
-  );
+  )

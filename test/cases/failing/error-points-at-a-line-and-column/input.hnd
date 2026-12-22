@@ -1,4 +1,5 @@
 effect a {
   b: Unit -> Int
 }
-perform nope ()
+let main =
+  perform nope ()

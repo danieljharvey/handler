@@ -1,6 +1,6 @@
 -- Egg.Types.PlayerType: the kinds of egg and blade, and what each one is.
-import "./resource_url.hnd" (ResourceUrl, SpriteResource);
-import "../lib/text.hnd" (Show);
+import "./resource_url.hnd" (ResourceUrl, SpriteResource)
+import "../lib/text.hnd" (Show)
 
 export type PlayerKind =
   < Egg, RedEgg, BlueEgg, YellowEgg, RainbowEgg, SilverEgg, Blade, FindBlade >
@@ -35,7 +35,7 @@ instance Show PlayerKind {
 
 -- What an egg is worth when two merge. Only the plain coloured eggs are.
 export let player_value k: PlayerKind -> Int =
-  match k with { Egg -> 1, RedEgg -> 2, BlueEgg -> 3, YellowEgg -> 4, _ -> 0 };
+  match k with { Egg -> 1, RedEgg -> 2, BlueEgg -> 3, YellowEgg -> 4, _ -> 0 }
 
 export let value_to_player n: Int -> Option<PlayerKind> =
   match n with {
@@ -44,7 +44,7 @@ export let value_to_player n: Int -> Option<PlayerKind> =
     3 -> Some BlueEgg,
     4 -> Some YellowEgg,
     other -> None
-  };
+  }
 
 export let default_player_type =
   PlayerType {
@@ -57,7 +57,7 @@ export let default_player_type =
     move_speed: 1,
     flying: false,
     move_pattern: "normal"
-  };
+  }
 test "values" =
   (
     perform equal { title: "an egg", got: player_value Egg, want: 1 };
@@ -69,4 +69,4 @@ test "values" =
     };
     perform equal { title: "no kind", got: value_to_player 5, want: None };
     perform equal { title: "show", got: show FindBlade, want: "Find Blade" }
-  );
+  )

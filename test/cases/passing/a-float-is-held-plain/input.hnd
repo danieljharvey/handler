@@ -6,33 +6,34 @@ let rec total xs i acc: Array<Float> -> Int -> Float -> Float =
   if i == size xs then
     acc
   else
-    total xs (i + 1) (acc + (match get xs i with { Some x -> x, None -> 0.0 }));
+    total xs (i + 1) (acc + (match get xs i with { Some x -> x, None -> 0.0 }))
 
-let rec depth n: Int -> Float = if n == 0 then 0.5 else 1.0 + depth (n - 1);
+let rec depth n: Int -> Float = if n == 0 then 0.5 else 1.0 + depth (n - 1)
 
-let pick c: Bool -> Float = (let y = if c then 1.5 else 2.5; y * 2.0);
+let pick c: Bool -> Float = (let y = if c then 1.5 else 2.5; y * 2.0)
 
-let twice f x: (Float -> Float) -> Float -> Float = f (f x);
+let twice f x: (Float -> Float) -> Float -> Float = f (f x)
 
 let scaled =
   handle perform by 2.0 + perform by 3.0 with scale {
     return x -> x,
     by x k -> k (x * 10.0)
-  };
+  }
 
-{
-  joined: pick true == 3.0 && pick false == 5.0 && (
-    if depth 3 > 2.0 then
-      1.5
-    else
-      2.5
-  )
-    * 2.0
-    == 3.0,
-  closed: twice (\x -> x * x) 3.0 == 81.0,
-  summed: total [0.5, 0.25, 0.125] 0 0.0 == 0.875,
-  deep: depth 10000 == 10000.5,
-  record: (let r = { w: 1.5 + 1.0 }; r.w == 2.5),
-  performed: scaled == 50.0,
-  shown: show_float (to_float 7 / 2.0) == "3.5"
-}
+let main =
+  {
+    joined: pick true == 3.0 && pick false == 5.0 && (
+      if depth 3 > 2.0 then
+        1.5
+      else
+        2.5
+    )
+      * 2.0
+      == 3.0,
+    closed: twice (\x -> x * x) 3.0 == 81.0,
+    summed: total [0.5, 0.25, 0.125] 0 0.0 == 0.875,
+    deep: depth 10000 == 10000.5,
+    record: (let r = { w: 1.5 + 1.0 }; r.w == 2.5),
+    performed: scaled == 50.0,
+    shown: show_float (to_float 7 / 2.0) == "3.5"
+  }

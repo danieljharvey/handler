@@ -10,23 +10,24 @@ instance Describe Bool { describe b = if b then "yes" else "no" }
 
 instance Describe Int { describe n = if n == 0 then "none" else "some" }
 
-let say x = describe x;
+let say x = describe x
 
-let pair x y = say x ++ " and " ++ describe y;
+let pair x y = say x ++ " and " ++ describe y
 
-let shout x = say x ++ "!";
+let shout x = say x ++ "!"
 
 let rec all xs =
-  match xs with { Nil -> "", Cons c -> describe c.head ++ " " ++ all c.tail };
+  match xs with { Nil -> "", Cons c -> describe c.head ++ " " ++ all c.tail }
 
-let local u = (let twice x = say x ++ say x; twice true ++ twice 0);
+let local u = (let twice x = say x ++ say x; twice true ++ twice 0)
 
-say true
-  ++ ", "
-  ++ pair 0 false
-  ++ ", "
-  ++ shout 3
-  ++ ", "
-  ++ all (Cons { head: true, tail: Cons { head: false, tail: Nil } })
-  ++ ", "
-  ++ local ()
+let main =
+  say true
+    ++ ", "
+    ++ pair 0 false
+    ++ ", "
+    ++ shout 3
+    ++ ", "
+    ++ all (Cons { head: true, tail: Cons { head: false, tail: Nil } })
+    ++ ", "
+    ++ local ()

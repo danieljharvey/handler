@@ -9,15 +9,11 @@ type Key = < Up, Down >
 
 effect sink { discard: Labelled<k> -> Unit }
 
-let label name: String -> Labelled<k> = Label name;
+let label name: String -> Labelled<k> = Label name
 
 let typed: Labelled<Key> =
-  Group { name: "keys", items: [label "up", label "down"] };
+  Group { name: "keys", items: [label "up", label "down"] }
 
-let plain: Labelled<String> = label "one";
+let plain: Labelled<String> = label "one"
 
-perform discard typed;
-
-perform discard plain;
-
-2
+let main = (perform discard typed; perform discard plain; 2)

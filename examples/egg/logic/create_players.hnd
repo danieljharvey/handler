@@ -1,18 +1,18 @@
 -- Egg.Logic.CreatePlayers: the players a board starts with, one for each
 -- tile that makes one.
-import "../lib/list.hnd" (List, present, map_with_index, size, first);
-import "../lib/grid.hnd" (Grid, to_indexed, set, repeat);
-import "../lib/map.hnd" (lookup);
-import "../types/board.hnd" (GenericRenderItem);
-import "../types/coord.hnd" (Coord, create_coord);
-import "../types/current_frame.hnd" (create_current_frame);
-import "../types/player.hnd" (Player);
-import "../types/player_type.hnd" (PlayerKind, Egg, BlueEgg, PlayerType);
-import "../types/tile.hnd" (Tile, empty_tile);
-import "../data/player_types.hnd" (player_types);
+import "../lib/list.hnd" (List, present, map_with_index, size, first)
+import "../lib/grid.hnd" (Grid, to_indexed, set, repeat)
+import "../lib/map.hnd" (lookup)
+import "../types/board.hnd" (GenericRenderItem)
+import "../types/coord.hnd" (Coord, create_coord)
+import "../types/current_frame.hnd" (create_current_frame)
+import "../types/player.hnd" (Player)
+import "../types/player_type.hnd" (PlayerKind, Egg, BlueEgg, PlayerType)
+import "../types/tile.hnd" (Tile, empty_tile)
+import "../data/player_types.hnd" (player_types)
 
 let get_player_type_by_kind kind: PlayerKind -> Option<PlayerType> =
-  lookup player_types kind;
+  lookup player_types kind
 
 let create_player i c t: Int -> Coord -> PlayerType -> Player =
   Player {
@@ -26,7 +26,7 @@ let create_player i c t: Int -> Coord -> PlayerType -> Player =
     stop: false,
     last_action: None,
     moved: false
-  };
+  }
 
 let create_player_from_tile i item: Int -> GenericRenderItem<Tile> -> Option<Player> =
   match item.value.create_player with {
@@ -36,17 +36,17 @@ let create_player_from_tile i item: Int -> GenericRenderItem<Tile> -> Option<Pla
           kind
       ),
     None -> None
-  };
+  }
 
 -- A player's id is where its tile is in the board, counting every tile.
 export let get_players_from_board board: Grid<Tile> -> List<Player> =
-  present (map_with_index create_player_from_tile (to_indexed board));
+  present (map_with_index create_player_from_tile (to_indexed board))
 
 export let change_player_kind p kind: Player -> PlayerKind -> Player =
   match get_player_type_by_kind kind with {
     Some t -> { ...p, player_type: t },
     None -> p
-  };
+  }
 -- Not in the original's specs.
 test "players from a board" =
   (
@@ -72,4 +72,4 @@ test "players from a board" =
       ),
       want: Some BlueEgg
     }
-  );
+  )

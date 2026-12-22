@@ -1,6 +1,6 @@
 [error]: cannot match String with Int
      ╭──▶ input@2:30-2:35
      │
-   2 │ let wrong x: Int -> String = x + 1;
+   2 │ let wrong x: Int -> String = x + 1
      •                              ┬────
 ─────╯

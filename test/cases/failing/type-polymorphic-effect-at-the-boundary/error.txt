@@ -1,6 +1,6 @@
 [error]: the effect abort is polymorphic, so it cannot be an import
-     ╭──▶ input@3:1-3:16
+     ╭──▶ input@3:1-3:27
      │
-   3 │ perform fail ()
-     • ┬──────────────
+   3 │ let main = perform fail ()
+     • ┬─────────────────────────
 ─────╯
