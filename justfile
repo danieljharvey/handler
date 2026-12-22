@@ -97,6 +97,32 @@ grammar:
 grammar-check:
 	cd tree-sitter-handler && tree-sitter parse --quiet --stat $(find ../test/cases/passing ../examples -name '*.hnd')
 
+# Check the TLA+ specifications in specs/ with TLC. Each must pass with its
+# own config, and fail with its buggy one, which turns its fix off.
+tla:
+	#!/usr/bin/env bash
+	set -uo pipefail
+	cd specs
+	failed=()
+	check() {
+	  local spec=$1 config=$2 want=$3 states
+	  states=$(mktemp -d)
+	  echo "== $config"
+	  tlc -deadlock -workers auto -metadir "$states" -config "$config.cfg" "$spec.tla" > "$states/out.txt" 2>&1
+	  local got=$?
+	  grep -E 'No error has been found|is violated' "$states/out.txt" || tail -5 "$states/out.txt"
+	  if [ "$want" = pass ] && [ $got -ne 0 ]; then failed+=("$config"); fi
+	  if [ "$want" = fail ] && [ $got -eq 0 ]; then failed+=("$config (passed, so its invariants miss the bug)"); fi
+	}
+	check CompilerCache CompilerCache pass
+	check CompilerCache CompilerCache_buggy fail
+	check WasmContinuationSharing WasmContinuationSharing pass
+	check WasmContinuationSharing WasmContinuationSharing_mutant fail
+	check StepHeapLifecycle StepHeapLifecycle pass
+	check StepHeapLifecycle StepHeapLifecycle_buggy fail
+	if [ ${#failed[@]} -gt 0 ]; then echo "failed: ${failed[*]}"; exit 1; fi
+	echo "every specification checks"
+
 # Compile the parser Neovim loads, and install it with its queries.
 #
 # Only a C compiler is needed, because src/parser.c is checked in. Neovim

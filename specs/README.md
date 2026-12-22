@@ -10,13 +10,13 @@ Formal models for high-risk state machines in the compiler and WasmGC runtime, c
 
 ## Running TLC
 
-With `tla2tools.jar` on the classpath:
+The dev shell has TLC (`tlc`, from nixpkgs' `tlaplus`). Run every check:
 
 ```sh
-# Green-gate checks (current code)
-java -cp tla2tools.jar tlc2.TLC -workers auto -config specs/CompilerCache.cfg specs/CompilerCache.tla
-java -cp tla2tools.jar tlc2.TLC -deadlock -workers auto -config specs/WasmContinuationSharing.cfg specs/WasmContinuationSharing.tla
-java -cp tla2tools.jar tlc2.TLC -deadlock -workers auto -config specs/StepHeapLifecycle.cfg specs/StepHeapLifecycle.tla
+just tla
 ```
 
-Each spec also includes a `*_buggy.cfg` (or `*_mutant.cfg`) with its toggle constant set to `FALSE` to confirm that the invariants catch the pre-fix failure mode.
+Each spec runs with its own config, which must pass, and with its
+`*_buggy.cfg` (or `*_mutant.cfg`), which sets its toggle constant to
+`FALSE` and must fail: that confirms the invariants catch the failure the
+fix prevents.
