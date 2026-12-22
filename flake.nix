@@ -95,6 +95,9 @@
             # grammar.js, and a C compiler turns that into the parser Neovim
             # loads. See tree-sitter-handler.
             pkgs.tree-sitter
+            # The model checker for the TLA+ specifications in specs/:
+            # `just tla` runs them.
+            pkgs.tlaplus
             # The Haskell zlib package asks pkg-config where the C library
             # is. Without this one, it finds the system's pkg-config, which
             # on Linux points at the system's libraries.
