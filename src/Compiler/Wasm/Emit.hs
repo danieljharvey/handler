@@ -218,6 +218,7 @@ stepEntry tables program (Hosting out back) =
       "",
       "  (func (export \"start\")" <> resultOf program answer,
       "    (local $answer (ref eq)) (local $at i32)",
+      "    (global.set $heap (i32.const 1024))",
       "    (local.set $answer",
       "      (call " <> blockName (mpEntry program),
       "        " <> boxed 0,

@@ -27,7 +27,8 @@ import Compiler.Unit (UnitHash, hashText, renderHash, splitUnits, testHash, unit
 import Control.Exception (IOException, try)
 import Control.Monad (forM_, when)
 import Data.ByteString.Lazy qualified as L
-import Data.List (sortOn)
+import Data.Either (rights)
+import Data.List (isPrefixOf, sortOn)
 import Data.Ord (Down (..))
 import Data.Time.Clock (getCurrentTime)
 import System.Directory
@@ -135,9 +136,9 @@ try' = try
 -- | Keep the results used most recently, and drop the rest.
 keepNewest :: FilePath -> IO ()
 keepNewest dir = do
-  names <- listDirectory dir
+  names <- filter (not . isPrefixOf "writing") <$> listDirectory dir
   when (length names > limit) $ do
-    dated <- traverse (\name -> (,) name <$> getModificationTime (dir </> name)) names
+    dated <- rights <$> traverse (\name -> try' ((,) name <$> getModificationTime (dir </> name))) names
     forM_ (drop limit (sortOn (Down . snd) dated)) $ \(name, _) ->
       try (removeFile (dir </> name)) :: IO (Either IOException ())
   where
